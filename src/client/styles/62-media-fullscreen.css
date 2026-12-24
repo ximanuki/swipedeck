@@ -43,9 +43,7 @@
   transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.08s ease;
 }
 
-.fs-hud-btn:disabled,
 .fs-hud-btn[aria-busy="true"] {
-  opacity: 0.6;
   cursor: progress;
 }
 
@@ -113,9 +111,9 @@ body.fs-open .copy-toast,
   display: flex;
   align-items: center;
 }
-.copy-toast .ct-keep, .copy-toast .ct-cut { white-space: pre; }
-.copy-toast .ct-keep { flex: none; }
-.copy-toast .ct-cut {
+:is(.copy-toast, .fs-title) :is(.ct-keep, .ct-cut) { white-space: pre; }
+:is(.copy-toast, .fs-title) .ct-keep { flex: none; }
+:is(.copy-toast, .fs-title) .ct-cut {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

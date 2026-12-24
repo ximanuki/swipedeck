@@ -69,18 +69,18 @@ function placeCopyToast(toast: HTMLElement): void {
   }
 }
 
-const TOAST_NAME_TAIL = 4;
+const NAME_TAIL = 4;
 
 /**
- * The message with a long file name cut in its middle (CSS): the end of the name, with the extension,
+ * The message (or the name alone) with a long file name cut in its middle (CSS): the end of the name, with the extension,
  * always stays. The text itself is whole, for screen readers.
  */
-function fileNameNodes(message: string, name: string): Node[] {
+export function fileNameNodes(message: string, name = message): Node[] {
   const at = message.indexOf(name);
   if (at < 0) return [document.createTextNode(message)];
   const dot = name.lastIndexOf(".");
   const stem = Array.from(dot > 0 ? name.slice(0, dot) : name);
-  const cut = stem.slice(0, Math.max(0, stem.length - TOAST_NAME_TAIL)).join("").length;
+  const cut = stem.slice(0, Math.max(0, stem.length - NAME_TAIL)).join("").length;
   const part = (className: string, text: string) => {
     const el = document.createElement("span");
     el.className = className;

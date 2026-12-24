@@ -911,7 +911,8 @@ async function run(): Promise<void> {
                 titleCs.whiteSpace === "nowrap" &&
                 titleCs.overflowX === "hidden" &&
                 titleRect.width >= 20 &&
-                titleRect.right <= shInfo.left + 1 &&
+                // Below 600px the name has the row under the buttons (#542).
+                (window.innerWidth < 600 ? titleRect.top >= sh.getBoundingClientRect().bottom - 1 : titleRect.right <= shInfo.left + 1) &&
                 titleRect.height <= 30,
             };
           }, { sharp: th.sharp, dlLabel: lang.dlLabel, shareLabel: lang.shareLabel });

@@ -15904,9 +15904,7 @@ html:is([data-design="eight"], [data-design="terminal"]) .dock-chat-unread-dot {
   transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.08s ease;
 }
 
-.fs-hud-btn:disabled,
 .fs-hud-btn[aria-busy="true"] {
-  opacity: 0.6;
   cursor: progress;
 }
 
@@ -15974,9 +15972,9 @@ body.fs-open .copy-toast,
   display: flex;
   align-items: center;
 }
-.copy-toast .ct-keep, .copy-toast .ct-cut { white-space: pre; }
-.copy-toast .ct-keep { flex: none; }
-.copy-toast .ct-cut {
+:is(.copy-toast, .fs-title) :is(.ct-keep, .ct-cut) { white-space: pre; }
+:is(.copy-toast, .fs-title) .ct-keep { flex: none; }
+:is(.copy-toast, .fs-title) .ct-cut {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -21520,4 +21518,77 @@ html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet :is(
 ) {
   border-radius: 0;
   corner-shape: round;
+}
+/* The settings sheet, the fullscreen viewer and the comment sheet opened from it (#542):
+   the file name on a phone, the mark of a save or share in progress, square corners on 8-Bit and
+   Terminal, focus rings on the viewer's dark ground, and 44px to press on touch devices. */
+
+/* 1. The file name. Beside five buttons a phone leaves it 30–60px: below 600px it gets the row
+      under them. The stage, the notice and the rotated frame follow the measured bar height. */
+@media (max-width: 599.98px) {
+  .fs-hud-top {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    padding-bottom: 10px;
+    background: linear-gradient(rgba(5, 5, 7, .92) 76%, rgba(5, 5, 7, 0));
+  }
+  .fs-hud-top > :is(.bot-av, .fs-counter, .fs-kind-badge) { order: -2; }
+  /* Takes the name's old place, so the buttons stay at the right edge. */
+  .fs-hud-top::before {
+    content: "";
+    order: -1;
+    flex: 1 1 0;
+  }
+  .fs-title {
+    order: 1;
+    flex: 0 0 100%;
+    padding-inline: 2px;
+  }
+  .fs-title[data-names] { display: flex; }
+  :is(.fs-pdf-page-wrap, .fs-text, .fs-audio-shell, .fs-compare-shell) { padding-top: calc(var(--fs-hud-top-h, 86px) + 4px); }
+}
+
+/* 2. A save or share in progress: a light runs round the button's edge, the icon stays as it is.
+      8-Bit and Terminal: the lit side of the square jumps on, a quarter at a time. */
+.fs-hud-btn { position: relative; }
+.fs-hud-btn[aria-busy="true"]::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border: 2.5px solid transparent;
+  border-top-color: #FFFFFF;
+  border-radius: 50%;
+  pointer-events: none;
+  animation: spin .9s linear infinite;
+}
+html:is([data-design="eight"], [data-design="terminal"]) .fs-hud-btn[aria-busy="true"]::after {
+  animation-duration: 1.2s;
+  animation-timing-function: steps(4);
+}
+/* Without motion: three still dots under the icon. */
+@media (prefers-reduced-motion: reduce) {
+  .fs-hud-btn[aria-busy="true"]::after {
+    --dot: #FFFFFF 1.6px, transparent 2px;
+    inset: auto 0 6px;
+    height: 4px;
+    border: 0;
+    border-radius: 0;
+    background:
+      radial-gradient(circle at calc(50% - 6px) 50%, var(--dot)),
+      radial-gradient(circle at 50% 50%, var(--dot)),
+      radial-gradient(circle at calc(50% + 6px) 50%, var(--dot));
+    animation: none;
+  }
+}
+body[data-user-motion="off"] .fs-hud-btn[aria-busy="true"]::after {
+  --dot: #FFFFFF 1.6px, transparent 2px;
+  inset: auto 0 6px;
+  height: 4px;
+  border: 0;
+  border-radius: 0;
+  background:
+    radial-gradient(circle at calc(50% - 6px) 50%, var(--dot)),
+    radial-gradient(circle at 50% 50%, var(--dot)),
+    radial-gradient(circle at calc(50% + 6px) 50%, var(--dot));
+  animation: none;
 }
