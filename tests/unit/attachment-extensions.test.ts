@@ -633,6 +633,19 @@ describe("Expanded attachment matrix: validation, magic bytes, security headers,
     }
   });
 
+  test("the Android app's file picker knows every type the page asks for (#567)", () => {
+    // The app ignores a type it does not know, so a format added only here could not be picked on the phone.
+    const kotlin = readFileSync(
+      join(import.meta.dir, "../../android/app/src/main/java/com/ximanuki/swipedeck/WebFileChooser.kt"),
+      "utf8",
+    );
+    const parser = kotlin.slice(kotlin.indexOf("val IMAGE_WILDCARD_MIMES"), kotlin.indexOf("fun buildOpenDocumentIntent"));
+    expect(parser.length).toBeGreaterThan(0);
+    const known = new Set([...parser.matchAll(/"([^"\s]+)"/g)].map((m) => m[1]));
+    const svg = new Set(["image/svg+xml", ".svg"]); // left out of the app's picker on purpose
+    expect(CHAT_ATTACH_ACCEPT.split(",").filter((token) => !svg.has(token) && !known.has(token))).toEqual([]);
+  });
+
   test("client rendering NEVER renders uploaded .svg in <img>/<iframe>/<object>/<embed> and uses unified CHAT_ATTACH_ACCEPT", async () => {
     const dom = installMiniDom({ language: "ja-JP" });
     try {

@@ -372,6 +372,23 @@ export function initAgentDialog(d: DialogOptions) {
     isOpenAndWritable: () => dialog.open && !suspended && channel()?.state === "open" && !$("agentInput").hidden,
     onChange: () => enable(),
   });
+  /** Shows the chat again once the viewer that covered it closes. False if it is gone or already open. */
+  const resume = (savedScroll: number): boolean => {
+    suspended = false;
+    if (!origin || dialog.open) return false;
+    dialog.dataset.resuming = "1";
+    markBackdropOpened(dialog);
+    dialog.showModal();
+    delete dialog.dataset.resuming;
+    if (data) {
+      // A poll that landed meanwhile drew the composer for a closed chat: "+" off, destination hidden (#567).
+      syncSwitcher();
+      editor();
+    }
+    adjustHeight();
+    feed.scrollTop = savedScroll;
+    return true;
+  };
   const bubbleHandlers: BubbleAttachmentHandlers = {
     onOpenMedia: (assets, startIndex) => {
       if (!data || !assets.length || !d.openMedia) return;
@@ -381,15 +398,7 @@ export function initAgentDialog(d: DialogOptions) {
       suspended = true;
       dialog.close();
       d.openMedia(agent, assets, startIndex, () => {
-        suspended = false;
-        if (origin && !dialog.open) {
-          dialog.dataset.resuming = "1";
-          markBackdropOpened(dialog);
-          dialog.showModal();
-          delete dialog.dataset.resuming;
-          adjustHeight();
-          feed.scrollTop = savedScroll;
-        }
+        resume(savedScroll);
       });
     },
     onOpenText: (att) => attachments.openTextPreview(att),
@@ -503,19 +512,11 @@ export function initAgentDialog(d: DialogOptions) {
     suspended = true;
     dialog.close();
     d.openHistoryDetail(item, () => {
-      suspended = false;
-      if (origin && !dialog.open) {
-        dialog.dataset.resuming = "1";
-        markBackdropOpened(dialog);
-        dialog.showModal();
-        delete dialog.dataset.resuming;
-        adjustHeight();
-        feed.scrollTop = savedScroll;
-        const rowBtn = Array.from(feed.querySelectorAll<HTMLButtonElement>("button[data-history-id]")).find(
-          (el) => el.dataset.historyId === savedId,
-        );
-        if (rowBtn && typeof rowBtn.focus === "function") rowBtn.focus();
-      }
+      if (!resume(savedScroll)) return;
+      const rowBtn = Array.from(feed.querySelectorAll<HTMLButtonElement>("button[data-history-id]")).find(
+        (el) => el.dataset.historyId === savedId,
+      );
+      if (rowBtn && typeof rowBtn.focus === "function") rowBtn.focus();
     });
   };
   const editor = () => {
@@ -1722,7 +1723,8 @@ export function initAgentDialog(d: DialogOptions) {
   form.addEventListener("submit",event=>{event.preventDefault();void submit();});
   document.addEventListener("visibilitychange",()=>{
     if (document.hidden) clearTimeout(timer);
-    else if (dialog.open && !fetching) void read(data?.selected,!!data);
+    // Behind a viewer too: saving a file hides the page, and polling would never start again.
+    else if ((dialog.open || suspended) && !fetching) void read(data?.selected,!!data);
   });
   /** The live channel whose messages are on screen (a media viewer opened from the chat included). */
   const viewingChannel = (): string | null =>

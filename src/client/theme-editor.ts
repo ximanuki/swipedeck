@@ -1,6 +1,7 @@
 // Local appearance store. Only raster files and validated theme values are
 // accepted. No original filename, URL, image bytes or color is sent to the server.
 import { contrastRatio, parseStrictHex } from "../shared/color-engine";
+import { pickerAccept } from "./android-app";
 import { bindBackdropDismiss, markBackdropOpened } from "./backdrop";
 import { $ } from "./dom";
 import { icon } from "./icons";
@@ -101,6 +102,7 @@ export function initThemeEditor(fx: Fx): void {
   const body = document.body;
   const dialog = $("themeEditor") as HTMLDialogElement;
   const photo = $("photoInput") as HTMLInputElement;
+  photo.accept = pickerAccept(photo.accept);
   const save = $("themeSave") as HTMLButtonElement;
   const status = $("themeStatus");
   const bank = $("effectBank") as HTMLSelectElement;

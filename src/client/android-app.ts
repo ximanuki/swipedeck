@@ -76,6 +76,27 @@ export function renderVersionLine(el: HTMLElement): void {
 }
 
 // ---------------------------------------------------------------------------
+// File inputs
+// ---------------------------------------------------------------------------
+
+/**
+ * The only types the picker in v0.6.0 and earlier knows. One type outside this list and that app opens
+ * no picker at all, so the page must not name any other to it. Frozen: those releases never change.
+ */
+const OLD_APP_ACCEPTS: ReadonlySet<string> = new Set([
+  "image/*", "image/png", ".png", "image/jpeg", "image/jpg", ".jpg", ".jpeg", "image/webp", ".webp",
+  "image/avif", ".avif", "application/pdf", ".pdf", "text/plain", ".txt", "text/markdown", "text/x-markdown",
+  ".md", "application/json", "text/json", ".json",
+]);
+
+/** The `accept` to give a file input: the whole list, except in an app too old to take it (#567). */
+export function pickerAccept(accept: string, w: unknown = pageWindow()): string {
+  // `getAppVersion` arrived with v0.6.1, whose picker skips types it does not know.
+  if (!isAndroidApp(w) || typeof bridgeOf(w, "SwipedeckAndroid")?.getAppVersion === "function") return accept;
+  return accept.split(",").filter((type) => OLD_APP_ACCEPTS.has(type.trim().toLowerCase())).join(",") || accept;
+}
+
+// ---------------------------------------------------------------------------
 // Notification switch
 // ---------------------------------------------------------------------------
 

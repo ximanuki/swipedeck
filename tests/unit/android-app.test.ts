@@ -3,13 +3,14 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { detectAppVersion, isAndroidApp, notifyBatchWorks, notifySwitchWorks, renderVersionLine } from "../../src/client/android-app";
+import { detectAppVersion, isAndroidApp, notifyBatchWorks, notifySwitchWorks, pickerAccept, renderVersionLine } from "../../src/client/android-app";
 import { ASSET_VERSION } from "../../src/client/build-meta";
 import { isServerAttachmentUrl } from "../../src/client/chat-attachments";
 import { hasKey, resetLocaleForTests, setLocale } from "../../src/client/i18n";
 import { androidFailReason } from "../../src/client/media-actions";
 import { createApp } from "../../src/server/index";
 import { ALLOWED_SERVER_MEDIA_PATHS, resolveDownloadTarget } from "../../src/shared/media-download";
+import { CHAT_ATTACH_ACCEPT } from "../../src/shared/agent-chat";
 import type { SummaryResponse } from "../../src/shared/types";
 import { installMiniDom, MiniElement, type InstalledDom } from "./helpers/mini-dom";
 
@@ -72,6 +73,38 @@ describe("app version", () => {
     expect(after).toBeDefined();
     // Only closing tags may follow (then the next sheet's opening tag, cut at its id).
     expect(after!.replace(/<div class="sheet-backdrop" $/, "").replace(/<\/(?:div|section)>|\s/g, "")).toBe("");
+  });
+});
+
+describe("file inputs (#567)", () => {
+  const v050 = { SwipedeckAndroid: { openSettings() {} } };
+  const v060 = { SwipedeckAndroid: { openSettings() {} }, SwipedeckMedia: media };
+
+  test("an app older than v0.6.1 is only given types its picker takes", () => {
+    // One type the picker in v0.5.0 / v0.6.0 does not know, and it opens nothing.
+    for (const old of [v050, v060]) {
+      expect(pickerAccept(CHAT_ATTACH_ACCEPT, old).split(",")).toEqual([
+        "image/png", "image/jpeg", "image/webp", ".png", ".jpg", ".jpeg", ".webp",
+        "application/pdf", ".pdf", "text/plain", ".txt", ".md", ".json",
+      ]);
+      const photos = "image/png,image/jpeg,image/webp,image/avif";
+      expect(pickerAccept(photos, old)).toBe(photos);
+    }
+  });
+
+  test("a browser and v0.6.1 or later get the whole list, even while the version does not answer", () => {
+    const unanswered = { SwipedeckAndroid: { getAppVersion() { throw new Error("gone"); } }, SwipedeckMedia: media };
+    for (const w of [{}, undefined, throwing, { SwipedeckAndroid: { getAppVersion: () => "0.6.1" }, SwipedeckMedia: media }, unanswered]) {
+      expect(pickerAccept(CHAT_ATTACH_ACCEPT, w)).toBe(CHAT_ATTACH_ACCEPT);
+    }
+  });
+
+  test("every place that sets the types of a file input goes through pickerAccept", () => {
+    const files = (readdirSync(join(ROOT, "src/client"), { recursive: true }) as string[]).filter((f) => f.endsWith(".ts"));
+    const lines = files.flatMap((f) => read(`src/client/${f}`).split("\n")
+      .filter((line) => /\.accept\s*=[^=]/.test(line)).map((line) => `${f}: ${line.trim()}`));
+    expect(lines.length).toBe(4); // chat, card comment (also per question), background photo, agent icon
+    expect(lines.filter((line) => !line.includes("= pickerAccept("))).toEqual([]);
   });
 });
 
