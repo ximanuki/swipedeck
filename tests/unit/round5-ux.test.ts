@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Card } from "../../src/shared/types";
 import { clarifyRow } from "../../src/shared/clarify-reasons";
 import { GenericInbox } from "../../src/server/inbox";
+import { disconnectHorizontalEdgeFades } from "../../src/client/scroll-edge-fade";
 import type { DrawerEls, DrawerSubmit } from "../../src/client/voice-drawer";
 import { installMiniDom, MiniEvent, type InstalledDom } from "./helpers/mini-dom";
 
@@ -54,7 +55,11 @@ describe("Round 5 Part B: Cmd+Enter / Ctrl+Enter submit shortcuts", () => {
     targetMod = await import("../../src/client/target");
   });
 
-  afterAll(() => dom.restore());
+  afterAll(() => {
+    // The sheet watches its chip row for as long as the page lives: let go of it with the page.
+    disconnectHorizontalEdgeFades(document.body);
+    dom.restore();
+  });
 
   test("VoiceDrawer submits via Meta+Enter / Ctrl+Enter in comment, chip, and answer modes; respects IME, stale, empty, and custom-chip guards", () => {
     const doc = document;
