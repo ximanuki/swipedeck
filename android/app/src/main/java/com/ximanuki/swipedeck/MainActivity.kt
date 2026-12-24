@@ -84,6 +84,12 @@ class MainActivity : ComponentActivity() {
     private var chromeCanvasColor by mutableStateOf<Color?>(null)
     private var lastLoadedUrl: String? = null
 
+    /** Between `onResume` and `onPause`: only then may the app open a screen, or count as looked at. */
+    private var inFront = false
+
+    /** Words about a chat file's save (text and length) that came while the app was not in front. */
+    private val waitingToasts = mutableListOf<Pair<String, Int>>()
+
     // Request explicit user-selected documents via Android SAF (`ACTION_OPEN_DOCUMENT`).
     // No storage permissions, no file:// URIs and no persisted document grants.
     private val pendingFileChooser = PendingFileChooserSlot<WebView, Array<Uri>>()
@@ -344,9 +350,11 @@ class MainActivity : ComponentActivity() {
                     }
                     // The page is loading again at that moment: leave time to notice the words.
                     val length = if (interrupted) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
-                    Toast.makeText(this@MainActivity, msg, length).show()
+                    waitingToasts += msg to length
+                    if (inFront) showWaitingToasts()
                 }
             },
+            isInFront = { inFront },
         )
         mediaBridge.pickerOpenedAt = savedInstanceState?.getLong(STATE_PICKER_OPENED_AT)?.takeIf { it > 0L }
 
@@ -564,13 +572,16 @@ class MainActivity : ComponentActivity() {
             if (targetUrl != null) {
                 showQrScanner = false
                 showSetup = false
+                val pageFailed = offlineError != null
                 offlineError = null
                 webView?.let { wv ->
-                    if (lastLoadedUrl == targetUrl) {
-                        wv.reload()
-                    } else {
+                    if (lastLoadedUrl != targetUrl) {
                         lastLoadedUrl = targetUrl
                         wv.loadUrl(targetUrl)
+                    } else if (pageFailed || !mediaBridge.pageAwaitsResult()) {
+                        // Not while a save or a share is under way or unseen: loading again would drop it.
+                        // The page reads the list again by itself when it is shown.
+                        wv.reload()
                     }
                 }
             }
@@ -579,18 +590,30 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        inFront = true
         webView?.onResume()
         if (notificationPermissionDenied && SwipedeckNotifications.hasNotificationPermission(applicationContext)) {
             notificationPermissionDenied = false
         }
+        showWaitingToasts()
+        // After `onNewIntent`, which has to know what was not seen yet.
+        if (::mediaBridge.isInitialized) mediaBridge.onInFront()
     }
 
     override fun onPause() {
+        inFront = false
         webView?.onPause()
         super.onPause()
     }
 
+    private fun showWaitingToasts() {
+        waitingToasts.forEach { (text, length) -> Toast.makeText(applicationContext, text, length).show() }
+        waitingToasts.clear()
+    }
+
     override fun onDestroy() {
+        // Better said over another app than not at all.
+        showWaitingToasts()
         healthCheckSeq.incrementAndGet()
         ioExecutor.shutdownNow()
         if (::mediaBridge.isInitialized) {
