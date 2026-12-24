@@ -1125,6 +1125,37 @@ const places = async (page: Page): Promise<Array<Record<string, number[]>>> => {
   return all;
 };
 
+/** Taking the keyboard focus must not change the corners of a control, in any theme. */
+async function cornersOnFocus(): Promise<void> {
+  const { page, use, close } = await phone({ lang: "ja", ...SIZES[1]! });
+  use(api());
+  await openPanel(page);
+  await page.keyboard.press("Tab"); // from here on a scripted focus counts as one of the keyboard
+  let seen = 0;
+  for (const theme of THEMES) {
+    await setTheme(page, theme);
+    const { count, changed } = await page.evaluate(() => {
+      const controls = [...document.querySelectorAll<HTMLElement>("#settingsAgentTokens :is(button, input, summary)")].filter((el) => el.offsetParent && !el.matches(":disabled"));
+      const corners = (el: HTMLElement) => getComputedStyle(el).borderRadius;
+      const changed: string[] = [];
+      let count = 0;
+      for (const el of controls) {
+        (document.activeElement as HTMLElement | null)?.blur();
+        const before = corners(el);
+        el.focus({ preventScroll: true });
+        if (!el.matches(":focus-visible")) continue;
+        count++;
+        if (corners(el) !== before) changed.push(`${el.id || el.className}: ${before} -> ${corners(el)}`);
+      }
+      return { count, changed };
+    });
+    assert.deepEqual(changed, [], `${theme.id} ${theme.mode}: corners change on focus`);
+    seen += count;
+  }
+  assert.ok(seen >= THEMES.length * 20, `only ${seen} controls were focused`);
+  await close();
+}
+
 /** Contrast of the waiting text on its button, dimming included, in each theme. */
 const waitContrast = async (page: Page, button: string): Promise<Array<[theme: string, ratio: number]>> => {
   const out: Array<[string, number]> = [];
@@ -1442,6 +1473,7 @@ try {
 
   if (parts.has("4")) {
     await keyboardFocus();
+    await cornersOnFocus();
     console.log("PASS P-4 keyboard focus");
   }
 
