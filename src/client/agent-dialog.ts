@@ -29,7 +29,7 @@ import { AgentThreadCache } from "./agent-thread-cache";
 import { AmbiguousSendError, ApiError, apiGet, apiPost, newRequestId } from "./api";
 import { avatarImg, resolveAgentDisplayName } from "./avatars";
 import { bindBackdropDismiss, markBackdropOpened } from "./backdrop";
-import { ChatAttachmentsController, renderBubbleAttachments, type BubbleAttachmentHandlers } from "./chat-attachments";
+import { ChatAttachmentsController, renderBubbleAttachments, retryFailedImages, type BubbleAttachmentHandlers } from "./chat-attachments";
 import { holdReadingPlace, patchFeed, type FeedRow } from "./chat-feed";
 import { createMessageMenu, type MenuAction } from "./chat-message-menu";
 import { createQuoteJumper, paintReplyBar, renderQuoteFrame, type QuoteLabels } from "./chat-quote-view";
@@ -882,6 +882,8 @@ export function initAgentDialog(d: DialogOptions) {
     if (history) paintedMessages.clear();
     // Folds the reader opened and tables or code they scrolled stay so across the redraw.
     patchFeed(feed, content);
+    // Rows that stay keep their pictures: one that did not load is asked for again with every redraw.
+    retryFailedImages(feed);
     settleRecentFold(feed);
     if (!keepPlace?.()) feed.scrollTop = follow ? (history ? 0 : feed.scrollHeight) : !history && atEnd ? feed.scrollHeight : top;
     if (pendingFeedSlideStep !== 0) {

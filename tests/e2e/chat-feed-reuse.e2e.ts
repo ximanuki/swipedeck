@@ -5,6 +5,7 @@
 //   F3  a changed status, a removed message and a changed order leave nothing old behind
 //   F4  sending -> delivered -> failed, next to messages with the very same words
 //   F5  language and date changes redraw every bubble
+//   F6  a picture that did not load is asked for again with the next redraw; its bubble stays
 // Phone and desktop, light and dark. Real Chrome + real server; the chat's answers are synthetic.
 // SWIPEDECK_FEED_DUMP=<dir> also writes the feed's HTML and a picture after every step.
 
@@ -138,7 +139,12 @@ async function scenario(phone: boolean, dark: boolean): Promise<void> {
   let send: (body: { text: string; requestId: string }) => Promise<{ status: number; body: unknown }> = async () => ({ status: 500, body: {} });
   await page.route("**/api/agent/thread", (r) => r.fulfill({ json: thread() }));
   await page.route("**/api/agent/unread*", (r) => r.fulfill({ json: unread }));
-  await page.route("**/api/agent/attachment/**", (r) => r.fulfill({ body: png, contentType: "image/png" }));
+  let noPictures = false;
+  let askedPictures = 0;
+  await page.route("**/api/agent/attachment/**", (r) => {
+    askedPictures++;
+    return noPictures ? r.fulfill({ status: 503, body: "" }) : r.fulfill({ body: png, contentType: "image/png" });
+  });
   await page.route("**/api/agent/message", async (r) => {
     const res = await send(r.request().postDataJSON());
     await r.fulfill({ status: res.status, json: res.body });
@@ -280,6 +286,43 @@ async function scenario(phone: boolean, dark: boolean): Promise<void> {
       await failed.waitFor({ state: "detached" });
       assert.deepEqual(await same(), ["received", "received", "received"]);
       await page.fill("#agentDraft", "");
+    });
+
+    await check("F6 pictures that did not load", async () => {
+      const id = (c: string) => c.repeat(32);
+      const loaded = () => page.evaluate(() => Array.from(document.querySelectorAll<HTMLImageElement>('[data-msg-id="p1"] img'), (i) => i.naturalWidth > 0));
+      const fallback = () => page.locator('[data-msg-id="p1"] .chat-att-pdf-thumb').innerText();
+      const settled = (n: number) => page.waitForFunction((want) => document.querySelectorAll('[data-msg-id="p1"] [data-img-failed]').length === want, n);
+      const say = async (key: string) => {
+        messages = [...messages, { id: key, role: "agent", text: `${key} です。`, at: T0 + 30 * 60_000, status: "received" }];
+        await poll();
+      };
+      noPictures = true;
+      messages = [...messages, { id: "p1", role: "agent", text: "図と資料です。", at: T0 + 29 * 60_000, status: "received", attachments: [
+        { id: id("d"), name: "chart.png", mime: "image/png", kind: "image", size: png.length, url: "/api/agent/attachment/" + id("d") },
+        { id: id("e"), name: "plan.pdf", mime: "application/pdf", kind: "pdf", size: 9_000, url: "/api/agent/attachment/" + id("e") },
+      ] }];
+      await poll();
+      await page.evaluate(() => { const f = document.getElementById("agentFeed")!; f.scrollTop = f.scrollHeight; });
+      await settled(2);
+      assert.equal(await fallback(), "PDF");
+      await markAll(page);
+      // Still failing: asked for once more each, and the same things stay on screen.
+      let before = askedPictures;
+      await say("p2");
+      await settled(2);
+      assert.deepEqual([askedPictures - before, await loaded(), await fallback()], [2, [false], "PDF"]);
+      noPictures = false;
+      await say("p3");
+      await page.waitForFunction(() => {
+        const all = Array.from(document.querySelectorAll<HTMLImageElement>('[data-msg-id="p1"] img'));
+        return all.length === 2 && all.every((i) => i.naturalWidth > 0);
+      });
+      assert.equal(await page.locator('[data-msg-id="p1"] :is(.is-fallback, [data-img-failed])').count(), 0);
+      assert.deepEqual(await rebuilt(page), ["p2", "p3"], "the bubble itself was never built again");
+      before = askedPictures;
+      await say("p4");
+      assert.equal(askedPictures, before, "loaded pictures are left alone");
     });
 
     await check("F5 language and date changes reach every bubble", async () => {
