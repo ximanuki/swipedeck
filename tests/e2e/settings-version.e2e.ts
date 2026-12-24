@@ -120,8 +120,10 @@ async function measureEnd(page: Page) {
     range.selectNodeContents(row);
     const text = range.getBoundingClientRect();
     const box = body.getBoundingClientRect();
+    // The row's own pieces (one span per version) may fill the row but not reach out of it.
+    const rowEnd = row.getBoundingClientRect().bottom + 0.5;
     const lower = [...body.querySelectorAll<HTMLElement>("*")]
-      .filter((el) => el !== row && el.checkVisibility() && el.getBoundingClientRect().bottom > text.top)
+      .filter((el) => el.checkVisibility() && el.getBoundingClientRect().bottom > (row.contains(el) ? rowEnd : text.top))
       .map((el) => el.id || el.className);
     const y = (text.top + text.bottom) / 2;
     const covered = [text.left + 2, (text.left + text.right) / 2, text.right - 2]
