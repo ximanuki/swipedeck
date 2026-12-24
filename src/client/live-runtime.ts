@@ -277,11 +277,15 @@ export function bindCardDelegates(opts: {
   );
 }
 
-export function stampForChoice(c: ChoiceOption): { text: string; sub?: string } {
+/**
+ * The stamp for what was chosen last. Several questions sent together are one answer: it is "the
+ * recommended one" only when every choice in it is (`all`), whichever question was answered last.
+ */
+export function stampForChoice(c: ChoiceOption, all: ReadonlyArray<ChoiceOption | null> = [c]): { text: string; sub?: string } {
   if (c.kind === "go") return { text: t("main.stampGo") };
   if (c.kind === "reject") return { text: t("main.stampReject") };
   if (c.kind === "god") return { text: t("main.stampGod") };
-  return { text: c.recommended ? t("main.stampRecommended") : t("main.stampDecision"), sub: c.label };
+  return { text: all.every((x) => x?.recommended) ? t("main.stampRecommended") : t("main.stampDecision"), sub: c.label };
 }
 
 export function celebrateClear(fx: Pick<Fx, "tone" | "particles" | "vibrate">): void {

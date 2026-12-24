@@ -1513,7 +1513,7 @@ function deliver(card: Card, picks: AnswerPick[], dir: Direction, inFs: boolean,
         text: t("main.stampMulti", { n: multiSet.length }),
         sub: multiSet.length > 1 ? t("main.stampMultiSub", { first: multiSet[0]!.label, rest: multiSet.length - 1 }) : `✓ ${multiSet[0]?.label ?? ""}`,
       }
-    : stampForChoice(lastChoice);
+    : stampForChoice(lastChoice, picks.map((p) => choiceForPick(card, p)));
   const multi = picks.length > 1 ? t("main.multiQuestion", { n: picks.length }) : null;
   const source = inFs ? $("fsFrame") : cardEl;
   fx.decision(dir, s.text, { combo: state.combo, ...(multi ?? s.sub ? { sub: (multi ?? s.sub)! } : {}) });
