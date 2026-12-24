@@ -55,6 +55,7 @@ import { parseInboxFields, parseInboxView, projectInboxAsk } from "./inbox-proje
 import { METRICS_WINDOWS, MetricsStore, type MetricsWindow } from "./metrics";
 import { conciseListText } from "../mcp/protocol";
 import { handleMcpHttp, isMcpPath } from "./mcp-http";
+import { acceptsGzip, gzip, gzipJson, StaticFiles } from "./compress";
 import { bunRunner, ORCA_TIMEOUT_MS, DispatchError, mapBounded, QUEUE_CONCURRENCY, OrcaAdapter, resolveOrcaBin, type AdapterOptions, type Runner } from "./orca-adapter";
 import { inboxGateInput, QuestionGate, QuestionGateError } from "./question-gate";
 import { inboxHistoryRecord, InboxProvider } from "./providers/inbox-provider";
@@ -1216,10 +1217,17 @@ export function createApp(opts: AppOptions = {}): App {
   };
   const selfTest: SelfTest = { ok: Object.values(checks).every(Boolean), checks };
 
-  function serveIndex(): Response {
+  const staticFiles = new StaticFiles();
+
+  /** The page itself: never cached, never a 304 (it carries this server's session token). */
+  function serveIndex(req: Request): Response {
     const html = readFileSync(indexPath, "utf8").replace(TOKEN_PLACEHOLDER, token);
-    return new Response(html, {
+    // Safe to compress with the token inside: the rest is the build's own text, nothing from the request.
+    const packed = acceptsGzip(req.headers.get("accept-encoding"));
+    return new Response(packed ? gzip(new TextEncoder().encode(html)) : html, {
       headers: {
+        ...(packed ? { "Content-Encoding": "gzip" } : {}),
+        Vary: "Accept-Encoding",
         "Content-Type": STATIC_TYPES[".html"]!,
         "Cache-Control": "no-store",
         "Content-Security-Policy": PAGE_CSP,
@@ -1251,7 +1259,7 @@ export function createApp(opts: AppOptions = {}): App {
     return fail(401, "unauthorized", "authentication required");
   }
 
-  function serveStatic(pathname: string): Response {
+  async function serveStatic(pathname: string, req: Request): Promise<Response> {
     let rel: string;
     try {
       rel = decodeURIComponent(pathname);
@@ -1267,13 +1275,14 @@ export function createApp(opts: AppOptions = {}): App {
       return fail(404, "not_found", "not found");
     }
     if (!(real === publicDir || real.startsWith(publicDir + sep)) || !statSync(real).isFile()) return fail(404, "not_found", "not found");
-    if (real === indexPath) return serveIndex();
-    const type = STATIC_TYPES[extname(real).toLowerCase()];
+    if (real === indexPath) return serveIndex(req);
+    const ext = extname(real).toLowerCase();
+    const type = STATIC_TYPES[ext];
     if (!type) return fail(404, "not_found", "not found");
     const headers: Record<string, string> = { "Content-Type": type, ...SECURITY_HEADERS };
     headers["Cache-Control"] = rel === "/sw.js" ? "no-cache" : "public, max-age=300";
     if (rel === "/sw.js") headers["Service-Worker-Allowed"] = "/";
-    return new Response(Bun.file(real), { headers });
+    return staticFiles.respond(req, real, ext, headers);
   }
 
   function serveMedia(id: string, req: Request, url: URL): Response {
@@ -2414,8 +2423,8 @@ export function createApp(opts: AppOptions = {}): App {
     }
 
     if (method !== "GET" && method !== "HEAD") return fail(405, "method", "method not allowed");
-    if (path === "/" || path === "/index.html") return serveIndex();
-    return serveStatic(path);
+    if (path === "/" || path === "/index.html") return serveIndex(req);
+    return await serveStatic(path, req);
   }
 
   /** Log label of an answer: "inbox" for inbox cards, else "demo" / "live" (unchanged wording). */
@@ -2430,7 +2439,7 @@ export function createApp(opts: AppOptions = {}): App {
       return fail(denied.status, denied.code, denied.error);
     }
     try {
-      return await route(req, server);
+      return await gzipJson(req, reqPath, await route(req, server));
     } catch (e) {
       if (e instanceof DispatchError || e instanceof LexiconError) {
         log(`[dispatch] ${req.method} ${safePathname(req.url)} -> ${e.status} ${e.code}: ${e.message}`);
