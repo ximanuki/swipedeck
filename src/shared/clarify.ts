@@ -44,7 +44,7 @@ export function legacyReason(reasons: readonly ClarifyReasonId[], hasWordsOrNote
   return usable[0] ? clarifyRow(usable[0]).legacy : "term";
 }
 
-/** Every title on one line, with the picked way to show it: `画面・図で見たい（比較画像）、調査・根拠が足りない`. */
+/** Every title on one line, with the picked way to show it: `画面・図で見たい（比較画像）、本当に大丈夫？ 調べ直して`. */
 export function reasonTitles(r: ClarifyDetail): string {
   const lang = r.lang ?? "ja";
   const style = r.visualStyle && r.visualStyle !== "auto" ? CLARIFY_VISUAL_TEXT[lang][r.visualStyle].name : "";
