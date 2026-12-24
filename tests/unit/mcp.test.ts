@@ -9,6 +9,7 @@ import { BotAvatars } from "../../src/server/bot-avatars";
 import { startServer, type App } from "../../src/server/index";
 import { buildAllowedHosts, buildMediaPolicy } from "../../src/server/security";
 import type { QueueResponse } from "../../src/shared/types";
+import { killChildren, track } from "../fixtures/children";
 
 const ROOT = resolve(import.meta.dir, "../..");
 const TOKEN = "mcp-test-inbox-token-".padEnd(48, "m");
@@ -29,13 +30,13 @@ class McpClient {
   private done: Promise<void>;
 
   constructor(env: Record<string, string>) {
-    this.proc = Bun.spawn(["bun", join(ROOT, "src/mcp/index.ts")], {
+    this.proc = track(Bun.spawn(["bun", join(ROOT, "src/mcp/index.ts")], {
       cwd: ROOT,
       stdin: "pipe",
       stdout: "pipe",
       stderr: "pipe",
       env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", SWIPEDECK_DATA_DIR: dir, ...env },
-    });
+    }));
     this.done = this.read();
     void new Response(this.proc.stderr as ReadableStream).text().then((t) => (this.stderr = t));
   }
@@ -126,7 +127,8 @@ beforeAll(() => {
   }));
   base = `http://127.0.0.1:${server.port}`;
 });
-afterAll(() => {
+afterAll(async () => {
+  await killChildren();
   server.stop(true);
   rmSync(dir, { recursive: true, force: true });
 });
