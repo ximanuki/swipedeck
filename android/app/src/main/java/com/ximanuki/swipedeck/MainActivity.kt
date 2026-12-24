@@ -53,6 +53,7 @@ import com.ximanuki.swipedeck.ui.SmokedSlateDark
 import com.ximanuki.swipedeck.ui.SmokedSlateLight
 import com.ximanuki.swipedeck.ui.SwipedeckTheme
 import java.util.Collections
+import java.util.Locale
 import java.util.WeakHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
@@ -307,6 +308,7 @@ class MainActivity : ComponentActivity() {
                 if (isFinishing || isDestroyed) {
                     false
                 } else {
+                    rememberPageLanguage()
                     runCatching {
                         createDocumentLauncher.launch(intent)
                         true
@@ -325,15 +327,24 @@ class MainActivity : ComponentActivity() {
             },
             onDownloadListenerFeedback = { savedName, errorCode ->
                 if (!isFinishing && !isDestroyed) {
-                    val msg = if (savedName != null) {
-                        getString(R.string.media_saved_toast, savedName)
-                    } else {
-                        getString(
+                    val interrupted = errorCode == AndroidMediaBridge.CODE_PICKER_INTERRUPTED
+                    val msg = when {
+                        savedName != null -> getString(R.string.media_saved_toast, savedName)
+                        interrupted -> getString(
+                            if (configStore.lastLanguage(Locale.getDefault().language) == "ja") {
+                                R.string.media_save_interrupted_ja
+                            } else {
+                                R.string.media_save_interrupted_en
+                            },
+                        )
+                        else -> getString(
                             R.string.media_save_failed_toast,
                             getString(AndroidMediaBridge.failureReasonRes(errorCode)),
                         )
                     }
-                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                    // The page is loading again at that moment: leave time to notice the words.
+                    val length = if (interrupted) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
+                    Toast.makeText(this@MainActivity, msg, length).show()
                 }
             },
         )
@@ -694,6 +705,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    /** The screen may be closed under the picker, and only the page knows the language it is shown in. */
+    private fun rememberPageLanguage() {
+        webView?.evaluateJavascript("document.documentElement.lang") { configStore.saveLanguage(it.orEmpty().trim('"')) }
     }
 
     private fun launchVoiceRecognition(lang: String) {

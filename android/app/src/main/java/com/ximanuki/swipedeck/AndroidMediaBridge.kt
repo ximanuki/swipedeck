@@ -232,7 +232,7 @@ class AndroidMediaBridge(
                 reportFailure(request, CODE_ORIGIN_MISMATCH)
             } else if (openedAt != null) {
                 // The page that asked is gone (the app was restarted under the picker).
-                postMain { if (!destroyed.get()) onDownloadListenerFeedback(null, "picker-interrupted") }
+                postMain { if (!destroyed.get()) onDownloadListenerFeedback(null, CODE_PICKER_INTERRUPTED) }
             }
             return
         }
@@ -595,6 +595,9 @@ class AndroidMediaBridge(
 
         /** Another save has its folder picker open. */
         const val CODE_PICKER_BUSY = "picker-busy"
+
+        /** The screen was restarted under the open folder picker, so the page that asked is gone. */
+        const val CODE_PICKER_INTERRUPTED = "picker-interrupted"
         private const val CODE_DESTINATION = "destination-error"
         private const val CODE_NO_SPACE = "no-space"
         private const val CODE_CACHE = "cache-dir-failed"
