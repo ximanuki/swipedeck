@@ -91,7 +91,10 @@ async function withRig(browser: Browser, run: (rig: Rig) => Promise<void>): Prom
     }
     const queue = waiting ? items : items.slice(1);
     if (args[2] === "list") return ok(args.includes("in-progress") ? { items: [], counts: {} } : { items: queue, counts: { needs_you: queue.length } });
-    if (args[2] === "show") return ok({ item: items.find((i) => i.number === Number(args[3])), events: [] });
+    if (args[2] === "show") {
+      const item = items.find((i) => i.number === Number(args[3]));
+      return ok({ item: item && !queue.includes(item) ? { ...item, status: "in_progress" } : item, events: [] });
+    }
     return ok({});
   };
   const { server } = startServer({
