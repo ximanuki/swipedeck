@@ -1071,8 +1071,180 @@ describe("FullscreenController save & share actions", () => {
     expect(copyToast.hidden).toBe(true);
   });
 
+  /**
+   * Saves and shares through the app's bridge on a page that can be hidden, with a clock of its own.
+   * `answer(i, …)` is the app's reply to the i-th request; `told` is what was put up, in order.
+   */
+  async function offScreen(run: (io: {
+    save: (name: string) => Promise<void>;
+    share: (name: string) => Promise<void>;
+    answer: (i: number, status: string, detail?: string) => Promise<void>;
+    hide: () => void;
+    show: () => void;
+    tick: (ms: number) => void;
+    up: () => string;
+  }) => Promise<void>) {
+    const jobs = await import("../../src/client/media-jobs");
+    makeViewer();
+    const toast = document.getElementById("copyToast") as unknown as MiniElement;
+    const ids: string[] = [];
+    (window as unknown as Record<string, unknown>).SwipedeckMedia = {
+      saveMedia: (id: string) => ids.push(id),
+      shareMedia: (id: string) => ids.push(id),
+    };
+    const doc = document as unknown as Record<string, unknown>;
+    const realSetTimeout = globalThis.setTimeout;
+    const realClearTimeout = globalThis.clearTimeout;
+    let now = 0;
+    let next = 0;
+    const timers = new Map<number, { at: number; fn: () => void }>();
+    globalThis.setTimeout = ((fn: () => void, ms = 0) => {
+      timers.set(++next, { at: now + ms, fn });
+      return next;
+    }) as unknown as typeof setTimeout;
+    globalThis.clearTimeout = ((id: number) => void timers.delete(id)) as unknown as typeof clearTimeout;
+    const tick = (ms: number) => {
+      const end = now + ms;
+      for (;;) {
+        const due = [...timers].filter(([, t]) => t.at <= end).sort((a, b) => a[1].at - b[1].at || a[0] - b[0])[0];
+        if (!due) break;
+        timers.delete(due[0]);
+        now = due[1].at;
+        due[1].fn();
+      }
+      now = end;
+    };
+    const visibility = (state: string) => {
+      doc.visibilityState = state;
+      document.dispatchEvent(new MiniEvent("visibilitychange") as unknown as Event);
+    };
+    const target = (name: string) => ({ href: `/api/media/${idOf("e")}?download=1&n=${name}`, filename: name });
+    const asset = (name: string) => png("e", name);
+    try {
+      i18n.setLocale("ja", { persist: false });
+      await run({
+        save: async (name) => {
+          void jobs.saveMedia(asset(name), target(name));
+          await flushMicrotasks();
+        },
+        share: async (name) => {
+          void jobs.shareMedia(asset(name), target(name), new AbortController().signal);
+          await flushMicrotasks();
+        },
+        answer: async (i, status, detail = "") => {
+          const w = window as unknown as { __swipedeckMediaCallback: (id: string, status: string, detail?: string) => void };
+          w.__swipedeckMediaCallback(ids[i]!, status, detail);
+          await flushMicrotasks();
+        },
+        hide: () => visibility("hidden"),
+        show: () => visibility("visible"),
+        tick,
+        up: () => (toast.hidden ? "" : toast.textContent ?? ""),
+      });
+      // Nothing is left to say, and no notice comes up again.
+      tick(60_000);
+      visibility("hidden");
+      visibility("visible");
+      expect(toast.hidden).toBe(true);
+    } finally {
+      tick(60_000);
+      globalThis.setTimeout = realSetTimeout;
+      globalThis.clearTimeout = realClearTimeout;
+      delete doc.visibilityState;
+    }
+  }
+
+  const SAVED = (name: string) => `保存しました（${name}）`;
+  const FAILED = "保存できませんでした（通信エラー）";
+
+  for (const [what, status, detail, words] of [
+    ["success", "saved", "a.png", SAVED("a.png")],
+    ["failure", "error", "io-error", FAILED],
+  ] as const)
+    test(`a ${what} that comes while the page is hidden is told once it is shown, for its whole time`, async () => {
+      await offScreen(async (io) => {
+        await io.save("a.png");
+        io.hide();
+        await io.answer(0, status, detail);
+        io.tick(60_000);
+        expect(io.up()).toBe("");
+        io.show();
+        expect(io.up()).toBe(words);
+        io.tick(2_000);
+        expect(io.up()).toBe(words);
+        io.tick(2_000);
+        expect(io.up()).toBe("");
+      });
+    });
+
+  test("two results from off screen come one by one in their order, and a third lines up behind them", async () => {
+    await offScreen(async (io) => {
+      await io.save("a.png");
+      await io.save("b.png");
+      await io.save("c.png");
+      io.hide();
+      await io.answer(1, "saved", "b.png");
+      await io.answer(0, "error", "io-error");
+      io.show();
+      expect(io.up()).toBe(SAVED("b.png"));
+      io.tick(100);
+      await io.answer(2, "saved", "c.png");
+      expect(io.up()).toBe(SAVED("b.png"));
+      io.tick(2_100);
+      expect(io.up()).toBe(FAILED);
+      // Away again in the middle of one: it is shown again, for its whole time.
+      io.tick(1_000);
+      io.hide();
+      io.tick(60_000);
+      io.show();
+      expect(io.up()).toBe(FAILED);
+      io.tick(3_400);
+      expect(io.up()).toBe(FAILED);
+      io.tick(100);
+      expect(io.up()).toBe(SAVED("c.png"));
+      io.tick(2_200);
+      expect(io.up()).toBe("");
+    });
+  });
+
+  test("with nothing waiting a new result replaces the notice that is up, as before", async () => {
+    await offScreen(async (io) => {
+      await io.save("a.png");
+      await io.save("b.png");
+      await io.answer(0, "saved", "a.png");
+      await io.answer(1, "saved", "b.png");
+      expect(io.up()).toBe(SAVED("b.png"));
+      io.tick(2_200);
+      expect(io.up()).toBe("");
+    });
+  });
+
+  test("\"the share sheet is open\" is told on screen only: it neither waits nor cuts in", async () => {
+    await offScreen(async (io) => {
+      await io.share("a.png");
+      io.hide();
+      await io.answer(0, "shared", "a.png");
+      io.show();
+      expect(io.up()).toBe("");
+
+      await io.share("b.png");
+      await io.answer(1, "shared", "b.png");
+      expect(io.up()).toBe("共有シートを開きました");
+
+      await io.save("c.png");
+      await io.share("d.png");
+      io.hide();
+      await io.answer(2, "saved", "c.png");
+      io.show();
+      await io.answer(3, "shared", "d.png");
+      expect(io.up()).toBe(SAVED("c.png"));
+      io.tick(2_200);
+      expect(io.up()).toBe("");
+    });
+  });
+
   const idOf = (c: string) => c.repeat(32);
-  const png = (c: string, name = `${c}.png`): MediaAsset => ({ id: c, kind: "image", name, aspect: 1, mime: "image/png", url: `/api/media/${idOf(c)}` });
+  const png =(c: string, name = `${c}.png`): MediaAsset => ({ id: c, kind: "image", name, aspect: 1, mime: "image/png", url: `/api/media/${idOf(c)}` });
   const press = async (btn: MiniElement) => {
     btn.dispatchEvent(new MiniEvent("click", { bubbles: true }));
     await flushMicrotasks();

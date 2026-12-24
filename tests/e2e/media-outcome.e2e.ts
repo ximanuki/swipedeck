@@ -17,6 +17,8 @@
 //       sheet; left open it says "shared" once; closing the sheet itself stays silent
 //   O12 the server answers with another card's name for the same content: a browser without a picker saves,
 //       and shares, under the name on screen, and says that name
+//   O13 a result that comes while the page is hidden is put up once it is shown, for its whole time, one
+//       after another; "the share sheet is open" is not kept
 // Every context runs against its own page; nothing here waits on a real picker.
 // SWIPEDECK_REPORT=1 lists every case instead of stopping at the first one (used on the old build).
 
@@ -591,6 +593,77 @@ add("O12 応答の名前が違っても、画面の名前で保存・共有す�
     await page.click(SHARE);
     await page.waitForFunction(() => window.__m.notices.length === 2);
     assert.deepEqual(await page.evaluate(() => window.__m.calls.map((c) => c.kind)), [name]);
+    assert.deepEqual(errors, []);
+  } finally {
+    await ctx.close();
+  }
+});
+
+// ---- O13 --------------------------------------------------------------------------------------
+/** As when another app or another tab comes to the front, and back. */
+const setShown = (page: Page, shown: boolean) =>
+  page.evaluate((state) => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, shown ? "visible" : "hidden");
+const noticeTexts = (page: Page) => page.evaluate(() => window.__m.notices.map((n) => n.text));
+
+for (const host of ["android", "browser"] as const)
+  for (const how of ["ok", "fail"] as const)
+    add(`O13 ${host} ${how === "ok" ? "成功" : "失敗"} 隠れている間`, async (browser) => {
+      const { ctx, page, errors } = await open(browser, host);
+      try {
+        const release = host === "browser" ? await holdDownload(page) : null;
+        await openViewer(page);
+        await page.click(SAVE);
+        await page.waitForFunction(() => window.__m.calls.length + window.__m.picks === 1);
+        await setShown(page, false);
+        if (release) release(how);
+        else await reply(page, how === "ok" ? "saved" : "error", how === "ok" ? "保存先.png" : "write-failed");
+        await sleep(how === "ok" ? 2600 : 3900); // longer than the notice would have stayed
+        assert.deepEqual(await noticeTexts(page), [], "nothing is put up on a hidden page");
+        await setShown(page, true);
+        await sleep(how === "ok" ? 1700 : 3000);
+        assert(await noticeOnTop(page), "still up, counted from when the page was shown");
+        await sleep(1000);
+        const texts = await noticeTexts(page);
+        assert.equal(texts.length, 1, `one notice, got ${JSON.stringify(texts)}`);
+        assert.match(texts[0]!, how === "ok" ? /^保存しました（保存先\.png）$/ : /^保存できませんでした（.+）$/);
+        assert.equal(await page.isVisible("#copyToast"), false);
+        assert.deepEqual(errors, []);
+      } finally {
+        await ctx.close();
+      }
+    });
+add("O13 android 隠れている間の 2 つと共有の画面", async (browser) => {
+  const { ctx, page, errors } = await open(browser, "android");
+  try {
+    await openViewer(page);
+    // One request for each of three files: a file that is being saved takes no second request.
+    for (const [i, button] of [SAVE, SHARE, SAVE].entries()) {
+      if (i) {
+        await page.click(`[data-testid=fs-thumb-${i}]`);
+        await sleep(150);
+      }
+      await page.click(button);
+      await page.waitForFunction((n) => window.__m.calls.length === n, i + 1);
+    }
+    await setShown(page, false);
+    const answer = (i: number, status: string, detail: string) =>
+      page.evaluate(([n, s, d]) => {
+        const w = window as unknown as { __swipedeckMediaCallback: (id: string, status: string, detail?: string) => void };
+        w.__swipedeckMediaCallback(window.__m.calls[n as number]!.requestId, s as string, d as string);
+      }, [i, status, detail] as const);
+    await answer(2, "saved", "二枚目.png");
+    await answer(1, "shared", "一枚目.png");
+    await answer(0, "error", "io-error");
+    await sleep(200);
+    assert.deepEqual(await noticeTexts(page), []);
+    await setShown(page, true);
+    await page.waitForFunction(() => window.__m.notices.length === 2, null, { timeout: 5000 });
+    await sleep(4000);
+    assert.deepEqual(await noticeTexts(page), ["保存しました（二枚目.png）", "保存できませんでした（通信エラー）"]);
+    assert.equal(await page.isVisible("#copyToast"), false);
     assert.deepEqual(errors, []);
   } finally {
     await ctx.close();
