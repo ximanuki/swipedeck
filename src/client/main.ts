@@ -5,7 +5,7 @@
 
 import type { AnswerPick, Card, ClarifyPayload, CommentPayload, DecisionPayload, Direction, MediaAsset, SummaryActiveWork, SummaryResponse } from "../shared/types";
 import { NOTE_MAX } from "../shared/types";
-import { annotateTerms } from "../shared/clarify";
+import { annotateTerms, chatOnly } from "../shared/clarify";
 import type { ChatAttachment } from "../shared/agent-chat";
 import { choiceForPick, isCommentPick, isMultiPick, multiSetOf } from "../shared/answer";
 import type {} from "./skin-init";
@@ -43,7 +43,7 @@ import { bindCardDelegates, bindDeckButtons, bindLifecycle, bindSfxWarmup, bindV
 import { stopInlineAudio as stopInlineAudioIn, toggleInlineAudio } from "./media-card";
 import { attachDragScroll, bindPointer, SCROLL_EDGE_EPS, type PointerInfo } from "./pointer";
 import { initSheets, hideSheet, onSheetHidden, sheetOpen } from "./sheets/base";
-import { clarifyTarget, closeClarifySheet, initClarifySheet, openClarifyRecovered, refreshClarifyTarget } from "./sheets/clarify";
+import { clarifyTarget, closeClarifySheet, initClarifySheet, openClarifyRecovered, refreshClarifyTarget, type ClarifyDraft } from "./sheets/clarify";
 import { closeHold, holdTarget, initHoldSheet, openHold } from "./sheets/hold";
 import { initLexiconSheet, lexiconEntries, lexOp, loadLexicon, openLexicon } from "./sheets/lexicon";
 import { closeOriginal, initOriginalSheet, openOriginal, originalTarget } from "./sheets/original";
@@ -522,7 +522,9 @@ const undoQ = new UndoQueue<Pending>({
           ? t("receipt.saved")
           : res.handling === "record_only"
             ? t(res.onSelect === "done" ? "send.recordedDone" : "send.recordedOnly", { bot: p.body.botName, n: p.body.itemNumber })
-            : res.message ?? t("send.ok", { bot: p.body.botName, n: p.body.itemNumber });
+            : p.kind === "clarify" && chatOnly(p.body as ClarifyPayload)
+              ? t("send.okTalk", { bot: p.body.botName, n: p.body.itemNumber })
+              : res.message ?? t("send.ok", { bot: p.body.botName, n: p.body.itemNumber });
         showMessage(message, "ok", res.awaitingReceipt ? 1600 : 3500, undefined, { receipt: true, handoff: !!res.actionOutcome && res.actionOutcome.status !== "executed" });
       }
     } catch (e) {
@@ -689,7 +691,7 @@ function deadlineRejectionNotice(p: Pending, e: ApiError): void {
 /** A refused comment / 分からん waiting to be handed back once no drawer or sheet is open. */
 type DeferredRejection =
   | { kind: "comment"; target: TargetSnapshot }
-  | { kind: "clarify"; target: TargetSnapshot; note: string; reason: ClarifyPayload["reason"] | null; words: string[] };
+  | { kind: "clarify"; target: TargetSnapshot; draft: ClarifyDraft };
 
 /** FIFO, one entry per card id (the latest refusal wins). */
 const deferredRejections: DeferredRejection[] = [];
@@ -717,7 +719,7 @@ function surfaceNextRejection(): void {
     setSheetAvatar(document.querySelector("#drawer > .dr-head"), snap.bot);
     drawer.setTargetStatus(status);
   } else {
-    openClarifyRecovered(snap, state.byId(snap.cardId) ?? null, { note: r.note, reason: r.reason, words: r.words }, status);
+    openClarifyRecovered(snap, state.byId(snap.cardId) ?? null, r.draft, status);
   }
 }
 
@@ -749,7 +751,12 @@ function handleTargetRejection(p: Pending, e?: unknown): void {
     enqueueRejection({ kind: "comment", target: snap });
   } else if (p.kind === "clarify") {
     const body = p.body as ClarifyPayload;
-    enqueueRejection({ kind: "clarify", target: snap, note: p.clarifyDraft ?? body.note ?? "", reason: body.reason ?? null, words: (body.unknownTerms ?? []).slice() });
+    enqueueRejection({ kind: "clarify", target: snap, draft: {
+      note: p.clarifyDraft ?? body.note ?? "",
+      reasons: body.reasons ?? [body.reason],
+      visualStyle: body.visualStyle ?? "auto",
+      words: (body.unknownTerms ?? []).slice(),
+    } });
   }
   const deferred = (p.kind === "comment" && !!p.draft) || p.kind === "clarify" || !!answerWords;
   if (isDeadlineRejection(e)) {

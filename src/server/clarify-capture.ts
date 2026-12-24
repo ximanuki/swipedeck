@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { CLARIFY_REASONS, NOTE_MAX, UNKNOWN_TERMS_MAX, type ClarifyReason } from "../shared/types";
+import { CLARIFY_KNOWN_IDS } from "../shared/clarify-reasons";
+import { CLARIFY_REASONS, CLARIFY_VISUAL_STYLES, NOTE_MAX, UNKNOWN_TERMS_MAX, type ClarifyReason, type ClarifyReasonId, type ClarifyVisualStyle } from "../shared/types";
 import { WORD_MAX } from "../shared/clarify";
 import { atomicWrite } from "./lexicon";
 import { checkStatePath } from "./security";
@@ -36,6 +37,9 @@ interface CaptureInput {
   cardId: string;
   source: string;
   reason: ClarifyReason;
+  /** `reasons` / `visualStyle` are missing on events saved before they existed. */
+  reasons?: ClarifyReasonId[];
+  visualStyle?: ClarifyVisualStyle;
   unknownTerms: string[];
   note: string;
   questionExcerpt: string;
@@ -70,6 +74,8 @@ function isEvent(value: unknown): value is ClarifyCaptureRecord {
   return typeof event.id === "string" && /^clr_\d+_[a-f0-9]{8}$/.test(event.id) &&
     isCaptureStatus(event.status) && (event.provider === "orca" || event.provider === "inbox") &&
     event.reason !== undefined && CLARIFY_REASONS.includes(event.reason) && event.suggestedWikiKind === suggestedWikiKind[event.reason] &&
+    (event.reasons === undefined || (Array.isArray(event.reasons) && event.reasons.length > 0 && event.reasons.every((r) => CLARIFY_KNOWN_IDS.includes(r)))) &&
+    (event.visualStyle === undefined || CLARIFY_VISUAL_STYLES.includes(event.visualStyle)) &&
     [event.createdAt, event.updatedAt, event.cardId, event.source, event.note, event.questionExcerpt].every((v) => typeof v === "string") &&
     Array.isArray(event.unknownTerms) && event.unknownTerms.every((v) => typeof v === "string") &&
     (event.promotedRecordPath === undefined || validRecordPath(event.promotedRecordPath));
@@ -132,7 +138,7 @@ export class ClarifyCaptureStore {
 
   list({ status, reason, limit = 50 }: { status?: string; reason?: string; limit?: number } = {}) {
     const rows = this.config.path ? readEvents(this.config.path, this.warn) : [];
-    const filtered = rows.filter((e) => (!status || e.status === status) && (!reason || e.reason === reason));
+    const filtered = rows.filter((e) => (!status || e.status === status) && (!reason || e.reason === reason || !!e.reasons?.some((r) => r === reason)));
     const count = Number.isFinite(limit) ? Math.min(200, Math.max(1, Math.trunc(limit))) : 50;
     return { enabled: this.enabled, events: filtered.reverse().slice(0, count), total: filtered.length };
   }
@@ -160,6 +166,7 @@ export class ClarifyCaptureStore {
         createdAt: now.toISOString(), updatedAt: now.toISOString(),
         provider: input.provider, cardId: clean(input.cardId, 120), source: clean(input.source, 120),
         reason: input.reason, suggestedWikiKind: suggestedWikiKind[input.reason],
+        ...(input.reasons ? { reasons: input.reasons } : {}), ...(input.visualStyle ? { visualStyle: input.visualStyle } : {}),
         unknownTerms: input.unknownTerms.slice(0, UNKNOWN_TERMS_MAX).map((t) => clean(t, WORD_MAX)).filter(Boolean),
         note: clean(input.note, NOTE_MAX), questionExcerpt: clean(input.questionExcerpt, 240), status: "open",
       };

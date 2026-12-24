@@ -22,7 +22,7 @@
 import { wikiHint } from "../server/wiki";
 import { DEFAULT_PREAMBLE, defaultMcpLexiconSource, formatLexicon, isPendingNote, LexiconError, validateAddWordInput } from "../server/lexicon";
 import { INBOX_FIELDS_MAX, INBOX_PROJECTABLE_FIELDS, INBOX_VIEW_MODES, type InboxProjectableField, type InboxViewMode } from "../shared/inbox-projection";
-import { cleanNote, cleanWord } from "../shared/clarify";
+import { chatFirst, chatOnly, cleanNote, cleanWord } from "../shared/clarify";
 import { ACTION_IDS, type ActionOutcome } from "../shared/types";
 import { validateAskKeys } from "../server/action-input";
 import type { LexiconEntry, OptionOnSelect, OptionWake, ResolutionHandling } from "../shared/types";
@@ -245,7 +245,7 @@ export function buildTools(capS: number = MAX_RPC_WAIT_SECONDS) {
       "Supplying `terms: [{ word, note }]` also automatically fills matching pending (（言い直し待ち）) entries in the owner's lexicon. " +
       `Single-RPC wait safety (universal across 60 s, 120 s, and 180 s MCP clients): even when wait: true and timeoutSeconds is 300 (default 5 min card lifetime, up to 3600 s), one RPC call waits at most ${capS} s (server cap; configurable via SWIPEDECK_MCP_MAX_WAIT_SECONDS, 5..120 s) and cleanly returns { status: "pending", askId, expiresAt, waitedSeconds, hint } without cancelling the card. ` +
       `Prefer ask_owner(..., wait: false, idempotencyKey: "...") to get askId immediately, then loop get_answer({ askId, waitSeconds: ${capS} }), and call list_asks({ session, status: \"pending\" }) to recover askId after any restart or timeout. ` +
-      "Returns status answered | clarify | comment | cancelled | pending. On clarify, rewrite the question in plainer words and ask again. " +
+      "Returns status answered | clarify | comment | cancelled | pending. On clarify, follow clarify.request and ask again; if it asks for a reply in chat, do that first. " +
       "When options differ, fill change / pros / cons / effort on each option (change = whose what becomes what): the card shows them as a comparison table, which is faster to decide from than prose. " +
       "SWIPEDECK checks a question before the owner sees it: attach an image or video (or pass before and after) when the owner has to judge how something looks, and say what changes for each option (change, or detail / effect). A question missing these comes back once with status sent_back and the fix; correct it and call ask_owner again. " +
       "With 2+ questions the owner may answer any question in their own words: that answer has option: null, kind/via \"comment\" and the text in label/comment. A status comment on a multi-question ask carries comment.questionContext { index, total, prompt }. " +
@@ -558,7 +558,7 @@ interface AskView {
       labels?: string[];
       multiBy?: string;
     }>;
-    clarify?: { reason: string; reasonText: string; request: string; unknownTerms: string[]; note: string | null };
+    clarify?: { reason: string; reasons?: string[]; visualStyle?: string; lang?: string; reasonText: string; request?: string; unknownTerms: string[]; note: string | null };
     comment?: {
       text: string;
       chips: string[];
@@ -601,6 +601,12 @@ function listAttachments(ask: AskView) {
   }));
 }
 
+/** `term+visual`; just `reason` for asks settled before `reasons` existed. */
+function reasonCodes(c: { reason?: unknown; reasons?: unknown } | undefined): string {
+  if (Array.isArray(c?.reasons) && c.reasons.length) return c.reasons.join("+");
+  return typeof c?.reason === "string" ? c.reason : "unclear";
+}
+
 /** Concise one-line summary for list_asks (null while pending). */
 export function answerSummaryFor(ask: AskView, attachments = listAttachments(ask)): string | null {
   const r = ask.resolution;
@@ -618,7 +624,7 @@ export function answerSummaryFor(ask: AskView, attachments = listAttachments(ask
       const c = r.clarify;
       const terms = c?.unknownTerms.length ? ` [${c.unknownTerms.join(", ")}]` : "";
       const note = c?.note ? ` — ${c.note}` : "";
-      text = c ? `clarify (${c.reason}: ${c.reasonText})${terms}${note}` : r.summary;
+      text = c ? `clarify (${reasonCodes(c)}: ${c.reasonText})${terms}${note}` : r.summary;
       break;
     }
     case "comment": {
@@ -720,12 +726,13 @@ export function readableFor(ask: AskView, opts: { timedOut?: boolean; waitSliceE
     }
     case "clarify": {
       const c = r?.clarify;
-      const lines = [`${head}: the owner did NOT decide; they asked you to rephrase (${c?.reason ?? "unclear"}: ${c?.reasonText ?? ""}).`];
+      const lines = [`${head}: the owner did NOT decide; ${c && chatOnly(c) ? "they want to hear what you think" : "they asked you to rephrase"} (${reasonCodes(c)}: ${c?.reasonText ?? ""}).`];
       if (c?.unknownTerms.length) {
         lines.push(`Unknown words: ${c.unknownTerms.join(", ")} (explain or replace them; pass terms: [{ word, note }] on ask_owner or call fill_lexicon_note to fill pending lexicon entries).`);
       }
       if (c?.note) lines.push(`Owner's note: ${c.note}`);
-      lines.push("Rewrite the question in plainer words and call ask_owner again.");
+      const ask = c && chatOnly(c) ? "Reply in chat first, before you call ask_owner again" : c && chatFirst(c) ? "Reply in chat first, then fix it as follows and call ask_owner again" : "Fix it as follows and call ask_owner again";
+      lines.push(c?.request ? `${ask}:\n${c.request}` : "Rewrite the question in plainer words and call ask_owner again.");
       const hint = c && wikiHint(c);
       if (hint) lines.push(hint);
       return lines.join("\n");
@@ -842,8 +849,7 @@ function conciseProjectedText(ask: Record<string, unknown>, fallbackId: string):
     return `${ref} answered${handling}: ${parts.join(" / ")}${note}`;
   }
   if (status === "clarify" && isObject(ask.clarify)) {
-    const reason = typeof ask.clarify.reason === "string" ? ask.clarify.reason : "unclear";
-    return `${ref} clarify${handling}: ${reason}`;
+    return `${ref} clarify${handling}: ${reasonCodes(ask.clarify)}`;
   }
   if (status === "comment" && isObject(ask.comment)) {
     const text = typeof ask.comment.text === "string" ? ask.comment.text.trim().slice(0, 120) : "";

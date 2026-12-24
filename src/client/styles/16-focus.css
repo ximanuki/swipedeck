@@ -131,8 +131,8 @@ html[data-design] {
   .st-item-title,.st-label,.st-seg-btn,.st-style-name { font-size: 13px; font-weight: 450; }
   .st-style-name { font-size: 12px; }
   .st-item { min-height: 42px; }
-  .cv-sheet .reason b,.hist-title { font-size: 14px; font-weight: 500; }
-  .cv-sheet .reason small,.hist-summary,.hold-list .why { font-size: 12px; line-height: 1.5; }
+  .hist-title { font-size: 14px; font-weight: 500; }
+  .hist-summary,.hold-list .why { font-size: 12px; line-height: 1.5; }
   .or-text { font-size: 14px; line-height: 1.75; }
   .cv-sheet input[type="text"],.cv-sheet textarea,.drawer textarea { font-size: 16px; }
   .settings-sheet .st-eyebrow { display: none; }

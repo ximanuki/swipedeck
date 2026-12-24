@@ -207,24 +207,22 @@ html[data-design=onair] {
   #app #undoToast .ut-bar i {background:#ffe374}
   #app #undoToast .bot-av-mini {width:29px;height:29px;border-radius:50%;box-shadow:0 0 0 1px #fff8;}
   #app .card-scroll .evidence-tools, #clarifySheet .dr-target {background:var(--panel-well);border:1px solid var(--panel-line);border-radius:13px}
-  #clarifySheet {gap:12px; padding:16px 17px calc(18px + var(--sab));max-width:498px;}
+  #clarifySheet {gap:9px; padding:13px 17px calc(14px + var(--sab));max-width:498px;}
   #clarifySheet .dr-head > .bot-av {display:none}
   #clarifySheet #clarifyTitle {font-size:17px; font-weight:650; letter-spacing:0;}
   #clarifyClose {font-size:12.5px; min-height:34px; border-radius:18px; padding-inline:13px;}
-  #clarifySheet #clarifyBody {gap:10px; padding:1px 1px 4px;display:flex;flex-direction:column;}
-  #clarifyReasons {gap:9px; padding-bottom:2px;}
-  #clarifyReasons .reason {position:relative; align-items:flex-start; justify-content:flex-start; margin:0;
-    padding:12px 13px 10px;gap:2px; background:var(--card);color:var(--ink-primary);border-radius:14px;
-    border:1px solid color-mix(in srgb,var(--ink-primary) 23%,var(--option-bg));}
-  #clarifyReasons .reason b {font:620 calc(14.5px * var(--font-scale))/1.45 var(--panel-type); letter-spacing:0; text-wrap:pretty;}
-  #clarifyReasons .reason small {font:440 calc(12.5px * var(--font-scale))/1.55 var(--panel-type);color:var(--ink-secondary);text-wrap:pretty;}
-  #clarifyReasons .reason .line-icon {width:20px;height:20px;stroke-width:1.95;margin-bottom:7px}
-  #clarifyReasons .reason .line-icon + .line-icon {position:absolute;top:11px;right:12px;width:17px;height:17px;stroke-width:2.35;opacity:0}
-  #clarifyReasons .reason[aria-checked=true] {background:var(--option-selected-bg);border-color:var(--ink-primary);box-shadow:0 2px var(--ink-primary);}
-  #clarifyReasons .reason[aria-checked=true] :is(small,.line-icon) {opacity:1;color:inherit}
+  #clarifySheet #clarifyBody {gap:8px; padding:1px 2px 4px;display:flex;flex-direction:column;}
+  #clarifyReasons .reason {background:var(--card);border:1.5px solid color-mix(in srgb,var(--ink-primary) 23%,var(--option-bg));border-radius:14px;}
+  #clarifyReasons .reason b {font:620 calc(13.5px * var(--font-scale))/1.3 var(--panel-type);font-synthesis:none;}
+  #clarifyReasons .reason[aria-checked=true] {background:var(--option-selected-bg);border:2px solid var(--ink-primary);box-shadow:0 2px var(--ink-primary);}
+  #clarifyReasons .reason[aria-checked=true] .reason-dot {background:var(--ink-primary);border-color:var(--ink-primary);color:var(--option-selected-bg);}
+  #clarifySheet .cl-panel {background:var(--option-selected-bg);border-color:var(--ink-primary);border-radius:14px;}
+  #clarifySheet .cl-way {background:var(--card);border-color:var(--panel-line);border-radius:11px;}
+  #clarifySheet .cl-way[aria-checked=true] {background:var(--ink-primary);border-color:var(--ink-primary);color:var(--card);}
+  #clarifySheet .cl-preview {background:var(--panel-well);border-color:var(--panel-line);border-radius:13px;}
   #clarifySheet .chip {background-color:var(--card);border-color:var(--panel-line);border-radius:11px;font-weight:510;}
-  #clarifySheet .chip[aria-pressed=true] {background-color:var(--ink-primary);color:var(--card)}
-  #clarifySheet textarea {border-radius:13px; background:var(--card);border-color:var(--panel-line);padding:10px 12px;}
+  #clarifySheet .chip:is([aria-pressed=true],[aria-checked=true]) {background-color:var(--ink-primary);color:var(--card)}
+  #clarifySheet textarea {border-radius:13px; background:var(--card);border-color:var(--panel-line);padding:13px 12px;}
   #clarifySheet .dr-target .bot-av {width:39px;height:39px;object-fit:cover;}
   #clarifySheet #clarifySend, #themeEditor #themeSave {border-radius:13px; min-height:46px; background:var(--cta-bg);color:var(--cta-ink);font-weight:630;border:1px solid var(--ink-primary);box-shadow:0 2px var(--ink-primary);}
   #clarifySheet #clarifySend:disabled {color:var(--ink-muted);background:var(--panel-hit);border-color:transparent;box-shadow:none;opacity:.88;}
@@ -242,12 +240,7 @@ html[data-design=onair] {
   html[data-design=onair] #app .card .card-head .bot-chip {font-size:16px}
 }
 @media(max-width:373px),(max-height:713px) {
-  html[data-design=onair] #clarifySheet {max-height:94dvh; padding:12px;gap:7px;}
-  html[data-design=onair] #clarifyReasons {gap:6px;}
-  html[data-design=onair] #clarifyReasons .reason {padding:8px 7px;}
-  html[data-design=onair] #clarifyReasons .reason b {font-size:calc(13px * var(--font-scale))}
-  html[data-design=onair] #clarifyReasons .reason small {font-size:calc(11.5px * var(--font-scale))}
-  html[data-design=onair] #clarifyReasons .reason .line-icon {margin-bottom:1px; width:16px;height:16px;}
+  html[data-design=onair] #clarifySheet {padding:12px;gap:7px;}
   html[data-design=onair] #clarifySheet .dr-target .bot-av {width:30px;height:30px;}
   html[data-design=onair] #themeEditor #edit-sound .te-voice {padding:6px; margin-block:8px;}
   html[data-design=onair] #themeEditor #edit-sound .te-voice label {gap:3px;}
@@ -255,7 +248,7 @@ html[data-design=onair] {
   html[data-design=onair] #themeEditor #voiceRole {padding-inline:5px;font-size:12px;}
 }
 @media (prefers-reduced-motion:no-preference) {
-  html[data-design=onair] body:not([data-user-motion]) #clarifyReasons .reason[aria-checked=true] .line-icon + .line-icon {animation:ticket-check .38s cubic-bezier(.26,1.16,.39,1) both;}
+  html[data-design=onair] body:not([data-user-motion]) #clarifyReasons .reason[aria-checked=true] .reason-dot .line-icon {animation:ticket-check .38s cubic-bezier(.26,1.16,.39,1) both;}
   @keyframes ticket-check {from{opacity:0;transform:translateY(-2px) scale(.76)} to{opacity:1;transform:none}}
 }
 

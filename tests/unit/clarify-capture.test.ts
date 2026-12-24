@@ -5,7 +5,7 @@ import { ClarifyCaptureStore, loadClarifyCaptureConfig, redactSecrets, type Clar
 import { formatClarifyMessage } from "../../src/server/card-core";
 import { createApp, type App, type AppOptions } from "../../src/server/index";
 import { buildSandboxDeck } from "../../src/server/sandbox-deck";
-import type { ClarifyReason } from "../../src/shared/types";
+import type { ClarifyPayload, ClarifyReason } from "../../src/shared/types";
 
 const envKeys = [
   "SWIPEDECK_CLARIFY_CAPTURE_ENABLED", "SWIPEDECK_CLARIFY_CAPTURE_PATH", "SWIPEDECK_LEXICON_SYNC_BIN",
@@ -172,9 +172,9 @@ function request(app: App, url: string, method = "GET", body?: unknown, auth = t
   return app.fetch(new Request(origin + url, { method, headers, body: JSON.stringify(body) }));
 }
 
-async function clarify(app: App, reason: ClarifyReason, note = "", unknownTerms: string[] = []) {
+async function clarify(app: App, reason: ClarifyReason, note = "", unknownTerms: string[] = [], extra: Partial<ClarifyPayload> = {}) {
   const { ask } = app.inbox!.create({ agent: "Example", title: "Choice", question: "Try token=hidden today?", options: [{ label: "yes" }, { label: "no" }] });
-  const payload = { cardId: ask.cardId, botName: ask.agent, itemNumber: ask.itemNumber, requestId: ask.id, mode: "live", confirmLive: true, reason, note, unknownTerms };
+  const payload = { cardId: ask.cardId, botName: ask.agent, itemNumber: ask.itemNumber, requestId: ask.id, mode: "live", confirmLive: true, reason, note, unknownTerms, ...extra };
   const response = await request(app, "/api/clarify", "POST", payload);
   expect(response.status).toBe(200);
   return { ask, payload };
@@ -286,6 +286,25 @@ async function getAnswer(app: App, askId: string) {
   const data = (await response.json()) as { result: { content: [{ text: string }] } };
   return data.result.content[0].text;
 }
+
+test("events with and without `reasons` are read together, and ?reason= matches either field", async () => {
+  process.env.SWIPEDECK_CLARIFY_CAPTURE_PATH = path;
+  const app = makeApp();
+  await clarify(app, "context");
+  const { reasons: _reasons, ...before } = rows()[0]!;
+  await clarify(app, "context", "", [], { reasons: ["visual", "dense"], visualStyle: "video" });
+  await clarify(app, "context", "", [], { reasons: ["dense"] });
+  const [, shown, dense] = rows();
+  expect(shown).toMatchObject({ reason: "visual", reasons: ["visual", "dense"], visualStyle: "video", suggestedWikiKind: "failure" });
+  expect(dense).toMatchObject({ reason: "context", reasons: ["dense"], suggestedWikiKind: "context" });
+  expect(dense).not.toHaveProperty("visualStyle");
+  const bad = [{ ...dense, reasons: ["why"] }, { ...dense, reasons: [] }, { ...dense, visualStyle: "hologram" }];
+  writeFileSync(path, [before, shown, dense, ...bad].map((r) => JSON.stringify(r)).join("\n") + "\n");
+  const list = async (reason: string) => ((await (await request(app, `${endpoint}?reason=${reason}`)).json()) as { events: unknown[] }).events;
+  expect(await list("dense")).toEqual([dense, shown]);
+  expect(await list("context")).toEqual([dense, before]);
+  expect(await list("remix")).toEqual([]);
+});
 
 test("Orca and MCP share opt-in gate, validated CLI and term-note rule", async () => {
   process.env.SWIPEDECK_WIKI_WAKARAN_HINT = "1";

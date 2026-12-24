@@ -34,7 +34,7 @@ import { homedir } from "node:os";
 import { dirname, extname, join, normalize, resolve, sep } from "node:path";
 import { contentDispositionAttachment, downloadLengthHeader, isDownloadRequested } from "../shared/media-download";
 import type { BotStatus, CodexReceipt, DispatchResult, HistoryRecord, MediaAsset, SummaryResponse, ClarifyPayload, CommentPayload, ConnectQrReachability, ConnectQrResponse, DecisionPayload, HistoryResponse, LexiconOpPayload, LexiconResponse, QueueResponse, RunMode, SummaryActiveWork } from "../shared/types";
-import { CLARIFY_REASONS } from "../shared/types";
+import { CLARIFY_KNOWN_IDS } from "../shared/clarify-reasons";
 import { ClarifyCaptureStore, isCaptureStatus, loadClarifyCaptureConfig, validRecordPath } from "./clarify-capture";
 import { LexiconSyncScheduler, loadLexiconSyncConfig } from "./wiki-sync";
 import { annotateTerms, cleanNote, cleanWord } from "../shared/clarify";
@@ -1480,7 +1480,7 @@ export function createApp(opts: AppOptions = {}): App {
       const reason = url.searchParams.get("reason") ?? undefined;
       const limit = Number(url.searchParams.get("limit") || 50);
       if (status !== undefined && !isCaptureStatus(status)) return fail(400, "bad_status", "invalid event status");
-      if (reason !== undefined && !CLARIFY_REASONS.some((r) => r === reason)) return fail(400, "bad_reason", "invalid event reason");
+      if (reason !== undefined && !CLARIFY_KNOWN_IDS.some((r) => r === reason)) return fail(400, "bad_reason", "invalid event reason");
       try {
         return json(captures.list({ status, reason, limit }));
       } catch {
@@ -2334,7 +2334,7 @@ export function createApp(opts: AppOptions = {}): App {
         let lexiconAdded: string[] = [];
         if (replayed) {
           // Already handled by the first request with this requestId: never count the words twice.
-          log(`[clarify] ${logSource(provider.id, runMode)} ${sanitizeLogValue(p.cardId)} ${sanitizeLogValue(request.reason)} sent=${result.sent} replayed`);
+          log(`[clarify] ${logSource(provider.id, runMode)} ${sanitizeLogValue(p.cardId)} ${sanitizeLogValue(request.reasons.join("+"))} sent=${result.sent} replayed`);
           return json({ ...acknowledge(result, p.cardId), lexiconAdded });
         }
         if (result.ok && runMode === "live" && provider.id === "orca") {
@@ -2373,7 +2373,7 @@ export function createApp(opts: AppOptions = {}): App {
             }
           }
         }
-        log(`[clarify] ${logSource(provider.id, runMode)} ${sanitizeLogValue(p.cardId)} ${sanitizeLogValue(request.reason)} sent=${result.sent}`);
+        log(`[clarify] ${logSource(provider.id, runMode)} ${sanitizeLogValue(p.cardId)} ${sanitizeLogValue(request.reasons.join("+"))} sent=${result.sent}`);
         return json({ ...acknowledge(result, p.cardId), lexiconAdded });
       }
       if (method === "GET" && path === "/api/lexicon") {
