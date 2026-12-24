@@ -1125,7 +1125,7 @@ const places = async (page: Page): Promise<Array<Record<string, number[]>>> => {
   return all;
 };
 
-/** Taking the keyboard focus must not change the corners of a control, in any theme. */
+/** Taking the keyboard focus must not change the corners of a control that shows an edge or a fill, in any theme. */
 async function cornersOnFocus(): Promise<void> {
   const { page, use, close } = await phone({ lang: "ja", ...SIZES[1]! });
   use(api());
@@ -1137,10 +1137,16 @@ async function cornersOnFocus(): Promise<void> {
     const { count, changed } = await page.evaluate(() => {
       const controls = [...document.querySelectorAll<HTMLElement>("#settingsAgentTokens :is(button, input, summary)")].filter((el) => el.offsetParent && !el.matches(":disabled"));
       const corners = (el: HTMLElement) => getComputedStyle(el).borderRadius;
+      // The heading of the panel shows neither: only its focus ring has corners, those of the box around it.
+      const drawn = (el: HTMLElement) => {
+        const s = getComputedStyle(el);
+        return parseFloat(s.borderTopWidth) > 0 || s.backgroundColor !== "rgba(0, 0, 0, 0)" || s.boxShadow !== "none";
+      };
       const changed: string[] = [];
       let count = 0;
       for (const el of controls) {
         (document.activeElement as HTMLElement | null)?.blur();
+        if (!drawn(el)) continue;
         const before = corners(el);
         el.focus({ preventScroll: true });
         if (!el.matches(":focus-visible")) continue;
