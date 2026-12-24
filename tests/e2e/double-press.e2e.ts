@@ -1,10 +1,10 @@
 // One press, one action (#542): the undo bar's buttons vanish when pressed and the next card slides in
 // under the finger, so the second half of a double press must never decide a card nobody has read.
-//   P1  「今すぐ送る」 / 「取り消す」 pressed twice 0.1 / 0.3 / 0.5 s apart by mouse, touch, Enter, Space:
-//       at most one message leaves, the next card stays undecided
-//   P2  one second later the very same spot decides normally
-//   P4  a swipe or the button next to it right after the press still works
-//   P3  the other places where a pressed control gives way to another one (listed in the report)
+//   P1  after 「今すぐ送る」 / 「取り消す」 a press at the same spot (or of the same key) is ignored within
+//       0.55 s, and within 0.4 s of the press ignored before it; later than that it works
+//   P2  a press elsewhere works at once, and ends the guard
+//   P3  the same on a phone six times slower
+//   P4  a swipe, the button next to it and a new answer right after the press still work
 // Real Chrome + real server + fake Orca CLI. Synthetic fixtures only.
 // SWIPEDECK_REPORT=1 lists every case without failing; SWIPEDECK_PROBE=1 prints what each double press does.
 
@@ -22,6 +22,9 @@ const PROBE = process.env.SWIPEDECK_PROBE === "1";
 const REPORT = process.env.SWIPEDECK_REPORT === "1";
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const GAPS = [100, 300, 500] as const;
+/** The rule in src/client/double-press.ts, written out here so that a change there shows. */
+const DOUBLE_PRESS_MS = 550;
+const SERIES_MS = 400;
 type Input = "mouse" | "touch" | "Enter" | "Space";
 const INPUTS: Input[] = ["mouse", "touch", "Enter", "Space"];
 
@@ -199,6 +202,101 @@ async function outcome(rig: Rig): Promise<Outcome> {
   };
 }
 
+interface RuleCase {
+  selector: string;
+  input: Input;
+  /** Wait before each press after the one on the bar, from the press before it (down to down). */
+  waits: number[];
+  /** Another key for the press after the bar's. */
+  second?: Input;
+  /** The next press lands on the confirm button's far end instead of the same spot. */
+  elsewhere?: boolean;
+  /** Something else is pressed half-way: the owner moved on. */
+  between?: "press" | "key";
+  slow?: boolean;
+}
+
+/** After the press on the bar: the bar is closed and the card that stays in view is there. */
+async function settledCard(rig: Rig, selector: string): Promise<string | null> {
+  await rig.page.locator("#undoToast").waitFor({ state: "hidden" });
+  if (selector === "#undoBtn") await until(async () => (await cardId(rig.page))?.endsWith("51") ?? false, "the card to come back");
+  return cardId(rig.page);
+}
+
+/** Which presses after the first the rule ignores, from the times they went down. */
+function ignoredBy(at: number[]): boolean[] {
+  let last = -Infinity;
+  return at.slice(1).map((t) => {
+    if (t - at[0]! > DOUBLE_PRESS_MS && t - last > SERIES_MS) return false;
+    last = t;
+    return true;
+  });
+}
+
+/**
+ * Presses a button of the bar, then again as told. A busy computer stretches the waits, so the verdict
+ * comes from the `event.timeStamp` of the presses that arrived; a run whose waits came out on the other
+ * side of the rule is taken again, so every case is really seen.
+ */
+async function runRule(rig: Rig, c: RuleCase): Promise<string | null> {
+  const { page, cdp } = rig;
+  const key = c.input === "Enter" || c.input === "Space";
+  await decideFirst(rig);
+  const at = await centerOf(page, c.selector);
+  await page.evaluate(() => {
+    const w = window as unknown as { presses: number[]; decided: number[] };
+    w.presses = [];
+    w.decided = [];
+    for (const type of ["pointerdown", "keydown"])
+      window.addEventListener(type, (e) => {
+        if (e.isTrusted && !(e as KeyboardEvent).repeat) w.presses.push(e.timeStamp);
+      }, true);
+    // A decision shows as the bar opening again.
+    const bar = document.getElementById("undoToast")!;
+    let open = !bar.hidden;
+    new MutationObserver(() => {
+      if (!bar.hidden && !open) w.decided.push(performance.now());
+      open = !bar.hidden;
+    }).observe(bar, { attributes: true, attributeFilter: ["hidden"] });
+  });
+  if (key) await page.locator(c.selector).focus();
+  if (c.slow) await cdp.send("Emulation.setCPUThrottlingRate", { rate: 6 });
+  let down = performance.now();
+  await press(rig, c.input, at);
+  // The keyboard's owner is taken to be on the next card's button already: the worst case.
+  if (key) await page.locator(CONFIRM).focus();
+  if (c.between) {
+    await sleep(Math.max(0, c.waits[0]! / 2 - (performance.now() - down)));
+    if (c.between === "key") await page.keyboard.press("F8");
+    else await press(rig, c.input, { x: 206, y: 1 });
+  }
+  for (const wait of c.waits) {
+    // The button moves down when the bar closes: its far end is taken from where it is now.
+    const box = c.elsewhere ? await page.locator(CONFIRM).boundingBox() : null;
+    await sleep(Math.max(0, wait - (performance.now() - down)));
+    down = performance.now();
+    await press(rig, c.second ?? c.input, box ? { x: box.x + 14, y: box.y + box.height / 2 } : at);
+  }
+  if (c.slow) await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+  await sleep(700);
+  const seen = await page.evaluate(() => {
+    const { presses, decided } = window as unknown as { presses: number[]; decided: number[] };
+    return { presses, decided: decided.length };
+  });
+  const times = c.between ? [seen.presses[0]!, seen.presses.at(-1)!] : seen.presses;
+  expect(times.length === c.waits.length + 1, `every press arrived (${times.length} of ${c.waits.length + 1})`);
+  const free = !!(c.second || c.elsewhere || c.between);
+  const judge = (t: number[]) => ignoredBy(t).map((ignored) => ignored && !free);
+  const planned = judge(c.waits.reduce((all, w) => [...all, all.at(-1)! + w], [0]));
+  const real = judge(times);
+  const shown = times.slice(1).map((t, i) => `${Math.round(t - times[i]!)}ms`).join(", ");
+  if (JSON.stringify(planned) !== JSON.stringify(real)) return null;
+  const works = real.filter((ignored) => !ignored).length;
+  expect(seen.decided === works, `${shown}: ${works} press(es) should decide, ${seen.decided} did`);
+  expect(rig.sends.length === (c.selector === "#sendNowBtn" ? 1 : 0), `${shown}: ${rig.sends.length} sent`);
+  return `${shown} → ${works ? "効く" : "無視"}`;
+}
+
 /** Runs the jobs a few at a time: each one has its own server and its own browser context. */
 async function inParallel(jobs: Array<() => Promise<void>>, width = 5): Promise<void> {
   const queue = [...jobs];
@@ -259,44 +357,55 @@ async function verify(browser: Browser, tmp: string): Promise<void> {
       }
     });
 
-  for (const input of INPUTS) {
-    for (const gap of GAPS) {
-      add(`P1 今すぐ送る ${input} ${gap}ms`, input, false, async (rig) => {
-        await decideFirst(rig);
-        const next = await cardId(rig.page);
-        await twice(rig, input, "#sendNowBtn", gap);
-        const o = await outcome(rig);
-        expect(o.sends === 1, `exactly one message left, got ${o.sends}`);
-        expect(o.card === next, `the next card stays (${o.card})`);
-        expect(o.pending === "", `nothing else was decided (${o.pending})`);
-      });
-      add(`P1 取り消す ${input} ${gap}ms`, input, false, async (rig) => {
-        const first = await cardId(rig.page);
-        await decideFirst(rig);
-        await twice(rig, input, "#undoBtn", gap);
-        const o = await outcome(rig);
-        expect(o.sends === 0, `nothing left, got ${o.sends}`);
-        expect(o.card === first, `the card is back and undecided (${o.card})`);
-        expect(o.pending === "", `nothing was decided again (${o.pending})`);
-      });
-    }
-    add(`P2 今すぐ送る → 1秒後の決定 ${input}`, input, false, async (rig) => {
-      await decideFirst(rig);
-      const next = await cardId(rig.page);
+  const rule = (name: string, c: RuleCase) =>
+    jobs.push(async () => {
+      try {
+        let result: string | null = null;
+        for (let attempt = 0; result === null && attempt < 8; attempt++)
+          result = await withRig(browser, tmp, c.input === "touch", false, (rig) => runRule(rig, c));
+        expect(result !== null, "the computer was too busy to press at this pace");
+        console.log(`  ✓ ${name}: ${result}`);
+      } catch (e) {
+        failed.push(name);
+        console.log(`  ✗ ${name}: ${String((e as Error).message).split("\n")[0]}`);
+      }
+    });
+
+  // ── The rule, judged by the times that really arrived ──────────────────────────────────────────
+  for (const [button, selector] of [["今すぐ送る", "#sendNowBtn"], ["取り消す", "#undoBtn"]] as const) {
+    for (const input of INPUTS) {
       const key = input === "Enter" || input === "Space";
-      if (key) await rig.page.locator("#sendNowBtn").focus();
-      await press(rig, input, await centerOf(rig.page, "#sendNowBtn"));
-      const pressed = performance.now();
-      if (key) await rig.page.locator(CONFIRM).focus();
-      const at = await centerOf(rig.page, CONFIRM);
-      await sleep(Math.max(0, 1000 - (performance.now() - pressed)));
-      await press(rig, input, at);
-      await until(async () => (await cardId(rig.page)) !== next, "the second decision one second later", 2000);
-      expect((await pendingText(rig.page)) !== "", "it waits in the undo bar as usual");
+      const same = key ? "同じキー" : "同じ場所";
+      for (const gap of [100, 300, 500, 600, 720, 1000]) rule(`P1 ${button} ${input} ${same} ${gap}ms`, { selector, input, waits: [gap] });
+      for (const taps of [3, 5])
+        rule(`P1 ${button} ${input} 0.3秒間隔の${taps}連打 → 0.45秒あけて`, { selector, input, waits: [...Array.from({ length: taps - 1 }, () => 300), 450] });
+      if (key) {
+        rule(`P2 ${button} ${input} → 別のキー 150ms`, { selector, input, waits: [150], second: input === "Enter" ? "Space" : "Enter" });
+        rule(`P2 ${button} ${input} → 別のキーをはさんで 300ms`, { selector, input, waits: [300], between: "key" });
+      } else {
+        rule(`P2 ${button} ${input} 別の場所 160ms`, { selector, input, waits: [160], elsewhere: true });
+        rule(`P2 ${button} ${input} 別の場所をはさんで 300ms`, { selector, input, waits: [300], between: "press" });
+        for (const gap of [300, 500, 600, 1000]) rule(`P3 CPU 1/6 ${button} ${input} ${gap}ms`, { selector, input, waits: [gap], slow: true });
+      }
+    }
+    // A key held down repeats for as long as it is down: nothing after the first is a press.
+    add(`P1 ${button} Enter 押しっぱなし 1.5秒`, "Enter", false, async (rig) => {
+      await decideFirst(rig);
+      await rig.page.locator(selector).focus();
+      await rig.page.keyboard.down("Enter");
+      const back = await settledCard(rig, selector);
+      await rig.page.locator(CONFIRM).focus();
+      for (let i = 0; i < 40; i++) {
+        await rig.page.keyboard.down("Enter");
+        await sleep(30);
+      }
+      await rig.page.keyboard.up("Enter");
+      const o = await outcome(rig);
+      expect(o.card === back && o.pending === "", JSON.stringify(o));
     });
   }
   // Pressed again on purpose, 取り消す takes back the answer before it; nothing is ever sent.
-  add("P3 取り消す×2 は2件とも戻す", "mouse", false, async (rig) => {
+  add("P4 取り消す×2 は2件とも戻す", "mouse", false, async (rig) => {
     const first = await cardId(rig.page);
     await decideFirst(rig);
     await decideFirst(rig);
@@ -305,10 +414,10 @@ async function verify(browser: Browser, tmp: string): Promise<void> {
     expect(o.sends === 0 && o.card === first && o.pending === "", JSON.stringify(o));
   });
   // With an older answer still waiting, the second press must not send that one as well.
-  add("P3 今すぐ送る×2 は1件だけ", "mouse", false, async (rig) => {
+  add("P4 今すぐ送る×2 は1件だけ", "mouse", false, async (rig) => {
     await decideFirst(rig);
     await decideFirst(rig);
-    await twice(rig, "mouse", "#sendNowBtn", 500);
+    await twice(rig, "mouse", "#sendNowBtn", 300);
     await sleep(300);
     expect(rig.sends.length === 1, `one message, got ${rig.sends.length}`);
     expect((await pendingText(rig.page)) !== "", "the older answer still waits");
