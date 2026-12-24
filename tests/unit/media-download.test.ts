@@ -1201,7 +1201,7 @@ describe("FullscreenController save & share actions", () => {
     }
   });
 
-  test("a browser share: closing before the sheet opens ends it silently, a failure after that is announced", async () => {
+  test("a browser share: closing before the sheet opens says so once, closing the sheet stays silent, a failure after that is announced", async () => {
     const { ctrl, shareBtn, copyToast } = makeViewer();
     i18n.setLocale("ja", { persist: false });
     const nav = navigator as unknown as Record<string, unknown>;
@@ -1218,12 +1218,29 @@ describe("FullscreenController save & share actions", () => {
       await press(shareBtn);
     };
 
-    await start();
-    ctrl.close();
-    arrive();
-    await settle();
-    expect([sheets, copyToast.hidden]).toEqual([0, true]);
+    for (const [lang, text] of [["ja", "共有できませんでした（画面が先に閉じました）"], ["en", "Share failed (the viewer closed first)"]] as const) {
+      i18n.setLocale(lang, { persist: false });
+      await start();
+      ctrl.close();
+      arrive();
+      await settle();
+      expect([sheets, copyToast.hidden, copyToast.textContent, copyToast.getAttribute("data-tone")]).toEqual([0, false, text, "error"]);
+    }
+    i18n.setLocale("ja", { persist: false });
 
+    // The user closes the share sheet, with the viewer still open or closed meanwhile.
+    for (const leave of [() => {}, () => ctrl.close()]) {
+      sheets = 0;
+      await start();
+      arrive();
+      await settle();
+      leave();
+      failSheet(Object.assign(new Error("dismissed"), { name: "AbortError" }));
+      await settle();
+      expect([sheets, copyToast.hidden]).toEqual([1, true]);
+    }
+
+    sheets = 0;
     await start();
     arrive();
     await settle();

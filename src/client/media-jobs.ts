@@ -1,6 +1,8 @@
 // Saves and shares started from the fullscreen viewer (#542). A job belongs to the file, not to the
 // screen it was started from: closing the viewer, moving to another card or opening another file leaves
-// it running, and its result is announced once on whatever screen is open by then.
+// it running, and its result is announced once on whatever screen is open by then. One job ends early: a
+// browser share whose sheet has not opened when the viewer closes. No sheet comes up later; that it failed
+// is announced like any other result. Only what the user cancels, in a picker or a share sheet, is silent.
 
 import type { ResolvedDownloadTarget } from "../shared/media-download";
 import type { MediaAsset } from "../shared/types";
@@ -116,7 +118,10 @@ export function saveMedia(asset: MediaAsset | null, target: ResolvedDownloadTarg
   });
 }
 
-/** Shares the file and announces how it ended. `signal`: see `shareMediaAsset`. */
+/**
+ * Shares the file and announces how it ended. Closing the share sheet stays silent. `signal`: the viewer
+ * closed; a browser share that ends because of it is announced as failed (see `shareMediaAsset`).
+ */
 export function shareMedia(asset: MediaAsset, target: ResolvedDownloadTarget, signal: AbortSignal): Promise<void> {
   return run("share", target.href, async (onWait) => {
     const result = await shareMediaAsset(asset, target, { signal, onWait })

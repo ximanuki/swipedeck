@@ -13,6 +13,8 @@
 //   O9  every notice fits in two lines at 360 and 412 px, in Japanese and English
 //   O10 a file in the chat that only downloads, and the link in a text preview: the app v0.5.0 says to
 //       update and starts nothing; newer apps and browsers download as before
+//   O11 a browser share: the viewer closed before the share sheet opens gives one failure notice and no
+//       sheet; left open it says "shared" once; closing the sheet itself stays silent
 // Every context runs against its own page; nothing here waits on a real picker.
 // SWIPEDECK_REPORT=1 lists every case instead of stopping at the first one (used on the old build).
 
@@ -185,6 +187,22 @@ const noticeOnTop = (page: Page) =>
     const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
     el.style.pointerEvents = past;
     return !!hit && (el === hit || el.contains(hit)) && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight;
+  });
+
+/** Whether the notice is at most two lines, none of it cut off. */
+const noticeFit = (page: Page) =>
+  page.evaluate(() => {
+    const el = document.getElementById("copyToast")!;
+    const range = document.createRange();
+    const text = [...el.childNodes].find((n) => n.nodeType === Node.TEXT_NODE)!;
+    range.selectNodeContents(text);
+    const rects = [...range.getClientRects()];
+    const box = el.getBoundingClientRect();
+    const lines = new Set(rects.map((r) => Math.round(r.top))).size;
+    const inside = rects.every((r) => r.left >= box.left && r.right <= box.right && r.top >= box.top && r.bottom <= box.bottom)
+      && el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight;
+    const onScreen = box.left >= 8 && box.right <= innerWidth - 8;
+    return { text: el.textContent, lines, inside, onScreen, fits: lines <= 2 && inside && onScreen };
   });
 
 type Reply = (page: Page, status: string, detail?: string) => Promise<void>;
@@ -440,20 +458,6 @@ for (const lang of ["ja", "en"] as const)
         await page.setViewportSize({ width, height: 800 });
         assert.equal(await page.evaluate(() => document.documentElement.lang), lang);
         await openViewer(page);
-        const look = () => page.evaluate(() => {
-          const el = document.getElementById("copyToast")!;
-          const range = document.createRange();
-          const text = [...el.childNodes].find((n) => n.nodeType === Node.TEXT_NODE)!;
-          range.selectNodeContents(text);
-          const rects = [...range.getClientRects()];
-          const box = el.getBoundingClientRect();
-          return {
-            text: el.textContent, lines: new Set(rects.map((r) => Math.round(r.top))).size,
-            inside: rects.every((r) => r.left >= box.left && r.right <= box.right && r.top >= box.top && r.bottom <= box.bottom)
-              && el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight,
-            onScreen: box.left >= 8 && box.right <= innerWidth - 8,
-          };
-        });
         const wrong: string[] = [];
         for (const [button, done, codes] of [[SAVE, "saved", KINDS], [SHARE, "shared", KINDS]] as const)
           for (const code of [...codes, ...(done === "shared" ? [""] : [])]) {
@@ -462,8 +466,8 @@ for (const lang of ["ja", "en"] as const)
             await page.waitForFunction((n) => window.__m.calls.length === n + 1, calls);
             await reply(page, code ? "error" : done, code);
             await page.waitForSelector("#copyToast", { state: "visible" });
-            const seen = await look();
-            if (seen.lines > 2 || !seen.inside || !seen.onScreen) wrong.push(JSON.stringify(seen));
+            const seen = await noticeFit(page);
+            if (!seen.fits) wrong.push(JSON.stringify(seen));
           }
         assert(!wrong.length, wrong.join(" ").slice(0, 200));
       } finally {
@@ -509,6 +513,55 @@ for (const host of ["android-old", "android", "browser"] as const)
       await ctx.close();
     }
   });
+
+// ---- O11 --------------------------------------------------------------------------------------
+const SHARE_ENDS = {
+  "受け取り中に閉じる": { sheets: 0, ja: ["共有できませんでした（画面が先に閉じました）", "error"], en: ["Share failed (the viewer closed first)", "error"] },
+  "開いたまま共有": { sheets: 1, ja: ["共有しました", ""], en: ["Shared", ""] },
+  "共有の画面を本人が閉じる": { sheets: 1, ja: null, en: null },
+} as const;
+for (const lang of ["ja", "en"] as const)
+  for (const width of [360, 1440])
+    for (const [how, end] of Object.entries(SHARE_ENDS))
+      add(`O11 ${lang} ${width}幅 ブラウザの共有 ${how}`, async (browser) => {
+        const { ctx, page, errors } = await open(browser, "browser", undefined, lang);
+        try {
+          await page.setViewportSize({ width, height: 800 });
+          await page.evaluate((dismiss) => {
+            Object.assign(navigator, {
+              canShare: () => true,
+              share: async () => {
+                window.__m.calls.push({ kind: "sheet", requestId: "" });
+                if (dismiss) throw new DOMException("dismissed", "AbortError");
+              },
+            });
+          }, how === "共有の画面を本人が閉じる");
+          const release = await holdDownload(page);
+          await openViewer(page);
+          await Promise.all([page.waitForRequest(/download=1/), page.click(SHARE)]);
+          assert.equal(await page.evaluate(() => window.__m.notices.length), 0, "silent until it ends");
+          if (how === "受け取り中に閉じる") await closeViewer(page);
+          release("ok");
+          if (end[lang]) {
+            await page.waitForFunction(() => window.__m.notices.length > 0, null, { timeout: 3000 });
+            await sleep(60);
+            assert(await noticeOnTop(page), "the notice is on top of the open screen");
+            const seen = await noticeFit(page);
+            assert(seen.fits, JSON.stringify(seen));
+          }
+          await sleep(500);
+          const m = await page.evaluate(() => window.__m);
+          assert.deepEqual(m.notices.map((n) => [n.text, n.tone]), end[lang] ? [end[lang]] : []);
+          assert.equal(m.calls.length, end.sheets, "share sheets opened");
+          if (how === "受け取り中に閉じる") {
+            await openViewer(page);
+            assert.equal(await page.getAttribute(SHARE, "aria-busy"), null, "the file can be shared again");
+          }
+          assert.deepEqual(errors, []);
+        } finally {
+          await ctx.close();
+        }
+      });
 
 const only = new RegExp(process.env.SWIPEDECK_ONLY || ".");
 const chosen = cases.filter(([name]) => only.test(name));

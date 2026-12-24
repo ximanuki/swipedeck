@@ -64,7 +64,15 @@ interface MediaActionWindow {
 }
 
 /** Why a save or a share failed, in the few kinds worth telling apart on screen (never a URL or a path). */
-export type ShareFailReason = "network" | "noSpace" | "unsupported" | "tooLarge" | "missing" | "other";
+export type ShareFailReason =
+  | "network"
+  | "noSpace"
+  | "unsupported"
+  | "tooLarge"
+  | "missing"
+  /** The viewer closed before a browser's share sheet could open. */
+  | "closed"
+  | "other";
 export type MediaFailReason =
   | ShareFailReason
   // The rest is about where a file is saved: a share has no such place.
@@ -483,10 +491,9 @@ export function expectedLength(headers: Headers | undefined): number | null {
 
 type Received =
   | { status: "received"; blob: Blob; headers: Headers | undefined }
-  | { status: "cancelled" }
   | { status: "error"; reason: ShareFailReason };
 
-/** Fetches a media file and hands it over only when all of it arrived. */
+/** Fetches a media file and hands it over only when all of it arrived. Giving up by `signal` is a failure, "closed". */
 async function receiveMedia(href: string, opts: { signal?: AbortSignal; onWait?: WaitListener } = {}): Promise<Received> {
   const { signal, onWait } = opts;
   onWait?.(true);
@@ -494,12 +501,12 @@ async function receiveMedia(href: string, opts: { signal?: AbortSignal; onWait?:
     const res = await fetch(href, { credentials: "same-origin", cache: "no-store", signal });
     if (!res.ok) return failed(httpFailReason(res.status));
     const blob = await readBody(res, () => onWait?.(true));
-    if (signal?.aborted) return { status: "cancelled" };
+    if (signal?.aborted) return failed("closed");
     const size = expectedLength(res.headers);
     if (size !== null && size !== blob.size) return failed("network");
     return { status: "received", blob, headers: res.headers };
   } catch {
-    return signal?.aborted ? { status: "cancelled" } : failed("network");
+    return failed(signal?.aborted ? "closed" : "network");
   } finally {
     onWait?.(false);
   }
@@ -668,7 +675,8 @@ function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
  * 1. Android FileProvider bridge (`window.SwipedeckMedia.shareMedia`)
  * 2. Web Share API Level 2 (`navigator.canShare({ files })` -> `navigator.share({ files, title })`)
  * 3. Desktop raster image copy (`navigator.clipboard.write([new ClipboardItem({ "image/png": pngBlobPromise })])`)
- * `signal` gives up a Web Share whose sheet has not opened yet; nothing else is cut short.
+ * `signal` gives up a Web Share whose sheet has not opened yet, which then fails as "closed"; nothing
+ * else is cut short. "cancelled" is only ever the user's own doing, in the share sheet.
  */
 export async function shareMediaAsset(
   asset: MediaAsset,
@@ -701,7 +709,7 @@ export async function shareMediaAsset(
     const pngBlobPromise = (async (): Promise<Blob> => {
       const got = await receiveMedia(target.href, { onWait });
       if (got.status !== "received") {
-        if (got.status === "error") reason = got.reason;
+        reason = got.reason;
         throw new Error("The image did not arrive");
       }
       return convertImageBlobToPng(got.blob);

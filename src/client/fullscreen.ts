@@ -691,7 +691,7 @@ export class FullscreenController {
   private ghostClickArmed = false;
   private currentActionTarget: ResolvedDownloadTarget | null = null;
   private currentActionAsset: MediaAsset | null = null;
-  /** Gives up browser shares whose sheet has not opened yet; replaced each time the viewer closes. */
+  /** Gives up browser shares whose sheet has not opened yet (announced as failed); replaced each time the viewer closes. */
   private untilClosed = new AbortController();
   rotated = false;
   onSlideChange?: () => void;
