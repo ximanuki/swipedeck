@@ -16,6 +16,7 @@ import android.system.Os
 import android.system.OsConstants
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.MimeTypeMap
 import android.webkit.WebView
 import androidx.annotation.StringRes
 import androidx.core.content.FileProvider
@@ -923,12 +924,24 @@ class AndroidMediaBridge(
             return path.substringAfterLast('/').ifBlank { "attachment" }
         }
 
-        fun buildCreateDocumentIntent(suggestedName: String, mime: String): Intent {
+        /**
+         * The picker compares the type it is given with the device's own type for the name's extension
+         * (`typeOfExtension`), and adds an extension of the given type to the name when they differ:
+         * `visitors.csv` as `text/plain` became `visitors.csv.txt`. So it gets the device's own type, or
+         * for an extension the device does not know `application/octet-stream`, which adds nothing.
+         */
+        fun buildCreateDocumentIntent(
+            suggestedName: String,
+            mime: String,
+            typeOfExtension: (String) -> String? = { MimeTypeMap.getSingleton().getMimeTypeFromExtension(it) },
+        ): Intent {
             val safeMime = sanitizeMimeType(mime, suggestedName)
             val safeName = sanitizeFileName(suggestedName, safeMime)
+            val dot = safeName.lastIndexOf('.')
             return Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
-                type = safeMime
+                type = if (dot < 0) safeMime
+                    else typeOfExtension(safeName.substring(dot + 1).lowercase(Locale.ROOT)) ?: "application/octet-stream"
                 putExtra(Intent.EXTRA_TITLE, safeName)
             }
         }
