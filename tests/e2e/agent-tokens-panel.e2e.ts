@@ -9,6 +9,8 @@
 //   P-4  The keyboard focus survives every repaint and has a place to go when its control disappears.
 //   P-5  Nothing is shown that is not known: before the list is read, when it cannot be read, and after an
 //        answer that got lost. Nothing can be pressed twice, and an uncopied token is never replaced.
+//   P-6  Every change says so on the pressed button and to a screen reader while it waits, without moving
+//        anything; and when the screen changes by itself or elsewhere, the way on is in view and in focus.
 // The API is answered by the test itself (synthetic data only); agent-tokens-u7.e2e.ts covers the real one.
 
 import { strict as assert } from "node:assert";
@@ -157,7 +159,27 @@ const SCENES = {
       await page.locator("#agentTokensRevealCopy").click();
     },
   },
+  keepFirstByHand: {
+    api: api(),
+    act: async (page) => {
+      await clipboard(page, false);
+      await submit(page);
+      await page.locator("#agentTokensRevealCopy").click();
+      await waitStates(page, ["copyFailed"]);
+      await submit(page);
+    },
+  },
   creating: { api: api({}, { write: "hang" }), act: submit },
+  rotating: { api: api({}, { write: "hang" }), act: async (page) => rotate(page, GRACE.id) },
+  deleting: { api: api({}, { write: "hang" }), act: async (page) => tid(page, `agent-token-delete-${REVOKED.id}`).click() },
+  legacyChanging: { api: api({}, { write: "hang" }), act: async (page) => page.locator("#agentTokensLegacyToggle").click() },
+  legacyTurningOff: {
+    api: api({ tokens: [] }, { write: "hang" }),
+    act: async (page) => {
+      await page.locator("#agentTokensLegacyToggle").click();
+      await page.locator("#agentTokensLegacyConfirmYes").click();
+    },
+  },
   noAgent: { api: api(), act: async (page) => page.locator("#agentTokensCreateBtn").click() },
   noScope: {
     api: api(),
@@ -213,6 +235,13 @@ const SCENES = {
       await page.locator("#agentTokensFixCopy").click();
     },
   },
+  commandCopyFailed: {
+    api: BROKEN,
+    act: async (page) => {
+      await clipboard(page, false);
+      await page.locator("#agentTokensFixCopy").click();
+    },
+  },
   readOnly: { api: api({ readOnly: true }) },
   loading: { api: api({}, { load: "hang" }) },
   loadFailed: { api: api({}, { load: "fail" }) },
@@ -236,6 +265,7 @@ const SCENE_OF: Record<AgentTokensPanelState, keyof typeof SCENES> = {
   corrupt: "corrupt",
   corruptForced: "corruptForced",
   commandCopied: "commandCopied",
+  commandCopyFailed: "commandCopyFailed",
   readOnly: "readOnly",
   loadFailed: "loadFailed",
   outcomeUnknown: "outcomeUnknown",
@@ -244,6 +274,7 @@ const SCENE_OF: Record<AgentTokensPanelState, keyof typeof SCENES> = {
   copied: "copied",
   copyFailed: "copyFailed",
   keepFirst: "keepFirst",
+  keepFirstByHand: "keepFirstByHand",
   secretHidden: "secretHidden",
   tokenGone: "tokenGone",
   creating: "creating",
@@ -264,11 +295,16 @@ const SCENE_OF: Record<AgentTokensPanelState, keyof typeof SCENES> = {
   rotateExpired: "rotateExpired",
   revokeOpen: "revokeOpen",
   rowBusy: "rowBusy",
+  rotating: "rotating",
+  revoking: "rowBusy",
+  deleting: "deleting",
   rowError: "rowError",
   createdLost: "createdLost",
   rotatedLost: "rotatedLost",
   legacyOff: "list",
   legacyConfirm: "empty",
+  legacyChanging: "legacyChanging",
+  legacyTurningOff: "legacyTurningOff",
   legacyError: "legacyError",
   legacyForcedEnv: "forcedEnv",
   legacyDisabledEnv: "disabledEnv",
@@ -473,12 +509,16 @@ const measureThemes = (page: Page, typed: string[]): Promise<Measured[]> =>
     const name = (el: Element) => el.id || (el as HTMLElement).dataset?.testid || el.className || el.tagName;
     if (document.documentElement.scrollWidth > window.innerWidth) problems.push("the page scrolls sideways");
     if (scroller.scrollWidth > scroller.clientWidth) problems.push("the sheet scrolls sideways");
+    // Only the part under the heading may scroll: nothing in the panel may reach out of it.
+    const sheet = document.getElementById("settingsSheet")!;
+    if (sheet.scrollTop !== 0 || sheet.scrollHeight > sheet.clientHeight + 1) problems.push(`the sheet itself scrolls (${sheet.scrollTop} of ${sheet.scrollHeight - sheet.clientHeight}px)`);
 
     const walker = document.createTreeWalker(panel, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const text = node.nodeValue ?? "";
       const holder = node.parentElement!;
       if (!text.trim() || holder.offsetParent === null) continue;
+      if (holder.id === "agentTokensProgress") continue; // for screen readers only: one pixel large, seen by nobody
       if (typedTexts.some((s) => text.includes(s)) && !holder.closest("[data-user-text]")) {
         problems.push(`${name(holder)}: typed text was not set through setUserText()`);
       }
@@ -488,6 +528,24 @@ const measureThemes = (page: Page, typed: string[]): Promise<Measured[]> =>
       }
       const range = document.createRange();
       range.selectNodeContents(node);
+      if (document.documentElement.lang === "ja" && !holder.closest("[data-user-text]")) {
+        // No line may begin with what belongs to the end of the one before: "…「失効」に / し、", "…（…） / は、".
+        const lines: string[] = [];
+        let bottom = -Infinity;
+        for (let i = 0; i < text.length; i++) {
+          range.setStart(node, i);
+          range.setEnd(node, i + 1);
+          const r = range.getBoundingClientRect();
+          if (r.width === 0) continue;
+          if (r.top >= bottom - 1) lines.push("");
+          bottom = Math.max(r.bottom, r.top >= bottom - 1 ? r.bottom : bottom);
+          lines.push((lines.pop() ?? "") + text[i]);
+        }
+        for (const line of lines.slice(1)) {
+          if (/^((?!ため)[ぁ-ん]{0,2}[、。」）]|[はがをにへともでや](?![ぁ-ん]))/.test(line)) problems.push(`${name(holder)}: a line begins with "${line.slice(0, 8)}"`);
+        }
+        range.selectNodeContents(node);
+      }
       const runs = clip ? [clip.getBoundingClientRect()] : [...range.getClientRects()].filter((r) => r.width > 0);
       for (let box: Element | null = clip ? clip.parentElement : holder; box; box = box === panel ? null : box.parentElement) {
         const b = box.getBoundingClientRect();
@@ -504,7 +562,7 @@ const measureThemes = (page: Page, typed: string[]): Promise<Measured[]> =>
       }
     }
     for (const el of panel.querySelectorAll<HTMLElement>("*")) {
-      if (el.offsetParent === null || el.matches('[data-user-text="clip"]')) continue;
+      if (el.offsetParent === null || el.matches('[data-user-text="clip"], #agentTokensProgress')) continue;
       if (el instanceof HTMLInputElement && el.value) continue; // a filled field scrolls its own text
       if (el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).display !== "inline") {
         problems.push(`${name(el)} content is ${el.scrollWidth - el.clientWidth}px too wide`);
@@ -535,6 +593,7 @@ const inView = (page: Page, selector: string) =>
     const r = el.getBoundingClientRect();
     const v = document.querySelector("#settingsSheet .st-body")!.getBoundingClientRect();
     const cut = Math.max(0, v.top - r.top, r.bottom - Math.min(v.bottom, window.innerHeight));
+    if (document.getElementById("settingsSheet")!.scrollTop !== 0) return { shown: false, cut: -2, covered: true }; // the heading is gone
     const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
     return { shown: true, cut: Math.round(cut), covered: !hit || !(el.contains(hit) || hit.contains(el)) };
   }, selector);
@@ -599,7 +658,9 @@ async function overflowMatrix(lang: "ja" | "en", size: { width: number; height: 
   }
   await main.close();
   await demoPhone.close();
-  assert.deepEqual(failures.slice(0, 20), [], `${failures.length} overflow problems`);
+  // One line per problem, not per theme: the same text usually fails in many of them.
+  const kinds = [...new Set(failures.map((f) => f.replace(/^(\S+) \S+ /, "$1 ")))];
+  assert.deepEqual(kinds.slice(0, 40), [], `${failures.length} overflow problems`);
 }
 
 async function secretInView(lang: "ja" | "en", size: { width: number; height: number }, motion: boolean): Promise<void> {
@@ -688,6 +749,9 @@ async function messagesInView(lang: "ja" | "en", size: { width: number; height: 
   use(BROKEN);
   await openPanel(page);
   await assertInView(page, "#agentTokensFixCopy", `broken store ${at}`);
+  await clipboard(page, false);
+  await page.locator("#agentTokensFixCopy").click();
+  await assertInView(page, "#agentTokensFixMsg", `command not copied ${at}`);
 
   // An answer that got lost: what happened is said on the token's own card, wherever that is.
   use(api({}, { write: "lost", after: [...ROWS.slice(0, -1), { ...LAST, tokenPrefix: "sd_ag_Next" }] }));
@@ -788,7 +852,7 @@ const usable = (page: Page) =>
   page.evaluate(() =>
     [...document.querySelectorAll<HTMLElement>("#agentTokensBody :is(button, input)")]
       .filter((el) => el.offsetParent !== null)
-      .filter((el) => !el.matches(":disabled") || Number(getComputedStyle(el).opacity) > 0.6)
+      .filter((el) => !el.matches(":disabled") || (Number(getComputedStyle(el).opacity) > 0.6 && el.dataset.waiting !== "true"))
       .map((el) => el.id || el.dataset.testid || el.textContent),
   );
 const text = (page: Page, selector: string) => page.locator(selector).innerText();
@@ -831,6 +895,11 @@ async function oneAtATime(): Promise<void> {
   });
   await waitStates(page, ["creating"]);
   assert.deepEqual(await usable(page), [], "usable while a token is being created");
+  assert.deepEqual(
+    await page.evaluate(() => [...document.querySelectorAll<HTMLButtonElement>('#agentTokensBody [data-waiting="true"]')].map((el) => [el.id, el.disabled])),
+    [["agentTokensCreateBtn", true]],
+    "only the pressed button stands out, and it cannot be pressed again",
+  );
   assert.equal(writes.length, 1, "one press, one token");
   await close();
 }
@@ -885,16 +954,18 @@ async function rotateRequests(): Promise<void> {
   const drawer = (id: string) => text(page, `[data-testid="agent-token-rotate-panel-${id}"]`);
 
   await tid(page, `agent-token-rotate-${FIRST.id}`).click();
-  assert.match(await drawer(FIRST.id), /古い鍵を使える時間[^]*もとの期限の .* に止まります[^]*新しい鍵の期限[^]*45日/);
+  assert.match(await drawer(FIRST.id), /今の鍵を使える時間[^]*今の鍵は、もとの期限の .*に止まります[^]*新しい鍵の期限[^]*45日/);
   await page.locator('[data-at-grace="0"]').click();
   assert.match(await drawer(FIRST.id), /今の鍵はすぐ止まります/);
+  assert.doesNotMatch(await drawer(FIRST.id), /古い鍵/, "one token, one name");
+  assert.equal(await tid(page, `agent-token-rotate-confirm-${FIRST.id}`).innerText(), "新しい鍵に作り直す", "the button says what it does");
   await page.locator('[data-at-grace="24"]').click();
   await tid(page, `agent-token-rotate-confirm-${FIRST.id}`).click();
   await waitStates(page, ["revealed"]);
   await page.locator("#agentTokensRevealDismiss").click();
 
   await tid(page, `agent-token-rotate-${GRACE.id}`).click();
-  assert.match(await drawer(GRACE.id), /いま使えている古い鍵（sd_ag_Prev••••）は、作り直すとすぐ止まります[^]*今の鍵（sd_ag_Test••••）を使える時間/);
+  assert.match(await drawer(GRACE.id), /いま使えている古い鍵はすぐ止まります（sd_ag_Prev••••）[^]*今の鍵を使える時間（sd_ag_Test••••）/);
   assert.equal(await tid(page, `agent-token-rotate-confirm-${GRACE.id}`).innerText(), "古い鍵を止めて作り直す");
   await page.locator('[data-at-rotate-expiry="30"]').click();
   await tid(page, `agent-token-rotate-confirm-${GRACE.id}`).click();
@@ -939,7 +1010,7 @@ async function afterFailure(): Promise<void> {
   await begin(api({}, { write: "lost", after: withFirst(ROTATED) }));
   await rotate(page, FIRST.id);
   await waitStates(page, ["rotatedLost"]);
-  assert.match(await rowMessage(FIRST.id), /古い鍵（sd_ag_Test••••）はまだ使えます/);
+  assert.match(await rowMessage(FIRST.id), /古い鍵はまだ使えます（sd_ag_Test••••）/);
   await begin(api({}, { write: "lost", after: withFirst({ ...ROTATED, previousPrefix: null, graceUntil: null, status: "active" }) }));
   await rotate(page, FIRST.id);
   await waitStates(page, ["rowError"]);
@@ -1020,6 +1091,7 @@ async function namesAllowed(): Promise<void> {
     await page.locator("#agentTokensCreateBtn").click();
     await waitStates(page, ["agentError"]);
     assert.match(await text(page, "#agentTokensFormError"), /使えるのは/, bad);
+    assert.doesNotMatch(await text(page, "#agentTokensFormError"), /・/, "a dot between the words reads as one of the characters");
   }
   assert.equal(writes.length, 0);
   await page.locator("#agentTokensAgentInput").fill("カ\u3099イド");
@@ -1029,8 +1101,315 @@ async function namesAllowed(): Promise<void> {
   await close();
 }
 
-/** `PANEL_PARTS=2,3` runs only those parts while working on them; the suite runs all five. */
-const parts = new Set((process.env.PANEL_PARTS ?? "1,2,3,4,5").split(","));
+/** Where every visible control and line of text is, from the top of the panel, in each theme. */
+const places = async (page: Page): Promise<Array<Record<string, number[]>>> => {
+  const all: Array<Record<string, number[]>> = [];
+  for (const theme of THEMES) {
+    await setTheme(page, theme);
+    all.push(
+      await page.evaluate(() => {
+        const panel = document.getElementById("settingsAgentTokens")!;
+        const from = panel.getBoundingClientRect();
+        const out: Record<string, number[]> = {};
+        [...panel.querySelectorAll<HTMLElement>("button, input, p:not([role=status]), article")]
+          .filter((el) => el.offsetParent !== null)
+          .forEach((el, i) => {
+            const r = el.getBoundingClientRect();
+            out[el.id || el.dataset.testid || `${el.tagName}-${i}`] = [r.left - from.left, r.top - from.top, r.width, r.height].map((n) => Math.round(n * 10) / 10);
+          });
+        return out;
+      }),
+    );
+  }
+  return all;
+};
+
+/** Contrast of the waiting text on its button, dimming included, in each theme. */
+const waitContrast = async (page: Page, button: string): Promise<Array<[theme: string, ratio: number]>> => {
+  const out: Array<[string, number]> = [];
+  for (const theme of THEMES) {
+    await setTheme(page, theme);
+    const ratio = await page.evaluate((sel) => {
+      const c = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+      const rgba = (v: string) => {
+        c.clearRect(0, 0, 1, 1);
+        c.fillStyle = v;
+        c.fillRect(0, 0, 1, 1);
+        const d = c.getImageData(0, 0, 1, 1).data;
+        return [d[0]!, d[1]!, d[2]!, d[3]! / 255];
+      };
+      const over = (a: number[], b: number[], k: number) => [0, 1, 2].map((i) => a[i]! * a[3]! * k + b[i]! * (1 - a[3]! * k));
+      const btn = document.querySelector<HTMLElement>(sel)!;
+      let back = [0, 0, 0];
+      const chain: HTMLElement[] = [];
+      for (let e = btn.parentElement; e; e = e.parentElement) chain.unshift(e);
+      for (const e of chain) back = over(rgba(getComputedStyle(e).backgroundColor), back, 1);
+      const k = Number(getComputedStyle(btn).opacity);
+      const face = over(rgba(getComputedStyle(btn).backgroundColor), back, k);
+      const inner = over(rgba(getComputedStyle(btn).backgroundColor), back, 1);
+      const textEl = btn.querySelector<HTMLElement>(".at-legacy-wait") ?? btn;
+      const solid = over(rgba(getComputedStyle(textEl).color), inner, 1);
+      const ink = solid.map((v, i) => v * k + back[i]! * (1 - k));
+      const lum = (v: number[]) => {
+        const [r, g, b] = v.map((x) => (x / 255 <= 0.04045 ? x / 255 / 12.92 : ((x / 255 + 0.055) / 1.055) ** 2.4));
+        return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+      };
+      const [a, b] = [lum(ink), lum(face)];
+      return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    }, button);
+    out.push([`${theme.id}-${theme.mode}`, Math.round(ratio * 100) / 100]);
+  }
+  return out;
+};
+
+/** The pressed button says what it is doing, so does the screen reader, and nothing on the panel moves. */
+async function saysItIsWorking(lang: "ja" | "en", size: { width: number; height: number }): Promise<void> {
+  const { page, use, close } = await phone({ lang, ...size });
+  const hang = api({}, { write: "hang" });
+  const click = (selector: string) => (p: Page) => p.locator(selector).click();
+  const id = (testid: string) => `[data-testid="${testid}"]`;
+  const cases: Array<[what: string, api: Api, open: ((p: Page) => Promise<void>) | null, press: string, says: [ja: string, en: string]]> = [
+    ["rotate", hang, click(id(`agent-token-rotate-${FIRST.id}`)), id(`agent-token-rotate-confirm-${FIRST.id}`), ["作り直しています…", "Rotating…"]],
+    ["rotate in grace", hang, click(id(`agent-token-rotate-${GRACE.id}`)), id(`agent-token-rotate-confirm-${GRACE.id}`), ["作り直しています…", "Rotating…"]],
+    ["revoke", hang, click(id(`agent-token-revoke-${FIRST.id}`)), id(`agent-token-revoke-confirm-${FIRST.id}`), ["失効しています…", "Revoking…"]],
+    ["remove", hang, null, id(`agent-token-delete-${REVOKED.id}`), ["消しています…", "Removing…"]],
+    ["shared token", hang, null, "#agentTokensLegacyToggle", ["変更しています…", "Changing…"]],
+    ["shared token, last way in", api({ tokens: [] }, { write: "hang" }), click("#agentTokensLegacyToggle"), "#agentTokensLegacyConfirmYes", ["オフにしています…", "Turning off…"]],
+    ["create", hang, fillLongest, "#agentTokensCreateBtn", ["発行しています…", "Creating…"]],
+  ];
+  for (const [what, next, open, button, says] of cases) {
+    const want = says[lang === "ja" ? 0 : 1];
+    const label = `${what} ${lang} ${size.width}`;
+    use(next);
+    await openPanel(page);
+    await open?.(page);
+    const before = await places(page);
+    await page.locator(button).click();
+    await page.waitForFunction((sel) => document.querySelector<HTMLButtonElement>(sel)?.disabled !== false, button);
+    assert.ok((await page.locator(button).innerText()).includes(want), `${label}: the pressed button says "${want}", not "${await page.locator(button).innerText()}"`);
+    await assertInView(page, button, label);
+    const heard = page.locator("#agentTokensProgress");
+    assert.equal(await heard.getAttribute("role"), "status", label);
+    assert.equal(await heard.textContent(), want, `${label}: screen reader`);
+    assert.deepEqual(await places(page), before, `${label}: something moved`);
+    const faint = (await waitContrast(page, button)).filter(([, ratio]) => ratio < 4.5);
+    assert.deepEqual(faint, [], `${label}: the waiting text is too faint to read`);
+  }
+  // Once the answer is there, nobody is told to wait any more.
+  use(api());
+  await openPanel(page);
+  await revoke(page, FIRST.id);
+  await tid(page, `agent-token-delete-${FIRST.id}`).waitFor();
+  assert.equal(await page.locator("#agentTokensProgress").textContent(), "");
+  await close();
+}
+
+/** The token cannot be copied by the button: the way on to the next one is said, and it works. */
+async function copiedByHand(lang: "ja" | "en"): Promise<void> {
+  const { page, use, writes, close } = await phone({ lang, ...SIZES[1]! });
+  use(api());
+  await openPanel(page);
+  await clipboard(page, false);
+  await submit(page);
+  await waitStates(page, ["revealed"]);
+  const message = page.locator("#agentTokensRevealMsg");
+  const dismiss = lang === "ja" ? "「閉じて隠す」" : "“Hide token”";
+  await page.locator("#agentTokensRevealCopy").click();
+  await assertInView(page, "#agentTokensRevealMsg", "not copied");
+  assert.ok((await message.innerText()).includes(dismiss), `not copied: ${await message.innerText()}`);
+  assert.doesNotMatch(await message.innerText(), /選択済み|is selected/, "the selection is gone with the next tap");
+
+  await page.locator("#agentTokensAgentInput").fill("Forge");
+  await page.locator("#agentTokensCreateBtn").click();
+  await expectFocus(page, "agentTokensReveal", "brought back to the first token");
+  await assertInView(page, "#agentTokensRevealMsg", "the way on");
+  await assertInView(page, "#agentTokensRevealDismiss", "the way on");
+  const way = await message.innerText();
+  assert.ok(way.includes(dismiss) && (lang === "ja" ? /次の鍵はまだ.*次の鍵へ進めます/ : /not been made yet.*go on to the next one/).test(way), `the way on: ${way}`);
+  assert.doesNotMatch(way, /選択済み|is selected/);
+  assert.equal(writes.length, 1);
+
+  await page.locator("#agentTokensRevealCopy").click();
+  await page.waitForFunction((was) => document.getElementById("agentTokensRevealMsg")!.textContent !== was, way); // pressed again, answered again
+  await page.locator("#agentTokensRevealDismiss").click();
+  assert.equal(await page.locator("#agentTokensAgentInput").inputValue(), "Forge", "the next name is still there");
+  await page.locator("#agentTokensCreateBtn").click();
+  await page.locator("#agentTokensReveal").waitFor({ state: "visible" });
+  assert.equal(writes.length, 2);
+  await close();
+}
+
+/** Five minutes are over in the middle of something else. `anchors`: whether the browser holds the page still by itself (Safari does not). */
+async function fiveMinutes(size: { width: number; height: number }, anchors: boolean): Promise<void> {
+  const { page, use, close } = await phone({ lang: "ja", ...size });
+  const at = `${size.width} anchors=${anchors}`;
+  const top = (selector: string) => page.evaluate((sel) => document.querySelector(sel)!.getBoundingClientRect().top, selector);
+  const begin = async () => {
+    use(api());
+    await openPanel(page);
+    if (!anchors) await page.addStyleTag({ content: ".st-body { overflow-anchor: none !important }" });
+    await submit(page);
+    await waitStates(page, ["revealed"]);
+  };
+  const still = async (selector: string, was: number, label: string) => {
+    await page.waitForTimeout(120);
+    const now = await top(selector);
+    assert.ok(Math.abs(now - was) <= 1, `${label} ${at}: moved by ${Math.round(now - was)}px`);
+  };
+  const cdp = await page.context().newCDPSession(page);
+
+  for (const field of ["agentTokensAgentInput", "agentTokensLabelInput"]) {
+    await begin();
+    await page.locator(`#${field}`).focus();
+    await page.evaluate((id) => {
+      const seen = ((window as unknown as { __seen: string[] }).__seen = []) as string[];
+      const el = document.getElementById(id)!;
+      for (const type of ["blur", "compositionend"]) el.addEventListener(type, () => seen.push(type));
+    }, field);
+    await cdp.send("Input.imeSetComposition", { text: "けいり", selectionStart: 3, selectionEnd: 3 });
+    // The note is typed with its field at the upper edge, so the notice above the form is out of sight.
+    if (field === "agentTokensLabelInput") await page.locator(`#${field}`).evaluate((el) => el.scrollIntoView({ block: "start", behavior: "instant" }));
+    const was = await top(`#${field}`);
+    await fiveMinutesLater(page);
+    await waitStates(page, ["secretHidden"]);
+    await still(`#${field}`, was, `typing in ${field}`);
+    assert.equal(await focused(page), field, `typing ${at}`);
+    assert.deepEqual(await page.evaluate(() => (window as unknown as { __seen: string[] }).__seen), [], `the kana conversion goes on ${at}`);
+    await cdp.send("Input.insertText", { text: "経理" });
+    assert.equal(await page.locator(`#${field}`).inputValue(), "経理", `the converted word arrives ${at}`);
+  }
+
+  // Nobody saw that notice: it is shown together with the next token.
+  assert.ok((await inView(page, "#agentTokensNotice")).cut > 1, `the notice is out of sight ${at}`);
+  await page.locator("#agentTokensAgentInput").fill("Forge");
+  await page.locator("#agentTokensCreateBtn").click();
+  await waitStates(page, ["revealed"]);
+  await assertInView(page, "#agentTokensRevealCopy", `the next token ${at}`);
+  await assertInView(page, "#agentTokensNotice", `the notice nobody saw ${at}`);
+
+  // Reading the list, with the focus nowhere.
+  await begin();
+  await tid(page, `agent-token-item-${LAST.id}`).evaluate((el) => {
+    (document.activeElement as HTMLElement).blur();
+    el.scrollIntoView({ block: "center", behavior: "instant" });
+  });
+  const row = `[data-testid="agent-token-item-${LAST.id}"]`;
+  const was = await top(row);
+  await fiveMinutesLater(page);
+  await waitStates(page, ["secretHidden"]);
+  await still(row, was, "reading the list");
+
+  // On the box itself: it is replaced by the notice.
+  await begin();
+  await page.locator("#agentTokensRevealCopy").focus();
+  await fiveMinutesLater(page);
+  await expectFocus(page, "agentTokensNotice", `on the box ${at}`);
+  await assertInView(page, "#agentTokensNotice", `on the box ${at}`);
+  await close();
+}
+
+/** The settings were closed on a token that had not been copied: opened again, they say so in view. */
+async function saysSoWhenOpenedAgain(size: { width: number; height: number }, motion: boolean): Promise<void> {
+  const { page, use, close } = await phone({ lang: "ja", ...size, motion });
+  const at = `${size.width} motion=${motion}`;
+  use(api());
+  await openPanel(page);
+  await submit(page);
+  await waitStates(page, ["revealed"]);
+  await page.locator("#settingsClose").click();
+  await page.waitForFunction(() => document.getElementById("settingsBackdrop")?.hidden === true);
+  await page.locator("#openSettings").click();
+  await waitStates(page, ["secretHidden"]);
+  await assertInView(page, "#agentTokensNotice", `opened again ${at}`);
+  await expectFocus(page, "agentTokensNotice", `opened again ${at}`);
+  await page.locator("#settingsClose").click();
+  await page.waitForFunction(() => document.getElementById("settingsBackdrop")?.hidden === true);
+  await expectFocus(page, "openSettings", `closed: back to where it was opened ${at}`);
+
+  // Said once: the next time the settings open at the top, as always.
+  await page.locator("#openSettings").click();
+  await page.waitForTimeout(300);
+  assert.equal(await page.evaluate(() => document.querySelector("#settingsSheet .st-body")!.scrollTop), 0, `third time ${at}`);
+  await close();
+}
+
+/** The pressed button is gone because the token changed elsewhere: the focus goes to what is said about it. */
+async function changedElsewhere(): Promise<void> {
+  const { page, use, close } = await phone({ lang: "ja", ...SIZES[1]! });
+  const begin = async (next: Api) => {
+    use(next);
+    await openPanel(page);
+    await press(page, `agent-token-rotate-${FIRST.id}`);
+    await press(page, `agent-token-rotate-confirm-${FIRST.id}`);
+  };
+  await begin(refused(404, "not_found", ROWS.slice(1)));
+  await waitStates(page, ["tokenGone"]);
+  await expectFocus(page, "agentTokensNotice", "removed elsewhere");
+  await assertInView(page, "#agentTokensNotice", "removed elsewhere");
+
+  await begin(refused(409, "token_changed", withFirst({ ...FIRST, tokenPrefix: "sd_ag_Next" })));
+  await waitStates(page, ["rowError"]);
+  await expectFocus(page, `agent-token-item-${FIRST.id}`, "rotated elsewhere");
+  await assertInView(page, `[data-testid="agent-token-error-${FIRST.id}"]`, "rotated elsewhere");
+
+  await begin(refused(409, "token_revoked", withFirst({ ...FIRST, status: "revoked", revokedAt: NOW })));
+  await waitStates(page, ["rowError"]);
+  await expectFocus(page, `agent-token-item-${FIRST.id}`, "revoked elsewhere");
+
+  // The same after the connection was gone for a while.
+  await begin(api({}, { write: "lost", load: "failAfterWrite" }));
+  await waitStates(page, ["outcomeUnknown"]);
+  use(api({ tokens: ROWS.slice(1) }));
+  await press(page, "#agentTokensRetry");
+  await waitStates(page, ["tokenGone"]);
+  await expectFocus(page, "agentTokensNotice", "removed elsewhere, loaded again");
+  await assertInView(page, "#agentTokensNotice", "removed elsewhere, loaded again");
+
+  use(api({}, { write: "lost", after: [CREATED, ...ROWS] }));
+  await openPanel(page);
+  await fillLongest(page);
+  await press(page, "#agentTokensCreateBtn");
+  await waitStates(page, ["createdLost"]);
+  await expectFocus(page, `agent-token-item-${CREATED.id}`, "created, answer lost");
+  await assertInView(page, `[data-testid="agent-token-error-${CREATED.id}"]`, "created, answer lost");
+
+  // Refused: the question about the shared token stays, with the reason under it.
+  use(api({ tokens: [] }, { write: "fail" }));
+  await openPanel(page);
+  await press(page, "#agentTokensLegacyToggle");
+  await press(page, "#agentTokensLegacyConfirmYes");
+  await waitStates(page, ["legacyError", "legacyConfirm"]);
+  await expectFocus(page, "agentTokensLegacyConfirmYes", "shared token: failed");
+  await assertInView(page, "#agentTokensStatus", "shared token: failed");
+  await close();
+}
+
+const P5: Record<string, () => Promise<unknown>> = { onlyTheWayOut, oneAtATime, noAnswer, saysWhenAndWhy, rotateRequests, afterFailure, onlyCopy, namesAllowed };
+const P6: Record<string, () => Promise<unknown>> = {
+  working: async () => {
+    for (const size of SIZES) await Promise.all(LANGS.map((lang) => saysItIsWorking(lang, size)));
+  },
+  byHand: () => Promise.all(LANGS.map(copiedByHand)),
+  fiveMinutes: () => Promise.all(SIZES.flatMap((size) => [true, false].map((anchors) => fiveMinutes(size, anchors)))),
+  openedAgain: () => Promise.all(SIZES.flatMap((size) => [true, false].map((motion) => saysSoWhenOpenedAgain(size, motion)))),
+  elsewhere: changedElsewhere,
+};
+
+/** Runs all of them and then fails with everything that went wrong. `PANEL_ONLY=a,b` picks some by name. */
+async function runAll(checks: Record<string, () => Promise<unknown>>, together: boolean): Promise<void> {
+  const only = process.env.PANEL_ONLY?.split(",");
+  const failed: string[] = [];
+  const run = async ([name, check]: [string, () => Promise<unknown>]) => {
+    await check().catch((e: Error) => failed.push(`${name}: ${e.message}`));
+  };
+  const picked = Object.entries(checks).filter(([name]) => !only || only.includes(name));
+  if (together) await Promise.all(picked.map(run));
+  else for (const one of picked) await run(one);
+  assert.deepEqual(failed, []);
+}
+
+/** `PANEL_PARTS=2,3` runs only those parts while working on them; the suite runs all six. */
+const parts = new Set((process.env.PANEL_PARTS ?? "1,2,3,4,5,6").split(","));
 
 try {
   if (parts.has("1")) {
@@ -1066,8 +1445,12 @@ try {
   }
 
   if (parts.has("5")) {
-    await Promise.all([onlyTheWayOut(), oneAtATime(), noAnswer(), saysWhenAndWhy(), rotateRequests(), afterFailure(), onlyCopy(), namesAllowed()]);
+    await runAll(P5, true);
     console.log("PASS P-5 shows only what is known; one change at a time; the only copy is kept");
+  }
+  if (parts.has("6")) {
+    await runAll(P6, false);
+    console.log("PASS P-6 waiting is said and moves nothing; what changed is in view and in focus");
   }
   assert.deepEqual(errors, [], "browser errors/dialogs");
   console.log("PASS agent-tokens-panel.e2e");
