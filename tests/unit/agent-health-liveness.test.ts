@@ -25,6 +25,7 @@ import { createApp, VERSION } from "../../src/server/index";
 import { mergeBots } from "../../src/server/inbox";
 import { buildAllowedHosts } from "../../src/server/security";
 import type { BotStatus } from "../../src/shared/types";
+import { EXIT_WITH_PARENT, track } from "../fixtures/children";
 
 const temps: string[] = [];
 function makeTmp(prefix = "sd-u5-"): string {
@@ -793,7 +794,7 @@ describe("GET /api/inbox/health, activity recording, /api/bots, and GET /api/hea
     const dir = makeTmp("sd-u5-sigterm-");
     const secret = "tok_" + randomUUID().replace(/-/g, "") + randomUUID().replace(/-/g, "");
     const serverEntry = resolve(import.meta.dir, "../../src/server/index.ts");
-    const proc = Bun.spawn([process.execPath, serverEntry], {
+    const proc = track(Bun.spawn([process.execPath, ...EXIT_WITH_PARENT, serverEntry], {
       env: {
         ...process.env,
         SWIPEDECK_DATA_DIR: dir,
@@ -807,7 +808,7 @@ describe("GET /api/inbox/health, activity recording, /api/bots, and GET /api/hea
       },
       stdout: "pipe",
       stderr: "pipe",
-    });
+    }));
 
     // Read stdout until listening port appears.
     const reader = proc.stdout.getReader();

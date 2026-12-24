@@ -1088,6 +1088,7 @@ export function createMcpHandler(cfg: McpConfig) {
       if (last !== null && (remaining <= 0 || signal.aborted)) break;
       if (last === null && (remaining <= 0 || signal.aborted) && lastTransient) throw lastTransient;
       const slice = Math.min(remaining, waitSliceMs);
+      const sentAt = Date.now();
       try {
         // First read is immediate (an already-settled ask returns at once); later reads long-poll one slice.
         const path =
@@ -1110,6 +1111,8 @@ export function createMcpHandler(cfg: McpConfig) {
         await pause(Math.min(TRANSIENT_RETRY_MS, Math.max(0, deadline - Date.now())), signal);
         continue;
       }
+      // A server or proxy that says "pending" at once, instead of holding the request, must not become a tight loop.
+      if (last.status === "pending") await pause(Math.min(TRANSIENT_RETRY_MS, slice - (Date.now() - sentAt)), signal);
       round++;
       if (last.status === "pending" && !signal.aborted && deadline - Date.now() > 0 && round < totalSlices && hasProgressToken && cfg.notify) {
         const elapsed = Math.round((Date.now() - startedAt) / 1000);
