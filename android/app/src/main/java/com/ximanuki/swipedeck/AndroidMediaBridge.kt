@@ -1098,7 +1098,8 @@ class AndroidMediaBridge(
                         continue
                     }
 
-                    if (status !in 200..299) {
+                    // Only 200 carries the whole file. A 206 is a part of it, and its Content-Length is that of the part.
+                    if (status != HttpURLConnection.HTTP_OK) {
                         return FetchMediaResult.Error("http-$status")
                     }
 

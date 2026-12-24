@@ -1133,6 +1133,58 @@ describe("FullscreenController save & share actions", () => {
     expect(sheets).toBe(0);
   });
 
+  test("only a 200 is the whole file: any other answer is saved, shared, copied and downloaded nowhere", async () => {
+    const failed = { status: "error", reason: "network" };
+    const nav = navigator as unknown as Record<string, unknown>;
+    const g = globalThis as Record<string, unknown>;
+    const createObjectURL = URL.createObjectURL;
+    let handedOver: string[] = [];
+    URL.createObjectURL = () => { handedOver.push("download"); return "blob:x"; };
+    g.ClipboardItem = class { constructor(readonly data: Record<string, Promise<Blob>>) {} };
+    nav.clipboard = {
+      write: async ([item]: { data: Record<string, Promise<Blob>> }[]) => { await item!.data["image/png"]; handedOver.push("copy"); },
+    };
+    const share = () => mediaActions.shareMediaAsset(png("a"), target);
+    const ways: Record<string, () => Promise<unknown>> = {
+      "picked file": async () => {
+        const { file } = pickedFile({ content: "THE OLD FILE" });
+        const result = await mediaActions.saveMediaAsset(target);
+        handedOver.push(...file.log);
+        if (file.removed) handedOver.push("removed");
+        return result;
+      },
+      "download": () => {
+        delete (window as unknown as Record<string, unknown>).showSaveFilePicker;
+        return mediaActions.saveMediaAsset(target);
+      },
+      "copy": share,
+      "share sheet": () => {
+        nav.canShare = () => true;
+        nav.share = async () => { handedOver.push("sheet"); };
+        return share();
+      },
+    };
+    const wrong: unknown[] = [];
+    try {
+      for (const [way, run] of Object.entries(ways)) {
+        for (const status of [200, 206, 203, 204]) {
+          handedOver = [];
+          // Its own Content-Length fits: the status alone tells that this is a part.
+          globalThis.fetch = (async () => new Response(status === 204 ? null : new Blob(["PART"], { type: "image/png" }), {
+            status,
+            headers: status === 206 ? { "Content-Length": "4", "Content-Range": "bytes 0-3/4000" } : {},
+          })) as unknown as typeof fetch;
+          const result = await run();
+          const refused = Bun.deepEquals(result, failed) && handedOver.length === 0;
+          if (refused !== (status !== 200)) wrong.push([way, status, result, handedOver]);
+        }
+      }
+    } finally {
+      URL.createObjectURL = createObjectURL;
+    }
+    expect(wrong).toEqual([]);
+  });
+
   test("a failed write never commits its half: abort() where there is one, and no close() where there is none", async () => {
     for (const abort of [true, false]) {
       const { file } = pickedFile({ content: "THE OLD FILE", abort, writeFails: true });

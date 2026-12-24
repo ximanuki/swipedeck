@@ -296,16 +296,17 @@ for (const [kind, status, code, text] of CODES)
 
 // ---- O3 / O4 / O5 -----------------------------------------------------------------------------
 const BODY = "x".repeat(2000);
-const LENGTHS: Array<[string, Record<string, string>, boolean]> = [
+const LENGTHS: Array<[string, Record<string, string>, boolean, number?]> = [
   ["O3 短い", { "x-swipedeck-length": "4000" }, false],
   ["O3 長い", { "x-swipedeck-length": "1000" }, false],
+  ["O3 一部だけ（206）", { "content-range": "bytes 0-1999/4000" }, false, 206],
   ["O4 一致", { "x-swipedeck-length": "2000" }, true],
 ];
-for (const [name, headers, saved] of LENGTHS)
+for (const [name, headers, saved, status = 200] of LENGTHS)
   add(name, async (browser) => {
     const { ctx, page } = await open(browser, "browser");
     try {
-      await page.route("**/*download=1*", (route) => route.fulfill({ status: 200, contentType: "image/png", headers, body: BODY }));
+      await page.route("**/*download=1*", (route) => route.fulfill({ status, contentType: "image/png", headers, body: BODY }));
       await openViewer(page);
       await page.click(SAVE);
       await page.waitForFunction(() => window.__m.notices.length > 0);

@@ -499,7 +499,8 @@ async function receiveMedia(href: string, opts: { signal?: AbortSignal; onWait?:
   onWait?.(true);
   try {
     const res = await fetch(href, { credentials: "same-origin", cache: "no-store", signal });
-    if (!res.ok) return failed(httpFailReason(res.status));
+    // Only 200 carries the whole file. A 206 is a part of it, and its Content-Length is that of the part.
+    if (res.status !== 200) return failed(httpFailReason(res.status));
     const blob = await readBody(res, () => onWait?.(true));
     if (signal?.aborted) return failed("closed");
     const size = expectedLength(res.headers);
