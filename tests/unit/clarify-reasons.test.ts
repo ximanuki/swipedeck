@@ -34,7 +34,7 @@ const LANGS: ClarifyLang[] = ["ja", "en"];
 describe("the table of reasons", () => {
   test("every reason is complete, in both languages, and no two say the same", () => {
     for (const lang of LANGS) {
-      for (const pick of [(w: Wording) => w.title, (w: Wording) => w.hint, (w: Wording) => w.step, (w: Wording) => w.show.title, (w: Wording) => w.show.hint, (w: Wording) => w.show.action]) {
+      for (const pick of [(w: Wording) => w.title, (w: Wording) => w.hint, (w: Wording) => w.step, (w: Wording) => w.lines.join(" "), (w: Wording) => w.show.lines.join(" "), (w: Wording) => w.show.hint, (w: Wording) => w.show.action]) {
         const texts = CLARIFY_KNOWN_IDS.map((id) => pick(clarifyRow(id)[lang]));
         for (const text of texts) expect(text).toMatch(/\S/);
         expect(new Set(texts).size).toBe(CLARIFY_KNOWN_IDS.length);
@@ -45,14 +45,15 @@ describe("the table of reasons", () => {
     for (const row of CLARIFY_ROWS) expect(Object.keys(icons)).toContain(`clarify_${row.id}`);
   });
 
-  test("a first line is the start of its title and leaves no single character behind", () => {
-    for (const lang of LANGS) {
-      for (const { [lang]: words } of CLARIFY_ROWS) {
-        if (!words.firstLine) continue;
-        expect(words.title).toStartWith(words.firstLine);
-        expect(words.title.slice(words.firstLine.length).trim().length).toBeGreaterThan(1);
-      }
+  test("a button's name takes two lines; in Japanese it is the title that messages use", () => {
+    for (const row of CLARIFY_ROWS) {
+      expect(row.ja.lines.join("")).toBe(row.ja.title.replace(" ", ""));
+      for (const lang of LANGS) for (const line of [...row[lang].lines, ...row[lang].show.lines]) expect(line.trim().length).toBeGreaterThan(1);
     }
+  });
+
+  test("the two reasons that open a panel come first", () => {
+    expect(CLARIFY_REASON_IDS.slice(0, 2)).toEqual(["term", "visual"]);
   });
 
   test("groups are used, in order, and never split up", () => {
@@ -73,13 +74,16 @@ describe("the table of reasons", () => {
     for (const doc of ["docs/INTEGRATIONS.md", "docs/REFERENCE.md", "README.md"]) for (const id of CLARIFY_REASON_IDS) expect(read(doc)).toContain(`\`${id}\``);
   });
 
-  test("ways to show it: complete, and the screen uses the same names", () => {
+  test("ways to show it: complete, each with a picture; the screen uses the same names, shorter in English", () => {
     for (const [lang, words] of [["ja", JA], ["en", EN]] as const) {
       expect(Object.keys(CLARIFY_VISUAL_TEXT[lang])).toEqual([...CLARIFY_VISUAL_STYLES]);
       const text = words as Record<string, string>;
       for (const style of CLARIFY_VISUAL_STYLES) {
         expect(CLARIFY_VISUAL_TEXT[lang][style].step).toMatch(/\S/);
-        expect(text[`clarify.visual.${style}.name`]).toBe(CLARIFY_VISUAL_TEXT[lang][style].name);
+        const name = text[`clarify.visual.${style}.name`]!;
+        if (lang === "ja") expect(name).toBe(CLARIFY_VISUAL_TEXT.ja[style].name);
+        else expect(name.length).toBeWithin(1, 9);
+        expect(Object.keys(icons)).toContain(`show_${style}`);
         expect(text[`clarify.visual.${style}.note`]).toMatch(/\S/);
         if (style !== "auto") expect(text[`clarify.visual.${style}.hint`]).toMatch(/\S/);
       }

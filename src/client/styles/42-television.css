@@ -214,13 +214,15 @@ html[data-design=onair] {
   #clarifySheet #clarifyBody {gap:8px; padding:1px 2px 4px;display:flex;flex-direction:column;}
   #clarifyReasons .reason {background:var(--card);border:1.5px solid color-mix(in srgb,var(--ink-primary) 23%,var(--option-bg));border-radius:14px;}
   #clarifyReasons .reason b {font:620 calc(13.5px * var(--font-scale))/1.3 var(--panel-type);font-synthesis:none;}
-  #clarifyReasons .reason[aria-checked=true] {background:var(--option-selected-bg);border-color:var(--ink-primary);box-shadow:0 2px var(--ink-primary);}
+  #clarifyReasons .reason[aria-checked=true] {background:var(--option-selected-bg);border:2px solid var(--ink-primary);box-shadow:0 2px var(--ink-primary);}
   #clarifyReasons .reason[aria-checked=true] .reason-dot {background:var(--ink-primary);border-color:var(--ink-primary);color:var(--option-selected-bg);}
-  #clarifySheet .visual-pick {background:var(--panel-well);border-color:var(--ink-primary);border-radius:14px;}
+  #clarifySheet .cl-panel {background:var(--option-selected-bg);border-color:var(--ink-primary);border-radius:14px;}
+  #clarifySheet .cl-way {background:var(--card);border-color:var(--panel-line);border-radius:11px;}
+  #clarifySheet .cl-way[aria-checked=true] {background:var(--ink-primary);border-color:var(--ink-primary);color:var(--card);}
   #clarifySheet .cl-preview {background:var(--panel-well);border-color:var(--panel-line);border-radius:13px;}
   #clarifySheet .chip {background-color:var(--card);border-color:var(--panel-line);border-radius:11px;font-weight:510;}
   #clarifySheet .chip:is([aria-pressed=true],[aria-checked=true]) {background-color:var(--ink-primary);color:var(--card)}
-  #clarifySheet textarea {border-radius:13px; background:var(--card);border-color:var(--panel-line);padding:10px 12px;}
+  #clarifySheet textarea {border-radius:13px; background:var(--card);border-color:var(--panel-line);padding:13px 12px;}
   #clarifySheet .dr-target .bot-av {width:39px;height:39px;object-fit:cover;}
   #clarifySheet #clarifySend, #themeEditor #themeSave {border-radius:13px; min-height:46px; background:var(--cta-bg);color:var(--cta-ink);font-weight:630;border:1px solid var(--ink-primary);box-shadow:0 2px var(--ink-primary);}
   #clarifySheet #clarifySend:disabled {color:var(--ink-muted);background:var(--panel-hit);border-color:transparent;box-shadow:none;opacity:.88;}

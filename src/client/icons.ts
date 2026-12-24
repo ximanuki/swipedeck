@@ -6,6 +6,7 @@ import {
   List, SlidersHorizontal, LockKeyhole, Search, Undo2, X, Plus, RefreshCw, PenTool, Terminal, Cloud, NotebookPen, Layers3,
   Compass, Mic, Reply, Scale, Copy, TextCursor, Link, Home, Archive, Pin, PinOff, Trash2, Download,
 } from "lucide";
+import { clarifyIcons } from "./clarify-icons";
 
 const tea = [
   ["path", { d: "M3 11h15v2a7 7 0 0 1-7 7h-1a7 7 0 0 1-7-7zM18 12h1a2.5 2.5 0 0 1 0 5h-2.25M5 21h12" }],
@@ -31,10 +32,7 @@ export const icons = {
   history: History, help: CircleHelp, book: BookOpen, back: Undo2, done: Layers,
   down: ChevronDown, chevronRight: ChevronRight, check: Check, box: Box, pen: PenTool, code: Terminal, cloud: Cloud, notes: NotebookPen, layers: Layers3,
   mic: Mic,
-  // 分からん: one picture per reason, named clarify_<id in src/shared/clarify-reasons.ts>.
-  clarify_term: BookOpen, clarify_visual: Images, clarify_dense: AlignLeft, clarify_access: Link,
-  clarify_consequence: Scale, clarify_verify: Search, clarify_discuss: MessageCircle,
-  clarify_remix: Split, clarify_reframe: Compass,
+  ...clarifyIcons,
   reply: Reply, copy: Copy, textSelect: TextCursor, link: Link, home: Home, archive: Archive, pin: Pin, pinOff: PinOff, trash: Trash2, download: Download,
 } as const;
 

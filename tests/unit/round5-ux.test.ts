@@ -164,7 +164,7 @@ describe("Round 5 Part B: Cmd+Enter / Ctrl+Enter submit shortcuts", () => {
     const count = makeEl(doc, "span", "clarifyCount");
     const reasons = makeEl(doc, "div", "clarifyReasons");
     const visualPick = makeEl(doc, "section", "visualPick");
-    visualPick.append(makeEl(doc, "h4", "visualPickTitle"), makeEl(doc, "div", "visualChips"), makeEl(doc, "p", "visualNote"));
+    visualPick.append(makeEl(doc, "div", "visualChips"), makeEl(doc, "p", "visualNote"));
     const termPick = makeEl(doc, "section", "termPick");
     termPick.hidden = true;
     const termChips = makeEl(doc, "div", "termChips");
@@ -179,7 +179,9 @@ describe("Round 5 Part B: Cmd+Enter / Ctrl+Enter submit shortcuts", () => {
     const voiceText = makeEl(doc, "span", "clarifyVoiceBtnText");
     voiceBtn.appendChild(voiceText);
     const voiceStatus = makeEl(doc, "span", "clarifyVoiceStatus");
-    reasons.append(termPick, visualPick);
+    const panel = makeEl(doc, "div", "clarifyPanel");
+    panel.append(termPick, visualPick);
+    reasons.append(panel);
     body.append(target, count, stale, reasons, chipsFrame, chipForm, note, voiceBtn, voiceStatus);
     const sendBtn = makeEl(doc, "button", "clarifySend") as HTMLButtonElement;
     sendBtn.disabled = true;

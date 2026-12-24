@@ -3,7 +3,8 @@
 #clarifyBackdrop { padding-bottom: var(--clarify-kb, 0px); }
 #clarifySheet { max-height: min(92dvh, calc(100dvh - var(--clarify-kb, 0px) - 8px)); padding: 9px 15px calc(10px + var(--sab, 0px)); }
 #clarifySheet :is(button, input, textarea) { -webkit-tap-highlight-color: transparent; }
-#clarifySheet :is(h3, h4, small, p) { margin: 0; }
+#clarifySheet :is(h4, p) { margin: 0; }
+#clarifySheet ::placeholder { color: var(--ink-secondary); opacity: 1; }
 #clarifyBody { flex: 0 1 auto; gap: 8px; padding: 2px; margin-inline: -2px; }
 #clarifyBody > * { flex: none; }
 #clarifySheet .cl-sr,
@@ -14,79 +15,95 @@
 /* Where it goes, and how many reasons are picked. */
 #clarifySheet .cl-target-row { display: flex; align-items: center; gap: 8px; }
 #clarifySheet .cl-target-row .dr-target { flex: 1 1 auto; min-width: 0; padding-block: 4px; }
-#clarifySheet :is(.tp-kicker, .tp-lock) { font-size: max(11px, calc(10.5px * var(--font-scale))); }
-#clarifySheet .btn.sm { flex: none; white-space: nowrap; }
+#clarifySheet :is(.tp-kicker, .tp-lock, .tp-step) { font-size: max(11px, calc(10.5px * var(--font-scale))); }
+#clarifySheet .dr-target { font-size: max(11px, calc(12px * var(--font-scale))); }
+#clarifySheet :is(.tp-title, .tp-prompt) { font-size: max(11px, calc(11.5px * var(--font-scale))); }
+#clarifySheet .btn.sm { flex: none; min-width: 52px; white-space: nowrap; }
 #clarifySheet .cl-count {
   flex: none; padding: 3px 8px; border-radius: var(--r-pill); corner-shape: var(--corner-curve-pill, round);
   background: var(--option-selected-bg); color: var(--ink-primary);
   font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap;
 }
 
-/* Reasons */
-#clarifyReasons { display: flex; flex-direction: column; gap: 12px; }
-/* The layout of the buttons is these rules and the narrow ones further down. A panel (.term-pick, .visual-pick) is put
-   after the last button on the line of the button that opens it, so it only has to span every column. */
-#clarifySheet .cl-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
-#clarifySheet .cl-group > :not(.reason), #clarifySheet .reason:nth-of-type(odd):last-of-type { grid-column: 1 / -1; }
-#clarifySheet .cl-group-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
-#clarifySheet .cl-group-head h3 { font-size: calc(12.5px * var(--font-scale)); font-weight: 800; line-height: 1.4; }
-#clarifySheet .cl-group-head small { font-size: 11px; line-height: 1.4; color: var(--ink-secondary); text-align: end; }
+/* Reasons: tiles, three to a line, or two where the longest name would not fit (further down). The layout is these two
+   numbers: the panel goes under the first line and points at the first two tiles whatever they are. */
+#clarifySheet { --cl-cols: 3; --cl-ways: 5; }
+#clarifyReasons { position: relative; display: grid; grid-template-columns: repeat(var(--cl-cols), minmax(0, 1fr)); gap: 7px; }
+#clarifySheet .cl-group { display: contents; }
 #clarifySheet .reason {
-  min-width: 0; min-height: 48px; display: flex; align-items: center; gap: 7px; padding: 6px 10px; text-align: start;
+  position: relative; min-width: 0; min-height: 94px; padding: 13px 4px 9px;
+  display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;
   border: 1px solid var(--border); background: var(--sheet-well-bg); color: var(--ink-primary);
   border-radius: calc(var(--r-opt) * var(--corner-k)); corner-shape: var(--corner-curve, round);
 }
-#clarifySheet .reason > .line-icon { flex: none; width: 16px; height: 16px; color: var(--ink-secondary); }
-#clarifySheet .reason-copy { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; }
+#clarifySheet .reason > .line-icon { width: 32px; height: 32px; stroke-width: 2; overflow: visible; }
 #clarifySheet .reason b {
-  min-width: 0; font-size: calc(12.5px * var(--font-scale)); font-weight: 700; line-height: 1.3;
-  word-break: auto-phrase; overflow-wrap: anywhere; text-wrap: balance;
+  min-width: 0; font-size: max(11px, calc(12.5px * var(--font-scale))); font-weight: 700; line-height: 1.3;
+  word-break: keep-all; overflow-wrap: anywhere;
   font-synthesis: weight; /* buttons switch it off, and the text face has no bold */
 }
-#clarifySheet .reason-part { display: inline-block; }
-#clarifySheet .reason-tag {
-  padding: 0 5px; border: 1px solid var(--border-strong); border-radius: 6px;
-  font-size: 11px; font-weight: 650; line-height: 1.25; color: var(--ink-secondary); white-space: nowrap;
-}
+#clarifySheet .reason b > span { display: block; }
 #clarifySheet .reason-dot {
-  flex: none; width: 18px; height: 18px; display: grid; place-items: center;
-  border: 1.5px solid var(--border-strong); border-radius: 50%; corner-shape: round; color: transparent;
+  position: absolute; top: 6px; right: 6px; width: 18px; height: 18px; display: grid; place-items: center;
+  border-radius: 50%; corner-shape: round; background: var(--cta-bg); color: var(--cta-ink);
+  opacity: 0; scale: .6; transition: scale 160ms cubic-bezier(.22, 1, .36, 1);
 }
-#clarifySheet .reason-dot .line-icon { width: 12px; height: 12px; stroke-width: 3; }
-#clarifySheet .reason[aria-checked="true"] { background: var(--option-selected-bg); border-color: var(--selected-accent-bar); }
-#clarifySheet .reason[aria-checked="true"] :is(.line-icon, .reason-tag) { color: inherit; }
-#clarifySheet .reason[aria-checked="true"] .reason-dot { background: var(--cta-bg); border-color: var(--cta-bg); color: var(--cta-ink); }
+#clarifySheet .reason-dot .line-icon { width: 12px; height: 12px; stroke-width: 3.2; }
+/* Picked: a thick edge and the check, so it does not hang on the color. The padding gives the edge its extra pixel. */
+#clarifySheet .reason[aria-checked="true"] {
+  padding: 12px 3px 8px; border: 2px solid var(--selected-accent-bar); background: var(--option-selected-bg);
+}
+#clarifySheet .reason[aria-checked="true"] .reason-dot { opacity: 1; scale: 1; }
 body[data-variant] #clarifySheet .reason[aria-checked="true"],
-body[data-variant] #clarifySheet :is(.visual-pick, .cl-count) { color: var(--personal-selection-ink); }
+body[data-variant] #clarifySheet :is(.cl-panel, .cl-count) { color: var(--personal-selection-ink); }
 
-/* Unknown words, and how to show it: both open right under the row that asked for them. */
-#clarifySheet :is(.term-pick, .visual-pick) h4 { font-size: calc(12.5px * var(--font-scale)); font-weight: 750; line-height: 1.4; }
-#clarifySheet .term-pick { padding: 2px 0 4px; border-top: 0; }
-#clarifySheet .term-chips { gap: 8px 6px; }
-#clarifySheet .visual-pick {
-  position: relative; display: flex; flex-direction: column; gap: 6px; margin-top: 3px; padding: 7px 10px;
-  border: 1px solid var(--selected-accent-bar); background: var(--option-selected-bg);
+/* What "言葉が難しい" and "画面・図で見たい" ask next: one panel for both. */
+#clarifySheet .cl-panel {
+  position: relative; grid-column: 1 / -1; grid-row: 2; min-width: 0; margin: 1px 0 3px; padding: 8px;
+  display: flex; flex-direction: column; gap: 12px;
+  border: 1px solid var(--selected-accent-bar); background: var(--option-selected-bg); color: var(--ink-primary);
   border-radius: calc(var(--r-opt) * var(--corner-k)); corner-shape: var(--corner-curve, round);
 }
-#clarifySheet .visual-pick::before {
-  content: ""; position: absolute; top: -6px; left: var(--clarify-from); width: 10px; height: 10px;
+/* The middle of the first and the second tile: a tile and its 7px gap repeat every (width + 7px) / columns. */
+#clarifySheet .cl-panel::before, #clarifySheet .cl-panel::after {
+  content: ""; position: absolute; top: -8px; left: calc((100% + 9px) / var(--cl-cols) * .5 - 4.5px); width: 14px; height: 14px;
   background: inherit; border: inherit; border-width: 1px 0 0 1px; transform: translateX(-50%) rotate(45deg);
 }
-#clarifySheet .visual-pick[data-under="whole"]::before { left: 34px; }
-#clarifySheet .term-pick:not([hidden]) + .visual-pick::before { display: none; }
-#clarifySheet .vp-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 2px 8px; }
-#clarifySheet :is(.vp-head small, .vp-note) { font-size: calc(11px * var(--font-scale)); line-height: 1.45; opacity: .85; }
-#clarifySheet .vp-chips { display: flex; flex-wrap: wrap; gap: 8px 6px; }
-#clarifySheet .vp-chips .chip { position: relative; height: auto; min-height: 36px; padding: 4px 12px; font-size: calc(12px * var(--font-scale)); }
-#clarifySheet .vp-chips .chip::after { content: ""; position: absolute; inset: 50% 0 auto; height: 44px; transform: translateY(-50%); }
-#clarifySheet .vp-chips .chip[aria-checked="true"] { background: var(--cta-bg); border-color: var(--cta-bg); color: var(--cta-ink); }
+#clarifySheet .cl-panel::after { left: calc((100% + 9px) / var(--cl-cols) * 1.5 - 4.5px); }
+#clarifySheet .cl-panel:has(> .term-pick[hidden])::before, #clarifySheet .cl-panel:has(> .visual-pick[hidden])::after { display: none; }
+#clarifySheet .cl-panel > section { position: relative; z-index: 1; min-width: 0; padding: 0; border: 0; }
+#clarifySheet .cl-panel h4 { margin: 0 2px 6px; font-size: max(11px, calc(12px * var(--font-scale))); font-weight: 700; line-height: 1.4; }
+#clarifySheet .term-pick { gap: 0; }
+#clarifySheet .term-chips { gap: 6px; margin-bottom: 6px; }
+#clarifySheet .cl-ways { display: grid; grid-template-columns: repeat(var(--cl-ways), minmax(0, 1fr)); gap: 5px; }
+#clarifySheet :is(.cl-way, .term-chips .chip) {
+  min-width: 52px; min-height: 52px; border: 1px solid var(--border); background: var(--sheet-well-bg); color: var(--ink-primary);
+  border-radius: calc(9px * var(--corner-k)); corner-shape: var(--corner-curve, round);
+  font-size: max(11px, calc(11.5px * var(--font-scale))); font-weight: 700; font-synthesis: weight; line-height: 1.2;
+}
+#clarifySheet .cl-way {
+  padding: 6px 0 5px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  letter-spacing: -.01em; white-space: nowrap;
+}
+#clarifySheet .cl-way .line-icon { width: 20px; height: 20px; stroke-width: 2; }
+#clarifySheet .term-chips .chip { height: auto; padding: 6px 14px; text-align: center; }
+#clarifySheet :is(.cl-way[aria-checked="true"], .term-chips .chip[aria-pressed="true"]) {
+  background: var(--cta-bg); border-color: var(--cta-bg); color: var(--cta-ink);
+}
+#clarifySheet .term-chips .lex-empty { margin-inline: 2px; color: inherit; }
+#clarifySheet .term-add > * { min-height: 52px; }
 
 /* Quick phrases: one row that scrolls sideways, faded on the side with more. */
 #clarifySheet .clarify-chips {
-  flex-wrap: nowrap; margin: -4px -2px; padding: 4px 2px;
+  flex-wrap: nowrap; margin: -8px -2px; padding: 8px 2px;
   overflow-x: auto; overscroll-behavior-x: contain; touch-action: pan-x pan-y;
 }
 #clarifySheet .clarify-chips > * { flex: none; }
+/* 52px to press, however small it is drawn. */
+#clarifySheet :is(.dr-chips .chip, #clarifyClose, #clarifySend) { position: relative; }
+#clarifySheet :is(.dr-chips .chip, #clarifyClose, #clarifySend)::after {
+  content: ""; position: absolute; inset: 50% 0 auto; height: max(100%, 52px); transform: translateY(-50%);
+}
 #clarifySheet .cl-chips-frame[data-overflow="end"] > .clarify-chips { mask-image: linear-gradient(to left, rgb(0 0 0 / .2), #000 36px); }
 #clarifySheet .cl-chips-frame[data-overflow="start"] > .clarify-chips { mask-image: linear-gradient(to right, rgb(0 0 0 / .2), #000 36px); }
 #clarifySheet .cl-chips-frame[data-overflow="both"] > .clarify-chips {
@@ -96,9 +113,9 @@ body[data-variant] #clarifySheet :is(.visual-pick, .cl-count) { color: var(--per
 
 /* Note and dictation */
 #clarifySheet .cl-note-row { display: flex; align-items: flex-end; gap: 7px; }
-#clarifySheet textarea { flex: 1 1 auto; min-height: 44px; max-height: 94px; padding: 9px 11px; line-height: 1.5; }
+#clarifySheet textarea { flex: 1 1 auto; min-height: 52px; max-height: 98px; padding: 13px 11px; line-height: 1.5; }
 #clarifySheet .voice-btn {
-  width: 44px; height: 44px; padding: 0; justify-content: center;
+  width: 52px; height: 52px; padding: 0; justify-content: center;
   border-radius: calc(var(--r-input) * var(--corner-k)); corner-shape: var(--corner-curve, round);
 }
 #clarifySheet .voice-btn .line-icon { width: 19px; height: 19px; }
@@ -108,51 +125,72 @@ body[data-variant] #clarifySheet :is(.visual-pick, .cl-count) { color: var(--per
   flex: none; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
   padding: 6px 11px; border: 1px solid var(--border); background: var(--sheet-well-bg);
   border-radius: calc(var(--r-opt) * var(--corner-k)); corner-shape: var(--corner-curve, round);
-  font-size: calc(11.5px * var(--font-scale)); line-height: 1.45; color: var(--ink-primary);
+  font-size: max(11px, calc(11.5px * var(--font-scale))); line-height: 1.45; color: var(--ink-primary);
 }
 #clarifySheet .cl-preview b { font-weight: 750; }
 #clarifySheet #clarifySend { flex: none; min-height: 46px; }
 
 /* Reaction: the state itself changes at once, only its color eases. */
-#clarifySheet :is(.reason, .chip, .voice-btn, #clarifySend, #clarifyClose) {
+#clarifySheet :is(.reason, .chip, .cl-way, .voice-btn, #clarifySend, #clarifyClose) {
   transition: scale 140ms cubic-bezier(.22, 1, .36, 1), background-color 140ms, border-color 140ms;
 }
-#clarifySheet :is(.reason, .chip, .voice-btn, #clarifySend, #clarifyClose):active:not(:disabled) { scale: .97; transition-duration: 80ms; }
-#clarifySheet :is(.reason:nth-of-type(odd):last-of-type, #clarifySend):active:not(:disabled) { scale: .985; }
-#clarifySheet :is(.reason, .chip, .voice-btn):focus-visible { outline: 2px solid var(--focus-ring, var(--selected-accent-bar)); outline-offset: 1px; }
+#clarifySheet :is(.reason, .chip, .cl-way, .voice-btn, #clarifySend, #clarifyClose):active:not(:disabled) { scale: .97; transition-duration: 80ms; }
+#clarifySheet #clarifySend:active:not(:disabled) { scale: .985; }
+#clarifySheet :is(.reason, .chip, .cl-way, .voice-btn):focus-visible { outline: 2px solid var(--focus-ring, var(--selected-accent-bar)); outline-offset: 1px; }
 @media (hover: hover) and (pointer: fine) {
-  #clarifySheet :is(.reason[aria-checked="false"], .voice-btn):hover { border-color: var(--border-strong); }
+  #clarifySheet :is(.reason[aria-checked="false"], .cl-way[aria-checked="false"], .voice-btn):hover { border-color: var(--border-strong); }
 }
 @media (prefers-reduced-motion: no-preference) {
-  body:not([data-user-motion="off"]) #clarifySheet .visual-pick { animation: clarify-open 160ms cubic-bezier(.22, 1, .36, 1); }
+  body:not([data-user-motion="off"]) #clarifySheet .cl-panel { animation: clarify-open 160ms cubic-bezier(.22, 1, .36, 1); }
+  body:not([data-user-motion="off"]) #clarifySheet .reason[aria-checked="true"] > .line-icon { animation: clarify-pick 200ms cubic-bezier(.22, 1, .36, 1); }
 }
 @media (prefers-reduced-motion: reduce) {
-  #clarifySheet :is(.reason, .chip, .voice-btn, #clarifySend, #clarifyClose):active { scale: none !important; }
+  #clarifySheet :is(.reason, .chip, .cl-way, .voice-btn, #clarifySend, #clarifyClose):active { scale: none !important; }
+  #clarifySheet .reason-dot { transition: none; }
 }
-body[data-user-motion="off"] #clarifySheet :is(.reason, .chip, .voice-btn, #clarifySend, #clarifyClose):active { scale: none; }
+body[data-user-motion="off"] #clarifySheet :is(.reason, .chip, .cl-way, .voice-btn, #clarifySend, #clarifyClose):active { scale: none; }
+body[data-user-motion="off"] #clarifySheet .reason-dot { transition: none; }
 @keyframes clarify-open { from { opacity: 0; transform: translateY(-4px); } }
+@keyframes clarify-pick { from { transform: scale(.84); } }
+
+/* Windows' high contrast drops backgrounds: what is chosen in the panel takes the system's own highlight. */
+@media (forced-colors: active) {
+  #clarifySheet :is(.cl-way[aria-checked="true"], .term-chips .chip[aria-pressed="true"]) {
+    forced-color-adjust: none; background: Highlight; border-color: Highlight; color: HighlightText;
+  }
+}
 
 /* Square machines */
-html:is([data-design="eight"], [data-design="terminal"]) #clarifySheet :is(.reason, .reason-dot, .reason-tag, .chip, .cl-count, .visual-pick, .cl-preview, .voice-btn, textarea, input) {
+html:is([data-design="eight"], [data-design="terminal"]) #clarifySheet :is(.reason, .reason-dot, .chip, .cl-way, .cl-count, .cl-panel, .cl-preview, .voice-btn, textarea, input) {
   border-radius: 0; corner-shape: round;
 }
-html:is([data-design="eight"], [data-design="terminal"]) #clarifySheet .visual-pick::before { display: none; }
 
-/* Large text and narrow phones: one column. */
+/* Where the longest names would not fit: two tiles to a line, three ways to show it. */
+html[data-font-scale="xl"] #clarifySheet { --cl-ways: 3; }
 @media (max-width: 429px) {
-  html[data-font-scale="xl"] #clarifySheet .cl-group { grid-template-columns: minmax(0, 1fr); }
+  html[data-font-scale="lg"] #clarifySheet { --cl-ways: 3; }
+  html[data-font-scale="xl"] #clarifySheet { --cl-cols: 2; }
 }
-@media (max-width: 359px) {
-  #clarifySheet .cl-group-head small { display: none; }
+@media (max-width: 379px) {
+  html[data-font-scale="lg"] #clarifySheet { --cl-cols: 2; }
+  #clarifySheet .cl-panel { padding-inline: 6px; }
+  #clarifySheet .cl-ways { gap: 4px; }
+  #clarifySheet .cl-ways .cl-way { font-size: max(11px, calc(11px * var(--font-scale))); }
 }
 @media (max-width: 350px) {
-  #clarifySheet .cl-group { grid-template-columns: minmax(0, 1fr); }
+  #clarifySheet { --cl-cols: 2; --cl-ways: 3; }
   #clarifySheet #clarifyTitle { font-size: 16px; }
 }
 
 /* Low screens: landscape, or a keyboard. The note and the send button come first. */
 @media (max-height: 500px) {
   #clarifySheet { max-width: 640px; gap: 6px; padding-block: 8px calc(8px + var(--sab, 0px)); }
+}
+/* Landscape: the picture beside the name, so three lines of tiles stay in reach. */
+@media (max-height: 500px) and (min-width: 560px) {
+  #clarifySheet .reason { min-height: 52px; padding: 5px 24px 5px 14px; flex-direction: row; gap: 12px; text-align: start; }
+  #clarifySheet .reason[aria-checked="true"] { padding: 4px 23px 4px 13px; }
+  #clarifySheet .reason > .line-icon { width: 28px; height: 28px; }
 }
 @media (max-height: 500px) { #clarifySheet .cl-preview { -webkit-line-clamp: 1; padding-block: 4px; } }
 #clarifyBackdrop:is([data-room="tight"], [data-room="tiny"]) #clarifySheet { gap: 6px; padding-block: 8px; }

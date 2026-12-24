@@ -1,13 +1,14 @@
 // The 分からん sheet (#570): any number of reasons at once, and how to show it.
-//   S1  the layout, the only part that depends on it: what is in reach on each screen, low screens, and
-//       a panel opens right under the line of its button
+//   S1  the layout, the only part that depends on it: three tiles to a line (two with large text), what is
+//       in reach on each screen, low screens, and one panel under the first line that points at its tiles
 //   S2  nothing picked at first; several reasons, on and off; the line that says what the bot is told
 //   S3  how to show it: opens with its reason, starts at おまかせ, arrow keys, remembered while open
 //   S4  the quick phrases stay on one sideways row, with the add form outside it; the note grows to 3 lines
 //   S5  the words of a refused (409) request all come back
 //   S6  sent: the bot gets only the picked steps, in the language of the screen; the words reach the lexicon
 //   S7  On Air keeps its own words; 8-Bit / Terminal have square corners; largest text is never cut
-//   S8  dictation: a 44px microphone, a status line only while it matters, nothing at all without support
+//   S8  dictation: a 52px microphone, a status line only while it matters, nothing at all without support
+//   S10, S11 only a talk: the button and the message afterwards say so, in every theme and language
 //   S9  taken back before it is sent; names for a screen reader; no motion when the owner asked for none
 // Real Chrome + real server + fake Orca CLI. Synthetic fixtures only.
 
@@ -52,6 +53,8 @@ const reason = (id: string) => `[data-testid=clarify-reason-${id}]`;
 const style = (id: string) => `[data-testid=clarify-visual-${id}]`;
 const ALL = CLARIFY_ROWS.length;
 const ja = (id: (typeof CLARIFY_REASON_IDS)[number]) => clarifyRow(id).ja;
+/** The two lines of a tile's name. */
+const tile = (page: Page, id: string) => page.$$eval(`${reason(id)} b > span`, (ls) => ls.map((l) => l.textContent).join("|"));
 const SEND = "[data-testid=clarify-send-btn]";
 const checked = (page: Page) => page.$$eval("[data-testid^=clarify-reason-][aria-checked=true]", (bs) => bs.map((b) => (b as HTMLElement).dataset.reason!));
 const preview = async (page: Page) => (await page.locator("#clarifyPreview").innerText()).replace(/\s+/g, " ").trim();
@@ -139,7 +142,11 @@ const layout = (page: Page) =>
     const shown = [...document.querySelectorAll<HTMLElement>("#clarifySheet *")].filter((e) => e.getClientRects().length && !e.closest("svg"));
     return {
       visible: reasons.filter((r) => r.getBoundingClientRect().top >= body.top - 1 && r.getBoundingClientRect().bottom <= body.bottom + 1).length,
-      minHeight: Math.min(...reasons.map((r) => r.getBoundingClientRect().height)),
+      columns: reasons.filter((r) => r.getBoundingClientRect().top === reasons[0]!.getBoundingClientRect().top).length,
+      widest: Math.max(...reasons.map((r) => r.getBoundingClientRect().width)),
+      /** Everything that can be pressed and is under 52px, counting the invisible part around it. */
+      tight: [...document.querySelectorAll<HTMLElement>("#clarifySheet :is(button, input, textarea)")].filter((e) => e.getClientRects().length && Math.max(e.getBoundingClientRect().height, parseFloat(getComputedStyle(e, "::after").height) || 0) < 52).map((e) => e.id || e.className),
+      threeLines: reasons.filter((r) => { const b = r.querySelector("b")!; return b.getBoundingClientRect().height > parseFloat(getComputedStyle(b).lineHeight) * 2 + 1; }).map((r) => r.dataset.reason),
       sheetTop: box("#clarifySheet").top,
       sendBottom: box("#clarifySend").bottom,
       sendHeight: box("#clarifySend").height,
@@ -150,32 +157,76 @@ const layout = (page: Page) =>
     };
   });
 
+/** One card each: picks "discuss", then checks the button and what is said once it is sent. */
+async function talk({ open }: Rig, cases: Array<{ locale: string; design?: string; send: string; two: string; sent: RegExp }>): Promise<void> {
+  for (const { locale, design, send, two, sent } of cases) {
+    const page = await open(412, 915, { design, context: { locale } });
+    await page.click(reason("discuss"));
+    expect((await page.innerText(SEND)) === send && (await page.getAttribute(SEND, "aria-label")) === send, `talk ${await page.innerText(SEND)}`);
+    await page.click(reason("dense"));
+    expect((await page.innerText(SEND)) === two, `with another reason ${await page.innerText(SEND)}`);
+    await page.click(reason("dense"));
+    await page.click(SEND);
+    await page.click("#sendNowBtn");
+    await page.waitForFunction((text) => new RegExp(text).test(document.body.innerText), sent.source, { timeout: 8000 });
+    await page.context().close();
+  }
+}
+
 const steps: Record<string, (rig: Rig) => Promise<void>> = {
   S1: async ({ open }) => {
-    const check = async (w: number, h: number, all: boolean, opts: Parameters<typeof open>[2] = {}) => {
+    const check = async (w: number, h: number, columns: number, all: boolean, opts: Parameters<typeof open>[2] = {}) => {
       const page = await open(w, h, opts);
+      await page.$eval("#clarifySheet", (sheet) => Promise.all(sheet.getAnimations().map((a) => a.finished)).then(() => {}));
       const at = await layout(page);
-      const where = `${w}x${h} ${JSON.stringify(at)}`;
-      expect(at.sheetTop >= 0 && at.sendBottom <= h && at.sendHeight >= 44, `send button on screen ${where}`);
+      const where = `${w}x${h} ${JSON.stringify(opts)} ${JSON.stringify(at)}`;
+      const fits = (l: typeof at, when: string) =>
+        expect(l.sheetTop >= 0 && l.sendBottom <= h && !l.cut.length && !l.small.length && !l.tight.length && !l.threeLines.length && l.sideways <= 0, `${when}: send on screen, nothing cut, tiny, tight or on three lines ${w}x${h} ${JSON.stringify(l)}`);
+      fits(at, "opened");
+      expect(at.columns === columns, `${columns} tiles to a line ${where}`);
       if (all) expect(at.visible === ALL, `every reason without scrolling ${where}`);
-      expect(at.minHeight >= 44, `press height ${where}`);
-      expect(!at.cut.length && !at.small.length && at.sideways <= 0, `nothing cut or tiny ${where}`);
-      for (const [id, panel] of [["visual", "#visualPick"], ["term", "#termPick"]] as const) {
-        await page.click(reason(id));
-        const gap = await page.evaluate(([button, box]) => {
-          const b = document.querySelector(button!)!.getBoundingClientRect();
-          const p = document.querySelector(box!)!.getBoundingClientRect();
-          const between = [...document.querySelectorAll("[data-reason]")].filter((r) => r.getBoundingClientRect().top >= b.bottom - 1 && r.getBoundingClientRect().top < p.top).length;
-          return { below: p.top - b.bottom, between, wide: p.width > document.getElementById("clarifyReasons")!.clientWidth - 2 };
-        }, [reason(id), panel]);
-        expect(gap.below >= 0 && gap.between === 0 && gap.wide, `${panel} right under its line ${w}x${h} ${JSON.stringify(gap)}`);
-        if (all && id === "visual") expect((await layout(page)).visible === ALL || h < 900, `still every reason with it open ${w}x${h}`);
-        await page.click(reason(id));
+      expect(at.widest <= 220, `tiles are not stretched ${where}`);
+      // Whichever is pressed first, one panel holds both, words on top, and points at each picked tile.
+      const panel = () =>
+        page.evaluate(() => {
+          const box = document.getElementById("clarifyPanel")!;
+          const p = box.getBoundingClientRect();
+          const tiles = [...document.querySelectorAll<HTMLElement>("[data-reason]")].map((e) => ({ id: e.dataset.reason!, r: e.getBoundingClientRect() }));
+          const line = tiles.filter((t) => t.r.top === tiles[0]!.r.top);
+          return {
+            under: p.top - line[0]!.r.bottom,
+            next: tiles[line.length]!.r.top - p.bottom,
+            wide: p.width - document.getElementById("clarifyReasons")!.clientWidth,
+            shown: [...box.children].filter((s) => s.getClientRects().length).map((s) => s.id).join(),
+            points: (["::before", "::after"] as const).map((side) => {
+              const s = getComputedStyle(box, side);
+              const tile = tiles[side === "::before" ? 0 : 1]!.r;
+              return s.display === "none" ? null : Math.round(p.left + parseFloat(s.left) - tile.left - tile.width / 2);
+            }),
+          };
+        });
+      for (const [press, shown, points] of [["visual", "visualPick", [0, 1]], ["term", "termPick,visualPick", [1, 1]], ["visual", "termPick", [1, 0]], ["visual", "termPick,visualPick", [1, 1]]] as const) {
+        await page.click(reason(press));
+        const now = await panel();
+        const say = `panel after ${press} ${w}x${h} ${JSON.stringify(opts)} ${JSON.stringify(now)}`;
+        expect(now.under >= 0 && now.under < 16 && now.next >= 0 && now.next < 16 && Math.abs(now.wide) < 1 && now.shown === shown, say);
+        expect(now.points.every((x, i) => (points[i] ? x !== null && Math.abs(x) <= 2 : x === null)), `points at its tiles: ${say}`);
+        fits(await layout(page), `after ${press}`);
+      }
+      // Each tile can be brought into view, even on the lowest screen.
+      for (const id of CLARIFY_REASON_IDS) {
+        await page.locator(reason(id)).scrollIntoViewIfNeeded();
+        const seen = await page.$eval(reason(id), (e) => {
+          const r = e.getBoundingClientRect();
+          return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest("[data-reason]") === e;
+        });
+        expect(seen, `${id} is in reach ${w}x${h}`);
       }
       await page.context().close();
     };
-    await Promise.all([check(412, 915, true), check(390, 844, true), check(320, 568, false), check(915, 412, false)]);
-    await Promise.all([check(412, 915, true, { design: "onair" }), check(412, 915, false, { prefs: { fontScale: "xl" } }), check(390, 844, false, { context: { locale: "en-US" } })]);
+    await Promise.all([check(412, 915, 3, true), check(390, 844, 3, true), check(360, 640, 3, true), check(320, 568, 2, false)]);
+    await Promise.all([check(915, 412, 3, false), check(800, 360, 3, false), check(1440, 900, 3, true), check(412, 915, 3, true, { design: "onair" })]);
+    await Promise.all([check(412, 915, 2, false, { prefs: { fontScale: "xl" } }), check(360, 800, 2, false, { prefs: { fontScale: "lg" } }), check(390, 844, 3, true, { context: { locale: "en-US" } }), check(360, 800, 3, true, { design: "onair", context: { locale: "en-US" } })]);
 
     // A keyboard leaves 420px, then 260px: the note and the send button both stay.
     const page = await open(412, 915);
@@ -218,7 +269,7 @@ const steps: Record<string, (rig: Rig) => Promise<void>> = {
     await page.click(reason("dense"));
     expect(await page.isEnabled(SEND), "term with another reason needs no word");
     await page.click(reason("remix"));
-    expect((await checked(page)).join() === "term,dense,remix" && (await page.innerText("#clarifyCount")) === "3件選択中", "three at once");
+    expect((await checked(page)).join() === "term,dense,remix" && (await page.innerText("#clarifyCount")) === "3 つ選択中", "three at once");
     expect((await preview(page)) === `Bot への指示：${(["term", "dense", "remix"] as const).map((id) => ja(id).hint).join("、")}`, `told ${await preview(page)}`);
     await page.click(reason("dense"));
     expect((await checked(page)).join() === "term,remix", "only the pressed one goes off");
@@ -249,7 +300,7 @@ const steps: Record<string, (rig: Rig) => Promise<void>> = {
     // Everything off again: back to the start.
     for (const id of await checked(page)) await page.click(reason(id));
     expect((await page.isDisabled(SEND)) && (await preview(page)) === "当てはまる理由を選んでください（いくつでも）", `all off ${await preview(page)}`);
-    expect((await page.locator("#clarifyCount").isHidden()) && (await page.locator("#visualPick").isHidden()) && (await page.locator("#termPick").isHidden()), "nothing left open");
+    expect((await page.locator("#clarifyCount").isHidden()) && (await page.locator("#clarifyPanel").isHidden()), "nothing left open");
     await page.click(reason("dense"));
 
     // Opening again starts clean.
@@ -278,8 +329,13 @@ const steps: Record<string, (rig: Rig) => Promise<void>> = {
     expect(await page.locator("#visualPick").isHidden(), "closes with its reason");
     await page.click(reason("visual"));
     expect((await on()) === "compare", "remembered while the sheet is open");
-    const tall = await page.$$eval("[data-visual]", (cs) => cs.map((c) => parseFloat(getComputedStyle(c, "::after").height)));
-    expect(tall.every((h) => h >= 44), `44px to press ${tall}`);
+    // The check and the thick edge show what is picked without the color, also in high contrast.
+    for (const forcedColors of ["none", "active"] as const) {
+      await page.emulateMedia({ forcedColors });
+      const looks = await page.$$eval("[data-reason]", (bs) =>
+        bs.map((b) => ({ on: b.getAttribute("aria-checked") === "true", edge: getComputedStyle(b).borderTopWidth, check: getComputedStyle(b.querySelector(".reason-dot")!).opacity, h: b.getBoundingClientRect().height })));
+      expect(looks.every((l) => l.edge === (l.on ? "2px" : "1px") && l.check === (l.on ? "1" : "0")) && new Set(looks.map((l) => l.h)).size === 1, `picked at a glance ${forcedColors} ${JSON.stringify(looks)}`);
+    }
     await page.context().close();
   },
 
@@ -305,7 +361,7 @@ const steps: Record<string, (rig: Rig) => Promise<void>> = {
     const one = await noteHeight();
     await page.fill("#clarifyNote", "1\n2\n3\n4\n5\n6");
     const max = await noteHeight();
-    expect(one >= 44 && one <= 46 && max > 85 && max <= 95, `one line to three: ${one} -> ${max}`);
+    expect(one >= 52 && one <= 54 && max > 90 && max <= 99, `one line to three: ${one} -> ${max}`);
     await page.context().close();
   },
 
@@ -356,11 +412,11 @@ const steps: Record<string, (rig: Rig) => Promise<void>> = {
     // Changing the language while the sheet is open also changes the reasons and the note's example.
     await en.click(reason("remix"));
     await en.evaluate(() => document.querySelector<HTMLElement>('[data-lang-opt="ja"]')!.click());
-    expect((await en.innerText(`${reason("dense")} b`)) === ja("dense").title, "reasons follow the language");
+    expect((await tile(en, "dense")) === ja("dense").lines.join("|"), "reasons follow the language");
     expect((await en.getAttribute("#clarifyNote", "placeholder")) === ja("remix").noteExample, "and so does the example");
     await en.click(reason("remix"));
     await en.evaluate(() => document.querySelector<HTMLElement>('[data-lang-opt="en"]')!.click());
-    expect((await en.innerText(`${reason("dense")} b`)) === clarifyRow("dense").en.title, "and back");
+    expect((await tile(en, "dense")) === clarifyRow("dense").en.lines.join("|"), "and back");
     await en.click(SEND);
     await en.waitForSelector("#undoToast:not([hidden])");
     await en.click("#sendNowBtn");
@@ -373,7 +429,7 @@ const steps: Record<string, (rig: Rig) => Promise<void>> = {
     const air = await open(412, 915, { design: "onair" });
     expect((await air.evaluate(() => document.documentElement.dataset.design)) === "onair", "On Air is on");
     const titles = await air.$$eval("[data-testid^=clarify-reason-] b", (bs) => bs.map((b) => b.textContent));
-    expect(titles.join() === CLARIFY_ROWS.map((row) => row.ja.show.title).join(), titles.join());
+    expect(titles.join() === CLARIFY_ROWS.map((row) => row.ja.show.lines.join("")).join(), titles.join());
     await air.click(reason("visual"));
     expect((await air.innerText(SEND)) === ja("visual").show.action, "one reason names its own action");
     await air.click(style("video"));
@@ -384,7 +440,7 @@ const steps: Record<string, (rig: Rig) => Promise<void>> = {
     for (const design of ["eight", "terminal"]) {
       const page = await open(412, 915, { design });
       await page.click(reason("visual"));
-      const round = await page.$$eval("#clarifySheet :is(.reason, .reason-dot, .chip, .visual-pick, .cl-preview, .voice-btn, textarea)", (es) => es.filter((e) => getComputedStyle(e).borderRadius !== "0px").map((e) => e.className || e.id));
+      const round = await page.$$eval("#clarifySheet :is(.reason, .reason-dot, .chip, .cl-way, .cl-panel, .cl-preview, .voice-btn, textarea)", (es) => es.filter((e) => getComputedStyle(e).borderRadius !== "0px").map((e) => e.className || e.id));
       expect(!round.length, `${design} square ${round}`);
       await page.context().close();
     }
@@ -416,7 +472,7 @@ const steps: Record<string, (rig: Rig) => Promise<void>> = {
       },
     });
     const mic = await page.locator("#clarifyVoiceBtn").boundingBox();
-    expect(mic!.width >= 44 && mic!.height >= 44 && (await page.getAttribute("#clarifyVoiceBtn", "aria-label")) === "音声入力を開始", `microphone ${JSON.stringify(mic)}`);
+    expect(mic!.width >= 52 && mic!.height >= 52 && (await page.getAttribute("#clarifyVoiceBtn", "aria-label")) === "音声入力を開始", `microphone ${JSON.stringify(mic)}`);
     const status = () => page.$eval("#clarifyVoiceStatus", (s) => s.getBoundingClientRect().height > 4);
     expect(!(await status()), "no status line at rest");
     await page.click("#clarifyVoiceBtn");
@@ -429,17 +485,24 @@ const steps: Record<string, (rig: Rig) => Promise<void>> = {
     await none.context().close();
   },
 
+  S10: (rig) =>
+    talk(rig, [
+      { locale: "ja-JP", send: "この内容で相談する", two: "この内容で出し直しを頼む", sent: /Lighthouse #\d+ へ相談を送りました/ },
+      { locale: "ja-JP", design: "onair", send: "この内容で相談する", two: "この2つを頼んで次へ", sent: /Lighthouse #\d+ へ相談を送りました/ },
+    ]),
+  S11: (rig) => talk(rig, [{ locale: "en-US", send: "Talk this over", two: "Ask again with this", sent: /Asked Lighthouse #\d+ to talk it over/ }]),
+
   S9: async ({ open, sends }) => {
     const page = await open(412, 915);
-    // One name per button, even when the title takes two lines; the panel is named after its question.
+    // One name per button, though it takes two lines; the panel is named after its question.
     for (const id of CLARIFY_REASON_IDS) {
-      const name = id === "term" ? `${ja(id).title} (辞書連動)` : ja(id).title;
+      const name = ja(id).lines.join("");
       const found = page.getByRole("checkbox", { name, exact: true });
       expect((await found.count()) === 1 && (await found.getAttribute("data-reason")) === id, `named ${name}`);
     }
     for (const { ja: group } of CLARIFY_GROUPS) expect((await page.getByRole("group", { name: group.title, exact: true }).count()) === 1, `group ${group.title}`);
     await page.click(reason("visual"));
-    expect((await page.getByRole("radiogroup", { name: "画面・図で見たい — どう見たい？" }).count()) === 1, "the ways to show it have a name");
+    expect((await page.getByRole("radiogroup", { name: "どう見たい？" }).count()) === 1, "the ways to show it have a name");
     expect((await page.getAttribute("#clarifyPreview", "role")) === "status", "what the bot is told is read out");
 
     // Taken back: the card returns, nothing was sent, and the sheet starts clean.
@@ -459,7 +522,7 @@ const steps: Record<string, (rig: Rig) => Promise<void>> = {
       const p = await open(412, 915, { context: { reducedMotion } });
       if (user) await p.evaluate((v) => (document.body.dataset.userMotion = v), user);
       await p.click(reason("visual"));
-      const name = await p.$eval("#visualPick", (e) => getComputedStyle(e).animationName);
+      const name = await p.$eval("#clarifyPanel", (e) => getComputedStyle(e).animationName);
       expect(name === want, `motion ${reducedMotion}/${user || "default"}: ${name}`);
       await p.context().close();
     }

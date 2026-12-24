@@ -5,7 +5,7 @@
 
 import type { AnswerPick, Card, ClarifyPayload, CommentPayload, DecisionPayload, Direction, MediaAsset, SummaryActiveWork, SummaryResponse } from "../shared/types";
 import { NOTE_MAX } from "../shared/types";
-import { annotateTerms } from "../shared/clarify";
+import { annotateTerms, chatOnly } from "../shared/clarify";
 import type { ChatAttachment } from "../shared/agent-chat";
 import { choiceForPick, isCommentPick, isMultiPick, multiSetOf } from "../shared/answer";
 import type {} from "./skin-init";
@@ -521,7 +521,9 @@ const undoQ = new UndoQueue<Pending>({
           ? t("receipt.saved")
           : res.handling === "record_only"
             ? t(res.onSelect === "done" ? "send.recordedDone" : "send.recordedOnly", { bot: p.body.botName, n: p.body.itemNumber })
-            : res.message ?? t("send.ok", { bot: p.body.botName, n: p.body.itemNumber });
+            : p.kind === "clarify" && chatOnly(p.body as ClarifyPayload)
+              ? t("send.okTalk", { bot: p.body.botName, n: p.body.itemNumber })
+              : res.message ?? t("send.ok", { bot: p.body.botName, n: p.body.itemNumber });
         showMessage(message, "ok", res.awaitingReceipt ? 1600 : 3500, undefined, { receipt: true, handoff: !!res.actionOutcome && res.actionOutcome.status !== "executed" });
       }
     } catch (e) {
