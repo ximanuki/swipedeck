@@ -8,6 +8,11 @@
 //   O5  a failed write: no close() without abort(), only the new empty file is removed
 //   O6  a long file name keeps one line and its extension; a failure looks like one
 //   O7  the notice is not hidden behind a dialog that was opened meanwhile
+//   O8  no result for minutes: the button stays busy and asks for nothing more, also when the file is
+//       opened again; it comes back after ten minutes
+//   O9  every notice fits in two lines at 360 and 412 px, in Japanese and English
+//   O10 a file in the chat that only downloads, and the link in a text preview: the app v0.5.0 says to
+//       update and starts nothing; newer apps and browsers download as before
 // Every context runs against its own page; nothing here waits on a real picker.
 // SWIPEDECK_REPORT=1 lists every case instead of stopping at the first one (used on the old build).
 
@@ -36,7 +41,8 @@ const executablePath = [
 ].find((c): c is string => !!c && existsSync(c));
 if (!executablePath) throw new Error("Set SWIPEDECK_CHROME to your Chrome/Chromium executable.");
 
-type Host = "android" | "browser";
+/** "android-old" is the app v0.5.0 or earlier: no way to save or share. */
+type Host = "android" | "android-old" | "browser";
 interface Harness {
   notices: Array<{ text: string; tone: string; visible: boolean }>;
   calls: Array<{ kind: string; requestId: string }>;
@@ -67,13 +73,14 @@ const { server } = startServer({
 const base = `http://127.0.0.1:${server.port}`;
 
 /** A page with the media card open. The app bridge / file picker are stand-ins that record what is asked. */
-async function open(browser: Browser, host: Host, look = "scheme=ink&mode=dark"): Promise<{ ctx: BrowserContext; page: Page; errors: string[] }> {
+async function open(browser: Browser, host: Host, look = "scheme=ink&mode=dark", lang = "ja"): Promise<{ ctx: BrowserContext; page: Page; errors: string[] }> {
   const ctx = await browser.newContext({
     viewport: { width: 412, height: 915 },
     locale: "ja-JP",
     hasTouch: true,
     serviceWorkers: "block",
   });
+  await ctx.addInitScript((code) => localStorage.setItem("swipedeck.lang", code), lang);
   await ctx.addInitScript((h) => {
     const m: Harness = {
       notices: [], calls: [], picks: 0, opened: 0, closed: 0, aborted: 0, removed: 0,
@@ -84,6 +91,8 @@ async function open(browser: Browser, host: Host, look = "scheme=ink&mode=dark")
     if (h === "android") {
       const record = (kind: string) => (requestId: string) => void m.calls.push({ kind, requestId });
       w.SwipedeckMedia = { saveMedia: record("save"), shareMedia: record("share") };
+    } else if (h === "android-old") {
+      w.SwipedeckAndroid = { isVoiceAvailable: () => false, openSettings() {} };
     } else {
       w.showSaveFilePicker = async () => {
         m.picks += 1;
@@ -244,7 +253,10 @@ const CODES: Array<["save" | "share", string, string, string | null]> = [
   ["save", "error", "restore-failed", "保存に失敗し、上書き先も元に戻せませんでした"],
   ["save", "error", "picker-busy", "開いている保存先の画面を先に終えてください"],
   ["save", "error", "destination-error", "保存できませんでした（保存先を使えません）"],
-  ["share", "error", "destination-error", "共有できませんでした（共有先を開けません）"],
+  // The app's codes about the place to save: a share says nothing of them.
+  ...["destination-error", "picker-unavailable", "invalid-target-uri", "restore-failed", "picker-busy", "picker-interrupted"].map(
+    (code) => ["share", "error", code, "共有できませんでした"] as ["share", string, string, string]),
+  ["share", "error", "share-launch-failed", "共有できませんでした（もう一度お試しください）"],
   ["share", "error", "io-error", "共有できませんでした（通信エラー）"],
 ];
 for (const [kind, status, code, text] of CODES)
@@ -376,10 +388,134 @@ add("O7 開いたダイアログの上に出る", async (browser) => {
   }
 });
 
+// ---- O8 ---------------------------------------------------------------------------------------
+for (const [host, kind] of [["android", "save"], ["android", "share"], ["browser", "save"]] as const)
+  add(`O8 ${host} ${kind} 結果が来ないあいだは処理中のまま`, async (browser) => {
+    const { ctx, page, errors } = await open(browser, host);
+    try {
+      if (host === "browser") await holdDownload(page);
+      const button = page.locator(kind === "save" ? SAVE : SHARE);
+      const asked = () => page.evaluate(() => window.__m.calls.length + window.__m.picks);
+      const tapAgain = async (when: string) => {
+        assert.equal(await button.getAttribute("aria-busy"), "true", `busy ${when}`);
+        // Both ways round the disabled button: a scripted click, and a real finger on the spot.
+        await button.evaluate((b) => (b as HTMLButtonElement).click());
+        const box = (await button.boundingBox())!;
+        await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+        assert.equal(await asked(), 1, `one request ${when}`);
+      };
+      await openViewer(page);
+      await page.clock.install();
+      await button.click();
+      await page.waitForFunction(() => window.__m.calls.length + window.__m.picks === 1);
+      await page.clock.fastForward(16_000);
+      await tapAgain("after 16 s");
+      await closeViewer(page);
+      await page.clock.fastForward(60_000);
+      await openViewer(page);
+      await tapAgain("when opened again");
+      await page.clock.fastForward(8 * 60_000);
+      await tapAgain("after 9 min");
+      await page.clock.fastForward(60_000);
+      assert.equal(await button.getAttribute("aria-busy"), null, "free after 10 min");
+      assert.equal(await page.evaluate(() => window.__m.notices.length), 0, "that is no result");
+      if (host === "android") {
+        await reply(page, kind === "save" ? "saved" : "shared", kind === "save" ? "保存先.png" : "");
+        await page.waitForFunction(() => window.__m.notices.length === 1);
+      }
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+// ---- O9 ---------------------------------------------------------------------------------------
+/** Every kind of failure the page can tell apart, by a code of the app that gives it. */
+const KINDS = ["io-error", "destination-error", "invalid-url", "no-space", "too-large", "http-404", "restore-failed", "picker-busy", "write-failed"];
+for (const lang of ["ja", "en"] as const)
+  for (const width of [360, 412])
+    add(`O9 ${lang} ${width}幅 知らせは2行以内で切れない`, async (browser) => {
+      const { ctx, page } = await open(browser, "android", undefined, lang);
+      try {
+        await page.setViewportSize({ width, height: 800 });
+        assert.equal(await page.evaluate(() => document.documentElement.lang), lang);
+        await openViewer(page);
+        const look = () => page.evaluate(() => {
+          const el = document.getElementById("copyToast")!;
+          const range = document.createRange();
+          const text = [...el.childNodes].find((n) => n.nodeType === Node.TEXT_NODE)!;
+          range.selectNodeContents(text);
+          const rects = [...range.getClientRects()];
+          const box = el.getBoundingClientRect();
+          return {
+            text: el.textContent, lines: new Set(rects.map((r) => Math.round(r.top))).size,
+            inside: rects.every((r) => r.left >= box.left && r.right <= box.right && r.top >= box.top && r.bottom <= box.bottom)
+              && el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight,
+            onScreen: box.left >= 8 && box.right <= innerWidth - 8,
+          };
+        });
+        const wrong: string[] = [];
+        for (const [button, done, codes] of [[SAVE, "saved", KINDS], [SHARE, "shared", KINDS]] as const)
+          for (const code of [...codes, ...(done === "shared" ? [""] : [])]) {
+            const calls = await page.evaluate(() => { document.getElementById("copyToast")!.hidden = true; return window.__m.calls.length; });
+            await page.click(button);
+            await page.waitForFunction((n) => window.__m.calls.length === n + 1, calls);
+            await reply(page, code ? "error" : done, code);
+            await page.waitForSelector("#copyToast", { state: "visible" });
+            const seen = await look();
+            if (seen.lines > 2 || !seen.inside || !seen.onScreen) wrong.push(JSON.stringify(seen));
+          }
+        assert(!wrong.length, wrong.join(" ").slice(0, 200));
+      } finally {
+        await ctx.close();
+      }
+    });
+
+// ---- O10 --------------------------------------------------------------------------------------
+for (const host of ["android-old", "android", "browser"] as const)
+  add(`O10 ${host} チャットの札とプレビューのダウンロード`, async (browser) => {
+    const { ctx, page, errors } = await open(browser, host);
+    try {
+      let downloads = 0;
+      page.on("download", () => downloads++);
+      const press = async (what: string, run: () => Promise<void>) => {
+        await page.evaluate(() => { document.getElementById("copyToast")!.hidden = true; });
+        const [started, notices] = [downloads, await page.evaluate(() => window.__m.notices.length)];
+        await run();
+        await sleep(400);
+        const said = await page.evaluate((n) => window.__m.notices.slice(n).map((x) => [x.text, x.tone]), notices);
+        assert.deepEqual(said, host === "android-old" ? [["アプリを更新すると保存・共有できます", "error"]] : [], what);
+        assert.equal(downloads - started, host === "android-old" ? 0 : 1, `downloads: ${what}`);
+        if (host === "android-old") assert(await noticeOnTop(page), `the notice is above the open dialog: ${what}`);
+      };
+      await page.click("[data-testid=card-agent-chat]");
+      await page.waitForSelector("#agentDialog[open]");
+      const files = [["集計.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"], ["動き.mp4", "video/mp4"], ["印.svg", "image/svg+xml"]] as const;
+      await page.setInputFiles("#agentAttachInput", files.map(([name, mimeType]) => ({ name, mimeType, buffer: Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'/>") })));
+      await page.waitForFunction(() => document.querySelectorAll("#agentStaging .staged-item:not([data-uploading])").length === 3);
+      await page.click("#agentSend");
+      const chips = page.locator("#agentFeed [data-testid=chat-att-file]");
+      await chips.nth(2).waitFor();
+      for (const [i, [name]] of files.entries()) await press(name, () => chips.nth(i).click());
+      await press("キーボード", async () => {
+        await chips.first().focus();
+        await page.keyboard.press("Enter");
+      });
+      await page.locator("#agentFeed [data-testid=chat-att-text]").first().click();
+      await page.waitForSelector("#chatTextPreview", { state: "visible" });
+      await press("テキストのプレビュー", () => page.click("#chatTextDownload"));
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+const only = new RegExp(process.env.SWIPEDECK_ONLY || ".");
+const chosen = cases.filter(([name]) => only.test(name));
 const browser = await chromium.launch({ executablePath, headless: true, args: ["--no-sandbox"] });
 const failed: string[] = [];
 try {
-  const queue = [...cases];
+  const queue = [...chosen];
   await Promise.all(Array.from({ length: 5 }, async () => {
     for (let next = queue.shift(); next; next = queue.shift()) {
       const [name, run] = next;
@@ -397,5 +533,5 @@ try {
   void server.stop(true);
   rmSync(tmp, { recursive: true, force: true });
 }
-console.log(`media-outcome: ${cases.length - failed.length} / ${cases.length} passed`);
+console.log(`media-outcome: ${chosen.length - failed.length} / ${chosen.length} passed`);
 process.exit(failed.length && !REPORT ? 1 : 0);

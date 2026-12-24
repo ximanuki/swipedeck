@@ -112,8 +112,8 @@ body.fs-open .copy-toast,
 .copy-toast[data-row]:not([hidden]) {
   display: flex;
   align-items: center;
-  white-space: pre;
 }
+.copy-toast .ct-keep, .copy-toast .ct-cut { white-space: pre; }
 .copy-toast .ct-keep { flex: none; }
 .copy-toast .ct-cut {
   min-width: 0;

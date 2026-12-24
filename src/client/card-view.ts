@@ -26,6 +26,8 @@ export interface CardUi {
   step: number;
   picks: Array<AnswerPick | undefined>;
   selected: Array<AnswerPick | undefined>;
+  /** The entries of `selected` that nobody chose: the recommendation a question starts with. */
+  preselected?: Array<AnswerPick | undefined>;
   armedMore: number | null;
   note: string;
   /** Unsaved comment-drawer text, kept across close / backdrop tap until submit, memo save or 消す. */
@@ -324,7 +326,15 @@ export function selectedOptionFor(card: Card, ui: CardUi): OptionItem | null {
   if (!found && card.erabo?.requireExplicit) return null;
   const chosen = found ?? items[0]!;
   ui.selected[ui.step] = chosen.pick;
+  // The same object: a choice of the owner's own is another one, even when it is the same option.
+  if (!found || saved === ui.preselected?.[ui.step]) (ui.preselected ??= [])[ui.step] = chosen.pick;
   return chosen;
+}
+
+/** The owner has answered the question in view or chosen something for it, not just been shown the recommendation. */
+export function answeredByOwner(ui: CardUi): boolean {
+  const chosen = ui.selected[ui.step];
+  return !!ui.picks[ui.step] || (!!chosen && chosen !== ui.preselected?.[ui.step]) || !!ui.checked?.[ui.step]?.length;
 }
 
 export type ConfirmMode = "next" | "review-hold" | "direct-hold" | "tap" | "multi-empty";

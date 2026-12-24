@@ -63,19 +63,16 @@ interface MediaActionWindow {
   location?: { origin?: string };
 }
 
-/** Why a save / share failed, in the few kinds worth telling apart on screen (never a URL or a path). */
+/** Why a save or a share failed, in the few kinds worth telling apart on screen (never a URL or a path). */
+export type ShareFailReason = "network" | "noSpace" | "unsupported" | "tooLarge" | "missing" | "other";
 export type MediaFailReason =
-  | "network"
+  | ShareFailReason
+  // The rest is about where a file is saved: a share has no such place.
   | "destination"
-  | "noSpace"
-  | "unsupported"
-  | "tooLarge"
-  | "missing"
   /** The save failed and the file it was replacing could not be put back. */
   | "restore"
   /** The screen for choosing where to save is already open. */
-  | "pickerBusy"
-  | "other";
+  | "pickerBusy";
 
 export type SaveMediaOutcome =
   | { status: "saved"; filename: string }
@@ -91,11 +88,12 @@ export type ShareMediaOutcome =
   | { status: "copied-image" }
   | { status: "cancelled" }
   | { status: "update-app" }
-  | { status: "error"; reason: MediaFailReason };
+  /** `null`: the app gave a reason that only makes sense for a save. */
+  | { status: "error"; reason: ShareFailReason | null };
 
-const failed = (reason: MediaFailReason): { status: "error"; reason: MediaFailReason } => ({ status: "error", reason });
+const failed = <R extends MediaFailReason | null>(reason: R): { status: "error"; reason: R } => ({ status: "error", reason });
 
-function httpFailReason(status: number): MediaFailReason {
+function httpFailReason(status: number): ShareFailReason {
   if (status === 404 || status === 410) return "missing";
   return status === 413 ? "tooLarge" : "network";
 }
@@ -128,14 +126,21 @@ export function androidFailReason(code: string): MediaFailReason {
   }
 }
 
+/** The same for a share, where a word about the place to save would only confuse. */
+export function androidShareFailReason(code: string): ShareFailReason | null {
+  const reason = androidFailReason(code);
+  if (reason === "destination" || reason === "restore" || reason === "pickerBusy") return null;
+  return code === "picker-interrupted" ? null : reason;
+}
+
 /**
- * How long the save / share button stays busy while nothing is heard, counted only while the page is
- * on screen: no answer from the Android app, or no more bytes from the server in a browser. This is not
- * a time limit for the action: the folder picker may stay open for minutes, and the result is still
- * announced. It only keeps the button from staying dead when an answer never comes (app v0.6.0 dropped
- * some requests). Longer than the app's 10 s connect timeout.
+ * A save / share button stays busy until the result is here: a second request beside the first one would
+ * open a second picker or save the file twice. Only when nothing at all is heard for this long (no answer
+ * from the Android app, no more bytes from the server in a browser) does the button come back, so that an
+ * answer that never comes (app v0.6.0 dropped some requests) does not leave it dead for good. Counted
+ * while the page is on screen; a result that comes later is still announced.
  */
-export const BUSY_RELEASE_MS = 15_000;
+export const BUSY_RELEASE_MS = 10 * 60_000;
 
 /** Calls `fn` once after `ms` of uninterrupted visibility. Returns a function that stops waiting. */
 export function afterVisible(ms: number, fn: () => void): () => void {
@@ -479,7 +484,7 @@ export function expectedLength(headers: Headers | undefined): number | null {
 type Received =
   | { status: "received"; blob: Blob; headers: Headers | undefined }
   | { status: "cancelled" }
-  | { status: "error"; reason: MediaFailReason };
+  | { status: "error"; reason: ShareFailReason };
 
 /** Fetches a media file and hands it over only when all of it arrived. */
 async function receiveMedia(href: string, opts: { signal?: AbortSignal; onWait?: WaitListener } = {}): Promise<Received> {
@@ -687,12 +692,12 @@ export async function shareMediaAsset(
     const res = await invokeAndroidMediaBridge(win, bridge, "share", absUrl, target.filename, mime);
     if (res.status === "shared") return { status: "share-sheet-opened" };
     if (res.status === "cancelled") return { status: "cancelled" };
-    return failed(androidFailReason(res.detail));
+    return failed(androidShareFailReason(res.detail));
   }
 
   // 3. Desktop Chrome/etc. image copy: MUST pass Promise directly into ClipboardItem synchronously in click gesture!
   if (mode === "clipboard-image") {
-    let reason: MediaFailReason = "other";
+    let reason: ShareFailReason = "other";
     const pngBlobPromise = (async (): Promise<Blob> => {
       const got = await receiveMedia(target.href, { onWait });
       if (got.status !== "received") {

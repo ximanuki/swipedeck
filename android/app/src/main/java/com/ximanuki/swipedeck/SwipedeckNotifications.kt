@@ -184,8 +184,9 @@ object SwipedeckNotifications {
             payload = result.payload,
             previouslyNotifiedIds = prefs.getNotifiedCardIds(),
             nowMs = nowMs,
+            previousIdsCoverAll = prefs.notifiedIdsCoverAll(),
         )
-        prefs.saveNotifiedCardIds(outcome.updatedNotifiedIds)
+        prefs.saveNotifiedCardIds(outcome.updatedNotifiedIds, outcome.idsCoverAll)
         if (outcome.shouldCancelNotifications) {
             cancelDecisionAlert(context)
         } else if (outcome.alert != null) {

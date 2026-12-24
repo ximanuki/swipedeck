@@ -33,17 +33,24 @@ class NotificationPrefsStore(context: Context) {
         return LinkedHashSet(stored)
     }
 
+    /** [DedupeOutcome.idsCoverAll] of the stored ids. v0.6.0 and earlier left ids without it. */
+    fun notifiedIdsCoverAll(): Boolean = prefs.getBoolean(KEY_NOTIFIED_IDS_COVER_ALL, false)
+
     /**
      * Written to disk at once, before the notification is shown: a process killed in between must not
-     * announce the same cards again. [NotificationDeduper] keeps the set bounded.
+     * announce the same cards again. Both values go in one write, so they always belong together.
+     * [NotificationDeduper] keeps the set bounded.
      */
-    fun saveNotifiedCardIds(ids: Set<String>) {
-        if (ids == getNotifiedCardIds()) return
-        prefs.edit().putStringSet(KEY_NOTIFIED_CARD_IDS, LinkedHashSet(ids)).commit()
+    fun saveNotifiedCardIds(ids: Set<String>, coverAll: Boolean) {
+        if (ids == getNotifiedCardIds() && coverAll == notifiedIdsCoverAll()) return
+        prefs.edit()
+            .putStringSet(KEY_NOTIFIED_CARD_IDS, LinkedHashSet(ids))
+            .putBoolean(KEY_NOTIFIED_IDS_COVER_ALL, coverAll)
+            .commit()
     }
 
     fun clearNotifiedCardIds() {
-        prefs.edit().remove(KEY_NOTIFIED_CARD_IDS).apply()
+        prefs.edit().remove(KEY_NOTIFIED_CARD_IDS).remove(KEY_NOTIFIED_IDS_COVER_ALL).apply()
     }
 
     fun getLastSummaryJson(): String? = prefs.getString(KEY_LAST_SUMMARY_JSON, null)
@@ -67,6 +74,7 @@ class NotificationPrefsStore(context: Context) {
         private const val KEY_NOTIFICATIONS_ENABLED = "notifications_enabled"
         private const val KEY_LIVE_MONITOR_ENABLED = "live_monitor_enabled"
         private const val KEY_NOTIFIED_CARD_IDS = "notified_card_ids"
+        private const val KEY_NOTIFIED_IDS_COVER_ALL = "notified_ids_cover_all"
         private const val KEY_LAST_SUMMARY_JSON = "last_summary_json"
         private const val KEY_LAST_UPDATED_AT = "last_updated_at"
         const val MAX_NOTIFIED_IDS = 200

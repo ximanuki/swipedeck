@@ -539,9 +539,12 @@ export async function runSeqCommentMediaOrigE2E(): Promise<void> {
     await page.locator('[data-testid="card-confirm-btn"]').click();
     await page.waitForFunction(() => (document.querySelector('[data-testid="seq-step"]')?.textContent ?? "").includes("3 / 4"));
 
-    // Q3 & Q4 options
+    // Q3 & Q4 options. A press within 0.55 s of the one before, on a question nobody has answered yet, is
+    // taken for a double press.
+    await sleep(600);
     await page.locator('[data-testid="card-confirm-btn"]').click();
     await page.waitForFunction(() => (document.querySelector('[data-testid="seq-step"]')?.textContent ?? "").includes("4 / 4"));
+    await sleep(600);
     await page.locator('[data-testid="card-confirm-btn"]').click();
     await page.locator("#undoToast:not([hidden])").waitFor({ timeout: 5_000 });
     await page.locator("#sendNowBtn").click();
@@ -677,6 +680,7 @@ export async function runSeqCommentMediaOrigE2E(): Promise<void> {
     await dPage.locator("#drawerBackdrop").waitFor({ state: "hidden", timeout: 5_000 });
     for (let step = 2; step <= 4; step++) {
       await dPage.waitForFunction((s) => (document.querySelector('[data-testid="seq-step"]')?.textContent ?? "").includes(`${s} / 4`), step);
+      await sleep(600);
       await dPage.locator('[data-testid="card-confirm-btn"]').click();
     }
     await dPage.locator("#undoToast:not([hidden])").waitFor({ timeout: 5_000 });

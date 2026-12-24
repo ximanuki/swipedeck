@@ -668,6 +668,8 @@ export async function runSquircleE2E(): Promise<void> {
       };
     });
     expect(m7.toastAboveDock && m7.allDockUncovered && m7.confirmUncovered, `M7 overlap check failed: ${JSON.stringify(m7)}`);
+    // The bar came up where the finger was: a press there within 0.55 s of it working is taken for a double press.
+    await sleep(950);
     await page.locator("[data-testid=undo-btn]").click();
     await page.waitForSelector("#undoToast", { state: "hidden", timeout: 3000 });
     console.log(`  ✓ Undo toast (.undo-toast=${toastShape}) & M7 zero-overlap verified`);

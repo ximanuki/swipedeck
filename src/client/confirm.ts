@@ -2,9 +2,10 @@
 // hold (pointer or keyboard); reversible picks, sequence "next" and review confirm on a plain click.
 
 import type { AnswerPick, Card, Direction } from "../shared/types";
+import { endDoublePress, guardDoublePress } from "./double-press";
 import { t as translate } from "./i18n";
 import { HOLD_MS } from "../shared/answer";
-import { confirmModeFor, multiActive, multiPickOf, selectedCommentPick, selectedOptionFor, type CardUi } from "./card-view";
+import { answeredByOwner, confirmModeFor, multiActive, multiPickOf, selectedCommentPick, selectedOptionFor, type CardUi } from "./card-view";
 import type { Fx } from "./fx";
 
 export interface ConfirmDeps {
@@ -76,6 +77,16 @@ function cancelDirectHold(): void {
   activeCancel = null;
 }
 
+/** `e` is the click, or null when a hold ran its full time. */
+function answer(d: ConfirmDeps, e: MouseEvent | null, btn: HTMLElement, card: Card, pick: AnswerPick, dir: Direction = "right"): void {
+  const { step } = d.uiOf(card);
+  guardDoublePress(e, btn);
+  d.pickAnswer(card, pick, dir, false, !e);
+  const ui = d.uiOf(card);
+  // Stepping on through questions that are answered already is what quick presses are for.
+  if (d.current() === card && ui.step !== step && answeredByOwner(ui) && confirmModeFor(card, ui) === "next") endDoublePress();
+}
+
 export function attachDirectConfirm(btn: HTMLButtonElement): void {
   const d = deps;
   if (!d) throw new Error("initConfirm() first");
@@ -140,7 +151,7 @@ export function attachDirectConfirm(btn: HTMLButtonElement): void {
         fx.vibrate([18, 28, 36]);
         const cur = d.current();
         if (cur && cur.id === card.id && askKey(cur) === askKey(card)) {
-          d.pickAnswer(cur, sel.pick, sel.dir ?? "right", false, true);
+          answer(d, null, btn, cur, sel.pick, sel.dir);
         } else if (cur && cur.id === card.id) {
           d.onAskChanged?.();
         }
@@ -260,7 +271,7 @@ export function attachDirectConfirm(btn: HTMLButtonElement): void {
     // The 「コメントで答える」 row is selected: keep that saved comment answer and move on / send.
     const commentPick = selectedCommentPick(card, ui);
     if (commentPick) {
-      d.pickAnswer(card, commentPick, "right", false, false);
+      answer(d, e, btn, card, commentPick);
       return;
     }
     // Multi-select: every checked option of the step goes as one answer (an irreversible one routes
@@ -268,13 +279,13 @@ export function attachDirectConfirm(btn: HTMLButtonElement): void {
     if (multiActive(card, ui, ui.step)) {
       const pick = multiPickOf(card, ui, ui.step);
       if (!pick) d.onMultiEmpty?.();
-      else d.pickAnswer(card, pick, "right", false, false);
+      else answer(d, e, btn, card, pick);
       return;
     }
     const sel = selectedOptionFor(card, ui);
     if (!sel) return;
     if (confirmModeFor(card, ui) === "direct-hold") return;
-    d.pickAnswer(card, sel.pick, sel.dir ?? "right", false, false);
+    answer(d, e, btn, card, sel.pick, sel.dir);
   });
   btn.addEventListener("keydown", (e) => {
     if (e.key !== " " && e.key !== "Enter") return;

@@ -185,13 +185,105 @@ class NotificationDeduperTest {
         assertEquals(listOf("inbox:6"), NotificationDeduper.evaluate(movedUp, five, 3L).alert?.newCards?.map { it.id })
     }
 
+    /** What the app remembers between checks. */
+    private var remembered = emptySet<String>()
+    private var coversAll = false
+
+    private fun remember(ids: List<String>, coverAll: Boolean) {
+        remembered = ids.toSet()
+        coversAll = coverAll
+    }
+
+    /** The ids of the cards one check announces: empty when it stays silent. */
+    private fun announced(payload: SummaryPayload): List<String> {
+        val outcome = NotificationDeduper.evaluate(payload, remembered, 1L, coversAll)
+        remember(outcome.updatedNotifiedIds.toList(), outcome.idsCoverAll)
+        return outcome.alert?.newCards.orEmpty().map { it.id }
+    }
+
+    private val none = emptyList<String>()
+    private fun ids(range: IntRange) = range.map { "inbox:$it" }
+    private fun legacy(cards: List<SummaryCard>) = summary(cards).copy(pending = null)
+
     @Test
-    fun theFirstCheckAfterAnUpdateIsOneAlertForAllOldCards() {
-        // v0.6.0 remembered only the first five.
-        val fromOldApp = waiting(5).map { it.id }.toSet()
-        val first = NotificationDeduper.evaluate(summary(waiting(30)), fromOldApp, 1L)
-        assertEquals("確認待ち 30 件", first.alert?.title)
-        assertNull(NotificationDeduper.evaluate(summary(waiting(30)), first.updatedNotifiedIds, 2L).alert)
+    fun theFirstCheckAfterAnUpdateSaysNothingAboutCardsThatWereAlreadyWaiting() {
+        remember(ids(1..5), coverAll = false) // v0.6.0 remembered only the first five
+        assertEquals(none, announced(summary(waiting(30))))
+        assertEquals(ids(1..30).toSet(), remembered)
+        assertTrue(coversAll)
+        assertEquals("one more", ids(31..31), announced(summary(waiting(31))))
+    }
+
+    @Test
+    fun afterAnUpdateOneUnknownCardAmongTheFirstIsAnnouncedOnce() {
+        remember(ids(1..4) + "answered", coverAll = false)
+        assertEquals(ids(5..5), announced(summary(waiting(30))))
+        assertEquals(ids(1..30).toSet(), remembered)
+        assertEquals(none, announced(summary(waiting(30))))
+    }
+
+    @Test
+    fun aCardThatCameDuringTheUpdateIsAnnouncedOnce() {
+        remember(ids(1..3), coverAll = false)
+        assertEquals(ids(4..4), announced(summary(waiting(4))))
+        assertEquals(none, announced(summary(waiting(4))))
+    }
+
+    @Test
+    fun withNothingRememberedAllWaitingCardsAreOneAlert() {
+        remember(none, coverAll = false)
+        assertEquals("確認待ち 30 件", NotificationDeduper.evaluate(summary(waiting(30)), emptySet(), 1L, false).alert?.title)
+        assertEquals(ids(1..30), announced(summary(waiting(30))))
+        assertEquals(none, announced(summary(waiting(30))))
+    }
+
+    @Test
+    fun anIncompleteFirstAnswerAfterAnUpdateIsJudgedByTheFirstCardsAndForgetsNothing() {
+        remember(ids(1..5), coverAll = false)
+        val some = waiting(12).drop(2) // a source with the first two cards did not answer
+        assertEquals("6 and 7 are among the first five now", ids(6..7), announced(summary(some, complete = false)))
+        assertEquals(ids(1..12).toSet(), remembered)
+        assertFalse("still not known to be everything", coversAll)
+        assertEquals("later cards stay silent", none, announced(summary(waiting(30))))
+        assertTrue(coversAll)
+    }
+
+    @Test
+    fun withACompleteListOneOrTwoMoreCardsAreOneAlertHoweverManyWait() {
+        for (count in listOf(0, 4, 5, 6, 30, 250)) {
+            remember(none, coverAll = false)
+            announced(summary(waiting(count)))
+            assertTrue(coversAll)
+            assertEquals("$count waiting", ids(count + 1..count + 1), announced(summary(waiting(count + 1))))
+            assertEquals("$count waiting", ids(count + 2..count + 3), announced(summary(waiting(count + 3))))
+            assertEquals("$count waiting", none, announced(summary(waiting(count + 3))))
+        }
+    }
+
+    @Test
+    fun goingToAnOlderServerAndBackAnnouncesNothing() {
+        remember(none, coverAll = false)
+        announced(summary(waiting(30)))
+        assertEquals(none, announced(legacy(waiting(30))))
+        assertFalse("an older server names only the first", coversAll)
+        assertEquals(none, announced(summary(waiting(30))))
+        assertTrue(coversAll)
+        assertEquals(ids(31..31), announced(summary(waiting(31))))
+    }
+
+    @Test
+    fun anEmptyListIsRememberedAsWhatItWas() {
+        fun after(payload: SummaryPayload, coverAll: Boolean): Boolean {
+            remember(ids(1..5), coverAll)
+            announced(payload)
+            return coversAll
+        }
+        for (before in listOf(true, false)) {
+            assertTrue("complete", after(summary(emptyList()), before))
+            assertFalse("older server", after(legacy(emptyList()), before))
+            assertEquals("incomplete", before, after(summary(emptyList(), complete = false), before))
+            assertEquals("incomplete forgets nothing", ids(1..5).toSet(), remembered)
+        }
     }
 
     @Test
