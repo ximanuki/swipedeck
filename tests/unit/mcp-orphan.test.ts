@@ -61,12 +61,27 @@ async function goneAfter(pid: number): Promise<number | null> {
   return null;
 }
 
+/** Reads one JSON value per line. */
+function jsonLines(out: { read(): Promise<{ value?: Uint8Array; done: boolean }> }): () => Promise<any> {
+  const decoder = new TextDecoder();
+  let buf = "";
+  return async () => {
+    let nl: number;
+    while ((nl = buf.indexOf("\n")) < 0) {
+      const { value, done } = await out.read();
+      if (done) throw new Error("the bridge closed stdout");
+      buf += decoder.decode(value, { stream: true });
+    }
+    const line = buf.slice(0, nl);
+    buf = buf.slice(nl + 1);
+    return JSON.parse(line);
+  };
+}
+
 /** Starts the bridge directly, with this test as its client. */
 function startBridge(url = base) {
   const proc = track(Bun.spawn(["bun", BRIDGE], { cwd: ROOT, stdin: "pipe", stdout: "pipe", stderr: "pipe", env: { ...env(), SWIPEDECK_URL: url } }));
   const out = proc.stdout.getReader();
-  const decoder = new TextDecoder();
-  let buf = "";
   const write = (line: string): void => {
     proc.stdin.write(`${line}\n`);
     void proc.stdin.flush();
@@ -76,17 +91,7 @@ function startBridge(url = base) {
     out,
     write,
     send: (id: number, method: string, params: unknown = {}) => write(JSON.stringify({ jsonrpc: "2.0", id, method, params })),
-    async next(): Promise<any> {
-      let nl: number;
-      while ((nl = buf.indexOf("\n")) < 0) {
-        const { value, done } = await out.read();
-        if (done) throw new Error("the bridge closed stdout");
-        buf += decoder.decode(value, { stream: true });
-      }
-      const line = buf.slice(0, nl);
-      buf = buf.slice(nl + 1);
-      return JSON.parse(line);
-    },
+    next: jsonLines(out),
   };
 }
 
@@ -130,27 +135,34 @@ describe("the stdio bridge ends with its client", () => {
     await b.out.cancel();
     expect(await goneAfter(b.proc.pid)).not.toBeNull();
   }, 20_000);
-
-  test.concurrent("the parent exits while another process still holds every pipe open", async () => {
-    // This test keeps the writing end of a named pipe, so killing the shell closes nothing.
-    const fifo = join(dir, "stdin.fifo");
-    expect(Bun.spawnSync(["mkfifo", fifo]).exitCode).toBe(0);
-    const stdin = openSync(fifo, constants.O_RDWR);
-    const sh = track(Bun.spawn(["/bin/sh", "-c", 'bun "$1" <"$2" & echo "$!"; wait', "sh", BRIDGE, fifo], { stdout: "pipe", stderr: "pipe", env: { ...env(), SWIPEDECK_URL: base } }));
-    const out = sh.stdout.getReader();
-    const pid = Number(new TextDecoder().decode((await out.read()).value));
-    expect(pid).toBeGreaterThan(1);
-    orphans.add(pid);
-    writeSync(stdin, '{"jsonrpc":"2.0","id":1,"method":"ping"}\n');
-    await out.read();
-    sh.kill("SIGKILL");
-    await sh.exited;
-    expect(await goneAfter(pid)).not.toBeNull();
-    closeSync(stdin);
-  }, 20_000);
 });
 
 describe("the stdio bridge stays while its client is there", () => {
+  test.concurrent("the launcher exits first: the connected client keeps its bridge", async () => {
+    // cat stands for the client: it holds the bridge's stdin, and this test feeds it through a named pipe
+    // (Bun closes a child's own stdin pipe when that child exits).
+    const fifo = join(dir, "client.fifo");
+    expect(Bun.spawnSync(["mkfifo", fifo]).exitCode).toBe(0);
+    const client = openSync(fifo, constants.O_RDWR);
+    const script = 'cat "$2" | bun "$1" & echo "$!"; read _; exit 0';
+    const sh = track(Bun.spawn(["/bin/sh", "-c", script, "sh", BRIDGE, fifo], { stdin: "pipe", stdout: "pipe", stderr: "ignore", env: { ...env(), SWIPEDECK_URL: base } }));
+    const next = jsonLines(sh.stdout.getReader());
+    const pid = (await next()) as number;
+    expect(pid).toBeGreaterThan(1);
+    orphans.add(pid);
+    writeSync(client, '{"jsonrpc":"2.0","id":0,"method":"ping"}\n');
+    expect((await next()).id).toBe(0);
+    void sh.stdin.end();
+    expect(await sh.exited).toBe(0);
+    await Bun.sleep(6_000);
+    writeSync(client, '{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n');
+    expect((await next()).result.tools[0].name).toBe("ask_owner");
+    writeSync(client, '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ask_owner","arguments":{"title":"launcher is gone","wait":false}}}\n');
+    expect((await next()).result.structuredContent.status).toBe("pending");
+    closeSync(client);
+    expect(await goneAfter(pid)).not.toBeNull();
+  }, 20_000);
+
   test.concurrent("stderr closed and the server down: it goes quiet, and still answers", async () => {
     const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("x") });
     const down = `http://127.0.0.1:${probe.port}`;

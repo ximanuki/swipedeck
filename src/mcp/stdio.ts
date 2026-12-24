@@ -42,7 +42,7 @@ const SHUTDOWN_GRACE_MS = 1000;
 const SHUTDOWN_LIMIT_MS = 2000;
 /**
  * How often to look for a client that went away without closing stdin. With SHUTDOWN_LIMIT_MS the bridge
- * is gone within 4 s; each look is two system calls, so an idle bridge stays idle.
+ * is gone within 4 s; each look is one system call, so an idle bridge stays idle.
  */
 const CLIENT_CHECK_MS = 2000;
 /**
@@ -71,8 +71,8 @@ function stdoutGone(): boolean {
 }
 
 /**
- * Runs the stdio bridge until its client is gone (stdin ends, stdout has no reader, or the parent process
- * exits), then exits the process. Silence is never a reason to exit, and cards already on the deck stay.
+ * Runs the stdio bridge until its client is gone (stdin ends or stdout has no reader), then exits the
+ * process. Silence is never a reason to exit, and cards already on the deck stay.
  */
 export function runStdioMcp(): void {
   // A failed stderr write must stay here. Unhandled, it reaches uncaughtException below, which logs, which
@@ -130,12 +130,15 @@ export function runStdioMcp(): void {
     process.exit(0);
   }
 
-  // A killed client normally ends stdin. These cover a pipe some other process still holds open, and a
-  // client that only stopped reading stdout.
-  const parentPid = process.ppid;
-  const clientCheck = setInterval(() => {
-    if (process.ppid !== parentPid || stdoutGone()) void shutdown();
-  }, CLIENT_CHECK_MS);
+  // A killed client normally ends stdin; this covers one that only stopped reading stdout. A gone parent is
+  // no sign by itself: a launcher may exit first and leave the client connected. Not on Windows, where the
+  // reader of a pipe can take an empty write for its end.
+  const clientCheck =
+    process.platform === "win32"
+      ? undefined
+      : setInterval(() => {
+          if (stdoutGone()) void shutdown();
+        }, CLIENT_CHECK_MS);
   process.stdout.on("error", () => void shutdown());
 
   let buffer = "";

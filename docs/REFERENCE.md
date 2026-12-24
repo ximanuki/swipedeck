@@ -150,7 +150,7 @@ claude mcp add swipedeck -e SWIPEDECK_AGENT_NAME="Claude Code" -- bun /path/to/s
 codex mcp add swipedeck --env SWIPEDECK_AGENT_NAME=Codex -- bun /path/to/swipedeck/src/cli.ts mcp
 ```
 
-The bridge ends within 5 seconds once its client is gone (stdin closed, nobody reading stdout, or the process that started it exited). Cards already on the deck stay there. It never exits just because it is quiet.
+The bridge ends within 5 seconds once its client is gone (stdin closed or nobody reading stdout). Cards already on the deck stay there. It never exits just because it is quiet.
 
 **2. Streamable HTTP MCP (`/mcp`).** Connect directly to the running server without spawning a separate bridge process:
 
