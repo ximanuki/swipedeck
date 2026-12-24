@@ -3,6 +3,7 @@
 
 import type { ChatAttachment } from "./agent-chat";
 import type { AgentLiveness } from "./agent-liveness";
+import type { ClarifyReasonId } from "./clarify-reasons";
 import type { RailPrefs } from "./rail-prefs";
 
 /** How a card's 4 edges are assigned. */
@@ -540,9 +541,8 @@ export interface ApiError {
 export type ClarifyReason = "term" | "consequence" | "context" | "visual";
 export const CLARIFY_REASONS: readonly ClarifyReason[] = ["term", "consequence", "context", "visual"] as const;
 
-/** Every reason the owner can pick, in screen order. `ClarifyReason` stays as the one-value summary older readers use. */
-export type ClarifyReasonId = ClarifyReason | "dense" | "evidence" | "reframe" | "split";
-export const CLARIFY_REASON_IDS: readonly ClarifyReasonId[] = ["term", "visual", "dense", "evidence", "consequence", "context", "reframe", "split"] as const;
+/** Every reason the owner can pick (src/shared/clarify-reasons.ts). `ClarifyReason` stays as the one-value summary older readers use. */
+export type { ClarifyReasonId };
 
 /** How the owner wants to be shown it (reason "visual" only). */
 export type ClarifyVisualStyle = "auto" | "compare" | "illustration" | "video" | "prototype";
@@ -562,7 +562,7 @@ export interface ClarifyPayload extends TargetExpectation {
   confirmLive?: boolean;
   /** One-value summary for servers and agents that do not know `reasons` (see `legacyReason`). */
   reason: ClarifyReason;
-  /** Every picked reason (1-8). Without it, `[reason]`. The server recomputes `reason` from it. */
+  /** Every picked reason (at least one). Without it, `[reason]`. The server recomputes `reason` from it. */
   reasons?: ClarifyReasonId[];
   /** Only used with reason "visual"; default "auto". */
   visualStyle?: ClarifyVisualStyle;

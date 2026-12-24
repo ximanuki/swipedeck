@@ -1,63 +1,7 @@
 // "分からん" (clarify) and lexicon helpers shared by server and client. Pure: no DOM, no Node.
 
-import { allChoices, CLARIFY_REASON_IDS, CLARIFY_REASONS, type Card, type ClarifyLang, type ClarifyReason, type ClarifyReasonId, type ClarifyVisualStyle, type LexiconEntry, type Term } from "./types";
-
-/** What the agent is told: the name of each reason and the one step that fixes it. Only the picked ones are sent. */
-export const CLARIFY_TEXT: Record<ClarifyLang, Record<ClarifyReasonId, { title: string; step: string }>> = {
-  ja: {
-    term: {
-      title: "言葉が難しい",
-      step: "専門用語を平易に言い換える。残す語には `用語: 語 = 1行の説明` で注を付ける（辞書に入り、次回から注釈が出る）。",
-    },
-    visual: { title: "画面・図で見たい", step: "実物を直接添付して出し直す（縮小の詰め込みはしない）。" },
-    dense: {
-      title: "文字だらけで重い（3行＋比較表）",
-      step: "本文を要点 3 行と短い比較表へ圧縮し、1 画面で違いが読める形に直す。",
-    },
-    evidence: { title: "調査・根拠が足りない", step: "一次情報と実測を調べ直し、出典と反論を添える。" },
-    consequence: {
-      title: "選ぶと何が起きるか・推し1案",
-      step: "起きること・得失・戻せるかと、推し 1 案を明示する（detail に `変わること: … ／ よい点: … ／ 悪い点: … ／ 手間: …` と書くと比較表で出る）。",
-    },
-    context: {
-      title: "全体像・粒度が合わない",
-      step: "今の判断に必要な粒度へ戻し、全体と今決める 1 点を切り分ける。なぜ今決めるのか、決まらないと何が止まるのかを書く。",
-    },
-    reframe: { title: "前提・切り口を変えたい", step: "前提と評価の軸を棚卸しし、問いの立て方から作り直して出し直す。" },
-    split: {
-      title: "1枚に論点が混ざっている（分けて聞く）",
-      step: "混ざった論点を分け、1 問ずつ順番に決められる形で出し直す。",
-    },
-  },
-  en: {
-    term: {
-      title: "Hard words",
-      step: "Replace jargon with plain words. For any term you keep, add `用語: word = one-line note` (or `terms`); it goes into the lexicon and is explained from then on.",
-    },
-    visual: { title: "Show me", step: "Attach the real thing (never a shrunken collage)." },
-    dense: {
-      title: "Too much text (3 lines + table)",
-      step: "Cut the text to three key lines and a short comparison table that fits one screen.",
-    },
-    evidence: {
-      title: "Not enough evidence",
-      step: "Recheck primary sources and measurements; add citations and the counter-argument.",
-    },
-    consequence: {
-      title: "What happens, and your pick",
-      step: "State what happens, the pros and cons, whether it can be undone, and your one recommendation (fill change / pros / cons / effort to get a comparison table).",
-    },
-    context: {
-      title: "Wrong level of detail",
-      step: "Return to the level this decision needs; separate the big picture from the one thing to decide now. Say why now and what is blocked until then.",
-    },
-    reframe: { title: "Change the angle", step: "List the premises and criteria, then rebuild the question itself." },
-    split: {
-      title: "Mixed issues (ask separately)",
-      step: "Separate the mixed issues so each can be decided one at a time.",
-    },
-  },
-};
+import { CLARIFY_REASON_IDS, clarifyRow } from "./clarify-reasons";
+import { allChoices, CLARIFY_REASONS, type Card, type ClarifyLang, type ClarifyReason, type ClarifyReasonId, type ClarifyVisualStyle, type LexiconEntry, type Term } from "./types";
 
 /** How to show it: the name, and the sentence added to the "visual" step. */
 export const CLARIFY_VISUAL_TEXT: Record<ClarifyLang, Record<ClarifyVisualStyle, { name: string; step: string }>> = {
@@ -97,8 +41,7 @@ export function legacyReason(reasons: readonly ClarifyReasonId[], hasWordsOrNote
   const usable = CLARIFY_REASON_IDS.filter((id) => reasons.includes(id) && (id !== "term" || hasWordsOrNote));
   const old = usable.find(isOldReason);
   if (old) return old;
-  if (!usable.length) return "term";
-  return usable[0] === "evidence" ? "consequence" : "context";
+  return usable[0] ? clarifyRow(usable[0]).legacy : "term";
 }
 
 /** Every title on one line, with the picked way to show it: `画面・図で見たい（比較画像）、調査・根拠が足りない`. */
@@ -107,7 +50,7 @@ export function reasonTitles(r: ClarifyDetail): string {
   const style = r.visualStyle && r.visualStyle !== "auto" ? CLARIFY_VISUAL_TEXT[lang][r.visualStyle].name : "";
   return clarifyReasons(r)
     .map((id) => {
-      const title = CLARIFY_TEXT[lang][id].title;
+      const title = clarifyRow(id)[lang].title;
       if (id !== "visual" || !style) return title;
       return lang === "en" ? `${title} (${style})` : `${title}（${style}）`;
     })
@@ -116,7 +59,7 @@ export function reasonTitles(r: ClarifyDetail): string {
 
 /** For tight places (subject, undo chip): the first title and how many more. */
 export function shortTitle(reasons: readonly ClarifyReasonId[], lang: ClarifyLang = "ja"): string {
-  const first = reasons[0] ? CLARIFY_TEXT[lang][reasons[0]].title : "";
+  const first = reasons[0] ? clarifyRow(reasons[0])[lang].title : "";
   const more = reasons.length - 1;
   if (more < 1) return first;
   return lang === "en" ? `${first} +${more}` : `${first} ほか${more}件`;
@@ -132,7 +75,7 @@ export function clarifySummaryText(titles: string, unknownTerms: readonly string
 export function clarifySteps(r: ClarifyDetail): string[] {
   const lang = r.lang ?? "ja";
   return clarifyReasons(r).map((id) => {
-    const { step } = CLARIFY_TEXT[lang][id];
+    const { step } = clarifyRow(id)[lang];
     if (id !== "visual") return step;
     return step + (lang === "en" ? " " : "") + CLARIFY_VISUAL_TEXT[lang][r.visualStyle ?? "auto"].step;
   });

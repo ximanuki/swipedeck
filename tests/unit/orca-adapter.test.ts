@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MediaRegistry } from "../../src/server/security";
-import { CLARIFY_REASON_IDS, type Card } from "../../src/shared/types";
+import { CLARIFY_REASON_IDS } from "../../src/shared/clarify-reasons";
+import type { Card } from "../../src/shared/types";
 import {
   buildChoices,
   buildDecisionMessage,

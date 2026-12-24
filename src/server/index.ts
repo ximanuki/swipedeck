@@ -34,7 +34,7 @@ import { homedir } from "node:os";
 import { dirname, extname, join, normalize, resolve, sep } from "node:path";
 import { contentDispositionAttachment, downloadLengthHeader, isDownloadRequested } from "../shared/media-download";
 import type { BotStatus, CodexReceipt, DispatchResult, HistoryRecord, MediaAsset, SummaryResponse, ClarifyPayload, CommentPayload, ConnectQrReachability, ConnectQrResponse, DecisionPayload, HistoryResponse, LexiconOpPayload, LexiconResponse, QueueResponse, RunMode, SummaryActiveWork } from "../shared/types";
-import { CLARIFY_REASON_IDS } from "../shared/types";
+import { CLARIFY_REASON_IDS } from "../shared/clarify-reasons";
 import { ClarifyCaptureStore, isCaptureStatus, loadClarifyCaptureConfig, validRecordPath } from "./clarify-capture";
 import { LexiconSyncScheduler, loadLexiconSyncConfig } from "./wiki-sync";
 import { annotateTerms, cleanNote, cleanWord } from "../shared/clarify";

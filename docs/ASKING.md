@@ -198,7 +198,7 @@ swipedeck: {"v":1,"item":93,"ask":"e1591","kind":"clarify","reason":"term","reas
 - 最後の行の `kind` が `"clarify"` なら言い直しの依頼です（答えの行には `kind` がありません）。
 - `ask` は、分からなかった問いの `eventId` です。
 - `お願い:` の下に並ぶ手順は、選ばれた理由の分だけです。上から順に全部直してください。
-- `reasons` は、選ばれた理由の全部です（1〜8 個）。`reason` は、それを今までの 4 つの値（`term` `consequence` `context` `visual`）の 1 つで表したものです。`reasons` が無い古い記録では `reason` だけを読んでください。
+- `reasons` は、選ばれた理由の全部です（1 つ以上）。`reason` は、それを今までの 4 つの値（`term` `consequence` `context` `visual`）の 1 つで表したものです。`reasons` が無い古い記録では `reason` だけを読んでください。
 - `visualStyle` は、`reasons` に `visual` があるときだけ入ります（§6.2）。
 - `unknownTerms` は、オーナーが選んだ知らない言葉です（最大 20 語。無いときは空）。`note` は、無いときは `null` です。
 - 画面が英語のときは、理由・手順・ひとことの見出しも英語で届きます。件名の頭（`SWIPEDECK 分からん`）、`手順(未決定・言直)` の行、最後の行の形は変わりません。

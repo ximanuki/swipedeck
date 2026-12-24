@@ -1,14 +1,19 @@
 // "分からん" with several reasons: what the server accepts, what the agent is told, and what older readers still get.
 
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { checkClarify, formatClarifyMessage, SUBJECT_MAX, type DispatchError } from "../../src/server/card-core";
 import { clarifySummary, HISTORY_SUMMARY_MAX } from "../../src/server/history";
 import { createApp } from "../../src/server/index";
 import { buildSandboxDeck } from "../../src/server/sandbox-deck";
-import { CLARIFY_TEXT, CLARIFY_VISUAL_TEXT, clarifySteps, legacyReason, reasonTitles, shortTitle } from "../../src/shared/clarify";
-import { CLARIFY_REASON_IDS, CLARIFY_REASONS, CLARIFY_VISUAL_STYLES, type ClarifyLang, type ClarifyPayload, type ClarifyReasonId } from "../../src/shared/types";
+import { CLARIFY_GROUPS, CLARIFY_REASON_IDS, CLARIFY_TABLE, clarifyRow, type ClarifyReasonId } from "../../src/shared/clarify-reasons";
+import { CLARIFY_VISUAL_TEXT, clarifySteps, legacyReason, reasonTitles, shortTitle } from "../../src/shared/clarify";
+import { CLARIFY_REASONS, CLARIFY_VISUAL_STYLES, type ClarifyLang, type ClarifyPayload } from "../../src/shared/types";
 
 type Json = Record<string, any>;
+type Wording = (typeof CLARIFY_TABLE)[number][ClarifyLang];
+const read = (path: string) => readFileSync(join(import.meta.dir, "../..", path), "utf8");
 const base: ClarifyPayload = { cardId: "orca:BuildBot:7", botName: "BuildBot", itemNumber: 7, mode: "live", confirmLive: true, reason: "context" };
 const check = (p: Record<string, unknown>) => checkClarify({ ...base, ...p } as ClarifyPayload);
 const code = (p: Record<string, unknown>) => {
@@ -24,15 +29,39 @@ const message = (p: Record<string, unknown>, audience?: "agent") => formatClarif
 const machine = (body: string) => JSON.parse(body.trim().split("\n").at(-1)!.slice("swipedeck: ".length)) as Json;
 const LANGS: ClarifyLang[] = ["ja", "en"];
 
-describe("the wording table", () => {
-  test("every reason and every way to show it has its words in both languages", () => {
+describe("the table of reasons", () => {
+  test("every reason is complete, in both languages, and no two say the same", () => {
     for (const lang of LANGS) {
-      expect(Object.keys(CLARIFY_TEXT[lang])).toEqual([...CLARIFY_REASON_IDS]);
+      for (const pick of [(w: Wording) => w.title, (w: Wording) => w.hint, (w: Wording) => w.step, (w: Wording) => w.show.title, (w: Wording) => w.show.hint, (w: Wording) => w.show.action]) {
+        const texts = CLARIFY_TABLE.map((row) => pick(row[lang]));
+        for (const text of texts) expect(text).toMatch(/\S/);
+        expect(new Set(texts).size).toBe(CLARIFY_TABLE.length);
+      }
+      for (const group of CLARIFY_GROUPS) for (const text of Object.values(group[lang])) expect(text).toMatch(/\S/);
+    }
+    expect(new Set(CLARIFY_REASON_IDS).size).toBe(CLARIFY_TABLE.length);
+  });
+
+  test("groups are used, in order, and never split up", () => {
+    const seen = CLARIFY_TABLE.map((row) => row.group).filter((g, i, all) => g !== all[i - 1]);
+    expect(seen).toEqual(CLARIFY_GROUPS.map((g) => g.id));
+  });
+
+  test("an original value that is still a reason stands for itself", () => {
+    for (const row of CLARIFY_TABLE) if ((CLARIFY_REASONS as readonly string[]).includes(row.id)) expect(row.legacy as string).toBe(row.id);
+  });
+
+  test("the docs name every reason", () => {
+    const rows = [...read("docs/ASKING.md").matchAll(/^\| `(\w+)` \| ([^|]+) \|/gm)].map((m) => [m[1], m[2]!.trim()]);
+    const table = CLARIFY_TABLE.map((row) => [row.id, row.ja.title]);
+    expect(rows.filter(([id]) => CLARIFY_REASON_IDS.some((r) => r === id))).toEqual(table);
+    for (const doc of ["docs/INTEGRATIONS.md", "docs/REFERENCE.md"]) for (const id of CLARIFY_REASON_IDS) expect(read(doc)).toContain(`\`${id}\``);
+  });
+
+  test("ways to show it are complete", () => {
+    for (const lang of LANGS) {
       expect(Object.keys(CLARIFY_VISUAL_TEXT[lang])).toEqual([...CLARIFY_VISUAL_STYLES]);
-      const texts = [...Object.values(CLARIFY_TEXT[lang]), ...Object.values(CLARIFY_VISUAL_TEXT[lang])].flatMap((t) => Object.values(t));
-      expect(texts).toHaveLength(26);
-      for (const t of texts) expect(t).toMatch(/\S/);
-      for (const key of ["title", "step"] as const) expect(new Set(CLARIFY_REASON_IDS.map((id) => CLARIFY_TEXT[lang][id][key])).size).toBe(8);
+      for (const text of Object.values(CLARIFY_VISUAL_TEXT[lang]).flatMap((v) => Object.values(v))) expect(text).toMatch(/\S/);
     }
   });
 });
@@ -45,11 +74,12 @@ describe("what the server accepts", () => {
     }
   });
 
-  test("reasons: screen order, no repeats, 1 to 8 known ids", () => {
+  test("reasons: screen order, no repeats, at least one, known ids only", () => {
     expect(check({ reasons: ["split", "visual", "split", "term"], note: "x" }).reasons).toEqual(["term", "visual", "split"]);
     expect(check({ reasons: [...CLARIFY_REASON_IDS].reverse() }).reasons).toEqual([...CLARIFY_REASON_IDS]);
     const bad = [[], [...CLARIFY_REASON_IDS, "term"], ["why"], ["visual", "why"], [["visual"]], [null], "visual", { 0: "visual", length: 1 }, null, 3, true];
     for (const reasons of bad) expect(code({ reasons })).toBe("bad_reason");
+    expect(() => check({ reasons: [] })).toThrow(`reasons must be 1 to ${CLARIFY_TABLE.length} of ${CLARIFY_REASON_IDS.join(", ")}`);
     expect(code({ reason: "evidence" })).toBe("bad_reason");
     expect(code({ reason: "why", reasons: ["visual"] })).toBe("bad_reason");
   });
@@ -88,10 +118,7 @@ describe("the one old reason", () => {
       [["dense", "evidence", "consequence"], false, "consequence"],
       [["term", "evidence"], false, "consequence"],
       [["term", "split"], false, "context"],
-      [["dense"], false, "context"],
-      [["reframe"], false, "context"],
-      [["split"], false, "context"],
-      [["evidence"], false, "consequence"],
+      ...CLARIFY_TABLE.map((row): [ClarifyReasonId[], boolean, string] => [[row.id], true, row.legacy]),
       [["evidence", "split"], false, "consequence"],
       [["evidence", "dense"], false, "context"],
     ];
@@ -100,7 +127,7 @@ describe("the one old reason", () => {
 
   test("the client's `reason` is not trusted, and what replaces it passes a server that knows only `reason`", () => {
     expect(check({ reason: "term", reasons: ["evidence"] }).reason).toBe("consequence");
-    for (let bits = 1; bits < 256; bits++) {
+    for (let bits = 1; bits < 1 << CLARIFY_REASON_IDS.length; bits++) {
       const reasons = CLARIFY_REASON_IDS.filter((_, i) => bits & (1 << i));
       for (const note of ["", "x"]) {
         if (reasons.length === 1 && reasons[0] === "term" && !note) continue;
@@ -143,12 +170,12 @@ describe("the message the agent receives", () => {
 
   test("any selection: only the picked steps, the machine line last, a subject within the limit", () => {
     for (const lang of LANGS) {
-      for (let bits = 1; bits < 256; bits++) {
+      for (let bits = 1; bits < 1 << CLARIFY_REASON_IDS.length; bits++) {
         const reasons = CLARIFY_REASON_IDS.filter((_, i) => bits & (1 << i));
         for (const audience of [undefined, "agent"] as const) {
           const { subject, body } = message({ reasons, lang, note: "x" }, audience);
-          for (const id of CLARIFY_REASON_IDS) expect(body.includes(CLARIFY_TEXT[lang][id].step)).toBe(reasons.includes(id));
-          expect(body.split("\n").filter((l) => /^\d\. /.test(l))).toHaveLength(reasons.length);
+          for (const id of CLARIFY_REASON_IDS) expect(body.includes(clarifyRow(id)[lang].step)).toBe(reasons.includes(id));
+          expect(body.split("\n").filter((l) => /^\d+\. /.test(l))).toHaveLength(reasons.length);
           expect(body.trim().split("\n").at(-1)).toStartWith("swipedeck: {");
           expect(subject.length).toBeLessThanOrEqual(SUBJECT_MAX);
           expect(subject).not.toContain("…");
@@ -205,7 +232,7 @@ describe("summaries", () => {
     expect(logs.some((l) => l.startsWith("[clarify]") && l.includes(" visual+evidence sent=true"))).toBe(true);
 
     const one = await send({ reasons: ["dense"] });
-    expect((await call(`/api/inbox/asks/${one.id}`)).json.ask.resolution.clarify.request).toBe(CLARIFY_TEXT.ja.dense.step);
+    expect((await call(`/api/inbox/asks/${one.id}`)).json.ask.resolution.clarify.request).toBe(clarifyRow("dense").ja.step);
     for (const [bad, want] of [[{ reasons: ["why"] }, "bad_reason"], [{ visualStyle: "hologram" }, "bad_visual"]] as const) {
       const r = await send(bad);
       expect([r.status, r.json.code, app.inbox!.get(r.id)!.status]).toEqual([400, want, "pending"]);

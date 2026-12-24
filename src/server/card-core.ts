@@ -8,7 +8,8 @@ import { attachmentOnlyCommentText, checkPickShape, needsAnswerHold, resolvePick
 import { attachmentView, formatAttachmentBytes, type ChatAttachment } from "../shared/agent-chat";
 import { clarifyReasons, clarifySteps, cleanWord, legacyReason, reasonTitles, sameWord, shortTitle, type ClarifyDetail } from "../shared/clarify";
 import type { AnswerPick, Card, ChoiceMap, ChoiceOption, ClarifyLang, ClarifyPayload, ClarifyReason, ClarifyReasonId, ClarifyVisualStyle, CommentPayload, DecisionPayload, Direction, MediaAsset, MultiBy, QuestionContext, ResolutionHandling } from "../shared/types";
-import { CLARIFY_REASON_IDS, CLARIFY_REASONS, CLARIFY_VISUAL_STYLES, DIRECTIONS, NOTE_MAX, UNKNOWN_TERMS_MAX } from "../shared/types";
+import { CLARIFY_REASON_IDS } from "../shared/clarify-reasons";
+import { CLARIFY_REASONS, CLARIFY_VISUAL_STYLES, DIRECTIONS, NOTE_MAX, UNKNOWN_TERMS_MAX } from "../shared/types";
 import type { ResolvedChatAttachment } from "./chat-attachments";
 
 export { attachmentOnlyCommentText };

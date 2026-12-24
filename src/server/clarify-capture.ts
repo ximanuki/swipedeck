@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { CLARIFY_REASON_IDS, CLARIFY_REASONS, CLARIFY_VISUAL_STYLES, NOTE_MAX, UNKNOWN_TERMS_MAX, type ClarifyReason, type ClarifyReasonId, type ClarifyVisualStyle } from "../shared/types";
+import { CLARIFY_REASON_IDS } from "../shared/clarify-reasons";
+import { CLARIFY_REASONS, CLARIFY_VISUAL_STYLES, NOTE_MAX, UNKNOWN_TERMS_MAX, type ClarifyReason, type ClarifyReasonId, type ClarifyVisualStyle } from "../shared/types";
 import { WORD_MAX } from "../shared/clarify";
 import { atomicWrite } from "./lexicon";
 import { checkStatePath } from "./security";

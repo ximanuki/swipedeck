@@ -842,7 +842,7 @@ printf '%s\n' \
 }
 ```
 
-`reasons` は選ばれた理由の全部で、`term`／`visual`／`dense`／`evidence`／`consequence`／`context`／`reframe`／`split` のいずれかが 1〜8 個入ります。`reason` は、それを `term`／`consequence`／`context`／`visual` の 1 つで表した値です。`visualStyle`（`auto`／`compare`／`illustration`／`video`／`prototype`）は `visual` があるときだけ入ります。古い記録には `reasons`・`visualStyle`・`lang` がありません。`view: "minimal"` では `lang` と `reasonText` を省き、`request` は残します。
+`reasons` は選ばれた理由の全部で、`term`／`visual`／`dense`／`evidence`／`consequence`／`context`／`reframe`／`split` のうち、選ばれた物が 1 つ以上入ります。`reason` は、それを `term`／`consequence`／`context`／`visual` の 1 つで表した値です。`visualStyle`（`auto`／`compare`／`illustration`／`video`／`prototype`）は `visual` があるときだけ入ります。古い記録には `reasons`・`visualStyle`・`lang` がありません。`view: "minimal"` では `lang` と `reasonText` を省き、`request` は残します。
 
 ---
 
