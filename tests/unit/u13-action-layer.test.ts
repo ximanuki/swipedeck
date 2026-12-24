@@ -523,7 +523,9 @@ describe("Orca delivery and projection compatibility", () => {
     let event = 1;
     const sent: string[] = [];
     const watched: string[] = [];
+    let unreadable = false;
     const runner: Runner = async args => {
+      if (unreadable && args[2] === "show") return { code: 1, stdout: "", stderr: "down" };
       if (args[0] === "orchestration") {
         sent.push(readFileSync(args[args.indexOf("--body-file") + 1]!, "utf8"));
         return ok();
@@ -554,6 +556,11 @@ describe("Orca delivery and projection compatibility", () => {
     expect(sent).toEqual([]);
     expect(watched).toEqual([]);
     expect(calls.splice(0)).toHaveLength(2);
+    // The settled item cannot be opened: a card without its ask id is no new question.
+    unreadable = true;
+    expect((await h.app.providerRegistry.fetchQueue()).cards).toHaveLength(0);
+    expect((await harness(runner).app.providerRegistry.fetchQueue()).cards).toHaveLength(0);
+    unreadable = false;
     expect((await harness(runner).app.providerRegistry.fetchQueue()).cards).toHaveLength(0);
     event++;
     detail = "action:record_only";

@@ -1,7 +1,7 @@
 // One read of the fleet answers what a poll itself caused (#568), and never what the owner did or asked for.
 import { describe, expect, test } from "bun:test";
 import { createApp } from "../../src/server";
-import { DispatchError, FLEET_REUSE_MS, OrcaAdapter, type RawEvent, type RunResult } from "../../src/server/orca-adapter";
+import { DispatchError, FLEET_REUSE_MS, OrcaAdapter, SENT_TTL_MS, type RawEvent, type RunResult } from "../../src/server/orca-adapter";
 import { SSE_POLL_MS } from "../../src/server/events";
 
 const ok = (result: unknown): RunResult => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "" });
@@ -173,6 +173,132 @@ describe("what is newer than the poll stays on screen", () => {
   });
 });
 
+describe("an item that left needs-you after the poll's list is no card", () => {
+  const counts = async (f: ReturnType<typeof fleet>, o?: { reuse?: boolean }) => {
+    const q = await f.adapter.fetchQueue(o);
+    return [q.cards.map((c) => c.itemNumber), q.bots.map((b) => b.needsYou), q.awaitingBot];
+  };
+
+  test("answered here: it does not come back as another question, in no kind of read, and is not counted", async () => {
+    const f = fleet();
+    await f.ids();
+    await f.answer(11);
+    // The bot has not taken it up when the poll lists it, and has when the cards are opened.
+    await f.adapter.fingerprint();
+    f.w.items.get(11)!.status = "in-progress";
+    expect(await counts(f, { reuse: true })).toEqual([[12], [0, 1], 0]);
+    expect((await f.adapter.fetchBots()).map((b) => b.needsYou)).toEqual([0, 1]);
+    expect(await counts(f, { reuse: true })).toEqual([[12], [0, 1], 0]);
+    expect(await counts(f)).toEqual([[12], [0, 1], 0]);
+  });
+
+  test("handled elsewhere (the Orca app, another device), whatever it is now", async () => {
+    for (const status of ["in-progress", "done", "someday"]) {
+      const f = fleet();
+      await f.adapter.fingerprint();
+      f.w.items.get(11)!.status = status;
+      expect([status, await counts(f, { reuse: true })]).toEqual([status, [[12], [0, 1], 0]]);
+    }
+  });
+
+  test("also between the list and the cards of one read by hand", async () => {
+    const f = fleet();
+    let go = () => {};
+    f.w.slow = new Promise<void>((resolve) => { go = resolve; });
+    const read = counts(f);
+    await Bun.sleep(1);
+    f.w.items.get(11)!.status = "in-progress";
+    go();
+    expect(await read).toEqual([[12], [0, 1], 0]);
+  });
+
+  test("an Orca that does not say the status keeps its cards", async () => {
+    for (const status of [undefined, "", " "]) {
+      const f = fleet();
+      await f.adapter.fingerprint();
+      f.w.items.set(11, { bot: "Atlas", event: "e11", ...(status === undefined ? {} : { status }) });
+      expect([status, await counts(f, { reuse: true })]).toEqual([status, [[11, 12], [1, 1], 0]]);
+    }
+  });
+
+  test("an item that cannot be opened stays hidden once answered, with or without the ask id in the list", async () => {
+    for (const bareLists of [false, true]) {
+      const f = fleet();
+      f.w.bareLists = bareLists;
+      await f.ids();
+      await f.answer(11);
+      await f.adapter.fingerprint();
+      f.w.fail = "item show 11";
+      expect([bareLists, await f.ids({ reuse: true })]).toEqual([bareLists, [12]]);
+      expect([bareLists, await f.ids()]).toEqual([bareLists, [12]]);
+      // Seen to leave by one read, then the next one cannot open it and has only the old list.
+      f.w.fail = "";
+      await f.adapter.fingerprint();
+      f.w.items.get(11)!.status = "in-progress";
+      expect([bareLists, await f.ids({ reuse: true })]).toEqual([bareLists, [12]]);
+      f.w.items.get(11)!.status = "needs-you";
+      await f.adapter.fingerprint();
+      f.w.fail = "item show 11";
+      expect([bareLists, await f.ids({ reuse: true })]).toEqual([bareLists, [12]]);
+      // The guard still ends with its time.
+      f.w.now += SENT_TTL_MS;
+      expect([bareLists, await f.ids()]).toEqual([bareLists, [11, 12]]);
+    }
+  });
+
+  test("the bot asks again: a new card, with or without an ask id, however the leaving was seen", async () => {
+    for (const event of ["e11-next", null]) {
+      for (const seen of ["list", "item", "history"] as const) {
+        const f = fleet();
+        f.w.history.set(11, [{ id: "e11", kind: "commented" }]);
+        await f.ids();
+        await f.answer(11);
+        if (seen === "history") f.w.history.get(11)!.push({ id: "s1", kind: "status", data: { from: "needs-you", to: "in-progress" } }, { id: "s2", kind: "status", data: { from: "in-progress", to: "needs-you" } });
+        else {
+          if (seen === "item") await f.adapter.fingerprint();
+          f.w.items.get(11)!.status = "in-progress";
+          expect(await f.ids({ reuse: true })).toEqual([12]);
+        }
+        f.w.items.set(11, { bot: "Atlas", status: "needs-you", event });
+        const q = await f.adapter.fetchQueue();
+        expect([seen, q.cards.map((c) => [c.itemNumber, c.eventId]), q.awaitingBot]).toEqual([seen, [[11, event ?? undefined], [12, "e12"]], 0]);
+      }
+    }
+  });
+
+  test("an ask settled by an action here, also before a restart: hidden for good, and without its id as after a send", async () => {
+    const f = fleet();
+    f.w.bareLists = true;
+    f.adapter.restoreAction("orca:Atlas:11", "e11", f.w.now);
+    expect(await counts(f)).toEqual([[12], [1, 1], 0]);
+    f.w.fail = "item show 11";
+    expect(await counts(f)).toEqual([[12], [1, 1], 0]);
+    f.w.now += SENT_TTL_MS;
+    expect(await f.ids()).toEqual([11, 12]);
+    f.w.fail = "";
+    expect(await f.ids()).toEqual([12]);
+    // Back in needs-you without an ask id: something new.
+    f.adapter.restoreAction("orca:Atlas:11", "e11", f.w.now);
+    f.w.items.get(11)!.status = "in-progress";
+    await f.ids();
+    f.w.items.set(11, { bot: "Atlas", status: "needs-you", event: null });
+    expect(await f.ids()).toEqual([11, 12]);
+  });
+
+  test("a question without an ask id, answered, then one with an id: new only when it came after the answer", async () => {
+    const f = fleet();
+    f.w.items.get(11)!.event = null;
+    f.w.history.set(11, [{ id: "h1", kind: "commented" }]);
+    await f.ids();
+    await f.answer(11);
+    expect(await f.ids()).toEqual([12]);
+    const ask = { ask: { context: "", questions: [{ prompt: "次は？", options: [{ label: "A" }, { label: "B" }] }] } };
+    f.w.items.get(11)!.event = "e11-next";
+    f.w.history.get(11)!.push({ id: "e11-next", kind: "commented", data: ask });
+    expect(await f.ids()).toEqual([11, 12]);
+  });
+});
+
 describe("an answer from here is never undone by an older read", () => {
   test("a poll that ran while the answer was on its way answers nobody after it", async () => {
     const f = fleet();
@@ -253,6 +379,17 @@ test("over HTTP: only `reuse=1`, and a summary right after a poll's news, share 
     await news();
     await call("/api/question-gate", { method: "PUT", body: JSON.stringify({ enabled: false }) });
     expect(await f.count(() => call("/api/summary"))).toBeGreaterThan(4);
+    // #11 is answered, the poll still lists it, then the bot takes it up: gone from the cards and the count.
+    await call("/api/queue?mode=live");
+    const sent = await call("/api/decide", { method: "POST", body: JSON.stringify({ cardId: "orca:Atlas:11", botName: "Atlas", itemNumber: 11, mode: "live", confirmLive: true, direction: "right" }) });
+    expect(sent.status).toBe(200);
+    f.w.items.delete(14);
+    await news();
+    f.w.items.get(11)!.status = "in-progress";
+    const summary = await (await call("/api/summary")).json() as { pendingCount: number; pending: { cards: Array<{ id: string }> } };
+    expect([summary.pendingCount, summary.pending.cards.map((c) => c.id).sort()]).toEqual([2, ["orca:Atlas:13", "orca:Birch:12"]]);
+    const queue = await (await call("/api/queue?mode=live&reuse=1")).json() as { cards: Array<{ itemNumber: number }> };
+    expect(queue.cards.map((c) => c.itemNumber).sort()).toEqual([12, 13]);
   } finally {
     app.events.closeAll();
     app.chatUnread.dispose();
