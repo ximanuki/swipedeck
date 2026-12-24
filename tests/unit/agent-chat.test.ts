@@ -623,7 +623,7 @@ describe("agent-chat pure helpers (preview dedup, ordering, polling, turn extrac
     const orcaChannel = { key: "a".repeat(32), source: "orca" as const, title: "Home", state: "open" as const };
     const inboxChannel = { key: "b".repeat(32), source: "inbox" as const, title: "Desk", state: "open" as const };
     expect(nextPollDelayMs({ channels: [orcaChannel], selected: orcaChannel.key, messages: [] })).toBe(POLL_IDLE_MS);
-    expect(nextPollDelayMs({ channels: [orcaChannel], selected: orcaChannel.key, messages: [{ id: "1", role: "owner", text: "hi", at: 1, status: "accepted" }] })).toBe(POLL_ACTIVE_MS);
+    expect(nextPollDelayMs({ channels: [orcaChannel], selected: orcaChannel.key, messages: [{ id: "1", role: "owner", text: "hi", at: 1, status: "accepted" }] }, 2)).toBe(POLL_ACTIVE_MS);
     expect(nextPollDelayMs({ channels: [orcaChannel], selected: orcaChannel.key, messages: [{ id: "1", role: "owner", text: "hi", at: 1, status: "received" }], working: true })).toBe(POLL_ACTIVE_MS);
     expect(nextPollDelayMs({ channels: [orcaChannel], selected: orcaChannel.key, messages: [{ id: "1", role: "owner", text: "hi", at: 1, status: "received" }] })).toBe(POLL_IDLE_MS);
     expect(nextPollDelayMs({ channels: [inboxChannel], selected: inboxChannel.key, messages: [] })).toBe(POLL_ACTIVE_MS);

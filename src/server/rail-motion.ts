@@ -10,6 +10,7 @@ export interface RawWorktreePsAgent {
   orcaSessionId?: string | null;
   paneKey?: string | null;
   state?: string | null;
+  updatedAt?: number | string | null;
   taskTitle?: string | null;
   displayName?: string | null;
   conversationName?: string | null;
@@ -113,6 +114,18 @@ function pushTrackedWorker(list: TrackedWorker[], candidate: TrackedWorker): voi
     existing.summary.label = candidate.summary.label;
     existing.fromTitle = true;
   }
+}
+
+/** Per chat session in `orca worktree ps --json`: a mark that changes with the chat's state or last update. */
+export function chatMarksOf(rows: readonly RawWorktreePsRow[]): Map<string, string> {
+  const marks = new Map<string, string>();
+  for (const row of rows) {
+    for (const a of Array.isArray(row?.agents) ? row.agents : []) {
+      if (typeof a?.orcaSessionId !== "string" || !a.orcaSessionId || a.updatedAt === undefined || a.updatedAt === null) continue;
+      marks.set(a.orcaSessionId, `${a.state ?? ""}:${a.updatedAt}`);
+    }
+  }
+  return marks;
 }
 
 /**

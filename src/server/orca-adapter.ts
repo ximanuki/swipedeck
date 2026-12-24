@@ -11,7 +11,7 @@ import { latestActivityAt } from "../shared/agent-liveness";
 import { sanitizeHttpUrl } from "../shared/links";
 import { BOT_NAME_RE, isValidBotName } from "../shared/bot-name";
 import { MEDIA_TYPES } from "./security";
-import { composeBotActivity, parseWorktreePsActivity, type ParsedBotActivity, type RawBotWorkItem, type RawWorktreePsRow } from "./rail-motion";
+import { chatMarksOf, composeBotActivity, parseWorktreePsActivity, type ParsedBotActivity, type RawBotWorkItem, type RawWorktreePsRow } from "./rail-motion";
 import { cleanActiveWorkText } from "./summary";
 import type { OrcaPendingCard, OrcaPendingSnapshot } from "./notify/hub";
 import type { FingerprintOptions } from "./providers/types";
@@ -570,6 +570,14 @@ export class OrcaAdapter {
     return bot?.id === id ? bot.chatAt : undefined;
   }
 
+  /** Per open chat (Orca session id): its state and last update in the newest fleet probe. */
+  private chatMarks: ReadonlyMap<string, string> = new Map();
+
+  /** Changes whenever Orca reports news in this chat; undefined when the last fleet probe did not list it. */
+  chatMark(chatId: string): string | undefined {
+    return this.chatMarks.get(chatId);
+  }
+
   /** Queue reads started / applied: an older read that finishes late never overwrites a newer cache. */
   private queueStarted = 0;
   private queueApplied = 0;
@@ -775,6 +783,7 @@ export class OrcaAdapter {
     try {
       const res = await this.json<{ worktrees?: RawWorktreePsRow[] }>(["worktree", "ps", "--json"]);
       if (!Array.isArray(res?.worktrees)) return null;
+      this.chatMarks = chatMarksOf(res.worktrees);
       return parseWorktreePsActivity(res.worktrees);
     } catch {
       return null;
