@@ -119,6 +119,14 @@ describe("what the server accepts", () => {
     }
   });
 
+  test("おまかせ asks again with images first, and once more when the slow things are ready; `verify` ends with a pick", () => {
+    const steps = (lang: ClarifyLang) => clarifyRequestText({ reason: "visual", reasons: ["visual", "verify"], visualStyle: "auto", lang }).split("\n");
+    const [ja, en] = [steps("ja"), steps("en")];
+    expect(ja[0]).toMatch(/おまかせ: まず原寸の画像.*すぐ問いを出し直す。.*続けて作り、画像と一緒に付けて同じ問いを出し直す。/);
+    expect(en[0]).toMatch(/Attach full-size images first .* ask again right away\. .* make it next and ask the same question again/);
+    expect([ja[1]!.endsWith("推しを 1 つ示す。"), en[1]!.endsWith("Then recommend one option.")]).toEqual([true, true]);
+  });
+
   test("lang falls back to Japanese", () => {
     expect(check({ lang: "en" }).lang).toBe("en");
     for (const lang of [undefined, "fr", null, 1]) expect(check({ lang }).lang).toBe("ja");

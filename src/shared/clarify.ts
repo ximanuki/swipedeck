@@ -6,14 +6,14 @@ import { allChoices, CLARIFY_REASONS, type Card, type ClarifyLang, type ClarifyR
 /** How to show it: the name, and the sentence added to the "visual" step. */
 export const CLARIFY_VISUAL_TEXT: Record<ClarifyLang, Record<ClarifyVisualStyle, { name: string; step: string }>> = {
   ja: {
-    auto: { name: "おまかせ", step: "おまかせ: 1〜2 分の軽い手段を優先し、重いときは目安を先に予告する。" },
+    auto: { name: "おまかせ", step: "おまかせ: まず原寸の画像（仕組みや流れの話なら図解）を付けて、すぐ問いを出し直す。動画や触れる試作の方が伝わると考えたら、続けて作り、画像と一緒に付けて同じ問いを出し直す。画像で答えが出たら、作るのをやめる。" },
     compare: { name: "比較画像", step: "比較画像: 1 案 1 枚・原寸。" },
     illustration: { name: "漫画・図解", step: "漫画・図解: たとえ話と図解ボード。" },
     video: { name: "短い動画", step: "短い動画: 動き・操作感・画面の移り変わり。" },
     prototype: { name: "触れる試作", step: "触れる試作: スマホで直接押せる試作。" },
   },
   en: {
-    auto: { name: "Your choice", step: "Prefer something light (1–2 min); if it is heavy, give an estimate first." },
+    auto: { name: "Your choice", step: "Attach full-size images first (a diagram if it is about how something works) and ask again right away. If a video or a prototype would explain it better, make it next and ask the same question again with the images and the new file together. Stop making it once the owner has answered." },
     compare: { name: "Compare images", step: "One full-size image per option." },
     illustration: { name: "Comic or diagram", step: "An analogy and a diagram board." },
     video: { name: "Short video", step: "Motion, feel and transitions." },
