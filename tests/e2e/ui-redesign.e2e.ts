@@ -14,6 +14,7 @@ import { join, resolve } from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { encodePng } from "../../scripts/build";
 import { designs } from "../../src/client/surfaces";
+import { bothLists } from "../fixtures/both-lists";
 import { BotAvatars } from "../../src/server/bot-avatars";
 import { startServer } from "../../src/server/index";
 import type { Runner } from "../../src/server/orca-adapter";
@@ -607,7 +608,7 @@ async function run(): Promise<void> {
     host: "127.0.0.1",
     port: 0,
     providers: "all",
-    runner: makeFakeOrca(slides),
+    runner: bothLists(makeFakeOrca(slides)),
     liveEnabled: true,
     ssePollMs: 10_000,
     mediaPolicy: buildMediaPolicy({ roots: [tmp] }),
@@ -677,7 +678,7 @@ async function run(): Promise<void> {
       host: "127.0.0.1",
       port: 0,
       providers: "orca",
-      runner: makeFakeOrca(slides),
+      runner: bothLists(makeFakeOrca(slides)),
       liveEnabled: true,
       ssePollMs: 10_000,
       mediaPolicy: baseSecMod.buildMediaPolicy({ roots: [tmp] }),

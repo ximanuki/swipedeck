@@ -340,7 +340,7 @@ async function verifyOrcaLiveness() {
           { bot: "Both", botHome: false, agents: [{ state: "working", taskTitle: "Review" }] },
           { bot: "Team", botHome: false, agents: [{ state: "working", taskTitle: "Review" }, { state: "working", taskTitle: "Design" }] },
         ] });
-        case "bot item": return ok({ items: name === "ItemOnly" && args.includes("in-progress")
+        case "bot item": return ok({ items: name === "ItemOnly" && args.join(" ").includes("in-progress")
           ? [{ number: 202, title: "Review", status: "in-progress", updatedAt: at }] : [] });
         case "bot work": return ok({ items: [] });
         case "bot chats": return ok({ chats: [
