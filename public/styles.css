@@ -15959,10 +15959,18 @@ body.fs-open .copy-toast,
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.48);
 }
 
-/* A file name that does not fit is cut in its middle; the end with the extension stays. */
+/* A file name that does not fit is cut in its middle; the end with the extension stays. In a notice it first
+   goes to the second line, when too little of it would be left on the first (its flex-basis, clipboard.ts). */
 .copy-toast[data-row]:not([hidden]) {
   display: flex;
   align-items: center;
+}
+.copy-toast:has(> .ct-name) { flex-wrap: wrap; }
+.copy-toast .ct-name {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: max-content;
 }
 :is(.copy-toast, .fs-title) :is(.ct-keep, .ct-cut) { white-space: pre; }
 :is(.copy-toast, .fs-title) .ct-keep { flex: none; }

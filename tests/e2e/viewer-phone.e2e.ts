@@ -7,6 +7,9 @@
 //       clear of it; hidden with the bars; one row again from 600 px, where a long name is cut the same way
 //   V4  comparing two: a short name is whole and the long one alone is cut; two long ones have half the row
 //       each; the first letter and the extension of both are always whole
+//   V5  the notice of a save says the name the file got: whole, or cut in its middle with two letters or more
+//       of its head, "…" and the extension in view; in two lines at most, on every width, language and look,
+//       in the app and in a browser. A share gives the file that same name
 //   V3  the row of small pictures moves until the one reached by Tab or by a swipe is in, ring included
 // SWIPEDECK_REPORT=1 lists every case without failing (used on old builds, with SWIPEDECK_PUBLIC).
 
@@ -38,22 +41,37 @@ const PAIR_FILES = {
   spoken: "2. 点検のあとに撮り直した写真で、順番と向きをそろえて並べ直したもの（確認済み）", // no extension, though there is a dot
 };
 const pairs = startViewerServer(PUBLIC, PAIR_FILES);
+/** Names of every shape a notice may have to show, and what is added to them. */
+const NOTICE_FILES = {
+  short: "現場の写真.png", long: FILES.long, longEn: FILES.longEn,
+  digits: "2026年度第4四半期_現場点検の報告写真と是正箇所の一覧_確認済み.png",
+  noExt: "点検のあとに撮り直した写真で順番と向きをそろえて並べ直したもの（確認済み）",
+  number: "北側の外壁と足場の点検写真を一つにまとめた記録 2026.12.24",
+  version: "配置図 v1.2",
+};
+const notices = startViewerServer(PUBLIC, NOTICE_FILES);
 const browser = await chromium.launch({ executablePath, headless: true, args: ["--no-sandbox"] });
 
-interface Setup { width?: number; height?: number; look?: string; lang?: "ja" | "en"; reduced?: boolean; at?: string }
-/** The viewer as the Android app shows it: the bridge only records what is asked. */
+interface Setup { width?: number; height?: number; look?: string; lang?: "ja" | "en"; reduced?: boolean; at?: string; host?: "app" | "browser" }
+/** The viewer as the Android app shows it: the bridge only records what is asked. `browser`: one without a
+    screen for choosing where to save, whose share sheet only records the file. */
 async function withViewer(setup: Setup, run: (page: Page) => Promise<void>): Promise<void> {
-  const { width = 360, height = 800, look = "scheme=ink&mode=dark", lang = "ja", reduced = false, at = base } = setup;
+  const { width = 360, height = 800, look = "scheme=ink&mode=dark", lang = "ja", reduced = false, at = base, host = "app" } = setup;
   const ctx = await browser.newContext({
     viewport: { width, height }, locale: "ja-JP", hasTouch: true, isMobile: true, serviceWorkers: "block",
     reducedMotion: reduced ? "reduce" : "no-preference",
   });
   try {
-    await ctx.addInitScript((code) => {
-      localStorage.setItem("swipedeck.lang", code);
-      const asked = (requestId: string) => void ((window as unknown as { __id: string }).__id = requestId);
-      (window as unknown as Record<string, unknown>).SwipedeckMedia = { saveMedia: asked, shareMedia: asked };
-    }, lang);
+    await ctx.addInitScript(([code, app]) => {
+      localStorage.setItem("swipedeck.lang", code!);
+      const w = window as unknown as Record<string, unknown>;
+      const asked = (requestId: string, _url = "", name = "") => void Object.assign(w, { __id: requestId, __name: name });
+      if (app) w.SwipedeckMedia = { saveMedia: asked, shareMedia: asked };
+      else {
+        delete w.showSaveFilePicker;
+        Object.assign(navigator, { canShare: () => true, share: async (data: { files: File[] }) => asked("", "", data.files[0]!.name) });
+      }
+    }, [lang, host === "app" ? "1" : ""]);
     const page = await ctx.newPage();
     page.setDefaultTimeout(10_000);
     await page.goto(`${at}/?${look}`, { waitUntil: "load" });
@@ -64,11 +82,11 @@ async function withViewer(setup: Setup, run: (page: Page) => Promise<void>): Pro
     await ctx.close();
   }
 }
-const answer = (page: Page, status: string) =>
-  page.evaluate((s) => {
+const answer = (page: Page, status: string, detail = "") =>
+  page.evaluate(([s, d]) => {
     const w = window as unknown as { __id: string; __swipedeckMediaCallback: (id: string, status: string, detail: string) => void };
-    w.__swipedeckMediaCallback(w.__id, s, "");
-  }, status);
+    w.__swipedeckMediaCallback(w.__id, s!, d!);
+  }, [status, detail]);
 
 const cases: Array<[string, () => Promise<void>]> = [];
 const add = (name: string, run: () => Promise<void>) => cases.push([name, run]);
@@ -215,10 +233,11 @@ for (const width of [360, 375, 412])
       await sleep(350);
       assert.equal(await page.locator("#fsHudTop").evaluate((e) => getComputedStyle(e).opacity), "0");
     }));
-/** Each name of the title: which of its characters are drawn whole, by the boxes that cut them off and their "…". */
-const namesDrawn = (page: Page) =>
-  page.evaluate(() => {
-    const title = document.getElementById("fsTitle")!;
+/** Each name in the title (or `only` that one, in another box): which of its characters are drawn whole, by the
+    boxes that cut them off and their "…". */
+const namesDrawn = (page: Page, box = "fsTitle", only?: string) =>
+  page.evaluate(([id, one]) => {
+    const title = document.getElementById(id!)!;
     const texts: Text[] = [];
     for (const walk = document.createTreeWalker(title, NodeFilter.SHOW_TEXT); walk.nextNode();) texts.push(walk.currentNode as Text);
     const range = document.createRange();
@@ -242,13 +261,23 @@ const namesDrawn = (page: Page) =>
       return r.width > 0;
     }));
     const box = title.getBoundingClientRect();
-    let at = 0;
+    let at = one ? all.indexOf(one) : 0;
+    const lines: number[] = [];
+    for (const node of texts) {
+      range.selectNodeContents(node);
+      for (const r of range.getClientRects()) if (r.width && !lines.some((y) => Math.abs(y - r.top) < r.height / 2)) lines.push(r.top);
+    }
     return {
+      all,
+      lines: lines.length,
+      top: box.top,
+      /** Whether everything around the name is whole. */
+      around: whole.every((ok, i) => ok || (i >= at && i < at + (one?.length ?? all.length))),
       clear: [...document.querySelectorAll<HTMLElement>("#fsHudTop button")].filter((b) => b.offsetWidth).map((b) => b.getBoundingClientRect())
         .every((b) => b.left >= box.right || b.right <= box.left || b.top >= box.bottom || b.bottom <= box.top),
       onScreen: box.left >= 0 && box.right <= innerWidth && document.documentElement.scrollWidth <= innerWidth,
       height: box.height,
-      names: all.split(" ↔ ").map((name) => {
+      names: (one ? [one] : all.split(" ↔ ")).map((name) => {
         const seen = whole.slice(at, at + name.length);
         const left = at;
         at += name.length + 3;
@@ -268,7 +297,7 @@ const namesDrawn = (page: Page) =>
         return { name, whole: head < 0, head: head < 0 ? name.length : head, tail: tail < 0 ? name : name.slice(tail + 1), width: place(left + name.length - 1).right - place(left).left };
       }),
     };
-  });
+  }, [box, only]);
 type Drawn = Awaited<ReturnType<typeof namesDrawn>>["names"][number];
 /** Whole, or cut in its middle only: the first letter and the end with the extension are there. */
 function checkName(drawn: Drawn, whole: boolean, tag: string): void {
@@ -328,6 +357,53 @@ for (const [width, height] of [[360, 800], [412, 915], [600, 900], [640, 360], [
       assert.deepEqual([row.below || width >= 600, row.hit], [true, []], JSON.stringify(row));
     }));
 
+// ---- V5 ---------------------------------------------------------------------------------------
+for (const host of ["browser", "app"] as const)
+  for (const look of ["scheme=ink&mode=dark", ...RETRO])
+    for (const lang of ["ja", "en"] as const)
+      add(`V5 ${host} ${look} ${lang}: 知らせの中の名前`, () => withViewer({ look, lang, at: notices.base, host }, async (page) => {
+        const wrong: string[] = [];
+        // A notice stays until the next one: a busy machine may take longer to look at it than it is up.
+        await page.evaluate(() => {
+          const wait = window.setTimeout;
+          window.setTimeout = ((fn: () => void, ms?: number) => (ms === 2200 ? 0 : wait(fn, ms))) as typeof wait;
+        });
+        for (const width of [360, 375, 412, 768, 1440]) {
+          await page.setViewportSize({ width, height: 800 });
+          for (const [i, [key, name]] of Object.entries(NOTICE_FILES).entries()) {
+            const given = name.endsWith(".png") || name.endsWith(".jpeg") ? name : `${name}.png`;
+            await page.locator(`[data-testid=fs-thumb-${i}]`).evaluate((b) => (b as HTMLElement).click());
+            for (const kind of ["save", "share"] as const) {
+              const tag = `${width} ${key} ${kind}`;
+              const sel = kind === "save" ? "#fsDownload" : "#fsShare";
+              await page.evaluate(() => { document.getElementById("copyToast")!.hidden = true; });
+              await page.locator(sel).evaluate((b) => (b as HTMLElement).click());
+              if (host === "app") await answer(page, kind === "save" ? "saved" : "shared", given);
+              await page.waitForSelector("#copyToast", { state: "visible" });
+              const words = (await page.textContent("#copyToast"))!;
+              const told = kind === "save" ? /[（(](.+)[）)]$/.exec(words)![1]! : words;
+              const drawn = await namesDrawn(page, "copyToast", told);
+              const [seen] = drawn.names as [Drawn];
+              try {
+                if (kind === "save") assert.equal(told, given);
+                if (kind === "share" || host === "app") assert.equal(await page.evaluate(() => (window as unknown as { __name: string }).__name), given);
+                assert.deepEqual([drawn.onScreen, drawn.around, drawn.lines <= 2], [true, true, true], JSON.stringify(drawn));
+                if (kind === "share" || key === "short" || key === "version") assert.ok(seen.whole && (kind === "save" || drawn.lines === 1), JSON.stringify(drawn));
+                else {
+                  checkName(seen, seen.whole, tag);
+                  assert.ok(seen.head >= 2, `頭が ${seen.head} 文字`);
+                }
+                const title = await page.locator("#fsTitle").boundingBox();
+                assert.ok(drawn.top >= title!.y + title!.height, "名前の行に重なる");
+              } catch (e) {
+                wrong.push(`${tag}: ${String((e as Error).message).replace(/\s+/g, " ").slice(0, 160)}`);
+              }
+            }
+          }
+        }
+        assert.deepEqual(wrong, [], `${wrong.length} 件: ${wrong.join(" ／ ")}`);
+      }));
+
 // ---- V3 ---------------------------------------------------------------------------------------
 /** How far the thumbnail with its ring reaches past the row's edges. */
 const outside = (page: Page, i: number) =>
@@ -386,6 +462,7 @@ try {
   await browser.close();
   stop();
   pairs.stop();
+  notices.stop();
 }
 console.log(`viewer-phone: ${chosen.length - failed} / ${chosen.length} passed`);
 process.exit(failed && !REPORT ? 1 : 0);

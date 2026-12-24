@@ -61,7 +61,7 @@ export function startViewerServer(publicDir = PUBLIC, names: Record<string, stri
     badPdf: "%PDF-1.4\nnothing in here\n%%EOF\n",
   };
   const files = Object.entries(names).map(([key, name], i) => {
-    const path = join(tmp, `file-${i}.${/\.(\w+)$/.exec(name)?.[1] ?? "png"}`);
+    const path = join(tmp, `file-${i}.${/\.([a-z]\w+)$/i.exec(name)?.[1] ?? "png"}`);
     writeFileSync(path, bytes[key as FileKey] ?? bytes.photo);
     return { path, name };
   });
