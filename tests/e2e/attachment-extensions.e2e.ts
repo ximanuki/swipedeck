@@ -518,6 +518,7 @@ async function run(): Promise<void> {
     // Complete Q2 and flush decision to Orca
     await page.locator('[data-testid="card-confirm-btn"]').click();
     await page.waitForFunction(() => (document.querySelector('[data-testid="seq-step"]')?.textContent ?? "").includes("2 / 2"));
+    await sleep(600); // a second press within 0.55 s on a question nobody has answered yet is taken for a double press
     await page.locator('[data-testid="card-confirm-btn"]').click();
     await page.waitForSelector('[data-testid="undo-toast"]:not([hidden])');
     await sleep(380);

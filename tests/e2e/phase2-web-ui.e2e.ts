@@ -649,7 +649,7 @@ async function main(): Promise<void> {
     // -----------------------------------------------------------------------
     for (const _ of [compareCardId, buildCardId, designCard2Id]) {
       await page.locator("[data-testid=card-snooze-btn]").click();
-      await sleep(70);
+      await sleep(600); // within 0.55 s the same button of the next card is taken for a double press
     }
     await page.waitForSelector("#queueZero:not([hidden])");
     await sleep(150);

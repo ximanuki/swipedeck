@@ -8,6 +8,7 @@ import { cleanWord, sameWord, termCandidates } from "../../shared/clarify";
 import { setSheetAvatar } from "../avatars";
 import { addCustomChip, CUSTOM_CHIP_MAX_LEN, CUSTOM_CHIPS_MAX, loadCustomChips, removeCustomChip } from "../custom-chips";
 import { $ } from "../dom";
+import { endDoublePress, guardDoublePress } from "../double-press";
 import { icon } from "../icons";
 import { hideSheet, registerSheet, showSheet } from "./base";
 import { SpeechController } from "../speech";
@@ -393,7 +394,7 @@ export function initClarifySheet(d: ClarifyDeps): HTMLElement {
       if (!sendBtn.disabled) sendBtn.click();
     }
   });
-  $("clarifySend").addEventListener("click", () => {
+  $("clarifySend").addEventListener("click", (e) => {
     const snap = clarifySnap;
     if (!snap || !clarifyReason) return;
     // Bound to the snapshot taken on open; a refresh that slid another card into view changes nothing here.
@@ -415,7 +416,9 @@ export function initClarifySheet(d: ClarifyDeps): HTMLElement {
       unknownTerms: words,
       ...(note ? { note } : {}),
     };
+    guardDoublePress(e, $("clarifySend"));
     if (!d.send(snap, body, t(`clarify.reason.${reason}.title`))) {
+      endDoublePress();
       clarifyStatus = d.status(snap) === "live" ? "gone" : d.status(snap);
       renderClarifyTarget();
       renderClarify();

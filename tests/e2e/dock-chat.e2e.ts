@@ -639,6 +639,8 @@ async function main(): Promise<void> {
     assert.equal(undoCheck.allDockUncovered, true, "all 4 dock buttons must remain uncovered while undo toast is open");
 
     // Tap "取り消す" on 8s toast -> restores card #401
+    // The bar came up where the finger was: a press there within 0.55 s of it working is taken for a double press.
+    await sleep(950);
     await page.locator('[data-testid="undo-btn"]').tap();
     await page.waitForSelector("#undoToast", { state: "hidden", timeout: 3_000 });
     await page.waitForFunction(() => Number(document.getElementById("qCount")?.textContent) === 2);

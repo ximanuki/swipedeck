@@ -15,6 +15,7 @@ import {
 } from "./chat-attachments";
 import { addCustomChip, CUSTOM_CHIP_MAX_LEN, CUSTOM_CHIPS_MAX, loadCustomChips, removeCustomChip } from "./custom-chips";
 import { $ } from "./dom";
+import { endDoublePress, guardDoublePress } from "./double-press";
 import { speechLang, t } from "./i18n";
 import { SpeechController, type SpeechCtor } from "./speech";
 import { snapshotOf, type TargetSnapshot, type TargetStatus } from "./target";
@@ -162,7 +163,11 @@ export class VoiceDrawer {
     bindBackdropDismiss(els.backdrop, () => this.close());
     els.noteSave.addEventListener("click", () => this.saveNote());
     els.noteClear.addEventListener("click", () => this.clearNote());
-    els.send.addEventListener("click", () => this.submit());
+    els.send.addEventListener("click", (e) => {
+      guardDoublePress(e, els.send);
+      this.submit();
+      if (this.isOpen) endDoublePress(); // nothing was sent
+    });
     els.input.addEventListener("input", () => {
       this.fitInput();
       this.refreshSend();

@@ -259,6 +259,22 @@ describe("client sequence comment state", () => {
   });
   afterAll(() => dom.restore());
 
+  test("a question counts as answered only by the owner's own choice, not by the recommendation shown", () => {
+    const card = seqCard();
+    const ui = cv.newCardUi();
+    ui.step = 1;
+    for (let i = 0; i < 2; i++) expect(cv.selectedOptionFor(card, ui)?.choice.label).toBe("ブログとニュースレター");
+    expect(cv.answeredByOwner(ui)).toBe(false);
+    ui.selected[1] = { q: 1, dir: "right" }; // tapped, though it is the recommended one
+    cv.selectedOptionFor(card, ui);
+    expect(cv.answeredByOwner(ui)).toBe(true);
+    ui.selected[1] = undefined;
+    cv.selectedOptionFor(card, ui);
+    expect(cv.answeredByOwner(ui)).toBe(false);
+    ui.picks[1] = { q: 1, dir: "right" };
+    expect(cv.answeredByOwner(ui)).toBe(true);
+  });
+
   test("comment pick selection, confirm mode, completion and next-unanswered rules", () => {
     const card = { ...seqCard(), eventId: "evt-1" };
     const ui = cv.newCardUi();

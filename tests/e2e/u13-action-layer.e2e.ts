@@ -198,6 +198,8 @@ async function checkAnswerChanges(page: Page, ja: boolean) {
   assert.equal(await confirm.getAttribute("data-confirm-mode"), "next");
   await confirm.click();
   await page.waitForSelector('#card [data-act="back"]');
+  // Within 0.55 s a press on a question nobody has answered yet is taken for a double press.
+  await page.waitForTimeout(600);
   await submit(sequence, ja ? "この選択で決定" : "Choose this option");
 
   await waitForTitle(page, "Change answer");
@@ -214,6 +216,8 @@ async function checkAnswerChanges(page: Page, ja: boolean) {
   assert.deepEqual(await badges.allTextContents(), [ja ? "記録のみ" : "Record only"]);
   await confirm.click();
   await page.waitForSelector('#card [data-act="back"]');
+  // Within 0.55 s a press on a question nobody has answered yet is taken for a double press.
+  await page.waitForTimeout(600);
   await submit(edited, ja ? "回答を記録" : "Save answer");
   console.log("PASS", ja ? "ja" : "en", "multi and sequence CTA/hold parity, record badge restored after replacing comment");
 }
