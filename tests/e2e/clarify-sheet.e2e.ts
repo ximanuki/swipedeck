@@ -9,6 +9,7 @@
 //   S7  On Air keeps its own words; 8-Bit / Terminal have square corners; largest text is never cut
 //   S8  dictation: a 52px microphone, a status line only while it matters, nothing at all without support
 //   S10, S11 only a talk: the button and the message afterwards say so, in every theme and language
+//   S12 the bar that waits to send shows the whole reason, on every width, without growing
 //   S9  taken back before it is sent; names for a screen reader; no motion when the owner asked for none
 // Real Chrome + real server + fake Orca CLI. Synthetic fixtures only.
 
@@ -558,6 +559,34 @@ const steps: Record<string, (rig: Rig) => Promise<void>> = {
       await p.context().close();
     }
   },
+};
+
+steps.S12 = async ({ open }) => {
+  const bar = (page: Page) => page.evaluate(() => {
+    const box = (s: string) => { const r = document.querySelector(s)!.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map((n) => Math.round(n * 10) / 10).join(); };
+    const small = document.querySelector<HTMLElement>("#undoLabel small")!;
+    const range = document.createRange();
+    range.selectNodeContents(small);
+    const lines = new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+    return { text: small.textContent!, lines, room: Math.round(small.clientHeight / parseFloat(getComputedStyle(small).lineHeight)), wide: small.scrollWidth - small.clientWidth, geometry: [box("#undoToast"), box("#undoBtn"), box("#sendNowBtn")].join(" / ") };
+  });
+  const cases = [360, 375, 412, 768, 1440].flatMap((width) => ["ja-JP", "en-US"].map((locale) => ({ width, locale })));
+  await Promise.all(cases.map(async ({ width, locale }) => {
+    const page = await open(width, width < 768 ? 812 : 1000, { context: { locale } });
+    // The longest title that can come first, and two more.
+    for (const id of ["verify", "discuss", "remix"]) await page.click(reason(id));
+    await page.click(SEND);
+    await page.waitForSelector("#undoToast:not([hidden])");
+    const seen = await bar(page);
+    const at = `${width} ${locale}: ${JSON.stringify(seen)}`;
+    expect(seen.text.includes(locale === "ja-JP" ? "本当に大丈夫？ 調べ直して ほか2件" : clarifyRow("verify").en.title + " +2"), at);
+    expect(seen.lines <= 2 && seen.lines === seen.room && seen.wide <= 1, `cut at ${at}`);
+    // One short line: the same height, the same buttons in the same place.
+    await page.evaluate(() => { document.querySelector("#undoLabel small")!.textContent = "OK"; });
+    const short = await bar(page);
+    expect(short.lines === 1 && short.geometry === seen.geometry, `the bar moves: ${at} / ${short.geometry}`);
+    await page.context().close();
+  }));
 };
 
 export async function runClarifySheetE2E(): Promise<void> {
