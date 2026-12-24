@@ -462,7 +462,7 @@ export class ProviderRegistry {
       const out = await p.clarify(payload);
       if (out.result.ok) {
         const snapCard = out.card ?? peeked;
-        this.record(p, snapCard, cardId, "clarify", clarifySummary(out.request.reason, out.request.unknownTerms), requestId, out.result, buildClarifySnapshot(snapCard, payload, out.request));
+        this.record(p, snapCard, cardId, "clarify", clarifySummary(out.request), requestId, out.result, buildClarifySnapshot(snapCard, payload, out.request));
         this.announce(p, "clarify");
       }
       return { provider: p, ...out };

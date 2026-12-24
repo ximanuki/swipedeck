@@ -35,7 +35,7 @@ import {
 } from "./card-core";
 import { isValidBotName } from "../shared/bot-name";
 import { mergeBotWorkers } from "../shared/rail-motion";
-import { REASON_JA } from "../shared/clarify";
+import { clarifySteps, reasonTitles } from "../shared/clarify";
 import { fromErabo } from "./erabo";
 import { GATE_RULES, type GateRule } from "../shared/question-gate";
 import type { EraboBrief } from "../shared/types";
@@ -43,7 +43,7 @@ import { sanitizeHttpUrl } from "../shared/links";
 import type { ChatAttachment } from "../shared/agent-chat";
 import { MAX_ANSWERS } from "../shared/answer";
 import { COMPARE_KEYS, OPTION_ON_SELECT_VALUES, OPTION_WAKE_VALUES, RESOLUTION_HANDLINGS } from "../shared/types";
-import type { BotStatus, Card, CardLink, CardPriority, CardTimeout, ChoiceKind, CompareFields, ClarifyPayload, ClarifyReason, CodeBlock, CommentPayload, DecisionPayload, DispatchResult, HistoryCardSnapshot, MediaAsset, MultiBy, OptionOnSelect, OptionWake, QuestionContext, ResolutionHandling, Reversible, Term, TimeoutAction } from "../shared/types";
+import type { BotStatus, Card, CardLink, CardPriority, CardTimeout, ChoiceKind, CompareFields, ClarifyLang, ClarifyPayload, ClarifyReason, ClarifyReasonId, ClarifyVisualStyle, CodeBlock, CommentPayload, DecisionPayload, DispatchResult, HistoryCardSnapshot, MediaAsset, MultiBy, OptionOnSelect, OptionWake, QuestionContext, ResolutionHandling, Reversible, Term, TimeoutAction } from "../shared/types";
 import { CARD_PRIORITIES } from "../shared/types";
 import { attachmentView, sanitizeAttachmentList, type ResolvedChatAttachment } from "./chat-attachments";
 import { checkStatePath, resolveDataDir } from "./security";
@@ -180,7 +180,8 @@ export interface InboxResolution {
   /** Human-readable summary (the same wording an Orca bot receives, minus the Orca CLI directive). */
   summary: string;
   answers?: InboxAnswer[];
-  clarify?: { reason: ClarifyReason; reasonText: string; request: string; unknownTerms: string[]; note: string | null };
+  /** `reasons` / `visualStyle` / `lang` are missing on asks settled before they existed. */
+  clarify?: { reason: ClarifyReason; reasons?: ClarifyReasonId[]; visualStyle?: ClarifyVisualStyle; lang?: ClarifyLang; reasonText: string; request: string; unknownTerms: string[]; note: string | null };
   /** `questionContext`: the question of a multi-question ask the comment was written on (server-resolved). */
   comment?: { text: string; chips: string[]; questionContext?: QuestionContext; attachments?: ChatAttachment[] };
   note?: string | null;
@@ -1999,12 +2000,17 @@ export class GenericInbox {
     const { rec, card } = this.pendingFor(p);
     const msg = formatClarifyMessage(card, request, { audience: "agent" });
     const snapshot = buildClarifySnapshot(card, p, request);
-    const ja = REASON_JA[request.reason];
+    const { reason, reasons, visualStyle, lang, unknownTerms } = request;
+    const steps = clarifySteps(request);
     const action = escalate(card, "escalated_clarify");
     this.settle(rec, {
       status: "clarify",
       summary: msg.body.trim(),
-      clarify: { reason: request.reason, reasonText: ja.title, request: ja.ask, unknownTerms: request.unknownTerms, note: request.note || null },
+      clarify: {
+        reason, reasons, ...(visualStyle ? { visualStyle } : {}), lang, reasonText: reasonTitles(request),
+        request: steps.length > 1 ? steps.map((step, i) => `${i + 1}. ${step}`).join("\n") : steps[0]!,
+        unknownTerms, note: request.note || null,
+      },
       note: request.note || null,
       handling: "action_required",
       ...action,

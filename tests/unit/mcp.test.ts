@@ -266,13 +266,19 @@ describe("MCP stdio server (real process)", () => {
     await waitForPending(before + 1);
     const ask = app.inbox!.list().at(-1)!;
     const { card } = await cardFor(ask.id);
-    const r = await owner("/api/clarify", { cardId: card.id, botName: card.botName, itemNumber: card.itemNumber, mode: "live", confirmLive: true, reason: "term", unknownTerms: ["SAML"] });
+    const r = await owner("/api/clarify", { cardId: card.id, botName: card.botName, itemNumber: card.itemNumber, mode: "live", confirmLive: true, reason: "term", reasons: ["split", "term"], unknownTerms: ["SAML"] });
     expect(r.status).toBe(200);
     const res = await pending;
     expect(res.result.isError).toBe(false);
     expect(res.result.structuredContent.status).toBe("clarify");
-    expect(res.result.structuredContent.clarify.unknownTerms).toEqual(["SAML"]);
-    expect(res.result.content[0].text).toContain("rephrase");
+    expect(res.result.structuredContent.clarify).toMatchObject({ reason: "term", reasons: ["term", "split"], unknownTerms: ["SAML"] });
+    const request = res.result.structuredContent.clarify.request as string;
+    expect(request.split("\n").map((l) => l.slice(0, 3))).toEqual(["1. ", "2. "]);
+    expect(res.result.content[0].text).toContain("rephrase (term+split: 言葉が難しい、1枚に論点が混ざっている（分けて聞く）)");
+    expect(res.result.content[0].text).toContain(`Fix it as follows and call ask_owner again:\n${request}`);
+    const small = await c.call("get_answer", { askId: ask.id, waitSeconds: 0, view: "minimal" });
+    expect(small.result.structuredContent.clarify).toMatchObject({ reason: "term", reasons: ["term", "split"], request });
+    expect(small.result.content[0].text).toContain("clarify [action_required]: term+split");
     // fill_lexicon_note fills the pending SAML entry and skips on a second call (never overwrites).
     const filled = await c.call("fill_lexicon_note", { word: "SAML", note: "企業向けのシングルサインオン規格" });
     expect(filled.result.isError).toBe(false);

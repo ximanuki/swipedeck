@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MediaRegistry } from "../../src/server/security";
-import { CLARIFY_REASONS, type Card } from "../../src/shared/types";
+import { CLARIFY_REASON_IDS, type Card } from "../../src/shared/types";
 import {
   buildChoices,
   buildDecisionMessage,
@@ -566,7 +566,7 @@ describe("Step-1 clear directive", () => {
     expect(dirLine).toContain("--comment 'SD補足: もっと短く its 急ぎ'");
     expect(cm.body).toContain("手順(補足):");
     expect(cl.body).toContain("手順(未決定・言直):");
-    expect(cl.body).toContain("--comment 'SD分からん: 分からん（言葉が分からない）'");
+    expect(cl.body).toContain("--comment 'SD分からん: 分からん（言葉が難しい）'");
   });
 
   test("each kind has its own wording and --comment prefix; backticks never survive in the summary", () => {
@@ -606,9 +606,9 @@ describe("chat report step (compact directive)", () => {
     ["answer with a note", (audience) => { const c = card(); return buildDecisionMessage(c, { ...base(c), direction: "right" }, "ひとこと", { audience }).body; }],
     ["answer by free comment", (audience) => { const c = card(); c.questions.push(structuredClone(c.questions[0]!)); return buildDecisionMessage(c, { ...base(c), answers: [{ q: 0, comment: "第3週で" }, { q: 1, dir: "right" }] }, "", { audience }).body; }],
     ["multi-select answer", (audience) => { const c = multiCard(); return buildDecisionMessage(c, { ...base(c), answers: [{ q: 0, options: [0, 1] }] }, "", { audience }).body; }],
-    ...CLARIFY_REASONS.map((reason): [string, (a: "orca" | "agent") => string] => [
+    ...CLARIFY_REASON_IDS.map((reason): [string, (a: "orca" | "agent") => string] => [
       `分からん (${reason})`,
-      (audience) => { const c = card(); return formatClarifyMessage(c, checkClarify({ ...base(c), reason, unknownTerms: reason === "term" ? ["npm"] : [] }), { audience }).body; },
+      (audience) => { const c = card(); return formatClarifyMessage(c, checkClarify({ ...base(c), reason: "context", reasons: [reason], unknownTerms: reason === "term" ? ["npm"] : [] }), { audience }).body; },
     ]),
     ["comment", (audience) => formatCommentMessage(card(), "急ぎで", [], { audience }).body],
     ["comment with a chip", (audience) => formatCommentMessage(card(), "", ["もっと短く"], { audience }).body],

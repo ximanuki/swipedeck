@@ -685,7 +685,7 @@ describe("分からん (clarify) message and validation", () => {
     const r = checkClarify({ ...base, unknownTerms: ["npm", "OIDC"], note: "結局どうなる？" });
     const m = formatClarifyMessage(card, r);
     expect(m.subject).toStartWith(`SWIPEDECK 分からん #${card.itemNumber}`);
-    expect(m.body).toContain("分からない理由: 言葉が分からない");
+    expect(m.body).toContain("分からない理由: 言葉が難しい");
     expect(m.body).toContain("分からなかった言葉: npm、OIDC");
     expect(m.body).toContain("用語: npm = <平易な1行説明>");
     expect(m.body).toContain("fill_lexicon_note");
@@ -698,7 +698,7 @@ describe("分からん (clarify) message and validation", () => {
     expect(noTermsMsg.body).not.toContain("辞書反映:");
     const line = m.body.split("\n").find((l) => l.startsWith("swipedeck: "))!;
     const j = JSON.parse(line.slice("swipedeck: ".length));
-    expect(j).toEqual({ v: 1, item: card.itemNumber, ask: card.eventId ?? null, kind: "clarify", reason: "term", unknownTerms: ["npm", "OIDC"], note: "結局どうなる？" });
+    expect(j).toEqual({ v: 1, item: card.itemNumber, ask: card.eventId ?? null, kind: "clarify", reason: "term", reasons: ["term"], unknownTerms: ["npm", "OIDC"], note: "結局どうなる？" });
   });
   test("LIVE dispatch sends a handoff and the card falls under the twin-display guard", async () => {
     const calls: string[][] = [];

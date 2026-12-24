@@ -540,6 +540,17 @@ export interface ApiError {
 export type ClarifyReason = "term" | "consequence" | "context" | "visual";
 export const CLARIFY_REASONS: readonly ClarifyReason[] = ["term", "consequence", "context", "visual"] as const;
 
+/** Every reason the owner can pick, in screen order. `ClarifyReason` stays as the one-value summary older readers use. */
+export type ClarifyReasonId = ClarifyReason | "dense" | "evidence" | "reframe" | "split";
+export const CLARIFY_REASON_IDS: readonly ClarifyReasonId[] = ["term", "visual", "dense", "evidence", "consequence", "context", "reframe", "split"] as const;
+
+/** How the owner wants to be shown it (reason "visual" only). */
+export type ClarifyVisualStyle = "auto" | "compare" | "illustration" | "video" | "prototype";
+export const CLARIFY_VISUAL_STYLES: readonly ClarifyVisualStyle[] = ["auto", "compare", "illustration", "video", "prototype"] as const;
+
+/** Language of the message the agent receives. */
+export type ClarifyLang = "ja" | "en";
+
 /** Max words per "分からん" request. */
 export const UNKNOWN_TERMS_MAX = 20;
 
@@ -549,7 +560,14 @@ export interface ClarifyPayload extends TargetExpectation {
   itemNumber: number;
   mode: RunMode;
   confirmLive?: boolean;
+  /** One-value summary for servers and agents that do not know `reasons` (see `legacyReason`). */
   reason: ClarifyReason;
+  /** Every picked reason (1-8). Without it, `[reason]`. The server recomputes `reason` from it. */
+  reasons?: ClarifyReasonId[];
+  /** Only used with reason "visual"; default "auto". */
+  visualStyle?: ClarifyVisualStyle;
+  /** Default "ja". */
+  lang?: ClarifyLang;
   /** Words the owner did not know (reason "term"; allowed with other reasons too). */
   unknownTerms?: string[];
   note?: string;

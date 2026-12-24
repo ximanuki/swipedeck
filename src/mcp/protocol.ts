@@ -558,7 +558,7 @@ interface AskView {
       labels?: string[];
       multiBy?: string;
     }>;
-    clarify?: { reason: string; reasonText: string; request: string; unknownTerms: string[]; note: string | null };
+    clarify?: { reason: string; reasons?: string[]; visualStyle?: string; lang?: string; reasonText: string; request?: string; unknownTerms: string[]; note: string | null };
     comment?: {
       text: string;
       chips: string[];
@@ -601,6 +601,12 @@ function listAttachments(ask: AskView) {
   }));
 }
 
+/** `term+visual`; just `reason` for asks settled before `reasons` existed. */
+function reasonCodes(c: { reason?: unknown; reasons?: unknown } | undefined): string {
+  if (Array.isArray(c?.reasons) && c.reasons.length) return c.reasons.join("+");
+  return typeof c?.reason === "string" ? c.reason : "unclear";
+}
+
 /** Concise one-line summary for list_asks (null while pending). */
 export function answerSummaryFor(ask: AskView, attachments = listAttachments(ask)): string | null {
   const r = ask.resolution;
@@ -618,7 +624,7 @@ export function answerSummaryFor(ask: AskView, attachments = listAttachments(ask
       const c = r.clarify;
       const terms = c?.unknownTerms.length ? ` [${c.unknownTerms.join(", ")}]` : "";
       const note = c?.note ? ` — ${c.note}` : "";
-      text = c ? `clarify (${c.reason}: ${c.reasonText})${terms}${note}` : r.summary;
+      text = c ? `clarify (${reasonCodes(c)}: ${c.reasonText})${terms}${note}` : r.summary;
       break;
     }
     case "comment": {
@@ -720,12 +726,12 @@ export function readableFor(ask: AskView, opts: { timedOut?: boolean; waitSliceE
     }
     case "clarify": {
       const c = r?.clarify;
-      const lines = [`${head}: the owner did NOT decide; they asked you to rephrase (${c?.reason ?? "unclear"}: ${c?.reasonText ?? ""}).`];
+      const lines = [`${head}: the owner did NOT decide; they asked you to rephrase (${reasonCodes(c)}: ${c?.reasonText ?? ""}).`];
       if (c?.unknownTerms.length) {
         lines.push(`Unknown words: ${c.unknownTerms.join(", ")} (explain or replace them; pass terms: [{ word, note }] on ask_owner or call fill_lexicon_note to fill pending lexicon entries).`);
       }
       if (c?.note) lines.push(`Owner's note: ${c.note}`);
-      lines.push("Rewrite the question in plainer words and call ask_owner again.");
+      lines.push(c?.request ? `Fix it as follows and call ask_owner again:\n${c.request}` : "Rewrite the question in plainer words and call ask_owner again.");
       const hint = c && wikiHint(c);
       if (hint) lines.push(hint);
       return lines.join("\n");
@@ -842,8 +848,7 @@ function conciseProjectedText(ask: Record<string, unknown>, fallbackId: string):
     return `${ref} answered${handling}: ${parts.join(" / ")}${note}`;
   }
   if (status === "clarify" && isObject(ask.clarify)) {
-    const reason = typeof ask.clarify.reason === "string" ? ask.clarify.reason : "unclear";
-    return `${ref} clarify${handling}: ${reason}`;
+    return `${ref} clarify${handling}: ${reasonCodes(ask.clarify)}`;
   }
   if (status === "comment" && isObject(ask.comment)) {
     const text = typeof ask.comment.text === "string" ? ask.comment.text.trim().slice(0, 120) : "";

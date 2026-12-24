@@ -13,7 +13,7 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
-import { REASON_JA } from "../shared/clarify";
+import { clarifySummaryText, reasonTitles, type ClarifyDetail } from "../shared/clarify";
 import { cleanActionOutcome } from "./action-input";
 import { OPTION_ON_SELECT_VALUES, REQUEST_ID_RE, RESOLUTION_HANDLINGS, type ActionKind, type DispatchResult, type HistoryKind, type HistoryRecord, type HistorySource, type OptionOnSelect, type ResolutionHandling } from "../shared/types";
 import { checkStatePath, resolveDataDir } from "./security";
@@ -50,9 +50,9 @@ export function resolveHistoryPath(opt: string | null | undefined, env: NodeJS.P
   return checkStatePath(opt ?? join(resolveDataDir(env), "history.json"), "history store");
 }
 
-/** A summary for a clarify request: reason + unknown words. */
-export function clarifySummary(reason: keyof typeof REASON_JA, unknownTerms: string[]): string {
-  return `分からん: ${REASON_JA[reason]?.title ?? reason}${unknownTerms.length ? `（${unknownTerms.join("、")}）` : ""}`;
+/** A summary for a clarify request: reasons + unknown words. */
+export function clarifySummary(r: ClarifyDetail & { unknownTerms: string[] }): string {
+  return clarifySummaryText(reasonTitles(r), r.unknownTerms, r.lang);
 }
 
 /** Outcome of a `requestId` that is not (or not only) a history row: inbox answers, unknown sends. */

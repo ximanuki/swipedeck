@@ -6,9 +6,9 @@ import { wikiHint } from "./wiki";
 import { askToCardParts, type RawAsk } from "./ask";
 import { attachmentOnlyCommentText, checkPickShape, needsAnswerHold, resolvePicks, viaFor, type ResolvedAnswer } from "../shared/answer";
 import { attachmentView, formatAttachmentBytes, type ChatAttachment } from "../shared/agent-chat";
-import { cleanWord, REASON_JA, sameWord } from "../shared/clarify";
-import type { AnswerPick, Card, ChoiceMap, ChoiceOption, ClarifyPayload, ClarifyReason, CommentPayload, DecisionPayload, Direction, MediaAsset, MultiBy, QuestionContext, ResolutionHandling } from "../shared/types";
-import { CLARIFY_REASONS, DIRECTIONS, NOTE_MAX, UNKNOWN_TERMS_MAX } from "../shared/types";
+import { clarifyReasons, clarifySteps, cleanWord, legacyReason, reasonTitles, sameWord, shortTitle, type ClarifyDetail } from "../shared/clarify";
+import type { AnswerPick, Card, ChoiceMap, ChoiceOption, ClarifyLang, ClarifyPayload, ClarifyReason, ClarifyReasonId, ClarifyVisualStyle, CommentPayload, DecisionPayload, Direction, MediaAsset, MultiBy, QuestionContext, ResolutionHandling } from "../shared/types";
+import { CLARIFY_REASON_IDS, CLARIFY_REASONS, CLARIFY_VISUAL_STYLES, DIRECTIONS, NOTE_MAX, UNKNOWN_TERMS_MAX } from "../shared/types";
 import type { ResolvedChatAttachment } from "./chat-attachments";
 
 export { attachmentOnlyCommentText };
@@ -515,15 +515,28 @@ export function checkDecisionShape(p: DecisionPayload): string {
   return note;
 }
 
-/** Validated "分からん" request: reason, de-duplicated clean words, trimmed note. */
+/** Validated "分からん" request: reasons in screen order, de-duplicated clean words, trimmed note. */
 export interface ClarifyRequest {
+  /** Recomputed from `reasons`, never taken from the client. */
   reason: ClarifyReason;
+  reasons: ClarifyReasonId[];
+  /** Only with reason "visual". */
+  visualStyle?: ClarifyVisualStyle;
+  lang: ClarifyLang;
   unknownTerms: string[];
   note: string;
 }
 
 export function checkClarify(p: ClarifyPayload): ClarifyRequest {
   if (!CLARIFY_REASONS.includes(p.reason)) throw new DispatchError("bad_reason", `reason must be one of ${CLARIFY_REASONS.join(", ")}`);
+  const picked: unknown = p.reasons === undefined ? [p.reason] : p.reasons;
+  if (!Array.isArray(picked) || !picked.length || picked.length > CLARIFY_REASON_IDS.length || !picked.every((r) => CLARIFY_REASON_IDS.includes(r))) {
+    throw new DispatchError("bad_reason", `reasons must be 1 to ${CLARIFY_REASON_IDS.length} of ${CLARIFY_REASON_IDS.join(", ")}`);
+  }
+  const reasons = CLARIFY_REASON_IDS.filter((r) => picked.includes(r));
+  if (p.visualStyle !== undefined && !CLARIFY_VISUAL_STYLES.includes(p.visualStyle)) {
+    throw new DispatchError("bad_visual", `visualStyle must be one of ${CLARIFY_VISUAL_STYLES.join(", ")}`);
+  }
   const raw = p.unknownTerms ?? [];
   if (!Array.isArray(raw) || raw.length > UNKNOWN_TERMS_MAX) throw new DispatchError("bad_terms", `unknownTerms must be an array of at most ${UNKNOWN_TERMS_MAX}`);
   const terms: string[] = [];
@@ -535,34 +548,61 @@ export function checkClarify(p: ClarifyPayload): ClarifyRequest {
   if (p.note !== undefined && typeof p.note !== "string") throw new DispatchError("bad_note", "note must be a string");
   const note = (p.note ?? "").trim();
   if (note.length > NOTE_MAX) throw new DispatchError("too_long", `note exceeds ${NOTE_MAX} chars`);
-  if (p.reason === "term" && terms.length === 0 && !note) throw new DispatchError("empty", "pick or type at least one word (or add a note)");
-  return { reason: p.reason, unknownTerms: terms, note };
+  const hasWordsOrNote = terms.length > 0 || !!note;
+  if (reasons.length === 1 && reasons[0] === "term" && !hasWordsOrNote) throw new DispatchError("empty", "pick or type at least one word (or add a note)");
+  return {
+    reason: legacyReason(reasons, hasWordsOrNote),
+    reasons,
+    ...(reasons.includes("visual") ? { visualStyle: p.visualStyle ?? "auto" } : {}),
+    lang: p.lang === "en" ? "en" : "ja",
+    unknownTerms: terms,
+    note,
+  };
 }
 
-/** The "分からん" hand-off: what was unclear, in words, then one machine line (kind: clarify). */
-export function formatClarifyMessage(card: Card, r: ClarifyRequest, opts: MessageAudience = {}): { subject: string; body: string } {
-  const ja = REASON_JA[r.reason];
-  const lines = [`オーナーは #${card.itemNumber}「${card.layers.decide || card.question || card.title}」が分かりませんでした。`, "", `分からない理由: ${ja.title}`];
-  if (r.unknownTerms.length) lines.push(`分からなかった言葉: ${r.unknownTerms.join("、")}`);
-  lines.push(`お願い: ${ja.ask}`);
+/**
+ * The "分からん" hand-off: what was unclear and the steps for the picked reasons only, then one machine line
+ * (kind: clarify). The subject prefix and the `手順(…)` line stay Japanese in every language: agents may match on them.
+ */
+export function formatClarifyMessage(
+  card: Card,
+  r: ClarifyDetail & { unknownTerms: string[]; note: string },
+  opts: MessageAudience = {},
+): { subject: string; body: string } {
+  const en = r.lang === "en";
+  const reasons = clarifyReasons(r);
+  const short = shortTitle(reasons, r.lang);
+  const asked = card.layers.decide || card.question || card.title;
+  const lines = en
+    ? [`The owner could not decide on #${card.itemNumber} "${asked}".`, "", `Reasons: ${reasonTitles(r)}`]
+    : [`オーナーは #${card.itemNumber}「${asked}」が分かりませんでした。`, "", `分からない理由: ${reasonTitles(r)}`];
+  if (r.unknownTerms.length) lines.push(en ? `Words not understood: ${r.unknownTerms.join(", ")}` : `分からなかった言葉: ${r.unknownTerms.join("、")}`);
+  lines.push(en ? "Please fix it as follows and ask again." : "お願い: 次のとおり直して、問いを出し直してください。");
+  lines.push(...clarifySteps(r).map((step, i) => `${i + 1}. ${step}`));
   if (r.unknownTerms.length) {
     const sample = r.unknownTerms[0]!;
-    lines.push(
-      opts.audience !== "agent"
-        ? `辞書反映: 出し直す問いに \`用語: ${sample} = <平易な1行説明>\`（または構造化 \`terms\`）を含めると、SWIPEDECK が辞書の「（言い直し待ち）」を自動で埋めます（必要なら \`fill_lexicon_note\` や辞書の「（言い直し待ち）」欄を直接更新しても構いません）。`
-        : `辞書反映: 出し直す問いに \`用語: ${sample} = <平易な1行説明>\`（または構造化 \`terms\`）を含めると、SWIPEDECK が辞書の「（言い直し待ち）」を自動で埋めます（\`fill_lexicon_note\` でも埋められます）。`,
-    );
+    if (en) {
+      const other = opts.audience !== "agent" ? "you can also call `fill_lexicon_note` or edit that entry" : "`fill_lexicon_note` works too";
+      lines.push(`Lexicon: put \`用語: ${sample} = <one plain line>\` (or structured \`terms\`) in the new question and SWIPEDECK fills the waiting 「（言い直し待ち）」 entry by itself (${other}).`);
+    } else {
+      lines.push(
+        opts.audience !== "agent"
+          ? `辞書反映: 出し直す問いに \`用語: ${sample} = <平易な1行説明>\`（または構造化 \`terms\`）を含めると、SWIPEDECK が辞書の「（言い直し待ち）」を自動で埋めます（必要なら \`fill_lexicon_note\` や辞書の「（言い直し待ち）」欄を直接更新しても構いません）。`
+          : `辞書反映: 出し直す問いに \`用語: ${sample} = <平易な1行説明>\`（または構造化 \`terms\`）を含めると、SWIPEDECK が辞書の「（言い直し待ち）」を自動で埋めます（\`fill_lexicon_note\` でも埋められます）。`,
+      );
+    }
   }
-  if (r.note) lines.push("", `ひとこと: ${r.note}`);
-  lines.push("", "（SWIPEDECK から · 分からん）");
-  if (opts.audience !== "agent") lines.push("", clearDirective(card.itemNumber, `分からん（${ja.title}）`, "clarify"));
+  if (r.note) lines.push("", en ? `Note: ${r.note}` : `ひとこと: ${r.note}`);
+  lines.push("", en ? "(from SWIPEDECK · 分からん)" : "（SWIPEDECK から · 分からん）");
+  if (opts.audience !== "agent") lines.push("", clearDirective(card.itemNumber, `分からん（${short}）`, "clarify"));
   const hint = wikiHint(r);
   if (hint) lines.push(hint);
   lines.push("");
+  const visual = reasons.includes("visual") ? { visualStyle: r.visualStyle ?? "auto" } : {};
   lines.push(
-    `swipedeck: ${JSON.stringify({ v: 1, item: card.itemNumber, ask: card.eventId ?? null, kind: "clarify", reason: r.reason, unknownTerms: r.unknownTerms, note: r.note || null })}`,
+    `swipedeck: ${JSON.stringify({ v: 1, item: card.itemNumber, ask: card.eventId ?? null, kind: "clarify", reason: r.reason, reasons, ...visual, unknownTerms: r.unknownTerms, note: r.note || null })}`,
   );
-  return { subject: clip(`SWIPEDECK 分からん #${card.itemNumber}: ${ja.title}`, SUBJECT_MAX), body: lines.join("\n") + "\n" };
+  return { subject: clip(`SWIPEDECK 分からん #${card.itemNumber}: ${short}`, SUBJECT_MAX), body: lines.join("\n") + "\n" };
 }
 
 /**
