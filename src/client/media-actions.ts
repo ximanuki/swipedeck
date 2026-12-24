@@ -513,6 +513,17 @@ async function receiveMedia(href: string, opts: { signal?: AbortSignal; onWait?:
   }
 }
 
+/**
+ * The name a browser saves or shares the file under: the one on screen. The server keeps one copy of the same
+ * content, under the name it came with first (perhaps on another card): its word counts only for a file
+ * without a name.
+ */
+function givenName(target: ResolvedDownloadTarget, headers: Headers | undefined, mime: string): string {
+  const type = mime || headers?.get("content-type");
+  const answered = target.unnamed ? parseContentDispositionFilename(headers?.get("content-disposition"), type) : null;
+  return answered ?? safeDownloadFilename(target.filename, type);
+}
+
 async function readBody(res: Response, onBytes: () => void): Promise<Blob> {
   const reader = res.body?.getReader();
   if (!reader) return res.blob();
@@ -611,8 +622,7 @@ export async function saveMediaAsset(
   // 3. Fallback (Safari / Firefox / Android Chrome PWA): fetch first, verify it arrived whole, then Blob download
   const got = await receiveMedia(target.href, { onWait });
   if (got.status !== "received") return got;
-  const headerName = parseContentDispositionFilename(got.headers?.get("content-disposition"), mime || got.headers?.get("content-type"));
-  const finalName = headerName || target.filename;
+  const finalName = givenName(target, got.headers, mime);
   triggerBlobDownload(got.blob, finalName);
   return { status: "saved-fallback", filename: finalName };
 }
@@ -732,8 +742,7 @@ export async function shareMediaAsset(
   const got = await receiveMedia(target.href, { signal, onWait });
   if (got.status !== "received") return got;
   try {
-    const headerName = parseContentDispositionFilename(got.headers?.get("content-disposition"), mime || got.headers?.get("content-type"));
-    const safeName = headerName || target.filename;
+    const safeName = givenName(target, got.headers, mime);
     const effectiveMime = normalizeBaseMime(got.blob.type) || mime || "application/octet-stream";
     const ext = mimeToExtension(effectiveMime);
     const shareFilename = safeDownloadFilename(safeName, effectiveMime || ext);

@@ -501,7 +501,8 @@ async function run(): Promise<void> {
       await wsPage.waitForSelector("[data-testid=copy-toast]", { state: "visible", timeout: 2000 });
       assert.equal(await wsPage.textContent("[data-testid=copy-toast]"), "共有しました");
       const sharedInfo = await wsPage.evaluate(() => (window as unknown as { __sharedFiles: Array<{ name: string; type: string; size: number }> }).__sharedFiles[0]);
-      assert.equal(sharedInfo?.name, "demo-screen-specimen.png");
+      // The name on screen, not the one the server answers with (#542); it ends in no extension, so the type gives one.
+      assert.equal(sharedInfo?.name, "demo-screen-specimen.png（今の画面・UI 標本）.png");
       assert.equal(sharedInfo?.size, jpPngBytes.byteLength);
 
       // Web Share AbortError -> silent
@@ -646,10 +647,10 @@ async function run(): Promise<void> {
 
       // Verify PNG, SVG, MP4, WAV Blob fallback downloads + SHA-256 + real completion toast
       const slideExpects = [
-        { idx: 0, id: "demo-screen-specimen", expectedFile: "demo-screen-specimen.png" },
-        { idx: 1, id: "specimen-grid", expectedFile: "specimen-grid.svg" },
-        { idx: 4, id: "demo-video", expectedFile: "demo-preview.mp4" },
-        { idx: 5, id: "demo-audio", expectedFile: "voice-brief.wav" },
+        { idx: 0, id: "demo-screen-specimen", expectedFile: "demo-screen-specimen.png（今の画面・UI 標本）.png" },
+        { idx: 1, id: "specimen-grid", expectedFile: "specimen-grid.svg（本文揃え比較）.svg" },
+        { idx: 4, id: "demo-video", expectedFile: "demo-preview.mp4（スクロール挙動プレビュー）.mp4" },
+        { idx: 5, id: "demo-audio", expectedFile: "voice-brief.wav（読み上げ・確認メモ音声）.wav" },
       ];
       for (const s of slideExpects) {
         if (s.idx > 0) {
@@ -788,14 +789,14 @@ async function run(): Promise<void> {
         locale: "ja-JP",
         dlLabel: "ファイルを保存",
         shareLabel: "共有",
-        fallbackToast: "ダウンロードフォルダへ保存しました（demo-screen-specimen.png）",
+        fallbackToast: "ダウンロードフォルダへ保存しました（demo-screen-specimen.png（今の画面・UI 標本）.png）",
       },
       {
         code: "en",
         locale: "en-US",
         dlLabel: "Save file",
         shareLabel: "Share",
-        fallbackToast: "Saved to Downloads (demo-screen-specimen.png)",
+        fallbackToast: "Saved to Downloads (demo-screen-specimen.png（今の画面・UI 標本）.png)",
       },
     ];
 

@@ -15,6 +15,8 @@
 //       update and starts nothing; newer apps and browsers download as before
 //   O11 a browser share: the viewer closed before the share sheet opens gives one failure notice and no
 //       sheet; left open it says "shared" once; closing the sheet itself stays silent
+//   O12 the server answers with another card's name for the same content: a browser without a picker saves,
+//       and shares, under the name on screen, and says that name
 // Every context runs against its own page; nothing here waits on a real picker.
 // SWIPEDECK_REPORT=1 lists every case instead of stopping at the first one (used on the old build).
 
@@ -563,6 +565,37 @@ for (const lang of ["ja", "en"] as const)
           await ctx.close();
         }
       });
+
+// ---- O12 --------------------------------------------------------------------------------------
+add("O12 応答の名前が違っても、画面の名前で保存・共有する", async (browser) => {
+  const { ctx, page, errors } = await open(browser, "browser");
+  try {
+    await page.evaluate(() => {
+      delete (window as unknown as Record<string, unknown>).showSaveFilePicker;
+      Object.assign(navigator, {
+        canShare: () => true,
+        share: async (data: { files: File[] }) => void window.__m.calls.push({ kind: data.files[0]!.name, requestId: "" }),
+      });
+    });
+    await page.route("**/*download=1*", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, headers: { ...response.headers(), "content-disposition": "attachment; filename=\"other.png\"; filename*=UTF-8''%E5%88%A5%E3%81%AE%E3%82%AB%E3%83%BC%E3%83%89.png" } });
+    });
+    await openViewer(page);
+    const name = `${await page.textContent("[data-testid=fs-title]")}.png`;
+    assert.equal(name, "demo-screen-specimen.png（今の画面・UI 標本）.png"); // on screen without an extension at its end
+    const [file] = await Promise.all([page.waitForEvent("download"), page.click(SAVE)]);
+    assert.equal(file.suggestedFilename(), name);
+    await page.waitForFunction(() => window.__m.notices.length === 1);
+    assert.equal(await page.evaluate(() => window.__m.notices[0]!.text), `ダウンロードフォルダへ保存しました（${name}）`);
+    await page.click(SHARE);
+    await page.waitForFunction(() => window.__m.notices.length === 2);
+    assert.deepEqual(await page.evaluate(() => window.__m.calls.map((c) => c.kind)), [name]);
+    assert.deepEqual(errors, []);
+  } finally {
+    await ctx.close();
+  }
+});
 
 const only = new RegExp(process.env.SWIPEDECK_ONLY || ".");
 const chosen = cases.filter(([name]) => only.test(name));

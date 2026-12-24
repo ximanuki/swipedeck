@@ -248,6 +248,8 @@ const CONTROL_CHAR_RE = /[\u0000-\u001F\u007F]/;
 export interface ResolvedDownloadTarget {
   href: string;
   filename: string;
+  /** The file has no name on screen: `filename` only stands in for one. */
+  unnamed?: true;
 }
 
 /**
@@ -331,5 +333,6 @@ export function resolveDownloadTarget(
   return {
     href: `${parsed.pathname}${parsed.search}${parsed.hash}`,
     filename: safeDownloadFilename(name, mime),
+    ...(name?.trim() ? {} : { unnamed: true }),
   };
 }

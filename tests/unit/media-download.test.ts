@@ -1196,6 +1196,51 @@ describe("FullscreenController save & share actions", () => {
     expect(wrong).toEqual([]);
   });
 
+  test("the name on screen is the one saved and shared: the server's is only for a file without a name", async () => {
+    // The server keeps one copy of the same content, under the name it came with first.
+    const answer = { "Content-Type": "image/png", "Content-Disposition": contentDispositionAttachment("別のカードの写真.png", "image/png") };
+    const cases: Array<[screen: string, mime: string | undefined, headers: Record<string, string>, given: string]> = [
+      ["photo.jpg", "image/jpeg", answer, "photo.jpg"],
+      ["現場の写真.png", "image/png", answer, "現場の写真.png"],
+      ["../秘密/写真\u202e.png", "image/png", answer, "写真.png"],
+      ["現場の写真", "image/png", answer, "現場の写真.png"],
+      ["現場の写真", undefined, answer, "現場の写真.png"],
+      ["", "image/png", answer, "別のカードの写真.png"],
+      [" \u3000", "image/png", answer, "別のカードの写真.png"],
+      ["", "image/png", { "Content-Type": "image/png" }, "attachment.png"],
+    ];
+    const nav = navigator as unknown as Record<string, unknown>;
+    nav.canShare = () => true;
+    let shared: { files: File[]; title: string } | undefined;
+    nav.share = async (data: typeof shared) => { shared = data; };
+    const append = document.body.appendChild;
+    let link: { download?: string } | undefined;
+    document.body.appendChild = ((el: Node) => {
+      if ((el as HTMLElement).tagName?.toLowerCase() === "a") link = el as unknown as typeof link;
+      return append.call(document.body, el);
+    }) as typeof append;
+    const createObjectURL = URL.createObjectURL;
+    URL.createObjectURL = () => "blob:x";
+    i18n.setLocale("ja", { persist: false });
+    try {
+      for (const [screen, mime, headers, given] of cases) {
+        globalThis.fetch = (async () => new Response(TINY_PNG, { status: 200, headers })) as unknown as typeof fetch;
+        const { ctrl, downloadBtn, shareBtn, copyToast } = makeViewer();
+        ctrl.open(makeCard([{ id: "1", kind: "image", name: screen, aspect: 1, mime, url: `/api/media/${idOf("a")}` }]), 0);
+        await press(downloadBtn);
+        await settle();
+        expect([screen, link?.download, copyToast.textContent]).toEqual([screen, given, `ダウンロードフォルダへ保存しました（${given}）`]);
+        await press(shareBtn);
+        await settle();
+        expect([screen, shared?.files[0]?.name, shared?.title]).toEqual([screen, given, given]);
+        ctrl.close();
+      }
+    } finally {
+      document.body.appendChild = append;
+      URL.createObjectURL = createObjectURL;
+    }
+  });
+
   test("a failed write never commits its half: abort() where there is one, and no close() where there is none", async () => {
     for (const abort of [true, false]) {
       const { file } = pickedFile({ content: "THE OLD FILE", abort, writeFails: true });
