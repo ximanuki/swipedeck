@@ -244,12 +244,29 @@ async function snoozeFirst({ page }: Rig): Promise<void> {
   await sleep(700);
 }
 
-async function openClarifyReady({ page }: Rig): Promise<void> {
+/** The two ways the 分からん sheet sends: asking for the card again, and only talking it over. */
+const CLARIFY_WAYS = [
+  { name: "分からん（出し直し）", tile: "context", button: "この内容で出し直しを頼む", says: "問いを出し直してください" },
+  { name: "分からん（相談だけ）", tile: "discuss", button: "この内容で相談する", says: "まずチャットで考えを返してください" },
+] as const;
+type ClarifyWay = (typeof CLARIFY_WAYS)[number];
+
+/** Opens the sheet, picks the way's tile and waits for the send button to say what it will do. */
+const openClarifyReady = (way: ClarifyWay) => async ({ page }: Rig): Promise<void> => {
   await page.locator("#openClarify").click();
-  await page.locator("[data-testid=clarify-reason-context]").click();
+  await page.locator(`[data-testid=clarify-reason-${way.tile}]`).click();
   await page.locator("#clarifySend:not([disabled])").waitFor();
+  const says = (await page.locator("#clarifySend").innerText()).trim();
+  expect(says === way.button, `the send button says ${says}`);
   await sleep(500);
-}
+};
+
+/** Whatever lies over the deck: a sheet, the comment drawer, the viewer or a dialog. */
+const overlays = (page: Page): Promise<string[]> =>
+  page.evaluate(() => [
+    ...[...document.querySelectorAll<HTMLElement>("body > .sheet-backdrop:not([hidden]), #drawerBackdrop:not([hidden]), dialog[open]")].map((e) => e.id || e.tagName),
+    ...(document.body.classList.contains("fs-open") ? ["fs"] : []),
+  ]);
 
 async function openCommentReady({ page }: Rig): Promise<void> {
   await page.locator("#openNoteDock").click();
@@ -416,6 +433,11 @@ async function runAnswer(rig: Rig, c: AnswerCase): Promise<string | null> {
   const now = { card: await cardNumber(page), question: await stepNumber(page), sent: rig.sends.length, waiting: (await pendingText(page)) !== "" };
   const steps = question ? now.question - question : now.card - card;
   const shown = `${Math.round(wait)}ms${on && ` #${on}`}: ${JSON.stringify(now)}`;
+  // An ignored press opens nothing either: under the sheet's and the drawer's buttons lies the dock.
+  if (ignored) {
+    const open = await overlays(page);
+    expect(open.length === 0, `${shown}: ${open.join()} opened`);
+  }
   if (c.next === "itself") {
     expect(steps === (ignored ? 1 : 2) && now.sent === 0, shown);
   } else if (!ignored && on === "undoBtn") {
@@ -447,8 +469,10 @@ async function probe(browser: Browser, tmp: string): Promise<void> {
     ["決定（帯あり）", CONFIRM, false, decideFirst],
     ["連続質問の次へ", CONFIRM, true, async () => {}],
     ["後で", SNOOZE, false, async () => {}],
-    ["分からん（帯なし）", "#clarifySend", false, openClarifyReady],
-    ["分からん（帯あり）", "#clarifySend", false, async (rig) => { await decideFirst(rig); await openClarifyReady(rig); }],
+    ...CLARIFY_WAYS.flatMap((way): Array<[string, string, boolean, (rig: Rig) => Promise<void>]> => [
+      [`${way.name}（帯なし）`, "#clarifySend", false, openClarifyReady(way)],
+      [`${way.name}（帯あり）`, "#clarifySend", false, async (rig) => { await decideFirst(rig); await openClarifyReady(way)(rig); }],
+    ]),
     ["コメント送信", "#commentSend", false, openCommentReady],
   ];
   for (const [name, selector, sequence, prepare] of cases)
@@ -612,10 +636,11 @@ async function verify(browser: Browser, tmp: string): Promise<void> {
   const ready = async () => {};
   for (const input of INPUTS) {
     for (const gap of [100, 300, 500, 700, 840, 1200]) answer("P5 決定 → 現れた帯", { selector: CONFIRM, input, gap, prepare: ready, next: "bar" });
-    for (const gap of [300, 700, 1200]) {
+    for (const gap of [300, 700, 1200])
       answer("P5 コメント → 現れた帯", { selector: "#commentSend", input, gap, prepare: openCommentReady, next: "bar" });
-      answer("P5 分からん → 現れた帯", { selector: "#clarifySend", input, gap, prepare: openClarifyReady, next: "bar" });
-    }
+    for (const way of CLARIFY_WAYS)
+      for (const gap of [100, 300, 700, 1200])
+        answer(`P5 ${way.name} → 現れた帯`, { selector: "#clarifySend", input, gap, prepare: openClarifyReady(way), next: "bar" });
     for (const gap of [100, 300, 500, 700, 1000]) {
       answer("P5 決定 → 次のカードの決定", { selector: CONFIRM, input, gap, prepare: decideFirst, next: "itself" });
       answer("P5 後で → 次のカードの後で", { selector: SNOOZE, input, gap, prepare: snoozeFirst, next: "itself" });
@@ -641,18 +666,27 @@ async function verify(browser: Browser, tmp: string): Promise<void> {
     answer("P5 決定 → 現れた帯 1440幅", { selector: CONFIRM, input: "mouse", gap, prepare: ready, next: "bar" }, false, { width: 1440, height: 900 });
     answer("P5 CPU 1/6 決定 → 現れた帯", { selector: CONFIRM, input: "touch", gap, prepare: ready, next: "bar", slow: true });
   }
-  for (const [name, selector, prepare] of [["決定", CONFIRM, ready], ["コメント", "#commentSend", openCommentReady], ["分からん", "#clarifySend", openClarifyReady]] as const)
-    add(`P5 ${name} 2回押し → ふつうの時間に1通`, "touch", false, async (rig) => {
+  // The focus is left where the first press puts it, so a second key press lands where it really would.
+  const once = (name: string, input: Input, selector: string, prepare: (rig: Rig) => Promise<void>, says = "") =>
+    add(`P5 ${name} 2回押し → ふつうの時間に1通 ${input}`, input, false, async (rig) => {
       await prepare(rig);
-      await twice(rig, "touch", selector, 450);
+      await twice(rig, input, selector, 450);
       const start = performance.now();
+      await until(async () => (await pendingText(rig.page)) !== "", "the undo bar", 2000);
+      const open = await overlays(rig.page);
+      expect(open.length === 0, `${open.join()} opened`);
       await until(() => rig.sends.length > 0, "the answer to leave", 12_000);
       const took = performance.now() - start;
       expect(took > 6500 && took < 9000, `left after ${Math.round(took)}ms`);
       await sleep(600);
       expect(rig.sends.length === 1, `one message, got ${rig.sends.length}`);
+      expect(rig.sends[0]!.join("\n").includes(says), `the message says ${says}`);
       expect((await cardNumber(rig.page)) === 52, "the next card is untouched");
     });
+  once("決定", "touch", CONFIRM, ready);
+  once("コメント", "touch", "#commentSend", openCommentReady);
+  for (const input of INPUTS)
+    for (const way of CLARIFY_WAYS) once(way.name, input, "#clarifySend", openClarifyReady(way), way.says);
   // What the owner clearly means right after an answer still works.
   for (const input of ["mouse", "touch"] as const) {
     add(`P6 決定 → すぐコメント ${input}`, input, false, async (rig) => {
