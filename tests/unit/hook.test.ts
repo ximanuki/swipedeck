@@ -763,4 +763,46 @@ describe("strict resolution validation & client-side AbortSignal deadline (Lane 
       expect(deletedCount).toBe(1);
     }
   });
+
+  test("a server that answers every wait at once is asked about once a second, and the deadline stays", async () => {
+    let waits = 0;
+    let deleted = 0;
+    const t0 = 1_700_000_000_000;
+    const startedAt = Date.now();
+    let first = true;
+    const out: string[] = [];
+    const code = await runHook(["claude", "--url", HOST, "--timeout", "5", "--on-timeout", "deny"], {
+      fetch: async (_input: string | URL | Request, init?: RequestInit) => {
+        if (init?.method === "POST") return Response.json({ ok: true, id: "abcdef0123456789abcdef01" }, { status: 201 });
+        if (init?.method === "DELETE") {
+          deleted += 1;
+          return Response.json({ ok: true });
+        }
+        waits += 1;
+        return Response.json({ ok: true, status: "pending", ask: { id: "abcdef0123456789abcdef01", status: "pending", resolution: null } });
+      },
+      readToken: () => INBOX_TOKEN,
+      readStdin: async () => stdinPayload,
+      // The clock starts 2.5 s into the 5 s, so the rest is real time.
+      now: () => {
+        if (first) {
+          first = false;
+          return t0;
+        }
+        return t0 + 2_500 + (Date.now() - startedAt);
+      },
+      out: (l) => out.push(l),
+      err: () => {},
+    });
+    const took = Date.now() - startedAt;
+    expect(code).toBe(0);
+    expect(JSON.parse(out[0]!).hookSpecificOutput.permissionDecision).toBe("deny");
+    expect(JSON.parse(out[0]!).hookSpecificOutput.permissionDecisionReason).toContain("timed out");
+    expect(deleted).toBe(1);
+    // At 0, 1 and 2 s; the last pause is cut to the deadline.
+    expect(waits).toBeGreaterThanOrEqual(3);
+    expect(waits).toBeLessThanOrEqual(5);
+    expect(took).toBeGreaterThanOrEqual(2_450);
+    expect(took).toBeLessThan(4_500);
+  }, 10_000);
 });
