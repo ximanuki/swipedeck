@@ -15,7 +15,7 @@
 
 import "../isolate-data-dir";
 import { chromium, type Browser, type CDPSession, type Page } from "playwright-core";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BotAvatars } from "../../src/server/bot-avatars";
@@ -76,7 +76,9 @@ function fakeOrca(sequence = false) {
   const runner: Runner = async (args) => {
     if (args[0] === "bot" && args[1] === "list") return ok({ bots: [{ id: "1", name: "Lighthouse", paused: false, chats: { count: 1 } }] });
     if (args[0] === "orchestration") {
-      sends.push(args);
+      // The message goes by a file that is gone after the call: kept here as one more argument.
+      const file = args[args.indexOf("--body-file") + 1];
+      sends.push(args.includes("--body-file") ? [...args, readFileSync(file!, "utf8")] : args);
       return ok({});
     }
     if (args[2] === "list") return ok(args.includes("in-progress") ? { items: [], counts: {} } : { items, counts: { needs_you: items.length } });
@@ -246,7 +248,7 @@ async function snoozeFirst({ page }: Rig): Promise<void> {
 
 /** The two ways the 分からん sheet sends: asking for the card again, and only talking it over. */
 const CLARIFY_WAYS = [
-  { name: "分からん（出し直し）", tile: "context", button: "この内容で出し直しを頼む", says: "問いを出し直してください" },
+  { name: "分からん（出し直し）", tile: "dense", button: "この内容で出し直しを頼む", says: "問いを出し直してください" },
   { name: "分からん（相談だけ）", tile: "discuss", button: "この内容で相談する", says: "まずチャットで考えを返してください" },
 ] as const;
 type ClarifyWay = (typeof CLARIFY_WAYS)[number];
