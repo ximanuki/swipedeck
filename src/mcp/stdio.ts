@@ -38,11 +38,18 @@ export function readToken(env: NodeJS.ProcessEnv = process.env): string | null {
  * remaining call (a long ask_owner wait) is aborted. The client is shutting down, so it stays short.
  */
 const SHUTDOWN_GRACE_MS = 1000;
-/** The process exits this long after the client is gone, even when an aborted call never unwinds. */
+/** Calls are waited for this long after the client is gone, even when an aborted one never unwinds. */
 const SHUTDOWN_LIMIT_MS = 2000;
 /**
+ * A client that closed stdin may still be reading. The answers written so far are finished first, however
+ * long that takes; a reader that takes nothing for this long is not one, and the rest is dropped.
+ */
+const DRAIN_STALL_MS = 2000;
+/** Answers go out in pieces of this size, one at a time: Bun does not tell how far a larger write has got. */
+const WRITE_CHUNK = 64 * 1024;
+/**
  * How often to look for a client that went away without closing stdin. With SHUTDOWN_LIMIT_MS the bridge
- * is gone within 4 s; each look is one system call, so an idle bridge stays idle.
+ * is gone within 4 s (there is nobody left to write for); each look is one system call, so an idle bridge stays idle.
  */
 const CLIENT_CHECK_MS = 2000;
 /**
@@ -71,8 +78,8 @@ function stdoutGone(): boolean {
 }
 
 /**
- * Runs the stdio bridge until its client is gone (stdin ends or stdout has no reader), then exits the
- * process. Silence is never a reason to exit, and cards already on the deck stay.
+ * Runs the stdio bridge until its client is gone (stdin ends or stdout has no reader), writes out what a
+ * client that still reads is owed, then exits the process. Silence is never a reason to exit, and cards already on the deck stay.
  */
 export function runStdioMcp(): void {
   // A failed stderr write must stay here. Unhandled, it reaches uncaughtException below, which logs, which
@@ -91,9 +98,39 @@ export function runStdioMcp(): void {
       if (err) logGone = true;
     });
   };
-  const send = (msg: unknown): void => {
-    process.stdout.write(JSON.stringify(msg) + "\n");
+  const unwritten: Uint8Array[] = [];
+  let writing = false;
+  let outGone = false;
+  /** Told whenever a piece went out or stdout broke; set only while the bridge is closing. */
+  let onWritten: (() => void) | undefined;
+  const pump = (): void => {
+    // A callback may come before write() returns: the loop then goes on, without a deeper call.
+    while (!writing && !outGone && unwritten.length) {
+      writing = true;
+      process.stdout.write(unwritten.shift()!, (err) => {
+        writing = false;
+        if (err) outGone = true;
+        onWritten?.();
+        pump();
+      });
+    }
   };
+  const send = (msg: unknown): void => {
+    const bytes = Buffer.from(JSON.stringify(msg) + "\n");
+    for (let i = 0; i < bytes.length; i += WRITE_CHUNK) unwritten.push(bytes.subarray(i, i + WRITE_CHUNK));
+    pump();
+  };
+  /** Settles when everything is written, when nobody can read it, or when nothing moved for DRAIN_STALL_MS. */
+  const drained = (): Promise<void> =>
+    new Promise((resolve) => {
+      let stalled: ReturnType<typeof setTimeout>;
+      onWritten = () => {
+        clearTimeout(stalled);
+        if (outGone || (!writing && !unwritten.length)) resolve();
+        else stalled = setTimeout(resolve, DRAIN_STALL_MS);
+      };
+      onWritten();
+    });
   const maxRpcWaitSeconds = resolveMaxRpcWaitSeconds(process.env.SWIPEDECK_MCP_MAX_WAIT_SECONDS);
   const handler = createMcpHandler({
     baseUrl: process.env.SWIPEDECK_URL?.trim() || "http://127.0.0.1:4177",
@@ -117,16 +154,16 @@ export function runStdioMcp(): void {
   const pending = new Set<Promise<void>>();
   let closing = false;
 
-  /** The client is gone: let quick calls finish, stop every remaining wait, then exit. */
+  /** The client is gone: let quick calls finish, stop every remaining wait, write out the answers, then exit. */
   async function shutdown(): Promise<void> {
     if (closing) return;
     closing = true;
     clearInterval(clientCheck);
-    setTimeout(() => process.exit(0), SHUTDOWN_LIMIT_MS);
     const all = Promise.allSettled([...pending]);
-    await Promise.race([all, new Promise<void>((r) => setTimeout(r, SHUTDOWN_GRACE_MS))]);
+    await Promise.race([all, Bun.sleep(SHUTDOWN_GRACE_MS)]);
     handler.abortAll();
-    await Promise.allSettled([...pending]);
+    await Promise.race([all, Bun.sleep(SHUTDOWN_LIMIT_MS - SHUTDOWN_GRACE_MS)]);
+    await drained();
     process.exit(0);
   }
 
@@ -137,9 +174,15 @@ export function runStdioMcp(): void {
     process.platform === "win32"
       ? undefined
       : setInterval(() => {
-          if (stdoutGone()) void shutdown();
+          if (stdoutGone()) lost();
         }, CLIENT_CHECK_MS);
-  process.stdout.on("error", () => void shutdown());
+  /** Nobody can read stdout any more. */
+  function lost(): void {
+    outGone = true;
+    onWritten?.();
+    void shutdown();
+  }
+  process.stdout.on("error", lost);
 
   let buffer = "";
   let skipping = false;

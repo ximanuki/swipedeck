@@ -2,7 +2,7 @@
 // 44 GB. Real processes; every one is SIGKILLed after the test, so a regression cannot fill the machine.
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { closeSync, constants, mkdtempSync, openSync, realpathSync, rmSync, writeSync } from "node:fs";
+import { closeSync, constants, mkdtempSync, openSync, readSync, realpathSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createMcpHandler } from "../../src/mcp/protocol";
@@ -134,6 +134,73 @@ describe("the stdio bridge ends with its client", () => {
     await b.next();
     await b.out.cancel();
     expect(await goneAfter(b.proc.pid)).not.toBeNull();
+  }, 20_000);
+});
+
+describe("answers still waiting to be read when stdin closes", () => {
+  /** A bridge whose stdin has already ended after 30 requests; `take()` reads what its stdout pipe holds now. */
+  function closedClient(name: string) {
+    const requests = join(dir, `${name}.jsonl`);
+    writeFileSync(requests, Array.from({ length: 30 }, (_, id) => JSON.stringify({ jsonrpc: "2.0", id, method: "tools/list" })).join("\n"));
+    const fifo = join(dir, `${name}.fifo`);
+    expect(Bun.spawnSync(["mkfifo", fifo]).exitCode).toBe(0);
+    const reader = openSync(fifo, constants.O_RDONLY | constants.O_NONBLOCK);
+    const writer = openSync(fifo, constants.O_WRONLY);
+    const proc = track(Bun.spawn(["bun", BRIDGE], { cwd: ROOT, stdin: Bun.file(requests), stdout: writer, stderr: "ignore", env: { ...env(), SWIPEDECK_URL: base } }));
+    closeSync(writer);
+    const buf = Buffer.alloc(64 * 1024);
+    const take = (): string => {
+      try {
+        return buf.toString("latin1", 0, readSync(reader, buf));
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === "EAGAIN") return "";
+        throw e;
+      }
+    };
+    /** Waits until the pipe holds something, i.e. the bridge is up and writing. */
+    const started = async () => {
+      for (let i = 0; i < 1_000; i++) {
+        const got = take();
+        if (got) return got;
+        await Bun.sleep(10);
+      }
+      throw new Error("the bridge wrote nothing");
+    };
+    return { proc, take, started, close: () => closeSync(reader) };
+  }
+
+  test.concurrent("a slow reader gets every one of them", async () => {
+    const c = closedClient("slow");
+    const t0 = Date.now();
+    let text = await c.started();
+    // About 700 KB at 200 KB a second: longer than the bridge waits for calls to end.
+    while (c.proc.exitCode === null) {
+      await Bun.sleep(Math.max(5, text.length / 200 - (Date.now() - t0)));
+      text += c.take();
+    }
+    for (let rest = c.take(); rest; rest = c.take()) text += rest;
+    c.close();
+    expect(Date.now() - t0).toBeGreaterThan(2_500);
+    expect(text.endsWith("\n")).toBe(true);
+    expect(text.trimEnd().split("\n").map((l) => JSON.parse(l).id).sort((a, b) => a - b)).toEqual(Array.from({ length: 30 }, (_, i) => i));
+    expect(await c.proc.exited).toBe(0);
+  }, 20_000);
+
+  test.concurrent("a client that takes nothing more is not waited for", async () => {
+    const c = closedClient("stuck");
+    await c.started();
+    expect(await goneAfter(c.proc.pid)).not.toBeNull();
+    c.close();
+  }, 20_000);
+
+  test.concurrent("a client that is gone ends it at once", async () => {
+    const c = closedClient("gone");
+    await c.started();
+    c.close();
+    // Without the wait for a reader that stopped (2 s); the calls themselves have long been answered.
+    const ms = await goneAfter(c.proc.pid);
+    expect(ms).not.toBeNull();
+    expect(ms!).toBeLessThan(1_900);
   }, 20_000);
 });
 
