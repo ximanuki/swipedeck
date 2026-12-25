@@ -1,11 +1,11 @@
 <a href="https://swipedeck-demo.ximanuki-qota.workers.dev/?theme=onair&tour=1">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/hero-banner-dark.png">
-    <img src="assets/hero-banner-light.png" width="100%" alt="SwipeDeck｜複数のAIからの質問を、ひとつの窓口に。On Airのデモを開く">
+    <img src="assets/hero-banner-light.png" width="100%" alt="SwipeDuck｜複数のAIからの質問を、ひとつの窓口に。On Airのデモを開く">
   </picture>
 </a>
 
-# SwipeDeck
+# SwipeDuck
 
 **[ブラウザで試す](https://swipedeck-demo.ximanuki-qota.workers.dev/?theme=onair&tour=1)　·　[ローカルで起動](#ローカルデモ)　·　[エージェントを接続](#接続する)　·　[開発者向け資料](docs/REFERENCE.md)　·　[English](#english)**
 
@@ -153,7 +153,7 @@ bun src/cli.ts hook snippet claude
 
 ## English
 
-SwipeDeck brings approval prompts and questions from **Claude Code, Codex, Cursor, Gemini CLI, OpenCode, Zed, and any MCP / HTTP AI agent** into one mobile-first inbox — **no external orchestrator required** (if you also use Orca, a local multi-agent workspace tool, its queues integrate automatically).
+SwipeDuck brings approval prompts and questions from **Claude Code, Codex, Cursor, Gemini CLI, OpenCode, Zed, and any MCP / HTTP AI agent** into one mobile-first inbox — **no external orchestrator required** (if you also use Orca, a local multi-agent workspace tool, its queues integrate automatically).
 
 Swipe in one of four directions on your phone, or review the original request side-by-side on desktop (`Terminal` opens the original pane automatically; other themes toggle it with `I` or the top-right document icon at `≥ 1,200 px`). Highlights include the **Claude Code approval hook (`swipedeck hook claude`)** with automatic red hold-to-confirm guards on dangerous commands and `<REDACTED>` secret masking, bidirectional image/PDF/text attachments, instant cached chat & optimistic send, native fullscreen + 90° video rotation + Before/After image compare, 15 designs (14 themes + Standard) with 65 palettes, and a source-buildable Android wrapper under `android/` (no prebuilt signed APK is distributed yet).
 
@@ -183,7 +183,7 @@ Open `http://127.0.0.1:4177/` on that computer. Then connect your agent from a s
 # 1. Print Claude Code approval-hook JSON for ~/.claude/settings.json (no raw token embedded)
 bun src/cli.ts hook snippet claude
 
-# 2. Or register SwipeDeck as a local stdio MCP server (reads ~/.swipedeck/inbox-token automatically)
+# 2. Or register SwipeDuck as a local stdio MCP server (reads ~/.swipedeck/inbox-token automatically)
 claude mcp add swipedeck -e SWIPEDECK_AGENT_NAME="Claude Code" -- bun "$(pwd)/src/cli.ts" mcp
 
 # 3. Inspect setup & print Codex / Cursor MCP snippets

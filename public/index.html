@@ -8,27 +8,27 @@
 <meta name="swipedeck-token" content="__SWIPEDECK_TOKEN__" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-<title>SWIPEDECK</title>
-<link rel="manifest" href="/manifest.webmanifest?v=4fad595d21" />
-<link rel="icon" type="image/png" sizes="16x16" media="(prefers-color-scheme: light)" data-favicon="light" href="/icons/01-yellow-duckie-favicon-16-light.png?v=4fad595d21" />
-<link rel="icon" type="image/png" sizes="16x16" media="(prefers-color-scheme: dark)" data-favicon="dark" href="/icons/01-yellow-duckie-favicon-16-dark.png?v=4fad595d21" />
-<link rel="icon" type="image/png" sizes="32x32" media="(prefers-color-scheme: light)" data-favicon="light" href="/icons/01-yellow-duckie-favicon-32-light.png?v=4fad595d21" />
-<link rel="icon" type="image/png" sizes="32x32" media="(prefers-color-scheme: dark)" data-favicon="dark" href="/icons/01-yellow-duckie-favicon-32-dark.png?v=4fad595d21" />
-<link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png?v=4fad595d21" />
-<script src="/skin-init.js?v=4fad595d21"></script>
-<link rel="stylesheet" href="/styles.css?v=4fad595d21" />
-<script type="module" src="/dist/app.js?v=4fad595d21"></script>
+<title>SwipeDuck</title>
+<link rel="manifest" href="/manifest.webmanifest?v=34a258b7f0" />
+<link rel="icon" type="image/png" sizes="16x16" media="(prefers-color-scheme: light)" data-favicon="light" href="/icons/01-yellow-duckie-favicon-16-light.png?v=34a258b7f0" />
+<link rel="icon" type="image/png" sizes="16x16" media="(prefers-color-scheme: dark)" data-favicon="dark" href="/icons/01-yellow-duckie-favicon-16-dark.png?v=34a258b7f0" />
+<link rel="icon" type="image/png" sizes="32x32" media="(prefers-color-scheme: light)" data-favicon="light" href="/icons/01-yellow-duckie-favicon-32-light.png?v=34a258b7f0" />
+<link rel="icon" type="image/png" sizes="32x32" media="(prefers-color-scheme: dark)" data-favicon="dark" href="/icons/01-yellow-duckie-favicon-32-dark.png?v=34a258b7f0" />
+<link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png?v=34a258b7f0" />
+<script src="/skin-init.js?v=34a258b7f0"></script>
+<link rel="stylesheet" href="/styles.css?v=34a258b7f0" />
+<script type="module" src="/dist/app.js?v=34a258b7f0"></script>
 </head>
 <body>
 <div id="app" class="app" data-mode="live">
   <header class="top" data-testid="app-header">
     <div class="top-left">
-      <button class="brand-trigger" id="showDesign" type="button" aria-haspopup="dialog" aria-controls="designMenu" aria-label="SwipeDeck · テーマを変更" data-i18n-aria="brand.change">
+      <button class="brand-trigger" id="showDesign" type="button" aria-haspopup="dialog" aria-controls="designMenu" aria-label="SwipeDuck · テーマを変更" data-i18n-aria="brand.change">
         <span class="hdr-mark hdr-mark-duck" data-testid="brand-mark-c1" data-brand-duck="01-yellow-duckie" aria-hidden="true">
-          <img class="hdr-duck-img hdr-duck-light" src="/icons/01-yellow-duckie-header-18-light.png?v=4fad595d21" width="18" height="18" alt="" decoding="sync" />
-          <img class="hdr-duck-img hdr-duck-dark" src="/icons/01-yellow-duckie-header-18-dark.png?v=4fad595d21" width="18" height="18" alt="" decoding="sync" />
+          <img class="hdr-duck-img hdr-duck-light" src="/icons/01-yellow-duckie-header-18-light.png?v=34a258b7f0" width="18" height="18" alt="" decoding="sync" />
+          <img class="hdr-duck-img hdr-duck-dark" src="/icons/01-yellow-duckie-header-18-dark.png?v=34a258b7f0" width="18" height="18" alt="" decoding="sync" />
         </span>
-        <span class="wordmark" id="headerWordmark" aria-hidden="true">SwipeDeck</span>
+        <span class="wordmark" id="headerWordmark" aria-hidden="true"><span class="wm-swipe">Swipe</span><b class="wm-duck">Duck</b></span>
       </button>
       <button type="button" id="sampleTag" class="sample-tag" hidden aria-haspopup="dialog" aria-controls="guideDialog"><span class="sample-name">DEMO</span><span class="air-sign" aria-hidden="true">ON AIR</span></button>
       <button type="button" class="snooze-pill" id="headerSnoozePill" data-testid="header-snooze-pill" hidden></button>
@@ -198,7 +198,7 @@
     </div>
     <div class="te-controls">
       <div class="te-mini" aria-hidden="true">
-        <span class="te-choice"><span data-icon="check"></span><b id="logoPreview">SwipeDeck</b></span>
+        <span class="te-choice"><span data-icon="check"></span><span class="wordmark-preview" id="logoPreview"><span class="wm-swipe">Swipe</span><b class="wm-duck">Duck</b></span></span>
         <span class="te-confirm" data-i18n="card.confirmHold">長押しで確定</span>
       </div>
       <section class="te-group" id="edit-visual" role="tabpanel" aria-labelledby="panel-visual" hidden>
