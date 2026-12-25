@@ -15,7 +15,7 @@ import { existsSync, lstatSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { REASON_JA } from "../shared/clarify";
 import { cleanActionOutcome } from "./action-input";
-import { OPTION_ON_SELECT_VALUES, REQUEST_ID_RE, RESOLUTION_HANDLINGS, type ActionKind, type DispatchResult, type HistoryKind, type HistoryRecord, type HistorySource, type OptionOnSelect, type ResolutionHandling } from "../shared/types";
+import { OPTION_ON_SELECT_VALUES, REQUEST_ID_RE, RESOLUTION_HANDLINGS, type ActionKind, type DispatchResult, type HistoryKind, type HistoryRecord, type HistorySource, type OptionOnSelect, type RequestReceipt, type ResolutionHandling } from "../shared/types";
 import { checkStatePath, resolveDataDir } from "./security";
 import { CHAT_ATTACH_MAX_COUNT } from "../shared/agent-chat";
 import { MAX_ANSWERS } from "../shared/answer";
@@ -55,15 +55,7 @@ export function clarifySummary(reason: keyof typeof REASON_JA, unknownTerms: str
   return `分からん: ${REASON_JA[reason]?.title ?? reason}${unknownTerms.length ? `（${unknownTerms.join("、")}）` : ""}`;
 }
 
-/** Outcome of a `requestId` that is not (or not only) a history row: inbox answers, unknown sends. */
-export interface RequestReceipt {
-  requestId: string;
-  cardId: string;
-  action: ActionKind;
-  state: "sent" | "unknown_after_send";
-  at: number;
-  result?: DispatchResult;
-}
+export type { RequestReceipt };
 
 /** What `findByRequestId` knows about a key that survived in the history file. */
 export interface PersistedOutcome {
@@ -76,6 +68,7 @@ export interface PersistedOutcome {
 
 const ACTIONS: readonly ActionKind[] = ["decide", "clarify", "comment"];
 const RECEIPT_STATES: readonly RequestReceipt["state"][] = ["sent", "unknown_after_send"];
+const EVENT_ID_RE = /^[a-zA-Z0-9_-]+$/;
 
 function cleanResult(r: unknown): DispatchResult | undefined {
   if (!r || typeof r !== "object") return undefined;
@@ -164,8 +157,8 @@ export class HistoryStore {
         } else if (r.wakeTriggered === true && rec.handling === "action_required") {
           rec.wakeTriggered = true;
         }
-        if (typeof rec.actionEventId !== "string" || !/^[a-zA-Z0-9_-]+$/.test(rec.actionEventId)) delete rec.actionEventId;
-        if (typeof rec.sentEventId !== "string" || !/^[a-zA-Z0-9_-]+$/.test(rec.sentEventId)) delete rec.sentEventId;
+        if (typeof rec.actionEventId !== "string" || !EVENT_ID_RE.test(rec.actionEventId)) delete rec.actionEventId;
+        if (typeof rec.sentEventId !== "string" || !EVENT_ID_RE.test(rec.sentEventId)) delete rec.sentEventId;
         if (rec.handling !== undefined && !(RESOLUTION_HANDLINGS as readonly string[]).includes(rec.handling)) delete rec.handling;
         if (rec.onSelect !== undefined && !(OPTION_ON_SELECT_VALUES as readonly string[]).includes(rec.onSelect)) delete rec.onSelect;
         if (rec.readBackAt !== undefined && rec.readBackAt !== null && (typeof rec.readBackAt !== "number" || !Number.isFinite(rec.readBackAt))) delete rec.readBackAt;
@@ -178,7 +171,16 @@ export class HistoryStore {
         .filter(validReceipt)
         .map((r) => {
           const result = cleanResult(r.result);
-          return { requestId: r.requestId, cardId: r.cardId, action: r.action, state: r.state, at: r.at, ...(result ? { result } : {}) };
+          const sentEventId = typeof r.sentEventId === "string" && EVENT_ID_RE.test(r.sentEventId) ? r.sentEventId : undefined;
+          return {
+            requestId: r.requestId,
+            cardId: r.cardId,
+            action: r.action,
+            state: r.state,
+            at: r.at,
+            ...(result ? { result } : {}),
+            ...(sentEventId ? { sentEventId } : {}),
+          };
         })
         .sort((a, b) => b.at - a.at)
         .slice(0, HISTORY_KEEP);
@@ -197,7 +199,7 @@ export class HistoryStore {
   add(r: Omit<HistoryRecord, "id" | "answeredAt" | "summary"> & { summary: string; answeredAt?: number }): HistoryRecord {
     const rec: HistoryRecord = { ...r, id: `${r.source}:${randomBytes(8).toString("hex")}`, summary: clipSummary(r.summary), answeredAt: r.answeredAt ?? this.now() };
     if (rec.requestId === undefined || !REQUEST_ID_RE.test(rec.requestId)) delete rec.requestId;
-    if (typeof rec.sentEventId !== "string" || !/^[a-zA-Z0-9_-]+$/.test(rec.sentEventId)) delete rec.sentEventId;
+    if (typeof rec.sentEventId !== "string" || !EVENT_ID_RE.test(rec.sentEventId)) delete rec.sentEventId;
     const snap = sanitizeSnapshot(rec.snapshot);
     if (snap) rec.snapshot = snap;
     else delete rec.snapshot;
@@ -216,7 +218,16 @@ export class HistoryStore {
   addReceipt(r: Omit<RequestReceipt, "at"> & { at?: number }): void {
     if (!REQUEST_ID_RE.test(r.requestId)) return;
     const result = cleanResult(r.result);
-    const rec: RequestReceipt = { requestId: r.requestId, cardId: r.cardId, action: r.action, state: r.state, at: r.at ?? this.now(), ...(result ? { result } : {}) };
+    const sentEventId = typeof r.sentEventId === "string" && EVENT_ID_RE.test(r.sentEventId) ? r.sentEventId : undefined;
+    const rec: RequestReceipt = {
+      requestId: r.requestId,
+      cardId: r.cardId,
+      action: r.action,
+      state: r.state,
+      at: r.at ?? this.now(),
+      ...(result ? { result } : {}),
+      ...(sentEventId ? { sentEventId } : {}),
+    };
     this.receipts = [rec, ...this.receipts.filter((x) => x.requestId !== r.requestId)].slice(0, HISTORY_KEEP);
     this.persist();
   }
@@ -260,6 +271,10 @@ export class HistoryStore {
 
   list(limit = HISTORY_LIMIT_DEFAULT): HistoryRecord[] {
     return this.records.slice(0, limit).map((r) => ({ ...r }));
+  }
+
+  listReceipts(limit = HISTORY_LIMIT_DEFAULT): RequestReceipt[] {
+    return this.receipts.slice(0, limit).map((r) => ({ ...r }));
   }
 
   /** Returns one record by id (with snapshot when stored), or null. */

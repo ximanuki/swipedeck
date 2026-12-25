@@ -58,7 +58,7 @@ import { handleMcpHttp, isMcpPath } from "./mcp-http";
 import { bunRunner, ORCA_TIMEOUT_MS, DispatchError, mapBounded, QUEUE_CONCURRENCY, OrcaAdapter, resolveOrcaBin, type AdapterOptions, type Runner } from "./orca-adapter";
 import { inboxGateInput, QuestionGate, QuestionGateError } from "./question-gate";
 import { inboxHistoryRecord, InboxProvider } from "./providers/inbox-provider";
-import { OrcaProvider } from "./providers/orca-provider";
+import { ORCA_CARD_PREFIX, OrcaProvider } from "./providers/orca-provider";
 import { ProviderRegistry } from "./providers/registry";
 import { SandboxProvider } from "./providers/sandbox-provider";
 import { SANDBOX_BOTS } from "./sandbox-deck";
@@ -708,6 +708,10 @@ export function createApp(opts: AppOptions = {}): App {
       adapter.restoreAction(row.cardId, row.actionEventId);
     if (row.source === "orca" && row.sentEventId)
       adapter.restoreSent(row.cardId, row.sentEventId, row.answeredAt);
+  }
+  for (const receipt of history.listReceipts(Number.MAX_SAFE_INTEGER).reverse()) {
+    if (receipt.state === "unknown_after_send" && receipt.sentEventId && receipt.cardId.startsWith(ORCA_CARD_PREFIX))
+      adapter.restoreSent(receipt.cardId, receipt.sentEventId, receipt.at);
   }
   const railPrefsPath = opts.railPrefsPath !== undefined ? opts.railPrefsPath : demoMode || opts.inboxStorePath === null ? null : undefined;
   let railPrefs: RailPrefsStore;

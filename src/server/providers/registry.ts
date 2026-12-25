@@ -342,8 +342,19 @@ export class ProviderRegistry {
   }
 
   /** Runs an action under its key: in-flight while it runs, then sent / rejected / failed / unknown_after_send. */
-  private async track<T extends { result: DispatchResult }>(requestId: string | null, action: ActionKind, cardId: string, run: () => Promise<T>): Promise<T> {
-    if (!requestId) return run();
+  private async track<T extends { result: DispatchResult }>(
+    requestId: string | null,
+    action: ActionKind,
+    cardId: string,
+    run: (captureTarget: (provider: QueueProvider, card: Card | null) => void) => Promise<T>,
+  ): Promise<T> {
+    if (!requestId) return run(() => {});
+    let sentEventId: string | undefined;
+    const captureTarget = (provider: QueueProvider, card: Card | null): void => {
+      if (provider.historySource === "orca" && typeof card?.eventId === "string" && /^[A-Za-z0-9_-]+$/.test(card.eventId)) {
+        sentEventId = card.eventId;
+      }
+    };
     let settle!: { resolve: (v: T) => void; reject: (e: unknown) => void };
     const inflightPromise = new Promise<T>((resolve, reject) => {
       settle = { resolve, reject };
@@ -351,14 +362,20 @@ export class ProviderRegistry {
     inflightPromise.catch(() => {}); // only joiners observe it; never an unhandled rejection
     this.outcomes.set(requestId, { cardId, action, state: "inflight", inflightPromise });
     try {
-      const out = await run();
+      const out = await run(captureTarget);
       this.outcomes.set(requestId, { cardId, action, state: "sent", result: out.result });
       settle.resolve(out);
       return out;
     } catch (e) {
       if (e instanceof DispatchError && e.code === "send_unknown") {
         this.outcomes.set(requestId, { cardId, action, state: "unknown_after_send", status: e.status, code: e.code, message: e.message });
-        this.history.addReceipt({ requestId, cardId, action, state: "unknown_after_send" });
+        this.history.addReceipt({
+          requestId,
+          cardId,
+          action,
+          state: "unknown_after_send",
+          ...(sentEventId ? { sentEventId } : {}),
+        });
       } else if (e instanceof DispatchError && e.status === 409) {
         this.outcomes.set(requestId, { cardId, action, state: "rejected", status: e.status, code: e.code, message: e.message });
       } else {
@@ -423,9 +440,10 @@ export class ProviderRegistry {
     const hit = this.lookup(requestId, "decide", cardId);
     if (hit && "wait" in hit) return { ...((await hit.wait) as { provider: QueueProvider; result: DispatchResult }), replayed: true };
     if (hit) return { provider: this.route(payload.cardId), result: { ...hit.result, replayed: true }, replayed: true };
-    return this.track(requestId, "decide", cardId, async () => {
+    return this.track(requestId, "decide", cardId, async (captureTarget) => {
       const p = this.route(payload.cardId);
       const card = this.guard(p, payload);
+      captureTarget(p, card);
       const resolvedAttachments = resolveAttachmentIds(attachmentIds, this.attachments);
       const result = await p.decide(payload, resolvedAttachments);
       if (result.ok) {
@@ -459,9 +477,10 @@ export class ProviderRegistry {
       const p = this.route(payload.cardId);
       return { provider: p, result: { ...hit.result, replayed: true }, request: checkClarify(payload), card: p.peekCard?.(cardId) ?? null, replayed: true };
     }
-    return this.track(requestId, "clarify", cardId, async () => {
+    return this.track(requestId, "clarify", cardId, async (captureTarget) => {
       const p = this.route(payload.cardId);
       const peeked = this.guard(p, payload);
+      captureTarget(p, peeked);
       const out = await p.clarify(payload);
       if (out.result.ok) {
         const snapCard = out.card ?? peeked;
@@ -479,9 +498,10 @@ export class ProviderRegistry {
     const hit = this.lookup(requestId, "comment", cardId);
     if (hit && "wait" in hit) return { ...((await hit.wait) as { provider: QueueProvider; result: DispatchResult }), replayed: true };
     if (hit) return { provider: this.route(payload.cardId), result: { ...hit.result, replayed: true }, replayed: true };
-    return this.track(requestId, "comment", cardId, async () => {
+    return this.track(requestId, "comment", cardId, async (captureTarget) => {
       const p = this.route(payload.cardId);
       const card = this.guard(p, payload);
+      captureTarget(p, card);
       const resolvedAttachments = resolveAttachmentIds(attachmentIds, this.attachments);
       const result = await p.comment(payload, resolvedAttachments);
       if (result.ok) {

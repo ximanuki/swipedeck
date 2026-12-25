@@ -163,6 +163,16 @@ export function initRecoveryUi(deps: RecoveryUiDeps): RecoveryUiController {
     itemsEl.dataset.scrollOverflow = atTop ? "bottom" : atBottom ? "top" : "both";
   }
 
+  function dismissRecoveryBannerIfShowing(): void {
+    if (!lastBannerText) return;
+    const msgEl = document.getElementById("arenaMsg");
+    const currentText = msgEl?.querySelector(".msg-text")?.textContent?.trim() ?? "";
+    if (msgEl && !msgEl.hidden && currentText === lastBannerText) {
+      deps.dismissBanner?.();
+    }
+    lastBannerText = "";
+  }
+
   function renderPill(): void {
     const n = items.length;
     pill.hidden = n === 0;
@@ -178,6 +188,7 @@ export function initRecoveryUi(deps: RecoveryUiDeps): RecoveryUiController {
     } else {
       pill.replaceChildren();
       pill.removeAttribute("aria-label");
+      dismissRecoveryBannerIfShowing();
     }
   }
 
@@ -484,14 +495,7 @@ export function initRecoveryUi(deps: RecoveryUiDeps): RecoveryUiController {
 
   function openDialog(): void {
     if (dialog.open || deps.blocked() || items.length === 0) return;
-    if (lastBannerText) {
-      const msgEl = document.getElementById("arenaMsg");
-      const currentText = msgEl?.querySelector(".msg-text")?.textContent?.trim() ?? "";
-      if (msgEl && !msgEl.hidden && currentText === lastBannerText) {
-        deps.dismissBanner?.();
-      }
-      lastBannerText = "";
-    }
+    dismissRecoveryBannerIfShowing();
     dialog.showModal();
     markBackdropOpened(dialog);
     renderDialog();
@@ -527,6 +531,8 @@ export function initRecoveryUi(deps: RecoveryUiDeps): RecoveryUiController {
         renderPill();
         renderDialog();
         if (dialog.open) dialog.close();
+      } else {
+        dismissRecoveryBannerIfShowing();
       }
       return;
     }
@@ -559,7 +565,10 @@ export function initRecoveryUi(deps: RecoveryUiDeps): RecoveryUiController {
       }
     }
 
-    if (seq < latestBatchSeq || seq <= authBlockedSeq) return;
+    if (seq < latestBatchSeq || seq <= authBlockedSeq) {
+      if (result.confirmedSent.length > 0) syncFromStorage();
+      return;
+    }
 
     if (result.authBlocked) {
       const a = ++opSeq;

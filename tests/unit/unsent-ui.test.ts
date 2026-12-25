@@ -892,4 +892,278 @@ describe("initRecoveryUi", () => {
     const latestRow2Btn = els.itemsEl.querySelectorAll("[data-testid=recovery-row]")[1]!.querySelector("[data-testid=recovery-check-inflight]")!;
     expect(latestRow2Btn.disabled).toBe(false);
   });
+
+  test("dismisses residual recovery banner when unconfirmed items reach zero without closing unrelated banners", async () => {
+    const els = mountRecoveryDom();
+    const doc = dom.document as unknown as {
+      body: MiniElement;
+      createElement: (tag: string) => MiniElement;
+    };
+    const arenaMsg = doc.createElement("div");
+    arenaMsg.id = "arenaMsg";
+    arenaMsg.hidden = true;
+    const msgText = doc.createElement("span");
+    msgText.className = "msg-text";
+    arenaMsg.append(msgText);
+    doc.body.append(arenaMsg);
+
+    const now = 1_700_000_100_000;
+    const journal = new journalMod.UnsentJournal({ tabId: "tab-new", now: () => now });
+    const seed = new journalMod.UnsentJournal({ tabId: "tab-crashed", now: () => now });
+    const card = makeCard(30);
+    seed.recordPending({
+      requestId: "req-banner-001",
+      card,
+      kind: "decide",
+      summaryLabel: "Approve",
+      createdAt: now - 10_000,
+      deadline: now - 2_000,
+      hadFreeText: false,
+    });
+    seed.markPhase("req-banner-001", "sending");
+
+    let outcomeState: "inflight" | "sent" = "inflight";
+    let dismissCount = 0;
+
+    const makeUi = () =>
+      uiMod.initRecoveryUi({
+        journal,
+        peerMonitor: {
+          probeActiveTabs: async () => ({ supported: true, aliveTabs: new Set(), activeRequestIds: new Set() }),
+          close: () => {},
+        },
+        getOwnActiveRequestIds: () => new Set(),
+        getQueueSnapshot: () => ({ ok: true, cards: [card], errors: [] }),
+        fetchOutcome: async () => ({ ok: true, state: outcomeState }),
+        fetchHistory: async () => ({ ok: true, items: [] }),
+        reloadQueue: async () => {},
+        openCard: () => true,
+        openHistory: () => {},
+        showBanner: (text) => {
+          msgText.textContent = text;
+          arenaMsg.hidden = false;
+        },
+        dismissBanner: () => {
+          dismissCount++;
+          msgText.textContent = "";
+          arenaMsg.hidden = true;
+        },
+        blocked: () => false,
+      });
+
+    // Case 1: recovery banner is visible and item confirms as sent -> banner closes automatically.
+    const ui1 = makeUi();
+    await ui1.reconcile({ announceBanner: true });
+    expect(ui1.hasItems()).toBe(true);
+    expect(arenaMsg.hidden).toBe(false);
+    expect(msgText.textContent).toBe(i18n.t("recovery.bannerOne"));
+
+    outcomeState = "sent";
+    await ui1.reconcile({ announceBanner: false });
+    expect(ui1.hasItems()).toBe(false);
+    expect(els.pill.hidden).toBe(true);
+    expect(dismissCount).toBe(1);
+    expect(arenaMsg.hidden).toBe(true);
+
+    // Case 2: another notification replaces the banner -> confirming the last item must NOT dismiss it.
+    seed.recordPending({
+      requestId: "req-banner-002",
+      card,
+      kind: "decide",
+      summaryLabel: "Approve",
+      createdAt: now - 10_000,
+      deadline: now - 2_000,
+      hadFreeText: false,
+    });
+    seed.markPhase("req-banner-002", "sending");
+    outcomeState = "inflight";
+    dismissCount = 0;
+
+    const ui2 = makeUi();
+    await ui2.reconcile({ announceBanner: true });
+    expect(arenaMsg.hidden).toBe(false);
+    expect(msgText.textContent).toBe(i18n.t("recovery.bannerOne"));
+
+    // Unrelated notice overwrites the arena banner.
+    msgText.textContent = "別の通知メッセージ";
+    arenaMsg.hidden = false;
+
+    outcomeState = "sent";
+    await ui2.reconcile({ announceBanner: false });
+    expect(ui2.hasItems()).toBe(false);
+    expect(dismissCount).toBe(0);
+    expect(arenaMsg.hidden).toBe(false);
+    expect(msgText.textContent).toBe("別の通知メッセージ");
+  });
+
+  test("overtaken batch reconciliation receiving sent immediately syncs UI from storage without overwriting newer statuses", async () => {
+    const els = mountRecoveryDom();
+    const now = 1_700_000_100_000;
+    const journal = new journalMod.UnsentJournal({ tabId: "tab-new", now: () => now });
+    const seed = new journalMod.UnsentJournal({ tabId: "tab-crashed", now: () => now });
+    const c1 = makeCard(31);
+    const c2 = makeCard(32);
+    seed.recordPending({
+      requestId: "req-overtake-1",
+      card: c1,
+      kind: "decide",
+      summaryLabel: "Approve",
+      createdAt: now - 10_000,
+      deadline: now - 2_000,
+      hadFreeText: false,
+    });
+    seed.recordPending({
+      requestId: "req-overtake-2",
+      card: c2,
+      kind: "decide",
+      summaryLabel: "Hold",
+      createdAt: now - 11_000,
+      deadline: now - 3_000,
+      hadFreeText: false,
+    });
+
+    let c1Calls = 0;
+    let c2Calls = 0;
+    let resolveBatch1C1!: (v: OutcomeResponse) => void;
+    let batch1Entered!: () => void;
+    const batch1Pending = new Promise<void>((r) => {
+      batch1Entered = r;
+    });
+
+    const ui = uiMod.initRecoveryUi({
+      journal,
+      peerMonitor: {
+        probeActiveTabs: async () => ({ supported: true, aliveTabs: new Set(), activeRequestIds: new Set() }),
+        close: () => {},
+      },
+      getOwnActiveRequestIds: () => new Set(),
+      getQueueSnapshot: () => ({ ok: true, cards: [c1, c2], errors: [] }),
+      fetchOutcome: (id) => {
+        if (id === "req-overtake-1") {
+          c1Calls++;
+          if (c1Calls === 1) {
+            batch1Entered();
+            return new Promise<OutcomeResponse>((r) => {
+              resolveBatch1C1 = r;
+            });
+          }
+          return Promise.resolve({ ok: true, state: "unknown" });
+        }
+        c2Calls++;
+        // Batch 2 reaches c2 first (unknown -> likely_unsent); overtaken Batch 1 reaches c2 second (stale inflight).
+        return Promise.resolve({ ok: true, state: c2Calls === 1 ? "unknown" : "inflight" });
+      },
+      fetchHistory: async () => ({ ok: true, items: [] }),
+      reloadQueue: async () => {},
+      openCard: () => true,
+      openHistory: () => {},
+      showBanner: () => {},
+      blocked: () => false,
+    });
+
+    const batch1 = ui.reconcile({ announceBanner: false });
+    await batch1Pending;
+
+    // Newer batch 2 completes first with 2 items (both likely_unsent).
+    await ui.reconcile({ announceBanner: false });
+    ui.openDialog();
+    expect(ui.getItems().map((i) => [i.record.requestId, i.status])).toEqual([
+      ["req-overtake-1", "likely_unsent"],
+      ["req-overtake-2", "likely_unsent"],
+    ]);
+    expect(els.pill.textContent).toBe("未確認 2");
+    expect(els.itemsEl.querySelectorAll("[data-testid=recovery-row]")).toHaveLength(2);
+
+    // Overtaken batch 1 now resolves with `sent` for item 1 -> must remove item 1 immediately
+    // from UI while preserving batch 2's status for item 2.
+    resolveBatch1C1({ ok: true, state: "sent" });
+    await batch1;
+
+    expect(journal.list().map((r) => r.requestId)).toEqual(["req-overtake-2"]);
+    expect(ui.getItems().map((i) => [i.record.requestId, i.status])).toEqual([["req-overtake-2", "likely_unsent"]]);
+    expect(els.pill.textContent).toBe("未確認 1");
+    expect(els.itemsEl.querySelectorAll("[data-testid=recovery-row]")).toHaveLength(1);
+  });
+
+  test("single-row recheck finally restores its button when finishing while a newer batch reconciliation is stalled", async () => {
+    const els = mountRecoveryDom();
+    const now = 1_700_000_100_000;
+    const journal = new journalMod.UnsentJournal({ tabId: "tab-new", now: () => now });
+    const seed = new journalMod.UnsentJournal({ tabId: "tab-crashed", now: () => now });
+    const card = makeCard(33);
+    seed.recordPending({
+      requestId: "req-finally-01",
+      card,
+      kind: "decide",
+      summaryLabel: "Approve",
+      createdAt: now - 10_000,
+      deadline: now - 2_000,
+      hadFreeText: false,
+    });
+    seed.markPhase("req-finally-01", "sending");
+
+    let call = 0;
+    let resolveSingle!: (v: OutcomeResponse) => void;
+    let resolveStalledBatch!: (v: OutcomeResponse) => void;
+    let batchEntered!: () => void;
+    const batchPending = new Promise<void>((r) => {
+      batchEntered = r;
+    });
+
+    const ui = uiMod.initRecoveryUi({
+      journal,
+      peerMonitor: {
+        probeActiveTabs: async () => ({ supported: true, aliveTabs: new Set(), activeRequestIds: new Set() }),
+        close: () => {},
+      },
+      getOwnActiveRequestIds: () => new Set(),
+      getQueueSnapshot: () => ({ ok: true, cards: [card], errors: [] }),
+      fetchOutcome: () => {
+        call++;
+        if (call === 1) return Promise.resolve({ ok: true, state: "inflight" });
+        if (call === 2) {
+          return new Promise<OutcomeResponse>((r) => {
+            resolveSingle = r;
+          });
+        }
+        batchEntered();
+        return new Promise<OutcomeResponse>((r) => {
+          resolveStalledBatch = r;
+        });
+      },
+      fetchHistory: async () => ({ ok: true, items: [] }),
+      reloadQueue: async () => {},
+      openCard: () => true,
+      openHistory: () => {},
+      showBanner: () => {},
+      blocked: () => false,
+    });
+
+    await ui.reconcile({ announceBanner: false });
+    ui.openDialog();
+
+    const checkBtn = els.itemsEl.querySelector("[data-testid=recovery-check-inflight]")!;
+    checkBtn.dispatchEvent(new MiniEvent("click"));
+    await Promise.resolve();
+    expect(checkBtn.disabled).toBe(true);
+    expect(checkBtn.getAttribute("aria-busy")).toBe("true");
+
+    // Start a newer batch reconciliation and keep it stalled while the single-row check finishes.
+    const stalledBatch = ui.reconcile({ announceBanner: false });
+    await batchPending;
+
+    resolveSingle({ ok: true, state: "inflight" });
+    await new Promise((r) => setTimeout(r, 20));
+
+    // Even before the newer batch finishes, the single-row button must be clickable again.
+    const activeBtn = els.itemsEl.querySelector("[data-testid=recovery-check-inflight]")!;
+    expect(activeBtn.disabled).toBe(false);
+    expect(activeBtn.getAttribute("aria-busy")).toBeNull();
+    expect(activeBtn.classList.contains("is-checking")).toBe(false);
+    expect(activeBtn.textContent).toBe(i18n.t("recovery.act.checkAgain"));
+
+    // Clean up stalled batch promise.
+    resolveStalledBatch({ ok: true, state: "inflight" });
+    await stalledBatch;
+  });
 });
