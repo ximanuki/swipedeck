@@ -24,7 +24,7 @@ import {
 } from "../shared/notify";
 import { closeResolvedNotifications, createArrivalAnnouncer, createChatArrivalTracker, createWaitingConfirmer, resolvedNotifications, trackVisibleTab, withoutViewedChannel, type ArrivalItem, type ResolvedScope } from "./arrival";
 import { attachDirectConfirm, cancelActiveHold, confirmSettling, holdInProgress, initConfirm, noteActiveAsk } from "./confirm";
-import { consumeTapMarker, createDeepLinkRouter } from "./deep-link";
+import { consumeTapMarker, createDeepLinkRouter, type OpenTarget } from "./deep-link";
 import { getNotificationPreference } from "./feature-utils";
 import { activeRegistration } from "./web-push-client";
 import { AssetVersionGuard } from "./asset-guard";
@@ -2086,9 +2086,20 @@ window.addEventListener("online", () => {
 // Notification deep links: `/?open=…` on a cold start, or a path from the service worker on a tap.
 // Opening only moves the view. It never answers or sends anything.
 // ---------------------------------------------------------------------------
-function deepLinkBlocked(): boolean {
-  if (busy || pointerPressed || holdInProgress() || drawer.isOpen || fs.isOpen || sheetOpen() || railPinMenuOpen() || navigation.isOpen()) return true;
-  if (document.querySelector("dialog[open]")) return true;
+function deepLinkHardBlocked(): boolean {
+  if (busy || pointerPressed || holdInProgress() || drawer.isOpen || fs.isOpen || sheetOpen() || railPinMenuOpen()) return true;
+  // Every modal <dialog> (queue, pending, design, theme, guide, session sheets…) blocks, except #agentDialog
+  // which switches/closes cleanly unless the owner has unsent chat work (checked by conversations.isBusy()).
+  for (const dlg of document.querySelectorAll("dialog[open]")) {
+    if (dlg.id !== "agentDialog") return true;
+  }
+  return false;
+}
+
+function deepLinkBlocked(target?: OpenTarget): boolean {
+  if (deepLinkHardBlocked()) return true;
+  if (target?.kind === "chat" && conversations.viewingChannel() === target.channel) return false;
+  if (conversations.isBusy()) return true;
   const card = state.current();
   const ui = card ? uiByCard.get(card.id) : undefined;
   if (!ui) return false;
@@ -2099,6 +2110,7 @@ function deepLinkBlocked(): boolean {
 
 const deepLinks = createDeepLinkRouter({
   isBlocked: deepLinkBlocked,
+  isHardBlocked: deepLinkHardBlocked,
   refresh: () => void load({ background: true }),
   showCard(cardId, trusted) {
     const card = state.byId(cardId);
@@ -2117,26 +2129,84 @@ const deepLinks = createDeepLinkRouter({
         return false;
       }
     }
+    conversations.close();
     cancelActiveHold();
     render();
     noticeReturnedCards(returned);
     return true;
   },
-  async openChat(agent, channel, trusted) {
+  showCards(alreadyFresh) {
+    if (navigation.isOpen()) navigation.close();
+    conversations.close();
+    if (state.filterBot) applyBotFilter(null);
+    cancelActiveHold();
+    render();
+    if (!alreadyFresh) void load({ background: true });
+  },
+  async openChats(trusted, forced) {
+    const unread = await chatUnread.refresh();
+    if (forced ? deepLinkHardBlocked() : deepLinkBlocked({ kind: "chats" })) return "busy";
+    const currentChannel = conversations.viewingChannel();
+    let best: { agent: string; channelKey: string; at: number } | null = null;
+    for (const [agent, entry] of Object.entries(unread.byAgent)) {
+      if (!agent || entry.unreadCount <= 0) continue;
+      for (const ch of entry.unreadChannels) {
+        if (ch === currentChannel) continue;
+        const at = unread.byChannel[ch]?.latestAt ?? entry.latestAt;
+        if (!best || at > best.at || (at === best.at && agent.localeCompare(best.agent, "en") < 0)) {
+          best = { agent, channelKey: ch, at };
+        }
+      }
+    }
+    if (best) {
+      if (navigation.isOpen()) navigation.close();
+      cancelActiveHold();
+      conversations.open(best.agent, undefined, best.channelKey, { peek: !trusted });
+      return true;
+    }
+    if (!currentChannel) {
+      const fallback = resolveDockChatTarget({
+        currentCard: null,
+        unread,
+        recentChat,
+        bots: dockChatCandidates(),
+      });
+      if (fallback) {
+        if (navigation.isOpen()) navigation.close();
+        cancelActiveHold();
+        conversations.open(fallback.agent, fallback.card, fallback.channelKey, { peek: !trusted });
+        return true;
+      }
+    } else {
+      conversations.close();
+      cancelActiveHold();
+      render();
+    }
+    return true;
+  },
+  async openChat(agent, channel, trusted, forced) {
+    if (conversations.viewingChannel() === channel) {
+      return deepLinkHardBlocked() ? "busy" : true;
+    }
     const listed = () => state.bots.some((bot) => bot.name === agent) ||
       dockChatCandidates().some((bot) => bot.name === agent);
     if (!listed() && !Object.hasOwn((await chatUnread.refresh()).byAgent, agent)) return false;
     // The owner may have started typing while the unread request was in flight.
-    if (deepLinkBlocked()) {
-      showMessage(t("deeplink.busy"), "info", 4500);
-      return true;
-    }
+    if (forced ? deepLinkHardBlocked() : deepLinkBlocked({ kind: "chat", agent, channel })) return "busy";
     // A link shows the conversation without marking it read until the owner interacts with it.
     conversations.open(agent, undefined, channel, { peek: !trusted });
     return true;
   },
-  notice: (key) => showMessage(t(key), key === "deeplink.busy" || key === "deeplink.snoozed" ? "info" : "error", 4500),
+  notice: (key, deferred) => {
+    if (key === "deeplink.busy" && deferred) {
+      showMessage(t("deeplink.busy"), "ok", 0, { label: t("deeplink.openDeferred"), run: deferred.open });
+      return;
+    }
+    showMessage(t(key), key === "deeplink.busy" || key === "deeplink.snoozed" ? "info" : "error", 4500);
+  },
 });
+// Android WebView hands a validated notification tap (`/?open=…`) to the already loaded page here.
+(window as Window & { __swipedeckOpen?: (path: unknown, trusted?: boolean) => boolean }).__swipedeckOpen = (path, trusted = true) => deepLinks.open(path, { trusted: trusted !== false });
 deepLinks.takeFromLocation(window.location, window.history, (path) => consumeTapMarker(path));
 
 let livenessTicker: number | null = null;

@@ -1451,7 +1451,58 @@ export function initAgentDialog(d: DialogOptions) {
   }
 
   function open(agent: string, card?: Card, initialChannel?: string, opts: { peek?: boolean } = {}) {
-    if (dialog.open) return;
+    if (dialog.open) {
+      // Preserve any draft for the current channel before switching in place (e.g. notification tap).
+      keep();
+      if (data?.selected) sessionChannels.set(data.agent, data.selected);
+      ++generation;
+      clearTimeout(timer);
+      fetching = false;
+      peek = opts.peek === true;
+      menu.close(false);
+      menu.endSelect(false);
+      switcher.hide();
+      attachments.closeTextPreview();
+      attachments.clearDragState();
+      jumper.clear();
+      paintHeld = false;
+      paintedMessages.clear();
+      data = undefined;
+      lastFeed = "";
+      recentOpenKey = "";
+      history = false;
+      unseenWhileInHistory = false;
+      workerDetailsOpen = false;
+      lastBannerIconKind = "";
+      lastFaceRingKind = "";
+      lastWorkerListSig = "";
+      workerBar.hidden = true;
+      workerList.hidden = true;
+      workerList.replaceChildren();
+      delete dialog.dataset.offlineExternal;
+      delete dialog.dataset.busy;
+      setRevalidating(false);
+      setStatus("");
+      draft.disabled = false;
+      draft.readOnly = false;
+      $("agentInput").classList.remove("is-offline-readonly");
+      paintReplyBar({ bar: replyBar, head: replyHead, snippet: replySnippet }, null);
+      if (initialChannel) sessionChannels.set(agent, initialChannel);
+      pendingFeedSlideStep = 0;
+      d.onChatActivity?.(agent);
+      origin = { agent, cardId: card?.id, eventId: card?.eventId };
+      viewing = d.demo() ? "sample" : "live";
+      const initUnread = initialChannel ? d.getUnread?.()?.byChannel[initialChannel]?.unreadCount ?? 0 : 0;
+      newDivider = initialChannel && initUnread > 0 ? { channelKey: initialChannel, count: initUnread } : null;
+      $("agentName").textContent = resolveAgentDisplayName(agent);
+      $("agentFace").replaceChildren(avatarImg(agent, "thread-face"));
+      headerPull.reset();
+      feedSwipe.reset();
+      syncHistoryChrome();
+      syncCount();
+      void read(initialChannel);
+      return;
+    }
     peek = opts.peek === true;
     agentOrderSnapshot = snapshotAgentOrder(d.getOrderedAgents?.() ?? []);
     sessionChannels.clear();
@@ -1729,5 +1780,17 @@ export function initAgentDialog(d: DialogOptions) {
   /** The live channel whose messages are on screen (a media viewer opened from the chat included). */
   const viewingChannel = (): string | null =>
     (dialog.open || suspended) && viewing === "live" && !history ? data?.selected ?? null : null;
-  return {open, syncCount, syncUnread, viewingChannel, hasUnsent: () => !!(drafts.size || uncertain.size || optimistic.hasAnyUnsent() || attachments.hasAnyStaged())};
+  /** True while the open chat holds an unsent draft, staged attachment, or in-flight/uncertain send. */
+  const isBusy = (): boolean => {
+    if (!dialog.open) return false;
+    if (draft.value.trim().length > 0) return true;
+    const k = draftKey();
+    if (k && (drafts.get(k)?.trim().length ?? 0) > 0) return true;
+    if (k && (attachments.readyIds(k).length > 0 || attachments.isUploading(k))) return true;
+    return !!(optimistic.hasSending() || uncertain.size > 0);
+  };
+  const close = () => {
+    if (dialog.open) dialog.close();
+  };
+  return {open, close, isBusy, syncCount, syncUnread, viewingChannel, hasUnsent: () => !!(drafts.size || uncertain.size || optimistic.hasAnyUnsent() || attachments.hasAnyStaged())};
 }

@@ -28,6 +28,34 @@ data class ActiveWorkItem(
     val updatedAt: Long,
 )
 
+data class SummaryChatReply(
+    val agent: String,
+    val channelKey: String,
+    val channelLabel: String?,
+    /** Opening of the newest reply as plain text; omitted when previews are off or on older servers. */
+    val text: String?,
+    val at: Long,
+    /** Monotonic reply sequence from seq-capable servers (`>= 0L`); null on older v0.6.1 servers. */
+    val seq: Long? = null,
+)
+
+data class SummaryChat(
+    val totalUnread: Int,
+    val latest: SummaryChatReply?,
+    /** Every eligible unread channel (newest first); null on older servers that only send [latest]. */
+    val channels: List<SummaryChatReply>? = null,
+    /** False when the server truncated [channels] due to size/count limits (or omitted [channels]). */
+    val complete: Boolean = false,
+    /** Eligible unread channel count (distinct from [totalUnread] message count); null on older servers. */
+    val totalChannels: Int? = null,
+    /** Newest reply timestamp among channels omitted when [complete] is false; null when complete or older server. */
+    val overflowLatestAt: Long? = null,
+    /** Current monotonic server reply counter (`>= 0L`, sent even when [totalUnread] == 0); null on older servers. */
+    val serverSeq: Long? = null,
+    /** Highest `seq` among channels omitted when [complete] is false (`>= 0L`); null when complete or older server. */
+    val overflowLatestSeq: Long? = null,
+)
+
 data class SummaryPayload(
     val ok: Boolean,
     val pendingCount: Int,
@@ -37,6 +65,8 @@ data class SummaryPayload(
     val serverTime: Long,
     /** Every card the owner may be notified about; `null` from a server that sends only [topCards]. */
     val pending: PendingCards? = null,
+    /** Null on servers without chat notifications (or when the block is malformed). */
+    val chat: SummaryChat? = null,
 )
 
 /**
@@ -136,7 +166,66 @@ object SummaryClient {
                 val cards = pending.optJSONArray("cards") ?: return@let null
                 PendingCards(cards = parseTopCards(cards), complete = pending.optBoolean("complete", false))
             },
+            chat = parseChat(json.optJSONObject("chat")),
         )
+    }
+
+    /** A missing or malformed chat block never invalidates the card part of the summary. */
+    private fun parseChat(obj: JSONObject?): SummaryChat? {
+        if (obj == null) return null
+        val totalUnread = parseNonNegativeInt(obj, "totalUnread") ?: return null
+        val latest = parseChatReply(obj.optJSONObject("latest"))
+        val channelsArray = obj.optJSONArray("channels")
+        val channels = channelsArray?.let { arr ->
+            val list = ArrayList<SummaryChatReply>(arr.length())
+            for (i in 0 until arr.length()) {
+                parseChatReply(arr.optJSONObject(i))?.let { list += it }
+            }
+            list
+        }
+        val complete = if (channels != null) obj.optBoolean("complete", false) else false
+        val totalChannels = parseNonNegativeInt(obj, "totalChannels")
+        val rawOverflowAt = obj.opt("overflowLatestAt")
+        val overflowLatestAt = ((rawOverflowAt as? Long) ?: (rawOverflowAt as? Int)?.toLong())?.takeIf { it > 0L }
+        val serverSeq = parseNonNegativeLong(obj, "serverSeq")
+        val overflowLatestSeq = parseNonNegativeLong(obj, "overflowLatestSeq")
+        return SummaryChat(
+            totalUnread = totalUnread,
+            latest = latest,
+            channels = channels,
+            complete = complete,
+            totalChannels = totalChannels,
+            overflowLatestAt = overflowLatestAt,
+            serverSeq = serverSeq,
+            overflowLatestSeq = overflowLatestSeq,
+        )
+    }
+
+    private fun parseChatReply(item: JSONObject?): SummaryChatReply? {
+        if (item == null) return null
+        val agent = (item.opt("agent") as? String)?.trim().orEmpty()
+        val channelKey = item.opt("channelKey") as? String ?: ""
+        val rawAt = item.opt("at")
+        val at = (rawAt as? Long) ?: (rawAt as? Int)?.toLong() ?: 0L
+        if (agent.isEmpty() || channelKey.isEmpty() || at <= 0L) return null
+        return SummaryChatReply(
+            agent = agent,
+            channelKey = channelKey,
+            channelLabel = (item.opt("channelLabel") as? String)?.trim()?.takeIf { it.isNotEmpty() },
+            text = (item.opt("text") as? String)?.trim()?.takeIf { it.isNotEmpty() },
+            at = at,
+            seq = parseNonNegativeLong(item, "seq"),
+        )
+    }
+
+    private fun parseNonNegativeLong(obj: JSONObject, key: String): Long? {
+        if (!obj.has(key) || obj.isNull(key)) return null
+        val raw = obj.opt(key) ?: return null
+        return when (raw) {
+            is Int -> raw.toLong().takeIf { it >= 0L }
+            is Long -> raw.takeIf { it >= 0L }
+            else -> null
+        }
     }
 
     private fun parseNonNegativeInt(obj: JSONObject, key: String): Int? {

@@ -187,4 +187,40 @@ class SummaryClientTest {
         val result = SummaryClient.fetch("javascript:alert(1)")
         assertTrue(result is SummaryFetchResult.Failure)
     }
+
+    @Test
+    fun parsesChatSeqFieldsIncludingZeroAndRejectsInvalidTypes() {
+        val key = "a".repeat(32)
+        // Empty server with serverSeq=0 MUST parse 0L (not null) so Android knows it is seq-capable.
+        val emptyZero = SummaryClient.parseSummaryJson(
+            """{"ok":true,"pendingCount":0,"topCards":[],"chat":{"totalUnread":0,"latest":null,"serverSeq":0}}""",
+        )!!.chat!!
+        assertEquals(0L, emptyZero.serverSeq)
+        assertNull(emptyZero.overflowLatestSeq)
+
+        // Non-zero seq, overflowLatestSeq, and item.seq=0 (v0.6.1 legacy row) all parse cleanly.
+        val populated = SummaryClient.parseSummaryJson(
+            """{"ok":true,"pendingCount":0,"topCards":[],"chat":{"totalUnread":2,"totalChannels":35,"complete":false,"serverSeq":42,"overflowLatestSeq":10,"latest":{"agent":"Forge","channelKey":"$key","at":1000,"seq":0},"channels":[{"agent":"Forge","channelKey":"$key","at":1000,"seq":0}]}}""",
+        )!!.chat!!
+        assertEquals(42L, populated.serverSeq)
+        assertEquals(10L, populated.overflowLatestSeq)
+        assertEquals(0L, populated.latest?.seq)
+        assertEquals(0L, populated.channels?.single()?.seq)
+
+        // Legacy v0.6.1 server omits seq fields -> null.
+        val legacy = SummaryClient.parseSummaryJson(
+            """{"ok":true,"pendingCount":0,"topCards":[],"chat":{"totalUnread":1,"latest":{"agent":"Forge","channelKey":"$key","at":1000}}}""",
+        )!!.chat!!
+        assertNull(legacy.serverSeq)
+        assertNull(legacy.overflowLatestSeq)
+        assertNull(legacy.latest?.seq)
+
+        // Negative, float, and string values are rejected as null.
+        val malformed = SummaryClient.parseSummaryJson(
+            """{"ok":true,"pendingCount":0,"topCards":[],"chat":{"totalUnread":1,"serverSeq":-1,"overflowLatestSeq":"10","latest":{"agent":"Forge","channelKey":"$key","at":1000,"seq":1.5}}}""",
+        )!!.chat!!
+        assertNull(malformed.serverSeq)
+        assertNull(malformed.overflowLatestSeq)
+        assertNull(malformed.latest?.seq)
+    }
 }
