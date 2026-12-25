@@ -877,7 +877,7 @@ async function onlyTheWayOut(): Promise<void> {
     assert.equal(await text(page, "#agentTokensCountBadge"), badge, `${state}: badge`);
     if (state !== "readOnly") assert.equal(await tid(page, `agent-token-item-${FIRST.id}`).count(), 0, `${state}: no token is listed`);
     const none = await page.evaluate(() => document.querySelector("#agentTokensList .at-empty")?.textContent ?? "");
-    assert.doesNotMatch(none, /まだ発行されていません/, `${state}: unknown is not "none"`);
+    assert.doesNotMatch(none, /まだ作っていません/, `${state}: unknown is not "none"`);
   }
   await close();
 }
@@ -955,9 +955,9 @@ async function rotateRequests(): Promise<void> {
   const drawer = (id: string) => text(page, `[data-testid="agent-token-rotate-panel-${id}"]`);
 
   await tid(page, `agent-token-rotate-${FIRST.id}`).click();
-  assert.match(await drawer(FIRST.id), /今の鍵を使える時間[^]*今の鍵は、もとの期限の .*に止まります[^]*新しい鍵の期限[^]*45日/);
+  assert.match(await drawer(FIRST.id), /今の鍵を残す時間[^]*今の鍵は、もとの期限の .*に使えなくなります[^]*新しい鍵の有効期限[^]*45日/);
   await page.locator('[data-at-grace="0"]').click();
-  assert.match(await drawer(FIRST.id), /今の鍵はすぐ止まります/);
+  assert.match(await drawer(FIRST.id), /今の鍵はすぐ使えなくなります/);
   assert.doesNotMatch(await drawer(FIRST.id), /古い鍵/, "one token, one name");
   assert.equal(await tid(page, `agent-token-rotate-confirm-${FIRST.id}`).innerText(), "新しい鍵に作り直す", "the button says what it does");
   await page.locator('[data-at-grace="24"]').click();
@@ -966,7 +966,7 @@ async function rotateRequests(): Promise<void> {
   await page.locator("#agentTokensRevealDismiss").click();
 
   await tid(page, `agent-token-rotate-${GRACE.id}`).click();
-  assert.match(await drawer(GRACE.id), /いま使えている古い鍵はすぐ止まります（sd_ag_Prev••••）[^]*今の鍵を使える時間（sd_ag_Test••••）/);
+  assert.match(await drawer(GRACE.id), /切り替え中の古い鍵（sd_ag_Prev••••）はすぐ使えなくなります[^]*今の鍵を残す時間（sd_ag_Test••••）/);
   assert.equal(await tid(page, `agent-token-rotate-confirm-${GRACE.id}`).innerText(), "古い鍵を止めて作り直す");
   await page.locator('[data-at-rotate-expiry="30"]').click();
   await tid(page, `agent-token-rotate-confirm-${GRACE.id}`).click();
@@ -974,7 +974,7 @@ async function rotateRequests(): Promise<void> {
   await page.locator("#agentTokensRevealDismiss").click();
 
   await tid(page, `agent-token-rotate-${EXPIRED.id}`).click();
-  assert.match(await drawer(EXPIRED.id), /期限切れで、止まったままです/);
+  assert.match(await drawer(EXPIRED.id), /期限切れで使えないままです/);
   assert.equal(await page.locator("[data-at-grace]").count(), 0, "an expired token gets no grace period");
   await tid(page, `agent-token-rotate-confirm-${EXPIRED.id}`).click();
   await waitStates(page, ["revealed"]);
@@ -999,23 +999,23 @@ async function afterFailure(): Promise<void> {
   await begin(api({}, { write: "lost", after: [CREATED, ...ROWS] }));
   await submit(page);
   await waitStates(page, ["createdLost"]);
-  assert.match(await rowMessage(CREATED.id), /発行は済んでいます.*「作り直す」/);
+  assert.match(await rowMessage(CREATED.id), /鍵は作られましたが.*「作り直す」/);
   assert.equal(await page.locator("#agentTokensAgentInput").inputValue(), "", "the form does not invite a second token");
 
   await begin(api({}, { write: "lost" }));
   await submit(page);
   await waitStates(page, ["createError"]);
-  assert.match(await text(page, "#agentTokensFormError"), /届いていませんでした/);
+  assert.match(await text(page, "#agentTokensFormError"), /届きませんでした/);
   assert.equal(await page.locator("#agentTokensAgentInput").inputValue(), WIDE, "the form keeps what was typed");
 
   await begin(api({}, { write: "lost", after: withFirst(ROTATED) }));
   await rotate(page, FIRST.id);
   await waitStates(page, ["rotatedLost"]);
-  assert.match(await rowMessage(FIRST.id), /古い鍵はまだ使えます（sd_ag_Test••••）/);
+  assert.match(await rowMessage(FIRST.id), /古い鍵（sd_ag_Test••••）はまだ使えます/);
   await begin(api({}, { write: "lost", after: withFirst({ ...ROTATED, previousPrefix: null, graceUntil: null, status: "active" }) }));
   await rotate(page, FIRST.id);
   await waitStates(page, ["rowError"]);
-  assert.match(await rowMessage(FIRST.id), /古い鍵は止まっています/);
+  assert.match(await rowMessage(FIRST.id), /古い鍵はもう止まっています/);
 
   // Revoked after all: that is what was asked for, so there is nothing to complain about.
   await begin(api({}, { write: "lost", after: withFirst({ ...FIRST, status: "revoked", revokedAt: NOW }) }));
@@ -1024,10 +1024,10 @@ async function afterFailure(): Promise<void> {
   assert.equal(await tid(page, `agent-token-error-${FIRST.id}`).count(), 0);
 
   const reasons: Array<[number, string, RegExp]> = [
-    [429, "token_limit", /64件まで.*「失効」.*「履歴から消す」/],
+    [429, "token_limit", /64件まで.*「止める」.*「一覧から消す」/],
     [503, "store_write_failed", /書き込めず.*空き容量/],
     [409, "store_changed", /外から変更.*再起動/],
-    [500, "internal", /サーバーで問題/],
+    [500, "internal", /サーバー側で問題/],
   ];
   for (const [status, code, says] of reasons) {
     await begin(refused(status, code));
@@ -1040,7 +1040,7 @@ async function afterFailure(): Promise<void> {
   await begin(api({}, { write: "lost", load: "failAfterWrite" }));
   await submit(page);
   await waitStates(page, ["outcomeUnknown"]);
-  assert.match(await text(page, "#agentTokensAlert"), /済んだかどうか確認できません/);
+  assert.match(await text(page, "#agentTokensAlert"), /済んだか確認できません/);
   const asked = writes.length;
   use(api({ tokens: [CREATED, ...ROWS] }));
   await page.locator("#agentTokensRetry").click();
@@ -1207,13 +1207,13 @@ async function saysItIsWorking(lang: "ja" | "en", size: { width: number; height:
   const click = (selector: string) => (p: Page) => p.locator(selector).click();
   const id = (testid: string) => `[data-testid="${testid}"]`;
   const cases: Array<[what: string, api: Api, open: ((p: Page) => Promise<void>) | null, press: string, says: [ja: string, en: string]]> = [
-    ["rotate", hang, click(id(`agent-token-rotate-${FIRST.id}`)), id(`agent-token-rotate-confirm-${FIRST.id}`), ["作り直しています…", "Rotating…"]],
-    ["rotate in grace", hang, click(id(`agent-token-rotate-${GRACE.id}`)), id(`agent-token-rotate-confirm-${GRACE.id}`), ["作り直しています…", "Rotating…"]],
-    ["revoke", hang, click(id(`agent-token-revoke-${FIRST.id}`)), id(`agent-token-revoke-confirm-${FIRST.id}`), ["失効しています…", "Revoking…"]],
+    ["rotate", hang, click(id(`agent-token-rotate-${FIRST.id}`)), id(`agent-token-rotate-confirm-${FIRST.id}`), ["作り直しています…", "Replacing…"]],
+    ["rotate in grace", hang, click(id(`agent-token-rotate-${GRACE.id}`)), id(`agent-token-rotate-confirm-${GRACE.id}`), ["作り直しています…", "Replacing…"]],
+    ["revoke", hang, click(id(`agent-token-revoke-${FIRST.id}`)), id(`agent-token-revoke-confirm-${FIRST.id}`), ["止めています…", "Disabling…"]],
     ["remove", hang, null, id(`agent-token-delete-${REVOKED.id}`), ["消しています…", "Removing…"]],
     ["shared token", hang, null, "#agentTokensLegacyToggle", ["変更しています…", "Changing…"]],
     ["shared token, last way in", api({ tokens: [] }, { write: "hang" }), click("#agentTokensLegacyToggle"), "#agentTokensLegacyConfirmYes", ["オフにしています…", "Turning off…"]],
-    ["create", hang, fillLongest, "#agentTokensCreateBtn", ["発行しています…", "Creating…"]],
+    ["create", hang, fillLongest, "#agentTokensCreateBtn", ["作っています…", "Creating…"]],
   ];
   for (const [what, next, open, button, says] of cases) {
     const want = says[lang === "ja" ? 0 : 1];
@@ -1251,7 +1251,7 @@ async function copiedByHand(lang: "ja" | "en"): Promise<void> {
   await submit(page);
   await waitStates(page, ["revealed"]);
   const message = page.locator("#agentTokensRevealMsg");
-  const dismiss = lang === "ja" ? "「閉じて隠す」" : "“Hide token”";
+  const dismiss = lang === "ja" ? "「閉じて隠す」" : "“Hide key”";
   await page.locator("#agentTokensRevealCopy").click();
   await assertInView(page, "#agentTokensRevealMsg", "not copied");
   assert.ok((await message.innerText()).includes(dismiss), `not copied: ${await message.innerText()}`);
@@ -1263,7 +1263,7 @@ async function copiedByHand(lang: "ja" | "en"): Promise<void> {
   await assertInView(page, "#agentTokensRevealMsg", "the way on");
   await assertInView(page, "#agentTokensRevealDismiss", "the way on");
   const way = await message.innerText();
-  assert.ok(way.includes(dismiss) && (lang === "ja" ? /次の鍵はまだ.*次の鍵へ進めます/ : /not been made yet.*go on to the next one/).test(way), `the way on: ${way}`);
+  assert.ok(way.includes(dismiss) && (lang === "ja" ? /次の鍵はまだ.*次の鍵へ進めます/ : /not been created yet.*to continue/).test(way), `the way on: ${way}`);
   assert.doesNotMatch(way, /選択済み|is selected/);
   assert.equal(writes.length, 1);
 

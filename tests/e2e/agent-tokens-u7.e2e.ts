@@ -533,7 +533,7 @@ async function tokenLife(): Promise<void> {
 
     // Expired: the new token gets a new expiry of the same length, and the old one stays refused.
     const second = await rotateInPanel(page, id);
-    assert.match(second.drawer, /期限切れで、止まったまま/);
+    assert.match(second.drawer, /期限切れで使えないまま/);
     assert.equal(await answerTo(at, second.token), "200");
     assert.equal(await answerTo(at, expired.token), "401", "an expired token does not come back through a grace period");
     assert.ok(Math.abs(record().expiresAt! - (Date.now() + 30 * DAY)) < 60_000, "30 days from now");
@@ -558,7 +558,7 @@ async function tokenLife(): Promise<void> {
     await page.locator("#agentTokensCreateBtn").tap();
     const lost = page.locator('#agentTokensList [data-testid^="agent-token-error-"]');
     await lost.waitFor();
-    assert.match(await lost.innerText(), /発行は済んでいます/);
+    assert.match(await lost.innerText(), /鍵は作られましたが/);
     const made = lifeApp.agentTokens.list().filter((r) => r.agent === "Forge");
     assert.equal(made.length, 1, "one press, one token");
     assert.equal(await answerTo(at, (await rotateInPanel(page, made[0]!.id)).token), "200", "rotating gives a token to copy");
@@ -641,10 +641,10 @@ try {
     const { ctx, page } = await newPhoneContext();
     await openAgentTokensPanel(page, ALL_THEMES[0]!);
 
-    // Defaults: no expiry selected, legacy shared ON, badge = 未発行
+    // Defaults: no expiry selected, legacy shared ON, badge = まだなし
     assert.equal(await page.locator('#agentTokensExpirySeg [data-expiry-days=""]').getAttribute("aria-checked"), "true");
     assert.equal(await page.locator("#agentTokensLegacyToggle").getAttribute("aria-checked"), "true");
-    assert.equal(await page.locator("#agentTokensCountBadge").innerText(), "未発行");
+    assert.equal(await page.locator("#agentTokensCountBadge").innerText(), "まだなし");
 
     // Zero internal key names in JA UI
     const jaText = await page.locator("#settingsAgentTokens").innerText();
@@ -782,7 +782,7 @@ try {
     await page.locator('#languageSeg [data-lang-opt="en"]').tap();
     await page.waitForFunction(() => document.documentElement.lang === "en");
     const enText = await page.locator("#settingsAgentTokens").innerText();
-    assert.ok(enText.includes("Per-agent access tokens"));
+    assert.ok(enText.includes("Per-agent access keys"));
     assert.doesNotMatch(enText, /tokenHash|previousHash|agentKey|allowLegacyShared|strictAgentBinding|graceUntil|revokedAt|lastUsedAt/);
 
     await ctx.close();

@@ -9,12 +9,12 @@
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <title>SWIPEDECK</title>
-<link rel="manifest" href="/manifest.webmanifest?v=652ec4569c" />
-<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=652ec4569c" />
-<link rel="apple-touch-icon" href="/icons/icon-maskable-192.png?v=652ec4569c" />
-<script src="/skin-init.js?v=652ec4569c"></script>
-<link rel="stylesheet" href="/styles.css?v=652ec4569c" />
-<script type="module" src="/dist/app.js?v=652ec4569c"></script>
+<link rel="manifest" href="/manifest.webmanifest?v=4d98465947" />
+<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=4d98465947" />
+<link rel="apple-touch-icon" href="/icons/icon-maskable-192.png?v=4d98465947" />
+<script src="/skin-init.js?v=4d98465947"></script>
+<link rel="stylesheet" href="/styles.css?v=4d98465947" />
+<script type="module" src="/dist/app.js?v=4d98465947"></script>
 </head>
 <body>
 <div id="app" class="app" data-mode="live">
@@ -980,15 +980,15 @@
           <span class="mcp-guide-badge" id="agentTokensCountBadge" data-testid="agent-tokens-count-badge" data-i18n="agentTokens.countLoading">確認中</span>
         </summary>
         <div class="mcp-guide-body at-body" id="agentTokensBody" data-testid="agent-tokens-body">
-          <p class="mcp-guide-intro at-intro" data-i18n="agentTokens.intro">エージェントごとに専用の鍵を分けると、他のエージェント宛ての回答やチャットを見られなくなります。</p>
+          <p class="mcp-guide-intro at-intro" data-i18n="agentTokens.intro">エージェントごとに個別の鍵を作ると、そのエージェントからは自分の回答やチャットしか見えなくなります。</p>
 
           <div class="at-alert" id="agentTokensAlert" data-testid="agent-tokens-alert" role="alert" hidden>
             <p class="at-alert-text" id="agentTokensAlertText"></p>
             <div class="at-fix" id="agentTokensFix" data-testid="agent-tokens-fix" hidden>
-              <p class="at-alert-text" id="agentTokensFixSteps">Mac で SWIPEDECK のフォルダを開き、次のコマンドを実行してから、SWIPEDECK を再起動してください。ファイルが壊れていた場合、発行済みの鍵は戻りません。再起動のあとで発行し直してください。</p>
+              <p class="at-alert-text" id="agentTokensFixSteps">Mac で SWIPEDECK のフォルダを開き、下のコマンドを実行してから SWIPEDECK を再起動してください。ファイルが壊れていた場合、いままでの個別の鍵は戻りません。再起動のあとで作り直してください。</p>
               <code class="at-cmd" id="agentTokensFixCmd" data-testid="agent-tokens-fix-cmd"></code>
               <button type="button" class="at-btn at-btn-ghost" id="agentTokensFixCopy" data-testid="agent-tokens-fix-copy" data-i18n="agentTokens.fixCopy">コマンドをコピー</button>
-              <p class="at-status" id="agentTokensFixMsg" data-testid="agent-tokens-fix-msg" role="alert" hidden>コピーできませんでした。コマンドを長押ししてコピーするか、Mac で打ち込んでください。</p>
+              <p class="at-status" id="agentTokensFixMsg" data-testid="agent-tokens-fix-msg" role="alert" hidden>コピーできませんでした。コマンドを長押ししてコピーするか、Mac で直接入力してください。</p>
             </div>
             <button type="button" class="at-btn at-btn-ghost" id="agentTokensRetry" data-testid="agent-tokens-retry" data-i18n="agentTokens.retry" hidden>もう一度読み込む</button>
           </div>
@@ -1001,7 +1001,7 @@
               <strong class="at-reveal-title" id="agentTokensRevealTitle" data-i18n="agentTokens.revealTitle">新しい接続鍵（今だけ表示）</strong>
               <span class="at-reveal-agent" id="agentTokensRevealAgent"></span>
             </div>
-            <p class="at-reveal-note" id="agentTokensRevealNote" data-i18n="agentTokens.revealNote">この鍵を見られるのは今だけです。画面を閉じるか5分たつと隠れ、二度と確認できません。エージェントの設定へ貼り付けてください。</p>
+            <p class="at-reveal-note" id="agentTokensRevealNote" data-i18n="agentTokens.revealNote">この鍵を見られるのは今だけです。画面を閉じるか5分たつと消えて、あとから見返せません。コピーしてエージェントの設定へ貼り付けてください。</p>
             <code class="at-secret-code" id="agentTokensRevealCode" data-testid="agent-tokens-reveal-code"></code>
             <div class="at-reveal-actions">
               <button type="button" class="at-btn at-btn-primary" id="agentTokensRevealCopy" data-testid="agent-tokens-reveal-copy" data-i18n="agentTokens.revealCopy">コピー</button>
@@ -1011,29 +1011,29 @@
           </section>
 
           <section class="at-create-card" id="agentTokensCreateCard" data-testid="agent-tokens-create-card">
-            <h4 class="at-sec-title" data-i18n="agentTokens.createHeading">新しい鍵を発行</h4>
+            <h4 class="at-sec-title" data-i18n="agentTokens.createHeading">新しい個別の鍵を作る</h4>
 
             <div class="at-field">
               <label class="at-field-label" for="agentTokensAgentInput" data-i18n="agentTokens.agentLabel">エージェント名</label>
               <input type="text" class="at-input" id="agentTokensAgentInput" data-testid="agent-tokens-agent-input" maxlength="64" autocomplete="off" spellcheck="false" placeholder="例: Forge" data-i18n-placeholder="agentTokens.agentPlaceholder">
-              <div class="at-chips" id="agentTokensAgentChips" data-testid="agent-tokens-agent-chips" role="group" aria-label="既存エージェントから選ぶ" data-i18n-aria="agentTokens.agentSuggestionsAria"></div>
+              <div class="at-chips" id="agentTokensAgentChips" data-testid="agent-tokens-agent-chips" role="group" aria-label="登録済みのエージェントから選ぶ" data-i18n-aria="agentTokens.agentSuggestionsAria"></div>
             </div>
 
             <div class="at-field">
-              <label class="at-field-label" for="agentTokensLabelInput" data-i18n="agentTokens.memoLabel">用途メモ（任意）</label>
+              <label class="at-field-label" for="agentTokensLabelInput" data-i18n="agentTokens.memoLabel">メモ（任意）</label>
               <input type="text" class="at-input" id="agentTokensLabelInput" data-testid="agent-tokens-label-input" maxlength="64" autocomplete="off" spellcheck="false" placeholder="例: 本番 Bot" data-i18n-placeholder="agentTokens.memoPlaceholder">
             </div>
 
             <div class="at-field">
-              <span class="at-field-label" data-i18n="agentTokens.scopesLabel">使える範囲</span>
-              <div class="at-chips" id="agentTokensScopeChips" data-testid="agent-tokens-scope-chips" role="group" aria-label="この鍵で使える範囲" data-i18n-aria="agentTokens.scopesAria" aria-describedby="agentTokensScopesHint">
+              <span class="at-field-label" data-i18n="agentTokens.scopesLabel">この鍵でできること</span>
+              <div class="at-chips" id="agentTokensScopeChips" data-testid="agent-tokens-scope-chips" role="group" aria-label="この鍵でできること" data-i18n-aria="agentTokens.scopesAria" aria-describedby="agentTokensScopesHint">
                 <button type="button" class="at-chip" data-at-scope="asks" aria-pressed="true" data-i18n="agentTokens.scope.asks">質問カード</button>
                 <button type="button" class="at-chip" data-at-scope="chat" aria-pressed="true" data-i18n="agentTokens.scope.chat">チャット</button>
                 <button type="button" class="at-chip" data-at-scope="lexicon" aria-pressed="true" data-i18n="agentTokens.scope.lexicon">用語辞書</button>
-                <button type="button" class="at-chip" data-at-scope="health" aria-pressed="true" data-i18n="agentTokens.scope.health">稼働確認</button>
-                <button type="button" class="at-chip" data-at-scope="clarify" aria-pressed="false" data-i18n="agentTokens.scope.clarify">言い直し管理</button>
+                <button type="button" class="at-chip" data-at-scope="health" aria-pressed="true" data-i18n="agentTokens.scope.health">接続確認</button>
+                <button type="button" class="at-chip" data-at-scope="clarify" aria-pressed="false" data-i18n="agentTokens.scope.clarify">わからん対応</button>
               </div>
-              <p class="at-hint" id="agentTokensScopesHint" data-i18n="agentTokens.scopesHint">どの範囲も、このエージェントの分だけを扱えます。用語辞書だけは全員で共通です。</p>
+              <p class="at-hint" id="agentTokensScopesHint" data-i18n="agentTokens.scopesHint">この鍵で見られるのは、このエージェント自身のやり取りだけです（用語辞書だけは全員で共通です）。接続確認は動作のチェック、わからん対応は言い直し依頼の確認に使います。</p>
             </div>
 
             <div class="at-field">
@@ -1048,20 +1048,20 @@
 
             <p class="at-form-error" id="agentTokensFormError" data-testid="agent-tokens-form-error" role="alert" hidden></p>
 
-            <button type="button" class="at-btn at-btn-primary at-create-cta" id="agentTokensCreateBtn" data-testid="agent-tokens-create-btn" data-i18n="agentTokens.createBtn">接続鍵を発行</button>
+            <button type="button" class="at-btn at-btn-primary at-create-cta" id="agentTokensCreateBtn" data-testid="agent-tokens-create-btn" data-i18n="agentTokens.createBtn">個別の鍵を作る</button>
           </section>
 
           <section class="at-list-sec" aria-labelledby="agentTokensListHeading">
-            <h4 class="at-sec-title" id="agentTokensListHeading" tabindex="-1" data-i18n="agentTokens.listHeading">発行済みの接続鍵</h4>
+            <h4 class="at-sec-title" id="agentTokensListHeading" tabindex="-1" data-i18n="agentTokens.listHeading">個別の鍵の一覧</h4>
             <div class="at-list" id="agentTokensList" data-testid="agent-tokens-list"></div>
           </section>
 
           <section class="at-policy-box" id="agentTokensPolicyBox" data-testid="agent-tokens-policy-box">
             <button type="button" class="st-item st-item-btn at-legacy-btn" id="agentTokensLegacyToggle" data-testid="agent-tokens-legacy-toggle" role="switch" aria-checked="true">
               <span class="at-legacy-text">
-                <span class="st-item-title" data-i18n="agentTokens.legacyTitle">共通トークンを受け付ける（移行用）</span>
+                <span class="st-item-title" data-i18n="agentTokens.legacyTitle">いままでの共通の鍵も使う</span>
                 <span class="at-legacy-hint">
-                  <span class="at-hint" data-i18n="agentTokens.legacyHint">未移行のローカルツール向け。すべてのエージェントを個別鍵へ切り替え後にオフにできます。</span>
+                  <span class="at-hint" data-i18n="agentTokens.legacyHint">まだ個別の鍵にしていないツール向けです。すべて個別の鍵に切り替え終わったらオフにできます。</span>
                   <span class="at-hint at-legacy-wait" id="agentTokensLegacyWait" data-i18n="agentTokens.legacyChanging" hidden>変更しています…</span>
                 </span>
               </span>
@@ -1072,7 +1072,7 @@
             </button>
 
             <div class="at-confirm-box" id="agentTokensLegacyConfirm" data-testid="agent-tokens-legacy-confirm" role="alert" hidden>
-              <p class="at-confirm-text" data-i18n="agentTokens.legacyConfirmWarn">使える個別鍵がありません。共通トークンをオフにすると、すべての外部エージェント接続が止まります。</p>
+              <p class="at-confirm-text" data-i18n="agentTokens.legacyConfirmWarn">有効な個別の鍵がまだありません。共通の鍵をオフにすると、外のエージェントはどれもつながらなくなります。</p>
               <div class="at-confirm-actions">
                 <button type="button" class="at-btn at-btn-danger" id="agentTokensLegacyConfirmYes" data-testid="agent-tokens-legacy-confirm-yes" data-i18n="agentTokens.legacyConfirmYes">それでもオフにする</button>
                 <button type="button" class="at-btn at-btn-ghost" id="agentTokensLegacyConfirmNo" data-testid="agent-tokens-legacy-confirm-no" data-i18n="agentTokens.legacyConfirmNo">やめる</button>
