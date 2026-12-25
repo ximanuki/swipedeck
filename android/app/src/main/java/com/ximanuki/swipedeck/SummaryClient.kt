@@ -35,6 +35,8 @@ data class SummaryChatReply(
     /** Opening of the newest reply as plain text; omitted when previews are off or on older servers. */
     val text: String?,
     val at: Long,
+    /** Monotonic reply sequence from seq-capable servers (`>= 0L`); null on older v0.6.1 servers. */
+    val seq: Long? = null,
 )
 
 data class SummaryChat(
@@ -48,6 +50,10 @@ data class SummaryChat(
     val totalChannels: Int? = null,
     /** Newest reply timestamp among channels omitted when [complete] is false; null when complete or older server. */
     val overflowLatestAt: Long? = null,
+    /** Current monotonic server reply counter (`>= 0L`, sent even when [totalUnread] == 0); null on older servers. */
+    val serverSeq: Long? = null,
+    /** Highest `seq` among channels omitted when [complete] is false (`>= 0L`); null when complete or older server. */
+    val overflowLatestSeq: Long? = null,
 )
 
 data class SummaryPayload(
@@ -181,6 +187,8 @@ object SummaryClient {
         val totalChannels = parseNonNegativeInt(obj, "totalChannels")
         val rawOverflowAt = obj.opt("overflowLatestAt")
         val overflowLatestAt = ((rawOverflowAt as? Long) ?: (rawOverflowAt as? Int)?.toLong())?.takeIf { it > 0L }
+        val serverSeq = parseNonNegativeLong(obj, "serverSeq")
+        val overflowLatestSeq = parseNonNegativeLong(obj, "overflowLatestSeq")
         return SummaryChat(
             totalUnread = totalUnread,
             latest = latest,
@@ -188,6 +196,8 @@ object SummaryClient {
             complete = complete,
             totalChannels = totalChannels,
             overflowLatestAt = overflowLatestAt,
+            serverSeq = serverSeq,
+            overflowLatestSeq = overflowLatestSeq,
         )
     }
 
@@ -204,7 +214,18 @@ object SummaryClient {
             channelLabel = (item.opt("channelLabel") as? String)?.trim()?.takeIf { it.isNotEmpty() },
             text = (item.opt("text") as? String)?.trim()?.takeIf { it.isNotEmpty() },
             at = at,
+            seq = parseNonNegativeLong(item, "seq"),
         )
+    }
+
+    private fun parseNonNegativeLong(obj: JSONObject, key: String): Long? {
+        if (!obj.has(key) || obj.isNull(key)) return null
+        val raw = obj.opt(key) ?: return null
+        return when (raw) {
+            is Int -> raw.toLong().takeIf { it >= 0L }
+            is Long -> raw.takeIf { it >= 0L }
+            else -> null
+        }
     }
 
     private fun parseNonNegativeInt(obj: JSONObject, key: String): Int? {

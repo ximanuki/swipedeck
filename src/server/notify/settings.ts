@@ -25,8 +25,6 @@ import { writeFileAtomic } from "../inbox";
 import { checkStatePath, resolveDataDir } from "../security";
 
 export const NOTIFY_SETTINGS_FILE = "notify-settings.json";
-/** Ignore small sub-second monotonic timestamp leads; shrink on real clock rollbacks (> 1 s). */
-const CLOCK_ROLLBACK_TOLERANCE_MS = 1_000;
 
 export function resolveNotifySettingsPath(
   opt: string | null | undefined,
@@ -42,23 +40,23 @@ export interface NotifySettingsStoreOptions {
   path?: string | null;
   log?: (msg: string) => void;
   now?: () => number;
-  /** Lookup for an agent's newest chat reply timestamp so unmuting suppresses replies sent while muted. */
-  latestChatAt?: (agentKey: string) => number;
+  /** Current monotonic chat reply sequence number so unmuting suppresses replies sent while muted. */
+  currentChatSeq?: () => number;
 }
 
-function sanitizeUnmutedAt(raw: unknown): Record<string, number> {
+function sanitizeUnmutedSeq(raw: unknown): Record<string, number> {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
   const entries: Array<[string, number]> = [];
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
     const key = normalizeNotifyAgentKey(k);
     if (!key) continue;
-    if (typeof v !== "number" || !Number.isFinite(v) || v <= 0) continue;
-    entries.push([key, Math.floor(v)]);
+    if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 0) continue;
+    entries.push([key, v]);
   }
   entries.sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0], "en"));
   const out: Record<string, number> = {};
-  for (const [key, at] of entries.slice(0, NOTIFY_MUTED_AGENTS_MAX)) {
-    if (out[key] === undefined) out[key] = at;
+  for (const [key, seq] of entries.slice(0, NOTIFY_MUTED_AGENTS_MAX)) {
+    if (out[key] === undefined) out[key] = seq;
   }
   return out;
 }
@@ -66,21 +64,19 @@ function sanitizeUnmutedAt(raw: unknown): Record<string, number> {
 export class NotifySettingsStore {
   readonly path: string | null;
   private settings: NotifySettings = defaultNotifySettings();
-  /** Internal watermark per normalized agent key: replies at or before this timestamp arrived while muted. */
-  private unmutedAt: Record<string, number> = {};
-  /** Pre-rollback unmute watermark per normalized agent key, suppressing future replies sent while muted. */
-  private unmutedFutureCap: Record<string, number> = {};
+  /** Monotonic sequence watermark per normalized agent key: replies with `seq <= floor` arrived while muted. */
+  private unmutedSeq: Record<string, number> = {};
   /** True when the on-disk target was a symlink or an unreadable file that could not be moved aside. */
   readOnly = false;
   private readonly log: (msg: string) => void;
   private readonly now: () => number;
-  private readonly latestChatAt?: (agentKey: string) => number;
+  private readonly currentChatSeq?: () => number;
 
   constructor(opts: NotifySettingsStoreOptions = {}) {
     this.path = resolveNotifySettingsPath(opts.path);
     this.log = opts.log ?? (() => {});
     this.now = opts.now ?? (() => Date.now());
-    this.latestChatAt = opts.latestChatAt;
+    this.currentChatSeq = opts.currentChatSeq;
     this.load();
   }
 
@@ -115,9 +111,7 @@ export class NotifySettingsStore {
       const clean = sanitizeNotifySettings(parsed);
       if (!clean.ok) throw new Error(clean.reason);
       this.settings = clean.settings;
-      this.unmutedAt = sanitizeUnmutedAt((parsed as Record<string, unknown>).unmutedAt);
-      this.unmutedFutureCap = sanitizeUnmutedAt((parsed as Record<string, unknown>).unmutedFutureCap);
-      this.clampFutureUnmutedAt();
+      this.unmutedSeq = sanitizeUnmutedSeq((parsed as Record<string, unknown>).unmutedSeq);
     } catch (e) {
       this.settings = defaultNotifySettings();
       try {
@@ -134,76 +128,29 @@ export class NotifySettingsStore {
     return cloneNotifySettings(this.settings);
   }
 
-  /** Replies at or before this timestamp arrived while `agent` was muted (0 when never unmuted). */
-  unmutedAtFor(agent: string, now = this.now()): number {
+  /** Monotonic sequence watermark recorded when `agent` was last unmuted, or undefined when never unmuted / currently muted. */
+  unmutedSeqFor(agent: string): number | undefined {
     const key = normalizeNotifyAgentKey(agent);
-    if (!key) return 0;
-    const stored = this.unmutedAt[key] ?? 0;
-    if (stored > 0 && stored > now + CLOCK_ROLLBACK_TOLERANCE_MS) {
-      this.clampFutureUnmutedAt(key, now);
-      return this.unmutedAt[key] ?? 0;
-    }
-    return stored;
+    if (!key) return undefined;
+    return this.unmutedSeq[key];
   }
 
-  /** True when `agent` has any active unmute watermark (normal or pre-rollback future cap). */
-  hasUnmuteWatermark(agent: string, now = this.now()): boolean {
-    const key = normalizeNotifyAgentKey(agent);
-    if (!key) return false;
-    if (this.unmutedAtFor(agent, now) > 0) return true;
-    return (this.unmutedFutureCap[key] ?? 0) > now;
+  /** True when `agent` has an active unmute sequence watermark. */
+  hasUnmuteWatermark(agent: string): boolean {
+    return this.unmutedSeqFor(agent) !== undefined;
   }
 
-  /** Returns true when a reply at `messageAt` arrived while `agent` was muted (including pre-rollback future replies). */
-  isSuppressedByUnmute(agent: string, messageAt: number, now = this.now()): boolean {
-    const key = normalizeNotifyAgentKey(agent);
-    if (!key) return false;
-    const floor = this.unmutedAtFor(agent, now);
-    if (floor > 0 && messageAt <= floor) return true;
-    const futureCap = this.unmutedFutureCap[key] ?? 0;
-    if (futureCap > now && messageAt > now && messageAt <= futureCap) return true;
-    return false;
+  /** Returns true when a reply with `messageSeq` arrived at or before `agent` was unmuted (never shrinks on clock rollback). */
+  isSuppressedByUnmute(agent: string, messageSeq: number): boolean {
+    const floor = this.unmutedSeqFor(agent);
+    return floor !== undefined && messageSeq <= floor;
   }
 
-  private buildPayload(
-    settings: NotifySettings,
-    unmutedAt: Record<string, number>,
-    unmutedFutureCap: Record<string, number>,
-  ): Record<string, unknown> {
+  private buildPayload(settings: NotifySettings, unmutedSeq: Record<string, number>): Record<string, unknown> {
     return {
       ...settings,
-      ...(Object.keys(unmutedAt).length ? { unmutedAt } : {}),
-      ...(Object.keys(unmutedFutureCap).length ? { unmutedFutureCap } : {}),
+      ...(Object.keys(unmutedSeq).length ? { unmutedSeq } : {}),
     };
-  }
-
-  /** Shrinks future-dated `unmutedAt` watermarks after a clock rollback, preserving pre-rollback caps best-effort. */
-  private clampFutureUnmutedAt(onlyKey?: string, now = this.now()): void {
-    const clampedNow = Math.max(0, Math.floor(now));
-    let changed = false;
-    const copy: Record<string, number> = { ...this.unmutedAt };
-    const capCopy: Record<string, number> = { ...this.unmutedFutureCap };
-    const keys = onlyKey !== undefined ? [onlyKey] : Object.keys(copy);
-    for (const k of keys) {
-      const v = copy[k];
-      if (v !== undefined && v > clampedNow + CLOCK_ROLLBACK_TOLERANCE_MS) {
-        capCopy[k] = Math.max(capCopy[k] ?? 0, v);
-        if (clampedNow > 0) copy[k] = clampedNow;
-        else delete copy[k];
-        changed = true;
-      }
-    }
-    if (!changed) return;
-    this.unmutedAt = sanitizeUnmutedAt(copy);
-    this.unmutedFutureCap = sanitizeUnmutedAt(capCopy);
-    if (!this.path || this.readOnly) return;
-    const serialized = JSON.stringify(this.buildPayload(this.settings, this.unmutedAt, this.unmutedFutureCap), null, 2) + "\n";
-    if (Buffer.byteLength(serialized, "utf8") > NOTIFY_SETTINGS_MAX_BYTES) return;
-    try {
-      this.persist(serialized);
-    } catch {
-      // Best-effort: never fail read paths like /api/summary if disk write fails.
-    }
   }
 
   private nextTimestamp(): number {
@@ -226,38 +173,34 @@ export class NotifySettingsStore {
       mutedAgents: nextMutedList,
       updatedAt: this.nextTimestamp(),
     };
-    let nextUnmutedAt = this.unmutedAt;
-    let nextFutureCap = this.unmutedFutureCap;
+    let nextUnmutedSeq = this.unmutedSeq;
     if (patch.mutedAgents !== undefined) {
       const nextMutedKeys = new Set(nextMutedList.map(normalizeNotifyAgentKey));
       let changed = false;
-      let capChanged = false;
-      const copy: Record<string, number> = { ...this.unmutedAt };
-      const capCopy: Record<string, number> = { ...this.unmutedFutureCap };
+      const copy: Record<string, number> = { ...this.unmutedSeq };
+      // Drop stale watermarks when an agent is muted so settings never bloat past 32 KiB.
+      for (const mutedKey of nextMutedKeys) {
+        if (copy[mutedKey] !== undefined) {
+          delete copy[mutedKey];
+          changed = true;
+        }
+      }
+      const currentSeq = Math.max(0, Math.floor(this.currentChatSeq?.() ?? 0));
       for (const prevAgent of this.settings.mutedAgents) {
         const key = normalizeNotifyAgentKey(prevAgent);
         if (!key || nextMutedKeys.has(key)) continue;
-        const floor = Math.max(this.now(), this.latestChatAt?.(key) ?? 0);
-        if (floor > (copy[key] ?? 0)) {
-          copy[key] = floor;
-          changed = true;
-        }
-        if (capCopy[key] !== undefined) {
-          delete capCopy[key];
-          capChanged = true;
-        }
+        copy[key] = currentSeq;
+        changed = true;
       }
-      if (changed) nextUnmutedAt = sanitizeUnmutedAt(copy);
-      if (capChanged) nextFutureCap = sanitizeUnmutedAt(capCopy);
+      if (changed) nextUnmutedSeq = sanitizeUnmutedSeq(copy);
     }
-    const serialized = JSON.stringify(this.buildPayload(next, nextUnmutedAt, nextFutureCap), null, 2) + "\n";
+    const serialized = JSON.stringify(this.buildPayload(next, nextUnmutedSeq), null, 2) + "\n";
     if (Buffer.byteLength(serialized, "utf8") > NOTIFY_SETTINGS_MAX_BYTES) {
       throw new DispatchError("too_large", "notify settings payload is too large", 413);
     }
     this.persist(serialized);
     this.settings = next;
-    this.unmutedAt = nextUnmutedAt;
-    this.unmutedFutureCap = nextFutureCap;
+    this.unmutedSeq = nextUnmutedSeq;
     return this.get();
   }
 

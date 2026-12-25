@@ -46,6 +46,8 @@ export interface ChatRow extends ChatMessage {
    * the later of the two, so a reply dated back is still new to the owner.
    */
   placedAt?: number;
+  /** Server-only monotonic sequence number assigned to new `role === "agent"` replies (never exposed by messageView). */
+  seq?: number;
 }
 
 export interface ReplySpan { from: number; count: number }
@@ -88,6 +90,7 @@ const isRow = (r: ChatRow) =>
   (r.wireText === undefined || (typeof r.wireText === "string" && r.wireText.length <= CHAT_WIRE_TEXT_MAX)) &&
   (r.replySpan === undefined || isReplySpan(r.replySpan)) &&
   (r.placedAt === undefined || (typeof r.placedAt === "number" && Number.isFinite(r.placedAt))) &&
+  (r.seq === undefined || (typeof r.seq === "number" && Number.isSafeInteger(r.seq) && r.seq >= 1)) &&
   (r.attachments === undefined || (Array.isArray(r.attachments) && r.attachments.length <= CHAT_ATTACH_MAX_COUNT && r.attachments.every(isAttachmentMeta))) &&
   (r.quote === undefined || (r.role === "owner" && isChatQuote(r.quote)));
 
@@ -121,6 +124,7 @@ function baseView({id, text, at, role, status, attachments, quote}: ChatRow): Ch
 
 export class ChatLog {
   private rows: ChatRow[] = [];
+  private lastSeq = 0;
   private blocked = false;
   constructor(private readonly path: string | null) {
     if (!path) return;
@@ -130,10 +134,25 @@ export class ChatLog {
       if (lstatSync(path).isSymbolicLink()) throw Error();
       const data = JSON.parse(readFileSync(path, "utf8"));
       if (data?.v !== 1 || !Array.isArray(data.rows) || !data.rows.every(isRow)) throw Error();
+      if (
+        data.lastSeq !== undefined &&
+        (typeof data.lastSeq !== "number" || !Number.isSafeInteger(data.lastSeq) || data.lastSeq < 0)
+      ) {
+        throw Error();
+      }
+      const diskLastSeq: number = data.lastSeq ?? 0;
+      let maxRowSeq = 0;
+      for (const r of data.rows as ChatRow[]) {
+        if (r.seq !== undefined && r.seq > maxRowSeq) maxRowSeq = r.seq;
+      }
       this.rows = data.rows.slice(-LIMIT).map((r: ChatRow) =>
         r.status === "sending" ? { ...r, status: "unknown" } : r);
+      this.lastSeq = Math.max(diskLastSeq, maxRowSeq);
     } catch { this.blocked = true; }
   }
+
+  /** Highest monotonic reply sequence number ever assigned (never decreases across rotation or restart). */
+  currentSeq(): number { return this.lastSeq; }
 
   all(): readonly ChatRow[] { return this.rows.slice(); }
   find(id: string) { return this.rows.find(r => r.id === id); }
@@ -148,9 +167,31 @@ export class ChatLog {
   replace(updates: readonly ChatRow[], remove: Iterable<string>): void {
     const gone = new Set(remove);
     if (!updates.length && !gone.size) return;
+    const prevById = new Map<string, ChatRow>();
+    for (const r of this.rows) prevById.set(r.id, r);
     const next = this.rows.filter(r => !gone.has(r.id));
-    for (const row of updates) {
-      const i = next.findIndex(r => r.id === row.id);
+    let nextSeq = this.lastSeq;
+    for (const rawRow of updates) {
+      const i = next.findIndex(r => r.id === rawRow.id);
+      const prev = i >= 0 ? next[i]! : prevById.get(rawRow.id);
+      let row: ChatRow;
+      if (prev !== undefined) {
+        // Existing ID update (including v0.6.1 legacy rows with seq === undefined): never allocate a new seq.
+        const seq = rawRow.seq ?? prev.seq;
+        row = seq !== undefined ? { ...rawRow, seq } : rawRow;
+        if (seq !== undefined && seq > nextSeq) nextSeq = seq;
+      } else if (rawRow.role === "agent") {
+        let seq = rawRow.seq;
+        if (seq === undefined) {
+          nextSeq += 1;
+          seq = nextSeq;
+        } else if (seq > nextSeq) {
+          nextSeq = seq;
+        }
+        row = { ...rawRow, seq };
+      } else {
+        row = rawRow;
+      }
       if (i >= 0) next[i] = row;
       else next.push(row);
     }
@@ -176,7 +217,7 @@ export class ChatLog {
       if (i < 0 || updates.some(r => r.id === next[i]!.id)) throw new DispatchError("chat_full", "message queue full", 409);
       next.splice(i, 1);
     }
-    this.commit(next);
+    this.commit(next, nextSeq);
   }
 
   /** Drops undelivered `queued` rows for a single channel (e.g. when its registration is removed). */
@@ -191,11 +232,15 @@ export class ChatLog {
     this.commit(this.rows.filter(r => r.id !== id));
   }
 
-  private commit(next: ChatRow[]) {
+  private commit(next: ChatRow[], nextSeq = this.lastSeq) {
     try {
       if (this.blocked) throw Error();
-      if (this.path) writeFileAtomic(this.path, JSON.stringify({v: 1, rows: next}) + "\n");
+      if (this.path) {
+        const payload = nextSeq > 0 ? { v: 1, lastSeq: nextSeq, rows: next } : { v: 1, rows: next };
+        writeFileAtomic(this.path, JSON.stringify(payload) + "\n");
+      }
       this.rows = next;
+      this.lastSeq = nextSeq;
     } catch { throw new DispatchError("chat_storage", "message storage unavailable", 503); }
   }
 }

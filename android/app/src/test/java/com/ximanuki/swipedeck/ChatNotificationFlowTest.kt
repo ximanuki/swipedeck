@@ -1124,78 +1124,187 @@ class ChatNotificationFlowTest {
         }
     }
 
+    private fun buildSeqSummary(replies: List<JSONObject>, serverSeq: Long, serverTime: Long): String {
+        if (replies.isEmpty()) {
+            val emptyChat = JSONObject()
+                .put("totalUnread", 0)
+                .put("latest", JSONObject.NULL)
+                .put("serverSeq", serverSeq)
+            return JSONObject(summaryJson(chat = emptyChat)).put("serverTime", serverTime).toString()
+        }
+        val sorted = replies.sortedWith(
+            Comparator { a, b ->
+                val seqCmp = b.getLong("seq").compareTo(a.getLong("seq"))
+                if (seqCmp != 0) seqCmp else b.getLong("at").compareTo(a.getLong("at"))
+            },
+        )
+        val top = sorted.take(32)
+        val overflow = sorted.drop(32)
+        val chatObj = JSONObject()
+            .put("totalUnread", sorted.size)
+            .put("totalChannels", sorted.size)
+            .put("latest", top.first())
+            .put("channels", JSONArray(top))
+            .put("complete", overflow.isEmpty())
+            .put("serverSeq", serverSeq)
+            .apply {
+                if (overflow.isNotEmpty()) {
+                    put("overflowLatestSeq", overflow.first().getLong("seq"))
+                    put("overflowLatestAt", overflow.maxOf { it.getLong("at") })
+                }
+            }
+        return JSONObject(summaryJson(chat = chatObj)).put("serverTime", serverTime).toString()
+    }
+
+    private fun processRawJson(rawJson: String, nowMs: Long = 10_000L) {
+        val parsed = SummaryClient.parseSummaryJson(rawJson)
+        assertNotNull("Expected valid /api/summary JSON", parsed)
+        SwipedeckNotifications.processSummaryAndNotify(app, SummaryFetchResult.Success(parsed!!, rawJson), nowMs)
+    }
+
     @Test
-    fun unmutedBotClockRollbackFlowNotifiesOnlyPostRollbackReply() {
-        // Simulates /api/summary sequence across mute -> unmute -> clock rollback (0 unread) -> post-rollback new reply (1).
-        summaryBody = JSONObject(summaryJson(chat = chatBlock(emptyList(), unread = 0))).put("serverTime", 3_600_000L).toString()
-        check()
+    fun r5Blocking1And2UnmuteRollbackRestartCatchupAndSameChannelReplyFlow() {
+        // R5 #1: 5 muted bots -> unmute (serverSeq=5) -> -60m rollback -> restart -> +30m -> +70m -> 0 notifications.
+        processRawJson(buildSeqSummary(emptyList(), serverSeq = 5L, serverTime = 3_605_000L))
+        assertEquals(5L, NotificationPrefsStore(app).getChatDedupState().baselineSeq)
         assertTrue(shownChats().isEmpty())
 
-        // Server clock rolls back to 10_000 with muted replies kept suppressed by unmutedFutureCap (totalUnread=0).
-        summaryBody = JSONObject(summaryJson(chat = chatBlock(emptyList(), unread = 0))).put("serverTime", 10_000L).toString()
-        check()
-        assertTrue(shownChats().isEmpty())
+        // Rollback -60m, +30m, +70m: server suppresses seq <= 5 permanently -> totalUnread=0, 0 notifications.
+        processRawJson(buildSeqSummary(emptyList(), serverSeq = 5L, serverTime = 5_000L))
+        processRawJson(buildSeqSummary(emptyList(), serverSeq = 5L, serverTime = 1_805_000L))
+        processRawJson(buildSeqSummary(emptyList(), serverSeq = 5L, serverTime = 4_205_000L))
+        assertTrue("R5 #1: muted replies must never burst after catch-up", shownChats().isEmpty())
 
-        // Brand-new post-rollback reply arrives at 12_000 -> ONLY that 1 reply notifies.
-        summaryBody = JSONObject(
-            summaryJson(chat = chatBlock(listOf(replyObj("ClockBot", chA, at = 12_000L, text = "戻し後の新着")))),
-        ).put("serverTime", 12_000L).toString()
-        check()
+        // R5 #2: after -60m rollback, same channel gets a new reply (at=future maxAt+1, seq=6) -> notifies immediately!
+        val sameChannelFresh = replyObj("ClockBot", chA, at = 3_601_001L, text = "同一チャット新着").put("seq", 6L)
+        processRawJson(buildSeqSummary(listOf(sameChannelFresh), serverSeq = 6L, serverTime = 65_000L))
         assertEquals(setOf("chat:$chA"), shownChats().keys)
     }
 
     @Test
-    fun clockRollbackWith35FutureUnreadFlowNotifiesAll10PostRollbackRepliesWithoutFalseOverflow() {
+    fun r5Blocking3Notified45ChannelsThenRollbackAnd5NewRepliesFlowZeroFalseOverflow() {
         fun keyFor(index: Int): String = index.toString(16).padStart(32, '0')
-        fun buildNonFutureFirstSummary(replies: List<JSONObject>, serverTime: Long): String {
-            val sorted = replies.sortedWith(
-                Comparator { a, b ->
-                    val aAt = a.getLong("at")
-                    val bAt = b.getLong("at")
-                    val aFut = aAt > serverTime
-                    val bFut = bAt > serverTime
-                    when {
-                        aFut != bFut -> if (aFut) 1 else -1
-                        else -> bAt.compareTo(aAt)
-                    }
-                },
-            )
-            val top = sorted.take(32)
-            val overflow = sorted.drop(32)
-            val chatObj = JSONObject()
-                .put("totalUnread", sorted.size)
-                .put("totalChannels", sorted.size)
-                .put("latest", top.firstOrNull() ?: JSONObject.NULL)
-                .put("channels", JSONArray(top))
-                .put("complete", overflow.isEmpty())
-                .apply { if (overflow.isNotEmpty()) put("overflowLatestAt", overflow.first().getLong("at")) }
-            return JSONObject(summaryJson(chat = chatObj)).put("serverTime", serverTime).toString()
-        }
+        // Empty server baseline at serverSeq=0 (also verifies saveChatDedupState persists baselineSeq=0 when baselineAt==null!).
+        processRawJson(buildSeqSummary(emptyList(), serverSeq = 0L, serverTime = 3_600_000L))
+        assertEquals(0L, NotificationPrefsStore(app).getChatDedupState().baselineSeq)
 
-        val allReplies = (1..35).map { i ->
-            replyObj("FutureBot$i", keyFor(i), at = 5_000L + i * 10L, text = "未来返信$i")
+        val allReplies = ArrayList<JSONObject>()
+        for (i in 1..45) {
+            val k = keyFor(i)
+            val at = 3_600_000L + i * 1_000L
+            allReplies += replyObj("Bot$i", k, at = at, text = "返信$i").put("seq", i.toLong())
+            processRawJson(buildSeqSummary(allReplies, serverSeq = i.toLong(), serverTime = at))
+        }
+        assertEquals(45, shownChats().size)
+        assertFalse("chat:${ChatNotificationDeduper.OVERFLOW_CHANNEL_KEY}" in shownChats())
+
+        // Rollback 59m, then 5 brand-new replies arrive one by one (seq 46..50).
+        for (j in 1..5) {
+            val seq = 45L + j
+            val k = keyFor(100 + j)
+            val at = 60_000L + j * 1_000L
+            allReplies += replyObj("Fresh$j", k, at = at, text = "新着$j").put("seq", seq)
+            processRawJson(buildSeqSummary(allReplies, serverSeq = seq, serverTime = at))
+            assertNotNull("Fresh$j must notify", shownChat(k))
+            assertFalse("R5 #3: overflow must NOT fire on pushed-out already-notified chats", "chat:${ChatNotificationDeduper.OVERFLOW_CHANNEL_KEY}" in shownChats())
+        }
+        assertEquals(50, shownChats().size)
+    }
+
+    @Test
+    fun r5Blocking4Baselined45ChannelsRollbackCatchupAndReadTop15FlowAlertsZero() {
+        fun keyFor(index: Int): String = index.toString(16).padStart(32, '0')
+        val allReplies = (1..45).map { i ->
+            replyObj("Bot$i", keyFor(i), at = 3_600_000L + i * 1_000L, text = "返信$i").put("seq", i.toLong())
         }.toMutableList()
-        summaryBody = buildNonFutureFirstSummary(allReplies, serverTime = 6_000L)
-        check()
-        assertTrue("Initial baseline with 35 unread must not alert", shownChats().isEmpty())
 
-        // Clock rolls back to 1_000 -> 0 alerts.
-        summaryBody = buildNonFutureFirstSummary(allReplies, serverTime = 1_000L)
-        check()
-        assertTrue("Clock rollback must not alert future unread", shownChats().isEmpty())
+        // First poll baselines all 45 at serverSeq=45.
+        processRawJson(buildSeqSummary(allReplies, serverSeq = 45L, serverTime = 3_650_000L))
+        assertTrue(shownChats().isEmpty())
+        assertEquals(45L, NotificationPrefsStore(app).getChatDedupState().baselineSeq)
 
-        // 10 post-rollback replies arrive -> ALL 10 notify and NO overflow alert fires.
-        val expectedTags = LinkedHashSet<String>()
-        for (i in 1..10) {
-            val k = keyFor(100 + i)
-            val at = 1_000L + i * 10L
-            allReplies += replyObj("FreshBot$i", k, at = at, text = "戻し後返信$i")
-            expectedTags += "chat:$k"
-            summaryBody = buildNonFutureFirstSummary(allReplies, serverTime = at)
-            check()
+        // Rollback -59m, then +70m catch-up.
+        processRawJson(buildSeqSummary(allReplies, serverSeq = 45L, serverTime = 60_000L))
+        processRawJson(buildSeqSummary(allReplies, serverSeq = 45L, serverTime = 4_260_000L))
+        assertTrue(shownChats().isEmpty())
+
+        // Mark top 15 read (seq 45..31) -> remaining 30 (seq 30..1) surface -> 0 notifications!
+        allReplies.removeAll { it.getLong("seq") >= 31L }
+        processRawJson(buildSeqSummary(allReplies, serverSeq = 45L, serverTime = 4_261_000L))
+        assertTrue("R5 #4: surfacing older 13+ replies after rollback+catchup must produce 0 alerts", shownChats().isEmpty())
+    }
+
+    @Test
+    fun r5Blocking5ExistingUnreadChannelNewReplyAfterRollbackFlowNotifiesImmediately() {
+        val t = 3_600_000L
+        val r1 = replyObj("Bot1", chA, at = t - 300_000L, text = "旧返信1").put("seq", 1L)
+        val r2 = replyObj("Bot2", chB, at = t - 1_000L, text = "旧返信2").put("seq", 2L)
+        processRawJson(buildSeqSummary(listOf(r1, r2), serverSeq = 2L, serverTime = t))
+        assertTrue(shownChats().isEmpty())
+
+        // Clock rolls back 29m; chA receives a new reply whose `at = maxAt+1 < r2.at`, but seq=3!
+        val r1New = replyObj("Bot1", chA, at = t - 299_999L, text = "既存未読チャットへの新着").put("seq", 3L)
+        processRawJson(buildSeqSummary(listOf(r1New, r2), serverSeq = 3L, serverTime = t - 1_740_000L))
+        assertEquals("R5 #5: new reply on existing unread channel after rollback must notify", setOf("chat:$chA"), shownChats().keys)
+    }
+
+    @Test
+    fun p3_1NotificationPrefsStorePreservesOverflowKeyAcross220TrackedChannels() {
+        val prefs = NotificationPrefsStore(app)
+        val ov = ChatNotificationDeduper.OVERFLOW_CHANNEL_KEY
+        val bigSeqMap = LinkedHashMap<String, Long>()
+        bigSeqMap[ov] = 5L
+        for (i in 1..220) {
+            bigSeqMap[i.toString(16).padStart(32, '0')] = 100L + i
         }
-        assertEquals(expectedTags, shownChats().keys)
-        assertFalse("Must not post false overflow alert for pushed-out future chats", "chat:${ChatNotificationDeduper.OVERFLOW_CHANNEL_KEY}" in shownChats())
+        prefs.saveChatDedupState(
+            ChatDedupState(notifiedSeq = bigSeqMap, posted = emptyMap(), baselineAt = null, baselineSeq = 1L),
+            sync = true,
+        )
+        val reloaded = prefs.getChatDedupState()
+        assertEquals(1L, reloaded.baselineSeq)
+        assertEquals("NotificationPrefsStore must protect OVERFLOW_CHANNEL_KEY above 200 entries", 5L, reloaded.notifiedSeq[ov])
+        assertEquals(ChatNotificationDeduper.MAX_TRACKED_CHANNELS, reloaded.notifiedSeq.size)
+    }
+
+    @Test
+    fun seqModeUpgradeFromLegacyServerAndDataWipeRecoveryFlow() {
+        // Legacy v0.6.1 server (no serverSeq) -> baselineAt recorded, baselineSeq stays null.
+        val legacyJson = JSONObject(summaryJson(chat = chatBlock(listOf(replyObj("OldBot", chA, at = 1_000L, text = "旧")), unread = 1)))
+            .put("serverTime", 2_000L).toString()
+        processRawJson(legacyJson)
+        assertTrue(shownChats().isEmpty())
+        assertNull(NotificationPrefsStore(app).getChatDedupState().baselineSeq)
+
+        // Server upgrades to seq-capable with 2 existing unread -> silent baseline (0 burst).
+        val up1 = replyObj("OldBot", chA, at = 1_000L, text = "旧").put("seq", 10L)
+        val up2 = replyObj("NewBot", chB, at = 3_000L, text = "既にある未読").put("seq", 11L)
+        processRawJson(buildSeqSummary(listOf(up1, up2), serverSeq = 11L, serverTime = 3_000L))
+        assertTrue("Upgrade from legacy server to seq server must not burst", shownChats().isEmpty())
+        assertEquals(11L, NotificationPrefsStore(app).getChatDedupState().baselineSeq)
+
+        // New reply after upgrade (seq=12) notifies!
+        val chC = "c".repeat(32)
+        val fresh = replyObj("FreshBot", chC, at = 4_000L, text = "昇格後の新着").put("seq", 12L)
+        processRawJson(buildSeqSummary(listOf(up1, up2, fresh), serverSeq = 12L, serverTime = 4_000L))
+        assertEquals(setOf("chat:$chC"), shownChats().keys)
+
+        // Server ledger wiped (serverSeq drops to 1 < baselineSeq 11) -> cancels stale posted, 0 burst.
+        val afterWipe1 = replyObj("WipeBot", chA, at = 5_000L, text = "初期化後1").put("seq", 1L)
+        processRawJson(buildSeqSummary(listOf(afterWipe1), serverSeq = 1L, serverTime = 5_000L))
+        assertTrue("Data wipe must cancel stale alerts and not burst", shownChats().isEmpty())
+        assertEquals(1L, NotificationPrefsStore(app).getChatDedupState().baselineSeq)
+
+        // Next reply after wipe (seq=2) notifies normally!
+        val afterWipe2 = replyObj("WipeBot2", chB, at = 5_100L, text = "初期化後2").put("seq", 2L)
+        processRawJson(buildSeqSummary(listOf(afterWipe1, afterWipe2), serverSeq = 2L, serverTime = 5_100L))
+        assertEquals(setOf("chat:$chB"), shownChats().keys)
+
+        // clearChatDedupState clears baselineSeq and notifiedSeq too.
+        NotificationPrefsStore(app).clearChatDedupState(sync = true)
+        val cleared = NotificationPrefsStore(app).getChatDedupState()
+        assertNull(cleared.baselineSeq)
+        assertTrue(cleared.notifiedSeq.isEmpty())
     }
 
     @Test

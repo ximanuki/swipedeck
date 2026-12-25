@@ -267,39 +267,29 @@ export interface SummaryChatCandidate {
   agent: string;
   channelKey: string;
   at: number;
+  seq?: number;
   unreadCount: number;
   channelLabel?: string;
   text?: string;
 }
 
-/** Tolerance for same-millisecond monotonic `+1 ms` chat timestamps before treating a reply as future-dated. */
-export const SUMMARY_CHAT_FUTURE_TOLERANCE_MS = 1_000;
-
-/**
- * Orders summary chat timestamps so non-future replies (`at <= serverTime + tolerance`) precede
- * future-dated replies (`at > serverTime + tolerance`) left over from a clock rollback, newest-first
- * within each group. Under normal monotonic clocks every reply stays within tolerance, leaving the
- * ordering unchanged.
- */
-export function compareSummaryChatAt(aAt: number, bAt: number, serverTime: number): number {
-  const cutoff = serverTime > 0 ? serverTime + SUMMARY_CHAT_FUTURE_TOLERANCE_MS : 0;
-  const aFuture = cutoff > 0 && aAt > cutoff;
-  const bFuture = cutoff > 0 && bAt > cutoff;
-  if (aFuture !== bFuture) return aFuture ? 1 : -1;
-  return bAt - aAt;
-}
-
 /**
  * Builds the `GET /api/summary` `chat` block within `maxChannels` and `maxBytes`.
- * Keeps skeletons (`agent`, `channelKey`, `at`) for up to `maxChannels` newest channels first,
+ * Keeps skeletons (`agent`, `channelKey`, `at`, `seq`) for up to `maxChannels` newest channels first,
  * then adds `channelLabel` before `text` when `showPreview` is on so tight payloads shed `text`
  * first, then `channelLabel`, before dropping channels.
  */
 export function buildSummaryChat(
   candidates: readonly SummaryChatCandidate[],
-  opts: { showPreview?: boolean; maxChannels?: number; maxBytes?: number } = {},
+  opts: { showPreview?: boolean; serverSeq?: number; maxChannels?: number; maxBytes?: number } = {},
 ): SummaryChat {
-  if (candidates.length === 0) return { totalUnread: 0, latest: null };
+  if (candidates.length === 0) {
+    return {
+      totalUnread: 0,
+      latest: null,
+      ...(opts.serverSeq !== undefined ? { serverSeq: opts.serverSeq } : {}),
+    };
+  }
   const maxChannels = opts.maxChannels ?? SUMMARY_CHAT_CHANNELS_MAX;
   const maxBytes = opts.maxBytes ?? SUMMARY_CHAT_MAX_BYTES;
   const byteLen = (v: unknown) => Buffer.byteLength(JSON.stringify(v), "utf8");
@@ -310,7 +300,12 @@ export function buildSummaryChat(
   let room = maxBytes - 2; // '[' + ']'
   for (const cand of candidates) {
     if (kept.length >= maxChannels) break;
-    const entry: SummaryChatItem = { agent: cand.agent, channelKey: cand.channelKey, at: cand.at };
+    const entry: SummaryChatItem = {
+      agent: cand.agent,
+      channelKey: cand.channelKey,
+      at: cand.at,
+      ...(cand.seq !== undefined ? { seq: cand.seq } : {}),
+    };
     const size = byteLen(entry) + (kept.length > 0 ? 1 : 0);
     if (kept.length > 0 && room - size < 0) break;
     room -= size;
@@ -348,14 +343,25 @@ export function buildSummaryChat(
 
   const channels = kept.map((k) => k.entry);
   const complete = channels.length === candidates.length;
-  const overflowLatestAt = complete ? undefined : candidates[channels.length]!.at;
+  let overflowLatestAt: number | undefined;
+  let overflowLatestSeq: number | undefined;
+  if (!complete) {
+    overflowLatestSeq = candidates[channels.length]!.seq;
+    let maxAt = 0;
+    for (let i = channels.length; i < candidates.length; i++) {
+      if (candidates[i]!.at > maxAt) maxAt = candidates[i]!.at;
+    }
+    overflowLatestAt = maxAt > 0 ? maxAt : candidates[channels.length]!.at;
+  }
   return {
     totalUnread,
     totalChannels: candidates.length,
     latest: channels[0]!,
     channels,
     complete,
+    ...(opts.serverSeq !== undefined ? { serverSeq: opts.serverSeq } : {}),
     ...(overflowLatestAt !== undefined ? { overflowLatestAt } : {}),
+    ...(overflowLatestSeq !== undefined ? { overflowLatestSeq } : {}),
   };
 }
 

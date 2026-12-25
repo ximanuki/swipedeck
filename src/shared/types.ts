@@ -761,6 +761,8 @@ export interface SummaryChatItem {
   /** Opening of that channel's newest agent reply, plain text, at most 80 characters. */
   text?: string;
   at: number;
+  /** Monotonic server-assigned sequence number of this channel's newest eligible unread reply (0 for legacy rows). */
+  seq?: number;
 }
 
 /** `GET /api/summary` chat block (#411, for the Android app). Older servers omit it. */
@@ -775,6 +777,10 @@ export interface SummaryChat {
   complete?: boolean;
   /** Newest reply timestamp among channels omitted when `complete` is false. Older servers omit it. */
   overflowLatestAt?: number;
+  /** Current monotonic server reply sequence counter (`>= 0`, included even when `totalUnread === 0`). Older servers omit it. */
+  serverSeq?: number;
+  /** Highest `seq` among eligible unread channels omitted when `complete` is false. Older servers omit it. */
+  overflowLatestSeq?: number;
 }
 
 /** Unified lightweight snapshot for Android widgets/notifications and Web UI status views (`GET /api/summary`). */

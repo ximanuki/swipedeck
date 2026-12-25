@@ -1,14 +1,18 @@
 // Unit tests for Android reply notifications (/api/summary chat preview, redaction,
 // mutedAgents unmute floor across restarts) and deep-link opening (including spaces in bot names).
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createDeepLinkRouter, parseOpenPath } from "../../src/client/deep-link";
+import { OrcaChats } from "../../src/server/agent-channels";
+import { ChatLog, messageView, type ChatRow } from "../../src/server/chat-log";
+import { repairReplyTimes } from "../../src/server/chat-reply-repair";
 import { createApp } from "../../src/server/index";
 import { NotifySettingsStore } from "../../src/server/notify/settings";
+import { OrcaAdapter } from "../../src/server/orca-adapter";
 import { buildSummaryChat, SUMMARY_CHAT_MAX_BYTES } from "../../src/server/summary";
-import { NOTIFY_TITLE_MAX, sanitizeNotifySettings } from "../../src/shared/notify";
+import { NOTIFY_SETTINGS_MAX_BYTES, NOTIFY_TITLE_MAX, sanitizeNotifySettings } from "../../src/shared/notify";
 import type { SummaryResponse } from "../../src/shared/types";
 
 const HOST = "127.0.0.1:4177";
@@ -207,18 +211,18 @@ describe("GET /api/summary chat reply preview & redaction", () => {
       });
 
       const whileMuted = await getSummary(app1);
-      expect(whileMuted.chat).toEqual({ totalUnread: 0, latest: null });
+      expect(whileMuted.chat).toEqual({ totalUnread: 0, latest: null, serverSeq: 2 });
       expect(JSON.stringify(whileMuted)).not.toContain("Muted Bot");
 
       // Unmute via settings update: accumulated replies from while muted must NOT appear in /api/summary
       app1.notifySettings.update({ mutedAgents: [] });
       const rightAfterUnmute = await getSummary(app1);
-      expect(rightAfterUnmute.chat).toEqual({ totalUnread: 0, latest: null });
+      expect(rightAfterUnmute.chat).toEqual({ totalUnread: 0, latest: null, serverSeq: 2 });
 
       // Simulate server restart: accumulated replies must STILL stay suppressed
       const app2 = makeApp(common);
       const afterRestart = await getSummary(app2);
-      expect(afterRestart.chat).toEqual({ totalUnread: 0, latest: null });
+      expect(afterRestart.chat).toEqual({ totalUnread: 0, latest: null, serverSeq: 2 });
 
       // A brand-new reply arriving after unmuting IS included and totalUnread counts ONLY post-unmute replies (1, not 3)
       const chKey = await createReply(app2, app2.token, {
@@ -232,18 +236,20 @@ describe("GET /api/summary chat reply preview & redaction", () => {
       });
       const afterNewReply = await getSummary(app2);
       expect(afterNewReply.chat?.totalUnread).toBe(1);
+      expect(afterNewReply.chat?.serverSeq).toBe(3);
       expect(afterNewReply.chat?.latest).toMatchObject({
         agent: "Muted Bot",
         channelKey: chKey,
         channelLabel: "秘密チャット",
         text: "解除後の新しい返信",
+        seq: 3,
       });
       expect(afterNewReply.chat?.channels).toHaveLength(1);
       expect(afterNewReply.chat?.complete).toBe(true);
 
-      // P3-1 backward compatibility: older sanitizeNotifySettings reads notify-settings.json containing unmutedAt cleanly
+      // Backward compatibility: older sanitizeNotifySettings reads notify-settings.json containing unmutedSeq cleanly
       const rawDisk = JSON.parse(readFileSync(join(dir, "notify-settings.json"), "utf8")) as Record<string, unknown>;
-      expect(rawDisk.unmutedAt).toBeDefined();
+      expect(rawDisk.unmutedSeq).toEqual({ "muted bot": 2 });
       const parsedByOlder = sanitizeNotifySettings(rawDisk);
       expect(parsedByOlder.ok).toBe(true);
       if (parsedByOlder.ok) {
@@ -418,39 +424,185 @@ describe("GET /api/summary chat reply preview & redaction", () => {
     expect(hidden.channels?.every((c) => c.text === undefined && c.channelLabel === undefined)).toBe(true);
   });
 
-  test("P3-2: NotifySettingsStore shrinks future unmutedAt on clock rollback, persists safely, and unblocks new replies", () => {
+  test("ChatLog assigns strictly monotonic seq across inbox, Orca sync/report, 500-row rotation, restart, rollback, and preserves v0.6.1 legacy rows", async () => {
     const dir = makeTempDir();
     try {
-      const path = join(dir, "notify-settings.json");
-      let clock = 500_000;
-      const store1 = new NotifySettingsStore({ path, now: () => clock });
-      store1.update({ mutedAgents: ["ClockBot"] });
-      // Unmute while clock is erroneously in the future.
-      store1.update({ mutedAgents: [] });
-      expect(store1.unmutedAtFor("ClockBot")).toBe(500_000);
+      const path = join(dir, "history.json.messages");
+      const chA = "a".repeat(32);
+      const chB = "b".repeat(32);
+      // Seed v0.6.1 ledger (no lastSeq, no row.seq) with a misdated Orca reply so repairReplyTimes updates it.
+      const legacyOwner1: ChatRow = {
+        id: "req-leg-0001", agent: "OrcaBot", channel: chA, title: "Home", source: "orca",
+        role: "owner", transport: "agent", status: "received", text: "first", at: 1_000,
+      };
+      const legacyOwner2: ChatRow = {
+        id: "req-leg-0002", agent: "OrcaBot", channel: chA, title: "Home", source: "orca",
+        role: "owner", transport: "agent", status: "received", text: "second", at: 2_000,
+      };
+      const legacyReply1: ChatRow = {
+        id: "rep-leg-0001", agent: "OrcaBot", channel: chA, title: "Home", source: "orca",
+        role: "agent", replyTo: legacyOwner1.id, status: "received", text: "old-reply", at: 5_000,
+      };
+      const legacyReply2: ChatRow = {
+        id: "rep-leg-0002", agent: "OrcaBot", channel: chA, title: "Home", source: "orca",
+        role: "agent", replyTo: legacyOwner2.id, status: "received", text: "later-reply", at: 3_000,
+      };
+      writeFileSync(path, JSON.stringify({ v: 1, rows: [legacyOwner1, legacyOwner2, legacyReply1, legacyReply2] }) + "\n");
 
-      // Clock rolls back to 10_000: unmutedAtFor shrinks to 10_000 and persists without breaking sanitizeNotifySettings.
-      clock = 10_000;
-      expect(store1.unmutedAtFor("ClockBot")).toBe(10_000);
-      const rawDisk = JSON.parse(readFileSync(path, "utf8")) as { unmutedAt?: Record<string, number> };
-      expect(rawDisk.unmutedAt?.clockbot).toBe(10_000);
-      expect(sanitizeNotifySettings(rawDisk).ok).toBe(true);
+      const log1 = new ChatLog(path);
+      expect(log1.currentSeq()).toBe(0);
+      expect(log1.find(legacyReply1.id)?.seq).toBeUndefined();
 
-      // Next reply at 10_500 is NOT suppressed even as clock advances to 11_000.
-      clock = 11_000;
-      expect(store1.unmutedAtFor("ClockBot")).toBe(10_000);
-      expect(10_500 > store1.unmutedAtFor("ClockBot")).toBe(true);
+      // Updating existing v0.6.1 legacy rows (e.g. repairReplyTimes or spanOf backfill) must NEVER allocate a new seq.
+      const repaired = repairReplyTimes(log1, path, () => 9_000);
+      expect(repaired?.fixes.length).toBe(1);
+      expect(log1.currentSeq()).toBe(0);
+      expect(log1.find(legacyReply1.id)?.seq).toBeUndefined();
+      log1.save({ ...log1.find(legacyReply2.id)!, replySpan: { from: 0, count: 1 } });
+      expect(log1.currentSeq()).toBe(0);
+      expect(log1.find(legacyReply2.id)?.seq).toBeUndefined();
 
-      // Reload after restart with future value on disk also clamps on load().
-      clock = 5_000;
-      const store2 = new NotifySettingsStore({ path, now: () => clock });
-      expect(store2.unmutedAtFor("ClockBot")).toBe(5_000);
+      // New agent replies get 1, 2, ... while owner rows get no seq; messageView never leaks seq.
+      log1.save({
+        id: "req-own-0001", agent: "BotA", channel: chB, title: "ChatB", source: "inbox",
+        role: "owner", status: "received", text: "hello", at: 10_000,
+      });
+      expect(log1.currentSeq()).toBe(0);
+
+      log1.save({
+        id: "rep-new-0001", agent: "BotA", channel: chB, title: "ChatB", source: "inbox",
+        role: "agent", status: "received", text: "reply 1", at: 10_001,
+      });
+      expect(log1.currentSeq()).toBe(1);
+      expect(log1.find("rep-new-0001")?.seq).toBe(1);
+      expect("seq" in messageView(log1.find("rep-new-0001")!)).toBe(false);
+
+      // OrcaChats.placeReport & OrcaChats.sync both assign strictly monotonic seq.
+      const noopRun = async () => ({ ok: true, code: 0, stdout: "", stderr: "" });
+      const orca = new OrcaChats(new OrcaAdapter(noopRun, () => null), noopRun, null, { now: () => 500 });
+      const route = { channel: { key: chA, title: "Home", home: true, source: "orca" as const, state: "open" as const }, chatId: "chat-home", botId: "bot-1" };
+      const placed = orca.placeReport("OrcaBot", route, log1, ["report 1", "report 2"]);
+      expect(placed).toHaveLength(2);
+      expect(log1.find(placed[0]!.id)?.seq).toBe(2);
+      expect(log1.find(placed[1]!.id)?.seq).toBe(3);
+      expect(log1.currentSeq()).toBe(3);
+
+      // OrcaChats.sync with a pending owner prompt assigns seq=4 to the synced reply.
+      log1.save({
+        id: "req-orca-0001", agent: "OrcaBot", channel: chA, title: "Home", source: "orca",
+        role: "owner", transport: "agent", status: "accepted", text: "sync prompt", at: 10_500,
+      });
+      await orca.sync("OrcaBot", route, log1, {
+        journal: {
+          state: "done",
+          entries: [
+            { kind: "message", role: "user", text: "sync prompt" },
+            { kind: "message", role: "assistant", text: "synced reply" },
+          ],
+        },
+      });
+      const syncedReply = log1.forChannel(chA).find((r) => r.role === "agent" && r.text === "synced reply");
+      expect(syncedReply?.seq).toBe(4);
+      expect(log1.currentSeq()).toBe(4);
+
+      // Failed commit (channel_queue_full) must NOT advance currentSeq.
+      const queuedRows: ChatRow[] = Array.from({ length: 51 }, (_, i) => ({
+        id: `req-q-${String(i).padStart(4, "0")}`, agent: "BotA", channel: chB, title: "ChatB", source: "inbox",
+        role: "owner", status: "queued", text: "q", at: 11_000 + i,
+      }));
+      expect(() =>
+        log1.save(...queuedRows, {
+          id: "rep-abort-01", agent: "BotA", channel: chB, title: "ChatB", source: "inbox",
+          role: "agent", status: "received", text: "must rollback", at: 12_000,
+        }),
+      ).toThrow();
+      expect(log1.currentSeq()).toBe(4);
+
+      // Rotate past LIMIT=500 rows with owner rows (in batches <= 500) so ALL agent rows (seq 1..4) are evicted from rows[].
+      for (let batch = 0; batch < 2; batch++) {
+        const fillerOwners: ChatRow[] = Array.from({ length: 260 }, (_, i) => ({
+          id: `req-fill-${batch}-${String(i).padStart(4, "0")}`, agent: "BotA", channel: chB, title: "ChatB", source: "inbox",
+          role: "owner", status: "received", text: "f", at: 20_000 + batch * 1_000 + i,
+        }));
+        log1.save(...fillerOwners);
+      }
+      expect(log1.all().every((r) => r.seq === undefined)).toBe(true);
+      expect(log1.currentSeq()).toBe(4);
+
+      // Reload after restart: lastSeq=4 must be restored from disk even though rows[] has zero seq entries!
+      const log2 = new ChatLog(path);
+      expect(log2.currentSeq()).toBe(4);
+      log2.save({
+        id: "rep-after-rot", agent: "BotA", channel: chB, title: "ChatB", source: "inbox",
+        role: "agent", status: "received", text: "after rotation", at: 1_000,
+      });
+      expect(log2.find("rep-after-rot")?.seq).toBe(5);
+      expect(log2.currentSeq()).toBe(5);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  test("unmuting then rolling server clock back keeps accumulated muted replies suppressed across restarts and lets new replies through", async () => {
+  test("empty /api/summary always returns serverSeq=0 so Android can distinguish seq-capable servers", async () => {
+    const app = makeApp();
+    const empty = await getSummary(app);
+    expect(empty.chat).toEqual({ totalUnread: 0, latest: null, serverSeq: 0 });
+  });
+
+  test("R5 #1: 5 muted bots -> unmute -> -60m clock rollback -> restart -> +30m -> +70m catch-up stays 0 unread permanently", async () => {
+    const dir = makeTempDir();
+    const realNow = Date.now;
+    let clock = realNow() + 3_600_000;
+    Date.now = () => clock;
+    try {
+      const common = {
+        inboxStorePath: join(dir, "inbox.json"),
+        historyStorePath: join(dir, "history.json"),
+        chatReadStatePath: join(dir, "chat-read-state.json"),
+        inboxChannelsPath: join(dir, "inbox-channels.json"),
+        notifySettingsPath: join(dir, "notify-settings.json"),
+      };
+      const bots = ["Muted1", "Muted2", "Muted3", "Muted4", "Muted5"];
+      const app1 = makeApp(common);
+      app1.notifySettings.update({ showPreview: true, mutedAgents: bots });
+
+      for (let i = 0; i < bots.length; i++) {
+        clock += 1_000;
+        await createReply(app1, app1.token, {
+          agent: bots[i]!,
+          channelId: `ch-r5-1-${i}`,
+          session: `muted-session-${i}`,
+          reqId: `req-r5-1-${i}`,
+          repId: `rep-r5-1-${i}`,
+          text: `muted${i + 1}`,
+        });
+      }
+      expect((await getSummary(app1)).chat).toEqual({ totalUnread: 0, latest: null, serverSeq: 5 });
+
+      // Unmute all 5 bots at +1h clock.
+      clock += 1_000;
+      app1.notifySettings.update({ mutedAgents: [] });
+      expect((await getSummary(app1)).chat).toEqual({ totalUnread: 0, latest: null, serverSeq: 5 });
+
+      // Roll server clock back 60 minutes and restart.
+      clock -= 3_600_000;
+      const app2 = makeApp(common);
+      expect((await getSummary(app2)).chat).toEqual({ totalUnread: 0, latest: null, serverSeq: 5 });
+
+      // +30 minutes: still 0.
+      clock += 1_800_000;
+      expect((await getSummary(app2)).chat).toEqual({ totalUnread: 0, latest: null, serverSeq: 5 });
+
+      // +70 minutes (past all original reply timestamps!): MUST STILL be 0 permanently.
+      clock += 2_400_000;
+      expect((await getSummary(app2)).chat).toEqual({ totalUnread: 0, latest: null, serverSeq: 5 });
+    } finally {
+      Date.now = realNow;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("R5 #2: unmute -> -60m clock rollback -> restart -> new replies in the SAME channel appear immediately with strict seq", async () => {
     const dir = makeTempDir();
     const realNow = Date.now;
     let clock = realNow() + 3_600_000;
@@ -466,76 +618,157 @@ describe("GET /api/summary chat reply preview & redaction", () => {
       const app1 = makeApp(common);
       app1.notifySettings.update({ showPreview: true, mutedAgents: ["ClockBot"] });
 
-      // Accumulate 5 unread replies while muted at +1h future clock.
-      let sharedChannel: string | undefined;
-      for (let i = 1; i <= 5; i++) {
-        clock += 1_000;
-        sharedChannel = await createReply(app1, app1.token, {
-          agent: "ClockBot",
-          channelId: "ch-rollback-mute",
-          session: "ミュート中チャット",
-          reqId: `req-rb-m-${i}`,
-          repId: `rep-rb-m-${i}`,
-          text: `ミュート中の過去返信${i}`,
-          channelKey: sharedChannel,
-        });
-      }
-      expect((await getSummary(app1)).chat).toEqual({ totalUnread: 0, latest: null });
+      // Reply arrives in sharedChannel while muted at +1h clock.
+      clock += 1_000;
+      const sharedChannel = await createReply(app1, app1.token, {
+        agent: "ClockBot",
+        channelId: "ch-r5-2-same",
+        session: "同一チャット",
+        reqId: "req-r5-2-muted",
+        repId: "rep-r5-2-muted",
+        text: "ミュート中の返信",
+      });
 
-      // Unmute at +1h clock: still 0 unread in /api/summary.
+      // Unmute, roll clock back 60m, restart.
       clock += 1_000;
       app1.notifySettings.update({ mutedAgents: [] });
-      expect((await getSummary(app1)).chat).toEqual({ totalUnread: 0, latest: null });
-
-      // Roll server clock back by 1 hour: accumulated muted replies must STILL stay suppressed (0 unread).
       clock -= 3_600_000;
-      const afterRollback = await getSummary(app1);
-      expect(afterRollback.chat).toEqual({ totalUnread: 0, latest: null });
-
-      // Older sanitizeNotifySettings reads notify-settings.json containing unmutedFutureCap cleanly.
-      const rawDisk = JSON.parse(readFileSync(join(dir, "notify-settings.json"), "utf8")) as Record<string, unknown>;
-      expect(rawDisk.unmutedFutureCap).toBeDefined();
-      expect(sanitizeNotifySettings(rawDisk).ok).toBe(true);
-
-      // Server restart reloads unmutedAt + unmutedFutureCap and still suppresses the 5 muted replies.
       const app2 = makeApp(common);
-      expect((await getSummary(app2)).chat).toEqual({ totalUnread: 0, latest: null });
+      expect((await getSummary(app2)).chat).toEqual({ totalUnread: 0, latest: null, serverSeq: 1 });
 
-      // A brand-new reply arriving at the post-rollback clock appears as totalUnread=1 with its own text.
-      clock += 2_000;
-      const freshChannel = await createReply(app2, app2.token, {
+      // 1 minute after rollback, a NEW reply arrives in the SAME channel (max(now, lastAt+1) gives a future `at`!).
+      clock += 60_000;
+      await createReply(app2, app2.token, {
         agent: "ClockBot",
-        channelId: "ch-rollback-fresh",
-        session: "戻し後チャット",
-        reqId: "req-rb-fresh-1",
-        repId: "rep-rb-fresh-1",
-        text: "戻し後の新着返信",
+        channelId: "ch-r5-2-same",
+        session: "同一チャット",
+        reqId: "req-r5-2-fresh1",
+        repId: "rep-r5-2-fresh1",
+        text: "戻し後の同一チャット新着1",
+        channelKey: sharedChannel,
       });
-      clock += 10;
-      const afterFresh = await getSummary(app2);
-      expect(afterFresh.chat?.totalUnread).toBe(1);
-      expect(afterFresh.chat?.channels).toHaveLength(1);
-      expect(afterFresh.chat?.latest).toMatchObject({
-        agent: "ClockBot",
-        channelKey: freshChannel,
-        text: "戻し後の新着返信",
-      });
-      expect(JSON.stringify(afterFresh.chat)).not.toContain("ミュート中の過去返信");
 
-      // Re-muting and unmuting after clock catches up clears stale unmutedFutureCap for that agent.
-      clock += 3_700_000;
-      app2.notifySettings.update({ mutedAgents: ["ClockBot"] });
+      // Immediately visible as 1 unread (NOT 0, NOT 2) with seq=2.
+      const after1 = await getSummary(app2);
+      expect(after1.chat?.totalUnread).toBe(1);
+      expect(after1.chat?.serverSeq).toBe(2);
+      expect(after1.chat?.channels).toHaveLength(1);
+      expect(after1.chat?.latest).toMatchObject({
+        agent: "ClockBot",
+        channelKey: sharedChannel,
+        text: "戻し後の同一チャット新着1",
+        seq: 2,
+      });
+      expect(JSON.stringify(after1.chat)).not.toContain("ミュート中の返信");
+
+      // 2nd new reply in the SAME channel while clock is still rolled back -> totalUnread=2, seq=3.
       clock += 1_000;
-      app2.notifySettings.update({ mutedAgents: [] });
-      const rawAfterReUnmute = JSON.parse(readFileSync(join(dir, "notify-settings.json"), "utf8")) as Record<string, unknown>;
-      expect(rawAfterReUnmute.unmutedFutureCap).toBeUndefined();
+      await createReply(app2, app2.token, {
+        agent: "ClockBot",
+        channelId: "ch-r5-2-same",
+        session: "同一チャット",
+        reqId: "req-r5-2-fresh2",
+        repId: "rep-r5-2-fresh2",
+        text: "戻し後の同一チャット新着2",
+        channelKey: sharedChannel,
+      });
+      const after2 = await getSummary(app2);
+      expect(after2.chat?.totalUnread).toBe(2);
+      expect(after2.chat?.serverSeq).toBe(3);
+      expect(after2.chat?.latest?.seq).toBe(3);
+      expect(after2.chat?.latest?.text).toBe("戻し後の同一チャット新着2");
+
+      // Clock catches up +70m: muted reply still excluded (stays 2, never jumps to 3).
+      clock += 4_200_000;
+      const afterCatchup = await getSummary(app2);
+      expect(afterCatchup.chat?.totalUnread).toBe(2);
+      expect(afterCatchup.chat?.latest?.seq).toBe(3);
     } finally {
       Date.now = realNow;
       rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  test("with 35 future unread channels after clock rollback, /api/summary prioritizes non-future new replies at the front", async () => {
+  test("v0.6.1 legacy seq=0 reply while muted stays suppressed after unmute (unmutedSeq=0) while seq=1 alerts", async () => {
+    const dir = makeTempDir();
+    try {
+      const historyPath = join(dir, "history.json");
+      const msgPath = `${historyPath}.messages`;
+      const chKey = "c".repeat(32);
+      // Seed v0.6.1 ledger with an unread agent reply lacking `seq` (treated as seq=0).
+      writeFileSync(
+        msgPath,
+        JSON.stringify({
+          v: 1,
+          rows: [
+            { id: "req-v61-01", agent: "LegacyBot", channel: chKey, title: "旧チャット", source: "inbox", role: "owner", status: "received", text: "hi", at: 1_000 },
+            { id: "rep-v61-01", agent: "LegacyBot", channel: chKey, title: "旧チャット", source: "inbox", role: "agent", replyTo: "req-v61-01", status: "received", text: "旧返信", at: 2_000 },
+          ],
+        }) + "\n",
+      );
+      const notifyPath = join(dir, "notify-settings.json");
+      writeFileSync(notifyPath, JSON.stringify({ v: 1, showPreview: true, batchThreshold: 1, batchMaxWaitMin: 30, mutedAgents: ["LegacyBot"], updatedAt: 1_500 }) + "\n");
+
+      const app = makeApp({
+        inboxStorePath: join(dir, "inbox.json"),
+        historyStorePath: historyPath,
+        chatReadStatePath: join(dir, "chat-read-state.json"),
+        inboxChannelsPath: join(dir, "inbox-channels.json"),
+        notifySettingsPath: notifyPath,
+      });
+
+      // Unmute while currentSeq === 0 -> unmutedSeq["legacybot"] = 0 suppresses legacy seq=0 reply.
+      app.notifySettings.update({ mutedAgents: [] });
+      expect(app.notifySettings.unmutedSeqFor("LegacyBot")).toBe(0);
+      expect((await getSummary(app)).chat).toEqual({ totalUnread: 0, latest: null, serverSeq: 0 });
+
+      // Reload from disk: unmutedSeq=0 must survive sanitizeUnmutedSeq (0 must not be dropped!).
+      const reloaded = new NotifySettingsStore({ path: notifyPath });
+      expect(reloaded.unmutedSeqFor("LegacyBot")).toBe(0);
+      expect(reloaded.isSuppressedByUnmute("LegacyBot", 0)).toBe(true);
+      expect(reloaded.isSuppressedByUnmute("LegacyBot", 1)).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("P3-2: re-muting removes unmutedSeq entry and 200x60-char bot names stay under 32 KiB without 413", () => {
+    const dir = makeTempDir();
+    try {
+      const path = join(dir, "notify-settings.json");
+      let seq = 10;
+      const store = new NotifySettingsStore({ path, currentChatSeq: () => seq });
+
+      // Single bot mute -> unmute -> re-mute removes unmutedSeq key from disk.
+      store.update({ mutedAgents: ["CleanupBot"] });
+      store.update({ mutedAgents: [] });
+      expect(store.unmutedSeqFor("CleanupBot")).toBe(10);
+      expect((JSON.parse(readFileSync(path, "utf8")) as { unmutedSeq?: Record<string, number> }).unmutedSeq?.cleanupbot).toBe(10);
+      store.update({ mutedAgents: ["CleanupBot"] });
+      expect(store.unmutedSeqFor("CleanupBot")).toBeUndefined();
+      expect((JSON.parse(readFileSync(path, "utf8")) as { unmutedSeq?: Record<string, number> }).unmutedSeq).toBeUndefined();
+
+      // 200 bots with 60-char names: mute -> unmute -> re-mute -> unmute never hits 413 (> 32 KiB).
+      const longBots = Array.from({ length: 200 }, (_, i) => `Bot${String(i).padStart(3, "0")}_${"x".repeat(53)}`);
+      expect(longBots[0]!.length).toBe(60);
+      store.update({ mutedAgents: longBots });
+      seq = 500;
+      store.update({ mutedAgents: [] });
+      const rawUnmuted = readFileSync(path, "utf8");
+      expect(Buffer.byteLength(rawUnmuted, "utf8")).toBeLessThan(NOTIFY_SETTINGS_MAX_BYTES);
+      expect(sanitizeNotifySettings(JSON.parse(rawUnmuted)).ok).toBe(true);
+
+      // Re-muting all 200 clears unmutedSeq completely and stays well below 32 KiB.
+      store.update({ mutedAgents: longBots });
+      const rawRemuted = readFileSync(path, "utf8");
+      expect(Buffer.byteLength(rawRemuted, "utf8")).toBeLessThan(NOTIFY_SETTINGS_MAX_BYTES);
+      expect((JSON.parse(rawRemuted) as { unmutedSeq?: Record<string, number> }).unmutedSeq).toBeUndefined();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("with 35 future unread channels after clock rollback, /api/summary orders strictly by seq desc and reports overflowLatestSeq", async () => {
     const realNow = Date.now;
     let clock = realNow() + 3_600_000;
     Date.now = () => clock;
@@ -543,7 +776,7 @@ describe("GET /api/summary chat reply preview & redaction", () => {
       const app = makeApp();
       app.notifySettings.update({ showPreview: true });
 
-      // Create 35 unread channels while clock is +1h ahead.
+      // Create 35 unread channels while clock is +1h ahead (seq 1..35).
       for (let i = 0; i < 35; i++) {
         clock += 100;
         await createReply(app, app.token, {
@@ -559,8 +792,10 @@ describe("GET /api/summary chat reply preview & redaction", () => {
       expect(beforeRollback.chat?.totalChannels).toBe(35);
       expect(beforeRollback.chat?.channels).toHaveLength(32);
       expect(beforeRollback.chat?.complete).toBe(false);
+      expect(beforeRollback.chat?.serverSeq).toBe(35);
+      expect(beforeRollback.chat?.overflowLatestSeq).toBe(3);
 
-      // Roll clock back 1 hour and send 10 new replies.
+      // Roll clock back 1 hour and send 10 new replies (seq 36..45).
       clock -= 3_600_000;
       const freshKeys: string[] = [];
       for (let i = 0; i < 10; i++) {
@@ -581,11 +816,14 @@ describe("GET /api/summary chat reply preview & redaction", () => {
       expect(after10.chat?.totalChannels).toBe(45);
       expect(after10.chat?.channels).toHaveLength(32);
       expect(after10.chat?.complete).toBe(false);
-      // All 10 post-rollback replies must lead channels (newest-first) ahead of future-dated ones.
+      expect(after10.chat?.serverSeq).toBe(45);
+      expect(after10.chat?.overflowLatestSeq).toBe(13);
+      // All 10 post-rollback replies lead channels (seq 45..36) ahead of future-dated ones (seq 35..14).
       expect(after10.chat?.channels?.slice(0, 10).map((c) => c.channelKey)).toEqual(freshKeys.slice().reverse());
+      expect(after10.chat?.channels?.slice(0, 10).map((c) => c.seq)).toEqual([45, 44, 43, 42, 41, 40, 39, 38, 37, 36]);
       expect(after10.chat?.latest?.channelKey).toBe(freshKeys[9]);
 
-      // Send 25 more post-rollback replies (35 total post-rollback): all 32 listed + overflowLatestAt are non-future.
+      // Send 25 more post-rollback replies (seq 46..70): top 32 are seq 70..39, overflowLatestSeq is 38.
       for (let i = 10; i < 35; i++) {
         clock += 100;
         freshKeys.push(
@@ -603,12 +841,106 @@ describe("GET /api/summary chat reply preview & redaction", () => {
       const after35 = await getSummary(app);
       expect(after35.chat?.channels).toHaveLength(32);
       expect(after35.chat?.complete).toBe(false);
+      expect(after35.chat?.serverSeq).toBe(70);
+      expect(after35.chat?.overflowLatestSeq).toBe(38);
       for (const ch of after35.chat?.channels ?? []) {
         expect(ch.agent.startsWith("FreshBot")).toBe(true);
-        expect(ch.at).toBeLessThanOrEqual(after35.serverTime);
       }
-      expect(after35.chat?.overflowLatestAt).toBeDefined();
-      expect(after35.chat!.overflowLatestAt!).toBeLessThanOrEqual(after35.serverTime);
+    } finally {
+      Date.now = realNow;
+    }
+  });
+
+  test("R5 #4 & #5 real createApp: 45-channel rollback+catchup+read keeps serverSeq=45 and 2-channel rollback+same-chat reply leads with seq=3", async () => {
+    const realNow = Date.now;
+    let clock = realNow() + 3_600_000;
+    Date.now = () => clock;
+    try {
+      // R5 #4: 45 unread channels (seq 1..45) -> -59m -> +70m -> mark top 15 read -> remaining 30 have seq 30..1 <= 45.
+      const app4 = makeApp();
+      app4.notifySettings.update({ showPreview: true });
+      const keys: string[] = [];
+      for (let i = 1; i <= 45; i++) {
+        clock += 1_000;
+        keys.push(
+          await createReply(app4, app4.token, {
+            agent: `Bot${i}`,
+            channelId: `ch-r5-4-${i}`,
+            session: `s-${i}`,
+            reqId: `req-r5-4-${String(i).padStart(3, "0")}`,
+            repId: `rep-r5-4-${String(i).padStart(3, "0")}`,
+            text: `msg-${i}`,
+          }),
+        );
+      }
+      const base45 = await getSummary(app4);
+      expect(base45.chat?.serverSeq).toBe(45);
+      expect(base45.chat?.overflowLatestSeq).toBe(13);
+
+      clock -= 59 * 60_000;
+      expect((await getSummary(app4)).chat?.serverSeq).toBe(45);
+      clock += 70 * 60_000;
+      // Mark top 15 (seq 45..31) read via /api/agent/read.
+      const browserHeaders = { host: HOST, origin: ORIGIN, "x-swipedeck-token": app4.token, "content-type": "application/json" };
+      for (let i = 45; i >= 31; i--) {
+        const res = await app4.fetch(
+          new Request(`${ORIGIN}/api/agent/read`, {
+            method: "POST",
+            headers: browserHeaders,
+            body: JSON.stringify({ channelKey: keys[i - 1]! }),
+          }),
+        );
+        expect(res.status).toBe(200);
+      }
+      const afterRead = await getSummary(app4);
+      expect(afterRead.chat?.serverSeq).toBe(45);
+      expect(afterRead.chat?.complete).toBe(true);
+      expect(afterRead.chat?.channels).toHaveLength(30);
+      expect(afterRead.chat?.channels?.every((c) => (c.seq ?? 0) <= 45)).toBe(true);
+
+      // R5 #5: 2 unread channels (ch1 at T-5m seq=1, ch2 at T-1s seq=2) -> -29m -> new reply in ch1 -> at=(T-5m)+1 < ch2.at, seq=3 leads!
+      const app5 = makeApp();
+      app5.notifySettings.update({ showPreview: true });
+      const t = realNow() + 3_600_000;
+      clock = t - 300_000;
+      const ch1 = await createReply(app5, app5.token, {
+        agent: "Bot1",
+        channelId: "ch-r5-5-1",
+        session: "s1",
+        reqId: "req-r5-5-1a",
+        repId: "rep-r5-5-1a",
+        text: "old-1",
+      });
+      clock = t - 1_000;
+      const ch2 = await createReply(app5, app5.token, {
+        agent: "Bot2",
+        channelId: "ch-r5-5-2",
+        session: "s2",
+        reqId: "req-r5-5-2a",
+        repId: "rep-r5-5-2a",
+        text: "old-2",
+      });
+      const base2 = await getSummary(app5);
+      expect(base2.chat?.serverSeq).toBe(2);
+      expect(base2.chat?.channels?.map((c) => c.channelKey)).toEqual([ch2, ch1]);
+
+      // Roll back 29m and send new reply to existing unread ch1.
+      clock = t - 29 * 60_000;
+      await createReply(app5, app5.token, {
+        agent: "Bot1",
+        channelId: "ch-r5-5-1",
+        session: "s1",
+        reqId: "req-r5-5-1b",
+        repId: "rep-r5-5-1b",
+        text: "new-1-after-rollback",
+        channelKey: ch1,
+      });
+      const afterNew = await getSummary(app5);
+      expect(afterNew.chat?.serverSeq).toBe(3);
+      expect(afterNew.chat?.channels?.map((c) => c.channelKey)).toEqual([ch1, ch2]);
+      expect(afterNew.chat?.channels?.[0]?.seq).toBe(3);
+      expect(afterNew.chat?.channels?.[0]?.at).toBeLessThan(afterNew.chat!.channels![1]!.at);
+      expect(afterNew.chat?.channels?.[0]?.text).toBe("new-1-after-rollback");
     } finally {
       Date.now = realNow;
     }

@@ -29,6 +29,8 @@ class NotificationPrefsStore(context: Context) {
                 // Re-enabling after OFF must re-baseline on the next check without bursting offline replies.
                 remove(KEY_CHAT_NOTIFIED_AT)
                 remove(KEY_CHAT_BASELINE_AT)
+                remove(KEY_CHAT_NOTIFIED_SEQ)
+                remove(KEY_CHAT_BASELINE_SEQ)
                 remove(KEY_CHAT_POSTED_MAP)
                 remove(KEY_CHAT_POSTED_CHANNEL)
                 remove(KEY_CHAT_POSTED_AT)
@@ -95,6 +97,14 @@ class NotificationPrefsStore(context: Context) {
                 if (at > 0L) notifiedAt[key] = at
             }
         }
+        val notifiedSeq = LinkedHashMap<String, Long>()
+        runCatching {
+            val json = JSONObject(prefs.getString(KEY_CHAT_NOTIFIED_SEQ, null) ?: "{}")
+            for (key in json.keys()) {
+                val seq = json.optLong(key, 0L)
+                if (seq > 0L) notifiedSeq[key] = seq
+            }
+        }
         val posted = LinkedHashMap<String, Long>()
         val rawPosted = prefs.getString(KEY_CHAT_POSTED_MAP, null)
         if (rawPosted != null) {
@@ -115,23 +125,40 @@ class NotificationPrefsStore(context: Context) {
             prefs.contains(KEY_CHAT_NOTIFIED_AT) -> 0L
             else -> null
         }
-        return ChatDedupState(notifiedAt = notifiedAt, posted = posted, baselineAt = baselineAt)
+        val baselineSeq = if (prefs.contains(KEY_CHAT_BASELINE_SEQ)) {
+            prefs.getLong(KEY_CHAT_BASELINE_SEQ, -1L).takeIf { it >= 0L }
+        } else {
+            null
+        }
+        return ChatDedupState(
+            notifiedAt = notifiedAt,
+            posted = posted,
+            baselineAt = baselineAt,
+            notifiedSeq = notifiedSeq,
+            baselineSeq = baselineSeq,
+        )
     }
 
     /** Persists chat dedup state. Uses synchronous `commit()` on background checks (`sync = true`). */
     fun saveChatDedupState(state: ChatDedupState, sync: Boolean = true) {
-        // No baseline yet: writing anything would make the next check look like a later one.
-        val baselineAt = state.baselineAt ?: return
-        val protectedKeys = state.posted.keys +
-            ChatNotificationDeduper.OVERFLOW_CHANNEL_KEY +
-            ChatNotificationDeduper.ROLLBACK_CAP_KEY
-        val notifiedJson = JSONObject()
-        for ((key, at) in ChatNotificationDeduper.boundChannels(state.notifiedAt, protectedKeys)) notifiedJson.put(key, at)
+        // No baseline yet (neither seq nor legacy): writing anything would make the next check look like a later one.
+        if (state.baselineAt == null && state.baselineSeq == null) return
+        val protectedKeys = state.posted.keys + ChatNotificationDeduper.OVERFLOW_CHANNEL_KEY
         val postedJson = JSONObject()
         for ((key, at) in ChatNotificationDeduper.boundChannels(state.posted, protectedKeys)) postedJson.put(key, at)
         prefs.edit().apply {
-            putString(KEY_CHAT_NOTIFIED_AT, notifiedJson.toString())
-            putLong(KEY_CHAT_BASELINE_AT, baselineAt)
+            if (state.baselineAt != null) {
+                val notifiedJson = JSONObject()
+                for ((key, at) in ChatNotificationDeduper.boundChannels(state.notifiedAt, protectedKeys)) notifiedJson.put(key, at)
+                putString(KEY_CHAT_NOTIFIED_AT, notifiedJson.toString())
+                putLong(KEY_CHAT_BASELINE_AT, state.baselineAt)
+            }
+            if (state.baselineSeq != null) {
+                val notifiedSeqJson = JSONObject()
+                for ((key, seq) in ChatNotificationDeduper.boundChannels(state.notifiedSeq, protectedKeys)) notifiedSeqJson.put(key, seq)
+                putString(KEY_CHAT_NOTIFIED_SEQ, notifiedSeqJson.toString())
+                putLong(KEY_CHAT_BASELINE_SEQ, state.baselineSeq)
+            }
             putString(KEY_CHAT_POSTED_MAP, postedJson.toString())
             remove(KEY_CHAT_POSTED_CHANNEL)
             remove(KEY_CHAT_POSTED_AT)
@@ -142,6 +169,8 @@ class NotificationPrefsStore(context: Context) {
         prefs.edit()
             .remove(KEY_CHAT_NOTIFIED_AT)
             .remove(KEY_CHAT_BASELINE_AT)
+            .remove(KEY_CHAT_NOTIFIED_SEQ)
+            .remove(KEY_CHAT_BASELINE_SEQ)
             .remove(KEY_CHAT_POSTED_MAP)
             .remove(KEY_CHAT_POSTED_CHANNEL)
             .remove(KEY_CHAT_POSTED_AT)
@@ -176,6 +205,8 @@ class NotificationPrefsStore(context: Context) {
         private const val KEY_NOTIFIED_IDS_COVER_ALL = "notified_ids_cover_all"
         private const val KEY_CHAT_NOTIFIED_AT = "chat_notified_at"
         private const val KEY_CHAT_BASELINE_AT = "chat_baseline_at"
+        private const val KEY_CHAT_NOTIFIED_SEQ = "chat_notified_seq"
+        private const val KEY_CHAT_BASELINE_SEQ = "chat_baseline_seq"
         private const val KEY_CHAT_POSTED_MAP = "chat_posted_map"
         private const val KEY_CHAT_POSTED_CHANNEL = "chat_posted_channel"
         private const val KEY_CHAT_POSTED_AT = "chat_posted_at"
