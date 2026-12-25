@@ -7,8 +7,8 @@
 @font-face {
   font-family: "SD terminal"; src: url("/brand/terminal.woff2") format("woff2"); font-weight: 100 800; font-display: swap;
 }
-[data-logo="eight"] { --logo-font: 400 12px/1.3 "SD pixel",monospace; --logo-case:uppercase; --logo-space:0; }
-[data-logo="terminal"] { --logo-font: 650 18px/1.2 "SD terminal",monospace; --logo-case:lowercase; --logo-space:-.055em; }
+[data-logo="eight"] { --logo-font: 400 12px/1.3 "SD pixel",monospace; --logo-case:uppercase; --logo-space:0; --logo-duck-weight:400; --logo-duck-space:0; --logo-duck-gap:0; }
+[data-logo="terminal"] { --logo-font: 480 18px/1.2 "SD terminal",monospace; --logo-case:lowercase; --logo-space:-.045em; --logo-duck-weight:760; --logo-duck-space:-.05em; --logo-duck-gap:0; }
 #logoPreview[data-logo="eight"] { font-size: 10px !important; }
 :is([data-design-choice="eight"], [data-preview="eight"]) .design-swatch { background:#3B2B72; color:#FFDD62 !important; }
 :is([data-design-choice="terminal"], [data-preview="terminal"]) .design-swatch { background:#10241C; color:#89FFB5 !important; }

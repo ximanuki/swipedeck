@@ -1100,8 +1100,8 @@ describe("skin-init.js (generated from src/client/skin-init.ts), legacy migratio
       theme_color: string;
       icons: Array<{ src: string; sizes: string; type: string; purpose: string }>;
     };
-    expect(manifest.name).toBe("SwipeDeck");
-    expect(manifest.short_name).toBe("SwipeDeck");
+    expect(manifest.name).toBe("SwipeDuck");
+    expect(manifest.short_name).toBe("SwipeDuck");
     expect(manifest.description).toBe("AI エージェントの質問をまとめて、スマホや PC から回答");
     expect(manifest.background_color).toBe("#080809");
     expect(manifest.theme_color).toBe("#080809");

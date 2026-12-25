@@ -1,6 +1,6 @@
 {
-  "name": "SwipeDeck",
-  "short_name": "SwipeDeck",
+  "name": "SwipeDuck",
+  "short_name": "SwipeDuck",
   "description": "AI エージェントの質問をまとめて、スマホや PC から回答",
   "id": "/",
   "start_url": "/",
