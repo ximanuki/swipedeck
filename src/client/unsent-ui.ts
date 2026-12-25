@@ -23,6 +23,7 @@ import {
 
 const LOAD_SHOW_DELAY_MS = 300;
 const LOAD_MIN_HOLD_MS = 500;
+const MAX_ROW_SEQ_ENTRIES = 200;
 
 export interface RecoveryUiDeps {
   journal: UnsentJournal;
@@ -59,13 +60,19 @@ function kindLabel(kind: UnsentRecord["kind"]): string {
 }
 
 /** Runs an async check while observing 300ms delay / 500ms minimum hold on the button's busy state. */
-async function withCalmBusy(btn: HTMLButtonElement, idleLabel: string, run: () => Promise<void>): Promise<void> {
+async function withCalmBusy(
+  btn: HTMLButtonElement,
+  idleLabel: string | (() => string),
+  run: () => Promise<void>,
+  isCurrent: () => boolean = () => true,
+): Promise<void> {
   const originalWidth = btn.getBoundingClientRect?.().width ?? 0;
   if (originalWidth > 0) btn.style.minWidth = `${Math.ceil(originalWidth)}px`;
   btn.disabled = true;
   btn.setAttribute("aria-busy", "true");
   let shownAt = 0;
   const showTimer = window.setTimeout(() => {
+    if (!isCurrent()) return;
     shownAt = Date.now();
     btn.classList.add("is-checking");
     btn.textContent = t("recovery.checking");
@@ -74,17 +81,19 @@ async function withCalmBusy(btn: HTMLButtonElement, idleLabel: string, run: () =
     await run();
   } finally {
     window.clearTimeout(showTimer);
-    if (shownAt > 0) {
+    if (shownAt > 0 && isCurrent()) {
       const elapsed = Date.now() - shownAt;
       if (elapsed < LOAD_MIN_HOLD_MS) {
         await new Promise((r) => window.setTimeout(r, LOAD_MIN_HOLD_MS - elapsed));
       }
     }
-    btn.classList.remove("is-checking");
-    btn.textContent = idleLabel;
-    btn.disabled = false;
-    btn.removeAttribute("aria-busy");
-    btn.style.minWidth = "";
+    if (isCurrent()) {
+      btn.classList.remove("is-checking");
+      btn.textContent = typeof idleLabel === "function" ? idleLabel() : idleLabel;
+      btn.disabled = false;
+      btn.removeAttribute("aria-busy");
+      btn.style.minWidth = "";
+    }
   }
 }
 
@@ -101,7 +110,36 @@ export function initRecoveryUi(deps: RecoveryUiDeps): RecoveryUiController {
   let items: ReconciledItem[] = [];
   let bannerAnnounced = false;
   let lastBannerText = "";
-  let reconcileSeq = 0;
+
+  // Unified monotonic generation counter shared across batch reconciliation,
+  // single-row inflight rechecks, dismissals, storage syncs, and auth blocks.
+  let opSeq = 0;
+  let latestBatchSeq = 0;
+  let authBlockedSeq = 0;
+  const rowSeq = new Map<string, number>();
+  const checkingRows = new Map<string, { seq: number; showingLabel: boolean }>();
+  let recheckAllSeq = 0;
+
+  function setRowSeq(requestId: string, seq: number): void {
+    const prev = rowSeq.get(requestId) ?? 0;
+    if (seq < prev) return;
+    rowSeq.delete(requestId);
+    rowSeq.set(requestId, seq);
+    if (rowSeq.size > MAX_ROW_SEQ_ENTRIES) {
+      const oldest = rowSeq.keys().next().value;
+      if (oldest !== undefined) rowSeq.delete(oldest);
+    }
+  }
+
+  function findRowCheckBtn(requestId: string): HTMLButtonElement | null {
+    const rows = itemsEl.querySelectorAll("[data-testid=recovery-row]");
+    for (const row of Array.from(rows) as HTMLElement[]) {
+      if (row.dataset.requestId === requestId) {
+        return row.querySelector("[data-testid=recovery-check-inflight]") as HTMLButtonElement | null;
+      }
+    }
+    return null;
+  }
 
   const isOpen = (): boolean => dialog.open;
   const hasItems = (): boolean => items.length > 0;
@@ -155,6 +193,8 @@ export function initRecoveryUi(deps: RecoveryUiDeps): RecoveryUiController {
 
   function dismissOne(requestId: string): void {
     deps.journal.remove(requestId);
+    setRowSeq(requestId, ++opSeq);
+    checkingRows.delete(requestId);
     items = items.filter((i) => i.record.requestId !== requestId);
     renderPill();
     renderDialog();
@@ -162,7 +202,13 @@ export function initRecoveryUi(deps: RecoveryUiDeps): RecoveryUiController {
   }
 
   function dismissAll(): void {
-    for (const item of items) deps.journal.remove(item.record.requestId);
+    const seq = ++opSeq;
+    latestBatchSeq = seq;
+    checkingRows.clear();
+    for (const item of items) {
+      deps.journal.remove(item.record.requestId);
+      setRowSeq(item.record.requestId, seq);
+    }
     items = [];
     renderPill();
     renderDialog();
@@ -170,51 +216,122 @@ export function initRecoveryUi(deps: RecoveryUiDeps): RecoveryUiController {
   }
 
   async function recheckInflight(item: ReconciledItem, btn: HTMLButtonElement): Promise<void> {
-    await withCalmBusy(btn, t("recovery.act.checkAgain"), async () => {
+    const requestId = item.record.requestId;
+    const s = ++opSeq;
+    setRowSeq(requestId, s);
+    const checkState = { seq: s, showingLabel: false };
+    checkingRows.set(requestId, checkState);
+
+    const originalWidth = btn.getBoundingClientRect?.().width ?? 0;
+    if (originalWidth > 0) btn.style.minWidth = `${Math.ceil(originalWidth)}px`;
+    btn.disabled = true;
+    btn.setAttribute("aria-busy", "true");
+
+    let shownAt = 0;
+    const showTimer = window.setTimeout(() => {
+      if (checkingRows.get(requestId)?.seq !== s) return;
+      shownAt = Date.now();
+      checkState.showingLabel = true;
+      const activeBtn = findRowCheckBtn(requestId) ?? btn;
+      activeBtn.classList.add("is-checking");
+      activeBtn.textContent = t("recovery.checking");
+    }, LOAD_SHOW_DELAY_MS);
+
+    try {
       const res = await recheckInflightOutcome(item.record, deps.fetchOutcome);
+
+      window.clearTimeout(showTimer);
+      if (shownAt > 0 && checkingRows.get(requestId)?.seq === s) {
+        const elapsed = Date.now() - shownAt;
+        if (elapsed < LOAD_MIN_HOLD_MS) {
+          await new Promise((r) => window.setTimeout(r, LOAD_MIN_HOLD_MS - elapsed));
+        }
+      }
+
       if (res.kind === "auth_blocked") {
+        const a = ++opSeq;
+        authBlockedSeq = a;
+        latestBatchSeq = a;
+        checkingRows.clear();
         items = [];
         renderPill();
         renderDialog();
         if (dialog.open) dialog.close();
         return;
       }
-      const stillInJournal = deps.journal.list().some((r) => r.requestId === item.record.requestId);
-      if (!stillInJournal) {
-        items = items.filter((i) => i.record.requestId !== item.record.requestId);
-        renderPill();
-        renderDialog();
-        if (items.length === 0 && dialog.open) dialog.close();
-        return;
-      }
+
       if (res.kind === "sent") {
-        deps.journal.remove(item.record.requestId);
-        items = items.filter((i) => i.record.requestId !== item.record.requestId);
-        renderPill();
-        renderDialog();
-        if (items.length === 0 && dialog.open) dialog.close();
-        deps.showBanner(
-          t("recovery.alreadySent", { bot: resolveAgentDisplayName(item.record.bot), n: item.record.itemNumber }),
-          "ok",
-          4500,
-        );
+        const wasInJournal = deps.journal.list().some((r) => r.requestId === requestId);
+        deps.journal.remove(requestId);
+        setRowSeq(requestId, ++opSeq);
+        if (checkingRows.get(requestId)?.seq === s) checkingRows.delete(requestId);
+        const hadInItems = items.some((i) => i.record.requestId === requestId);
+        if (hadInItems) {
+          items = items.filter((i) => i.record.requestId !== requestId);
+          renderPill();
+          renderDialog();
+          if (items.length === 0 && dialog.open) dialog.close();
+        }
+        if (wasInJournal && s > authBlockedSeq) {
+          deps.showBanner(
+            t("recovery.alreadySent", { bot: resolveAgentDisplayName(item.record.bot), n: item.record.itemNumber }),
+            "ok",
+            4500,
+          );
+        }
         return;
       }
+
+      const liveIds = new Set(deps.journal.list().map((r) => r.requestId));
+      if (
+        s < latestBatchSeq ||
+        s < (rowSeq.get(requestId) ?? 0) ||
+        s <= authBlockedSeq ||
+        !liveIds.has(requestId)
+      ) {
+        if (!liveIds.has(requestId) && items.some((i) => i.record.requestId === requestId)) {
+          items = items.filter((i) => i.record.requestId !== requestId);
+          renderPill();
+          renderDialog();
+          if (items.length === 0 && dialog.open) dialog.close();
+        }
+        return;
+      }
+
+      if (checkingRows.get(requestId)?.seq === s) checkingRows.delete(requestId);
       items = items.map((x) =>
-        x.record.requestId === item.record.requestId
+        x.record.requestId === requestId
           ? { ...x, status: res.status, canOpenCard: false }
           : x,
       );
       renderPill();
       renderDialog();
-    });
+    } finally {
+      window.clearTimeout(showTimer);
+      if (checkingRows.get(requestId)?.seq === s) {
+        checkingRows.delete(requestId);
+        const activeBtn = findRowCheckBtn(requestId) ?? btn;
+        activeBtn.classList.remove("is-checking");
+        activeBtn.textContent = t("recovery.act.checkAgain");
+        activeBtn.disabled = false;
+        activeBtn.removeAttribute("aria-busy");
+        activeBtn.style.minWidth = "";
+      }
+    }
   }
 
-  async function recheckAll(btn: HTMLButtonElement, idleLabel: string): Promise<void> {
-    await withCalmBusy(btn, idleLabel, async () => {
-      await deps.reloadQueue().catch(() => {});
-      await reconcile({ announceBanner: false });
-    });
+  async function recheckAll(btn: HTMLButtonElement, idleLabel: string | (() => string)): Promise<void> {
+    const isFooterBtn = btn === recheckAllBtn;
+    const mySeq = isFooterBtn ? ++recheckAllSeq : 0;
+    await withCalmBusy(
+      btn,
+      idleLabel,
+      async () => {
+        await deps.reloadQueue().catch(() => {});
+        await reconcile({ announceBanner: false });
+      },
+      () => !isFooterBtn || recheckAllSeq === mySeq,
+    );
   }
 
   function renderDialog(): void {
@@ -288,10 +405,21 @@ export function initRecoveryUi(deps: RecoveryUiDeps): RecoveryUiController {
         }
         actions.append(makeBtn(t("recovery.act.dismiss"), "is-quiet", "recovery-dismiss", () => dismissOne(record.requestId)));
       } else if (status === "inflight") {
-        actions.append(
-          makeBtn(t("recovery.act.checkAgain"), "is-primary", "recovery-check-inflight", (btn) => {
+        const activeCheck = checkingRows.get(record.requestId);
+        const checkBtn = makeBtn(
+          activeCheck?.showingLabel ? t("recovery.checking") : t("recovery.act.checkAgain"),
+          activeCheck?.showingLabel ? "is-primary is-checking" : "is-primary",
+          "recovery-check-inflight",
+          (btn) => {
             void recheckInflight(item, btn);
-          }),
+          },
+        );
+        if (activeCheck) {
+          checkBtn.disabled = true;
+          checkBtn.setAttribute("aria-busy", "true");
+        }
+        actions.append(
+          checkBtn,
           makeBtn(t("recovery.act.dismiss"), "is-quiet", "recovery-dismiss", () => dismissOne(record.requestId)),
         );
       } else if (status === "unknown_delivery") {
@@ -341,6 +469,10 @@ export function initRecoveryUi(deps: RecoveryUiDeps): RecoveryUiController {
 
     const showRecheckAll = items.some((i) => i.status === "unreachable" || i.status === "inflight");
     const showDismissAll = items.length >= 2;
+    if (recheckAllBtn.getAttribute("aria-busy") !== "true") {
+      recheckAllBtn.textContent = t("recovery.recheckAll");
+    }
+    dismissAllBtn.textContent = t("recovery.dismissAll");
     recheckAllBtn.hidden = !showRecheckAll;
     dismissAllBtn.hidden = !showDismissAll;
     footEl.hidden = !showRecheckAll && !showDismissAll;
@@ -371,19 +503,26 @@ export function initRecoveryUi(deps: RecoveryUiDeps): RecoveryUiController {
 
   function syncFromStorage(): void {
     const liveIds = new Set(deps.journal.list().map((r) => r.requestId));
-    const next = items.filter((i) => liveIds.has(i.record.requestId));
-    if (next.length === items.length) return;
-    items = next;
+    const removed = items.filter((i) => !liveIds.has(i.record.requestId));
+    if (removed.length === 0) return;
+    const seq = ++opSeq;
+    for (const item of removed) {
+      setRowSeq(item.record.requestId, seq);
+      checkingRows.delete(item.record.requestId);
+    }
+    items = items.filter((i) => liveIds.has(i.record.requestId));
     renderPill();
     renderDialog();
     if (items.length === 0 && dialog.open) dialog.close();
   }
 
   async function reconcile(opts: { announceBanner?: boolean; queueOverride?: QueueSnapshot } = {}): Promise<void> {
-    const seq = ++reconcileSeq;
+    const seq = ++opSeq;
+    latestBatchSeq = seq;
     const records = deps.journal.list();
     if (records.length === 0) {
       if (items.length > 0) {
+        checkingRows.clear();
         items = [];
         renderPill();
         renderDialog();
@@ -414,14 +553,19 @@ export function initRecoveryUi(deps: RecoveryUiDeps): RecoveryUiController {
     const sentInflight: UnsentRecord[] = [];
     for (const rec of result.confirmedSent) {
       deps.journal.remove(rec.requestId);
+      setRowSeq(rec.requestId, ++opSeq);
       if (preLiveIds.has(rec.requestId) && (rec.phase === "sending" || rec.phase === "verifying")) {
         sentInflight.push(rec);
       }
     }
 
-    if (seq !== reconcileSeq) return;
+    if (seq < latestBatchSeq || seq <= authBlockedSeq) return;
 
     if (result.authBlocked) {
+      const a = ++opSeq;
+      authBlockedSeq = a;
+      latestBatchSeq = a;
+      checkingRows.clear();
       items = [];
       renderPill();
       renderDialog();
@@ -430,9 +574,24 @@ export function initRecoveryUi(deps: RecoveryUiDeps): RecoveryUiController {
     }
 
     // Re-read storage immediately before updating UI so rows dismissed or confirmed during
-    // reconciliation can never resurface.
+    // reconciliation can never resurface, and preserve rows superseded by a newer per-row op.
     const liveIds = new Set(deps.journal.list().map((r) => r.requestId));
-    items = result.items.filter((i) => liveIds.has(i.record.requestId));
+    const prevById = new Map(items.map((x) => [x.record.requestId, x]));
+    const merged: ReconciledItem[] = [];
+    for (const nextItem of result.items) {
+      const id = nextItem.record.requestId;
+      if (!liveIds.has(id)) continue;
+      if ((rowSeq.get(id) ?? 0) > seq) {
+        const existing = prevById.get(id);
+        if (existing) merged.push(existing);
+        continue;
+      }
+      merged.push(nextItem);
+    }
+    for (const [id, state] of checkingRows) {
+      if (!liveIds.has(id) || state.seq < seq) checkingRows.delete(id);
+    }
+    items = merged;
     renderPill();
     renderDialog();
     if (items.length === 0 && dialog.open) dialog.close();
@@ -462,7 +621,7 @@ export function initRecoveryUi(deps: RecoveryUiDeps): RecoveryUiController {
   closeBtn.addEventListener("click", () => closeDialog());
   itemsEl.addEventListener("scroll", () => syncScrollEdge(), { passive: true });
   bindBackdropDismiss(dialog, () => closeDialog());
-  recheckAllBtn.addEventListener("click", () => void recheckAll(recheckAllBtn, t("recovery.recheckAll")));
+  recheckAllBtn.addEventListener("click", () => void recheckAll(recheckAllBtn, () => t("recovery.recheckAll")));
   dismissAllBtn.addEventListener("click", () => dismissAll());
   window.addEventListener("storage", (e) => {
     if (e.key === UNSENT_STORAGE_KEY || e.key === null) syncFromStorage();

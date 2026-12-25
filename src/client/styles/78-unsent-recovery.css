@@ -231,12 +231,16 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
+  min-width: 0;
   font: 480 12px/1.4 var(--panel-type, var(--font-ui));
   color: var(--panel-sub, var(--ink-secondary));
 }
 .rec-bot {
   font-weight: 560;
   color: var(--panel-ink, var(--ink-primary));
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .rec-num {
   font-family: var(--font-mono);

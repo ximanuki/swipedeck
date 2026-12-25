@@ -299,7 +299,7 @@ export async function runUnsentRecoveryE2E(): Promise<void> {
     );
     expect(sends.filter((n) => n === 81).length === 1, `card 81 sent exactly once (${sends.join(",")})`);
     expect(errors1.length === 0 && errors2.length === 0, `no pageerrors (${errors1.concat(errors2).join("; ")})`);
-    console.log("  [1/9] crash in 8s undo + free-text notice + manual resend OK");
+    console.log("  [1/10] crash in 8s undo + free-text notice + manual resend OK");
 
     // =========================================================================
     // 2. Crash mid-sending when server already delivered -> /api/outcome=sent,
@@ -345,7 +345,7 @@ export async function runUnsentRecoveryE2E(): Promise<void> {
     );
     expect(sends.filter((n) => n === 82).length === 1, `card 82 sent only once (0 duplicates)`);
     expect(await page3.locator("[data-testid=header-recovery-pill]").isHidden(), "pill hidden after sent confirmation");
-    console.log("  [2/9] crash mid-sending + already delivered -> confirmed sent, 0 duplicates OK");
+    console.log("  [2/10] crash mid-sending + already delivered -> confirmed sent, 0 duplicates OK");
 
     // =========================================================================
     // 3. Crash immediately after Undo -> 0 auto-resends, no pill
@@ -365,7 +365,7 @@ export async function runUnsentRecoveryE2E(): Promise<void> {
     await sleep(500);
     expect(sends.filter((n) => n === 83).length === 0, "undone card 83 never sent");
     expect(await page4.locator("[data-testid=header-recovery-pill]").isHidden(), "no pill after crash post-undo");
-    console.log("  [3/9] crash after undo -> 0 resends, no pill OK");
+    console.log("  [3/10] crash after undo -> 0 resends, no pill OK");
 
     // =========================================================================
     // 4. Crash then expired (absent from queue, expiresAt <= now, NO expired_*
@@ -419,7 +419,7 @@ export async function runUnsentRecoveryE2E(): Promise<void> {
     await page5.locator("[data-testid=recovery-dismiss-all]").click();
     await page5.waitForFunction(() => !(document.getElementById("recoveryDialog") as HTMLDialogElement).open, undefined, { timeout: 5000 });
     expect(await page5.locator("[data-testid=header-recovery-pill]").isHidden(), "pill hidden after dismiss all");
-    console.log("  [4/9] expired (non-assertive) & resolved elsewhere after crash OK");
+    console.log("  [4/10] expired (non-assertive) & resolved elsewhere after crash OK");
 
     // =========================================================================
     // 5. /api/outcome 502 -> non-assertive unreachable + "もう一度確認" works
@@ -455,7 +455,7 @@ export async function runUnsentRecoveryE2E(): Promise<void> {
       { timeout: 8000 },
     );
     expect(await page6.locator("[data-testid=recovery-open-card]").isVisible(), "Open card appears after retry succeeds");
-    console.log("  [5/9] /api/outcome 502 non-assertive + retry check OK");
+    console.log("  [5/10] /api/outcome 502 non-assertive + retry check OK");
 
     // =========================================================================
     // 6. reduced-motion (opacity===1), 412x915 swipe non-interference,
@@ -542,7 +542,7 @@ export async function runUnsentRecoveryE2E(): Promise<void> {
     await brokenPage.waitForSelector("#undoToast[hidden]", { state: "attached", timeout: 5000 });
     expect(brokenErrors.length === 0, `localStorage exception caused 0 uncaught pageerrors (${brokenErrors.join("; ")})`);
     await brokenCtx.close();
-    console.log("  [6/9] reduced-motion + 412x915 swipe non-interference + localStorage exception resilience OK");
+    console.log("  [6/10] reduced-motion + 412x915 swipe non-interference + localStorage exception resilience OK");
 
     // =========================================================================
     // 7. Delayed /api/outcome race: dismissing OR confirming manual re-answer
@@ -623,7 +623,7 @@ export async function runUnsentRecoveryE2E(): Promise<void> {
     expect(sends.filter((n) => n === 86).length === 1, `card 86 sent exactly once (${sends.join(",")})`);
     await page7b.unrouteAll({ behavior: "ignoreErrors" }).catch(() => {});
     await page7b.close();
-    console.log("  [7/9] delayed /api/outcome race (dismiss & manual confirmation) never revives OK");
+    console.log("  [7/10] delayed /api/outcome race (dismiss & manual confirmation) never revives OK");
 
     // =========================================================================
     // 8. Prior Orca question Q1 history on the same item must NEVER mark Q2
@@ -686,7 +686,7 @@ export async function runUnsentRecoveryE2E(): Promise<void> {
     expect(!q2SendingRow.text.includes("すでに解決済み"), `Q2 sending copy must not claim already resolved (${q2SendingRow.text})`);
     await page8b.locator("[data-testid=recovery-dismiss]").first().click();
     await page8b.close();
-    console.log("  [8/9] Orca Q1 history never misclassifies Q2 (pending or sending) as already_resolved OK");
+    console.log("  [8/10] Orca Q1 history never misclassifies Q2 (pending or sending) as already_resolved OK");
 
     // =========================================================================
     // 9. Banner action button wrapping & 44px touch height on narrow viewports
@@ -732,8 +732,197 @@ export async function runUnsentRecoveryE2E(): Promise<void> {
       expect(metrics.btnHeight >= 44, `narrow banner ${vw}px action button >= 44px (${JSON.stringify(metrics)})`);
       expect(metrics.btnRightOverflow <= 1 && metrics.msgRightOverflow <= 1, `narrow banner ${vw}px button stays inside banner (${JSON.stringify(metrics)})`);
     }
+
+    // Verify unbroken 64-char bot name wraps cleanly inside #recoveryDialog at 320px and 412px.
+    await narrowPage.evaluate((longBot) => {
+      const now = Date.now();
+      localStorage.setItem(
+        "swipedeck.unsent.v1",
+        JSON.stringify([
+          {
+            v: 1,
+            requestId: "req-longbot01",
+            tabId: "tab-crashed",
+            cardId: `orca:${longBot}:90`,
+            source: "orca",
+            bot: longBot,
+            itemNumber: 90,
+            askEventId: "evt-90",
+            title: "Verify wrapping on narrow screens",
+            kind: "decide",
+            summaryLabel: "Proceed",
+            phase: "sending",
+            createdAt: now - 10_000,
+            deadline: now - 2_000,
+            hadFreeText: false,
+          },
+        ]),
+      );
+    }, "LongUnbrokenBotName".repeat(4).slice(0, 64));
+    await narrowPage.reload({ waitUntil: "load" });
+    await waitReady(narrowPage);
+    await narrowPage.waitForSelector("[data-testid=header-recovery-pill]:not([hidden])", { timeout: 8000 });
+    await narrowPage.locator("[data-testid=header-recovery-pill]").click();
+    await narrowPage.waitForSelector("#recoveryDialog[open]", { timeout: 5000 });
+    for (const vw of [320, 412] as const) {
+      await narrowPage.setViewportSize({ width: vw, height: 740 });
+      await sleep(100);
+      const wrapMetrics = await narrowPage.evaluate(() => {
+        const row = document.querySelector<HTMLElement>("[data-testid=recovery-row]")!;
+        const bot = row.querySelector<HTMLElement>(".rec-bot")!;
+        const rr = row.getBoundingClientRect();
+        const br = bot.getBoundingClientRect();
+        return {
+          overflowX: document.documentElement.scrollWidth - window.innerWidth,
+          botRightOverflow: br.right - rr.right,
+          botHeight: br.height,
+        };
+      });
+      expect(wrapMetrics.overflowX <= 0, `recovery dialog ${vw}px horizontal overflow (${JSON.stringify(wrapMetrics)})`);
+      expect(wrapMetrics.botRightOverflow <= 1, `recovery dialog ${vw}px .rec-bot clips right edge (${JSON.stringify(wrapMetrics)})`);
+      expect(wrapMetrics.botHeight >= 24, `recovery dialog ${vw}px 64-char .rec-bot wrapped onto multiple lines (${JSON.stringify(wrapMetrics)})`);
+    }
     await narrowCtx.close();
-    console.log("  [9/9] narrow viewport (360px/320px) banner action wrapping & 44px height OK");
+    console.log("  [9/10] narrow viewport (360px/320px/412px) banner & 64-char .rec-bot wrapping OK");
+
+    // =========================================================================
+    // 10. Real-browser concurrency regression: single-row recheck returning
+    //     unknown_delivery while batch reconciliation is in flight must NEVER
+    //     be overwritten back to inflight when the older batch finishes
+    // =========================================================================
+    const page10 = await context.newPage();
+    const errors10: string[] = [];
+    page10.on("pageerror", (e) => errors10.push(e.message));
+    let raceMode = false;
+    let id1RaceCalls = 0;
+    let releaseRow2Batch!: () => void;
+    const holdRow2Batch = new Promise<void>((r) => {
+      releaseRow2Batch = r;
+    });
+    let markRow2InBatch!: () => void;
+    const row2InBatch = new Promise<void>((r) => {
+      markRow2InBatch = r;
+    });
+
+    await page10.route("**/api/outcome*", async (route: Route) => {
+      const url = new URL(route.request().url());
+      const reqId = url.searchParams.get("requestId") ?? "";
+      if (!raceMode) {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ ok: true, state: "inflight" }),
+        });
+        return;
+      }
+      if (reqId === "req-race-0001") {
+        id1RaceCalls++;
+        const state = id1RaceCalls === 1 ? "inflight" : "unknown_after_send";
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ ok: true, state }),
+        });
+        return;
+      }
+      if (reqId === "req-race-0002") {
+        markRow2InBatch();
+        await holdRow2Batch;
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ ok: true, state: "inflight" }),
+        });
+        return;
+      }
+      await route.continue();
+    });
+
+    await page10.goto(base, { waitUntil: "load" });
+    await waitReady(page10);
+    await page10.evaluate(() => {
+      const now = Date.now();
+      localStorage.setItem(
+        "swipedeck.unsent.v1",
+        JSON.stringify([
+          {
+            v: 1,
+            requestId: "req-race-0001",
+            tabId: "tab-crashed",
+            cardId: "orca:Harborlight:91",
+            source: "orca",
+            bot: "Harborlight",
+            itemNumber: 91,
+            askEventId: "evt-91",
+            title: "Concurrent check row 1",
+            kind: "decide",
+            summaryLabel: "Proceed",
+            phase: "sending",
+            createdAt: now - 10_000,
+            deadline: now - 2_000,
+            hadFreeText: false,
+          },
+          {
+            v: 1,
+            requestId: "req-race-0002",
+            tabId: "tab-crashed",
+            cardId: "orca:Harborlight:92",
+            source: "orca",
+            bot: "Harborlight",
+            itemNumber: 92,
+            askEventId: "evt-92",
+            title: "Concurrent check row 2",
+            kind: "decide",
+            summaryLabel: "Hold",
+            phase: "sending",
+            createdAt: now - 11_000,
+            deadline: now - 3_000,
+            hadFreeText: false,
+          },
+        ]),
+      );
+    });
+    await page10.reload({ waitUntil: "load" });
+    await waitReady(page10);
+    await page10.waitForSelector("[data-testid=header-recovery-pill]:not([hidden])", { timeout: 8000 });
+    await page10.locator("[data-testid=header-recovery-pill]").click();
+    await page10.waitForSelector("#recoveryDialog[open]", { timeout: 5000 });
+
+    const footRecheckLabel = await page10.locator("[data-testid=recovery-recheck-all]").textContent();
+    expect(footRecheckLabel?.trim() === "すべて再確認", `JA footer batch recheck label is すべて再確認 (${footRecheckLabel})`);
+
+    // Start a batch reconciliation via refresh; pause on row 2 after row 1 got stale inflight.
+    raceMode = true;
+    await page10.evaluate(() => {
+      document.getElementById("refreshQueue")?.click();
+    });
+    await withTimeout(row2InBatch, 8_000, "batch reconcile reaches row 2");
+
+    // Trigger single-row recheck on row 1; it resolves immediately with unknown_after_send.
+    await page10.locator('[data-testid=recovery-row][data-request-id="req-race-0001"] [data-testid=recovery-check-inflight]').click();
+    await page10.waitForFunction(
+      () => document.querySelector('[data-testid=recovery-row][data-request-id="req-race-0001"]')?.getAttribute("data-status") === "unknown_delivery",
+      undefined,
+      { timeout: 8_000 },
+    );
+
+    // Let the older batch reconciliation complete with its stale inflight for row 1.
+    releaseRow2Batch();
+    await sleep(900);
+
+    const row1After = await page10.evaluate(() => {
+      const el = document.querySelector<HTMLElement>('[data-testid=recovery-row][data-request-id="req-race-0001"]');
+      return {
+        status: el?.dataset.status ?? null,
+        text: el?.querySelector("[data-testid=recovery-row-status]")?.textContent ?? "",
+      };
+    });
+    expect(row1After.status === "unknown_delivery", `row 1 stayed unknown_delivery after older batch completed (${JSON.stringify(row1After)})`);
+    expect(row1After.text.includes("届いたか確認できません。再送していません"), `row 1 kept unknown_delivery copy (${JSON.stringify(row1After)})`);
+    expect(errors10.length === 0, `step 10 had 0 pageerrors (${errors10.join("; ")})`);
+    await page10.unrouteAll({ behavior: "ignoreErrors" }).catch(() => {});
+    await page10.close();
+    console.log("  [10/10] real-browser single-row recheck vs in-flight batch reconciliation race OK");
     await context.close();
     console.log("unsent-recovery E2E passed");
   } finally {

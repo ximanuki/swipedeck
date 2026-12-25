@@ -293,6 +293,66 @@ describe("reconcileUnsentRecords", () => {
     ]);
   });
 
+  test("Orca history from a later question after record creation never marks an earlier pending or sending ask as already_resolved", async () => {
+    const q3LaterHistory: HistoryRecord = {
+      id: "orca:42-q3",
+      cardId: "orca:HarborBot:42",
+      source: "orca",
+      agent: "HarborBot",
+      itemNumber: 42,
+      title: "Multi-round task",
+      kind: "decide",
+      summary: "Approve Q3",
+      answeredAt: NOW - 1_000,
+      requestId: "req-q3-later1",
+    };
+    const q3LegacyHistory: HistoryRecord = {
+      id: "orca:42-q3-legacy",
+      cardId: "orca:HarborBot:42",
+      source: "orca",
+      agent: "HarborBot",
+      itemNumber: 42,
+      title: "Multi-round task",
+      kind: "decide",
+      summary: "Approve Q3 legacy",
+      answeredAt: NOW - 500,
+    };
+    const q2Pending = makeRec({
+      requestId: "req-q2-pend01",
+      cardId: "orca:HarborBot:42",
+      itemNumber: 42,
+      askEventId: "evt-42-q2",
+      phase: "pending",
+      createdAt: NOW - 10_000,
+      deadline: NOW - 5_000,
+    });
+    const q2Sending = makeRec({
+      requestId: "req-q2-send02",
+      cardId: "orca:HarborBot:42",
+      itemNumber: 42,
+      askEventId: "evt-42-q2",
+      phase: "sending",
+      createdAt: NOW - 10_000,
+      deadline: NOW - 5_000,
+    });
+
+    const res = await reconcileUnsentRecords({
+      records: [q2Pending, q2Sending],
+      ownTabId: "tab-new",
+      ownActiveRequestIds: new Set(),
+      peer: noPeers,
+      queue: { ok: true, cards: [], errors: [] },
+      fetchOutcome: async () => ({ ok: true, state: "unknown" }),
+      fetchHistory: async () => ({ ok: true, items: [q3LaterHistory, q3LegacyHistory] }),
+      now: () => NOW,
+    });
+    expect(res.confirmedSent).toHaveLength(0);
+    expect(res.items.map((i) => [i.record.requestId, i.status])).toEqual([
+      ["req-q2-pend01", "not_in_queue"],
+      ["req-q2-send02", "unknown_delivery"],
+    ]);
+  });
+
   test("inbox history matches by unique cardId only when answered at or after record creation", async () => {
     const recAfter = makeRec({
       requestId: "req-inb-0001",

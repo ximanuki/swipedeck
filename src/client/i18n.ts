@@ -1199,7 +1199,7 @@ export const JA = {
   "recovery.act.viewHistory": "履歴を見る",
   "recovery.act.dismiss": "消す",
   "recovery.act.dismissConfirmed": "確認済みで消す",
-  "recovery.recheckAll": "もう一度確認",
+  "recovery.recheckAll": "すべて再確認",
   "recovery.dismissAll": "すべて消す",
   "recovery.checking": "確認しています…",
   "recovery.cardGone": "このカードは待機列からなくなりました",
