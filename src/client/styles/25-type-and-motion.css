@@ -112,13 +112,20 @@ html[data-design="daily"] .app .card .l1-decide { line-height: 1.3; letter-spaci
 html[data-design="porcelain"] .app .card .l1-decide { letter-spacing: .012em; }
 html[data-design="stack"] .app .card .l1-decide { line-height: 1.3; letter-spacing: -.01em; }
 
-/* Set the wordmark on its own axis. The three-stroke sign stays independent. */
+/* Set the wordmark on its own axis. Option C (Two-Tone / Weight Contrast) on SD Inter. */
 html body .app .top .top-left .wordmark[data-logo], #logoPreview[data-logo] {
-  font: var(--logo-font, 540 18px "SD Inter",sans-serif);
-  letter-spacing: var(--logo-space,-.05em);
+  font: var(--logo-font, 480 18px/1 "SD Inter",sans-serif);
+  letter-spacing: var(--logo-space,-.032em);
   text-transform: var(--logo-case,none);
   font-synthesis: none;
   white-space: nowrap;
+}
+[data-logo="standard"] {
+  --logo-font: 480 18px/1 "SD Inter",sans-serif;
+  --logo-space: -.032em;
+  --logo-duck-weight: 760;
+  --logo-duck-space: -.038em;
+  --logo-duck-gap: .018em;
 }
 [data-logo="daily"] { --logo-font: 790 23px/1 "SD daily",sans-serif; --logo-space:-.06em; }
 [data-logo="mist"] { --logo-font: 530 18px/1 "SD mist",sans-serif; --logo-space:-.052em; }
@@ -130,7 +137,34 @@ html body .app .top .top-left .wordmark[data-logo], #logoPreview[data-logo] {
 [data-logo="bloom"] { --logo-font: 640 21px/1.05 "SD bloom",serif; --logo-space:-.045em; }
 [data-logo="stack"] { --logo-font: 850 29px/1 "SD stack",sans-serif; --logo-space:-.026em; --logo-case:uppercase; }
 [data-logo="porcelain"] { --logo-font: 400 16px/1 "SD porcelain",serif; --logo-space:.061em; --logo-case:uppercase; }
+.wordmark .wm-swipe, #logoPreview .wm-swipe { font-weight: inherit; letter-spacing: inherit; }
+.wordmark .wm-duck, #logoPreview .wm-duck {
+  font-weight: var(--logo-duck-weight, inherit);
+  letter-spacing: var(--logo-duck-space, inherit);
+  padding-left: var(--logo-duck-gap, 0);
+  color: inherit;
+}
 #logoPreview[data-logo] { font-size: 15px !important; }
+#logoPreview[data-logo="standard"] {
+  --logo-font: 490 15px/1 "SD Inter",sans-serif;
+  --logo-space: -.038em;
+  --logo-duck-weight: 780;
+  --logo-duck-space: -.044em;
+  --logo-duck-gap: .018em;
+}
+/* Option C accent on Standard logo preview (#B8420E meets WCAG AA >= 4.5:1 for <18px Bold on Light; #FF9248 on Dark). */
+html:not([data-design]):not([data-scheme="custom"]):is([data-mode="light"],[data-surface="light"]):not([data-surface="dark"]) body:not([data-own-selection]):not([data-variant]) #logoPreview[data-logo="standard"] .wm-duck {
+  color: #B8420E;
+}
+html:not([data-design]):not([data-scheme="custom"]):is([data-mode="dark"],[data-surface="dark"]):not([data-surface="light"]) body:not([data-own-selection]):not([data-variant]) #logoPreview[data-logo="standard"] .wm-duck {
+  color: #FF9248;
+}
+@media (min-width: 900px) {
+  html body .app .top .top-left .wordmark[data-logo="standard"] { font-size: 20px; }
+}
+@media (max-width: 360px) {
+  html body .app .top .top-left .wordmark[data-logo="standard"] { font-size: 16px; }
+}
 
 body[data-user-size="xsmall"] { --custom-scale: .82; }
 body[data-user-size="small"] { --custom-scale: .92; }
@@ -169,7 +203,7 @@ body[data-user-motion="quiet"] { --motion-time: 150ms; --motion-depth: 1; --moti
 @keyframes panel-quiet { from { opacity: .6; } }
 @media(max-width:365px) {
   .app .top .top-left { gap: 4px; }
-  html body .app .top .top-left .wordmark[data-logo] { zoom: .85; }
+  html body .app .top .top-left .wordmark[data-logo]:not([data-logo="standard"]) { zoom: .85; }
   .top .sample-tag { margin-left: 0; }
 }
 @media (max-height:680px) {
