@@ -91,6 +91,7 @@ async function withCalmBusy(btn: HTMLButtonElement, idleLabel: string, run: () =
 export function initRecoveryUi(deps: RecoveryUiDeps): RecoveryUiController {
   const pill = $("headerRecoveryPill") as HTMLButtonElement;
   const dialog = $("recoveryDialog") as HTMLDialogElement;
+  const titleEl = $("recoveryTitle");
   const closeBtn = $("recoveryClose") as HTMLButtonElement;
   const itemsEl = $("recoveryItems");
   const footEl = $("recoveryFoot");
@@ -100,19 +101,44 @@ export function initRecoveryUi(deps: RecoveryUiDeps): RecoveryUiController {
   let items: ReconciledItem[] = [];
   let bannerAnnounced = false;
   let lastBannerText = "";
-  let reconciling = false;
+  let reconcileSeq = 0;
 
   const isOpen = (): boolean => dialog.open;
   const hasItems = (): boolean => items.length > 0;
+
+  function renderTitle(): void {
+    titleEl.textContent = items.length > 0 ? t("recovery.titleCount", { n: items.length }) : t("recovery.title");
+  }
+
+  function syncScrollEdge(): void {
+    if (!dialog.open) {
+      itemsEl.removeAttribute("data-scroll-overflow");
+      return;
+    }
+    const maxScroll = itemsEl.scrollHeight - itemsEl.clientHeight;
+    if (maxScroll <= 2) {
+      itemsEl.dataset.scrollOverflow = "none";
+      return;
+    }
+    const atTop = itemsEl.scrollTop <= 2;
+    const atBottom = itemsEl.scrollTop >= maxScroll - 2;
+    itemsEl.dataset.scrollOverflow = atTop ? "bottom" : atBottom ? "top" : "both";
+  }
 
   function renderPill(): void {
     const n = items.length;
     pill.hidden = n === 0;
     if (n > 0) {
-      pill.textContent = t("recovery.pill", { n });
+      const chip = document.createElement("span");
+      chip.className = "recovery-pill-chip";
+      const label = document.createElement("span");
+      label.className = "recovery-pill-label";
+      label.textContent = t("recovery.pill", { n });
+      chip.append(label);
+      pill.replaceChildren(chip);
       pill.setAttribute("aria-label", t("recovery.pillAria", { n }));
     } else {
-      pill.textContent = "";
+      pill.replaceChildren();
       pill.removeAttribute("aria-label");
     }
   }
@@ -153,6 +179,14 @@ export function initRecoveryUi(deps: RecoveryUiDeps): RecoveryUiController {
         if (dialog.open) dialog.close();
         return;
       }
+      const stillInJournal = deps.journal.list().some((r) => r.requestId === item.record.requestId);
+      if (!stillInJournal) {
+        items = items.filter((i) => i.record.requestId !== item.record.requestId);
+        renderPill();
+        renderDialog();
+        if (items.length === 0 && dialog.open) dialog.close();
+        return;
+      }
       if (res.kind === "sent") {
         deps.journal.remove(item.record.requestId);
         items = items.filter((i) => i.record.requestId !== item.record.requestId);
@@ -184,6 +218,7 @@ export function initRecoveryUi(deps: RecoveryUiDeps): RecoveryUiController {
   }
 
   function renderDialog(): void {
+    renderTitle();
     if (!dialog.open) return;
     const frag = document.createDocumentFragment();
     for (const item of items) {
@@ -257,6 +292,7 @@ export function initRecoveryUi(deps: RecoveryUiDeps): RecoveryUiController {
           makeBtn(t("recovery.act.checkAgain"), "is-primary", "recovery-check-inflight", (btn) => {
             void recheckInflight(item, btn);
           }),
+          makeBtn(t("recovery.act.dismiss"), "is-quiet", "recovery-dismiss", () => dismissOne(record.requestId)),
         );
       } else if (status === "unknown_delivery") {
         actions.append(
@@ -308,6 +344,10 @@ export function initRecoveryUi(deps: RecoveryUiDeps): RecoveryUiController {
     recheckAllBtn.hidden = !showRecheckAll;
     dismissAllBtn.hidden = !showDismissAll;
     footEl.hidden = !showRecheckAll && !showDismissAll;
+    syncScrollEdge();
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => syncScrollEdge());
+    }
   }
 
   function openDialog(): void {
@@ -340,7 +380,7 @@ export function initRecoveryUi(deps: RecoveryUiDeps): RecoveryUiController {
   }
 
   async function reconcile(opts: { announceBanner?: boolean; queueOverride?: QueueSnapshot } = {}): Promise<void> {
-    if (reconciling) return;
+    const seq = ++reconcileSeq;
     const records = deps.journal.list();
     if (records.length === 0) {
       if (items.length > 0) {
@@ -351,71 +391,76 @@ export function initRecoveryUi(deps: RecoveryUiDeps): RecoveryUiController {
       }
       return;
     }
-    reconciling = true;
-    try {
-      const ownActive = deps.getOwnActiveRequestIds();
-      const hasOtherTabRecords = records.some((r) => r.tabId !== deps.journal.tabId);
-      const peer = hasOtherTabRecords
-        ? await deps.peerMonitor.probeActiveTabs()
-        : { supported: true, aliveTabs: new Set<string>(), activeRequestIds: new Set<string>() };
-      const queue = opts.queueOverride ?? deps.getQueueSnapshot();
-      const result = await reconcileUnsentRecords({
-        records,
-        ownTabId: deps.journal.tabId,
-        ownActiveRequestIds: ownActive,
-        peer,
-        queue,
-        fetchOutcome: deps.fetchOutcome,
-        fetchHistory: deps.fetchHistory,
-      });
+    const ownActive = deps.getOwnActiveRequestIds();
+    const hasOtherTabRecords = records.some((r) => r.tabId !== deps.journal.tabId);
+    const peer = hasOtherTabRecords
+      ? await deps.peerMonitor.probeActiveTabs()
+      : { supported: true, aliveTabs: new Set<string>(), activeRequestIds: new Set<string>() };
+    const queue = opts.queueOverride ?? deps.getQueueSnapshot();
+    const result = await reconcileUnsentRecords({
+      records,
+      ownTabId: deps.journal.tabId,
+      ownActiveRequestIds: ownActive,
+      peer,
+      queue,
+      fetchOutcome: deps.fetchOutcome,
+      fetchHistory: deps.fetchHistory,
+    });
 
-      if (result.skippedDemo) return;
-      if (result.authBlocked) {
-        items = [];
-        renderPill();
-        renderDialog();
-        if (dialog.open) dialog.close();
-        return;
+    if (result.skippedDemo) return;
+
+    // Only server-confirmed `sent` entries are safely removed after reconciliation settles.
+    const preLiveIds = new Set(deps.journal.list().map((r) => r.requestId));
+    const sentInflight: UnsentRecord[] = [];
+    for (const rec of result.confirmedSent) {
+      deps.journal.remove(rec.requestId);
+      if (preLiveIds.has(rec.requestId) && (rec.phase === "sending" || rec.phase === "verifying")) {
+        sentInflight.push(rec);
       }
+    }
 
-      // Only server-confirmed `sent` entries are safely removed after reconciliation settles.
-      const sentInflight: UnsentRecord[] = [];
-      for (const rec of result.confirmedSent) {
-        deps.journal.remove(rec.requestId);
-        if (rec.phase === "sending" || rec.phase === "verifying") sentInflight.push(rec);
-      }
+    if (seq !== reconcileSeq) return;
 
-      items = result.items;
+    if (result.authBlocked) {
+      items = [];
       renderPill();
       renderDialog();
-      if (items.length === 0 && dialog.open) dialog.close();
+      if (dialog.open) dialog.close();
+      return;
+    }
 
-      if (opts.announceBanner && !bannerAnnounced) {
-        if (items.length > 0) {
-          bannerAnnounced = true;
-          const msg = items.length === 1 ? t("recovery.bannerOne") : t("recovery.banner", { n: items.length });
-          lastBannerText = msg;
-          deps.showBanner(msg, "ok", 0, {
-            label: t("recovery.review"),
-            run: () => openDialog(),
-          });
-        } else if (sentInflight.length > 0) {
-          bannerAnnounced = true;
-          const first = sentInflight[0]!;
-          const msg =
-            sentInflight.length === 1
-              ? t("recovery.alreadySent", { bot: resolveAgentDisplayName(first.bot), n: first.itemNumber })
-              : t("recovery.alreadySentMany", { n: sentInflight.length });
-          deps.showBanner(msg, "ok", 5000);
-        }
+    // Re-read storage immediately before updating UI so rows dismissed or confirmed during
+    // reconciliation can never resurface.
+    const liveIds = new Set(deps.journal.list().map((r) => r.requestId));
+    items = result.items.filter((i) => liveIds.has(i.record.requestId));
+    renderPill();
+    renderDialog();
+    if (items.length === 0 && dialog.open) dialog.close();
+
+    if (opts.announceBanner && !bannerAnnounced) {
+      if (items.length > 0) {
+        bannerAnnounced = true;
+        const msg = items.length === 1 ? t("recovery.bannerOne") : t("recovery.banner", { n: items.length });
+        lastBannerText = msg;
+        deps.showBanner(msg, "ok", 0, {
+          label: t("recovery.review"),
+          run: () => openDialog(),
+        });
+      } else if (sentInflight.length > 0) {
+        bannerAnnounced = true;
+        const first = sentInflight[0]!;
+        const msg =
+          sentInflight.length === 1
+            ? t("recovery.alreadySent", { bot: resolveAgentDisplayName(first.bot), n: first.itemNumber })
+            : t("recovery.alreadySentMany", { n: sentInflight.length });
+        deps.showBanner(msg, "ok", 5000);
       }
-    } finally {
-      reconciling = false;
     }
   }
 
   pill.addEventListener("click", () => openDialog());
   closeBtn.addEventListener("click", () => closeDialog());
+  itemsEl.addEventListener("scroll", () => syncScrollEdge(), { passive: true });
   bindBackdropDismiss(dialog, () => closeDialog());
   recheckAllBtn.addEventListener("click", () => void recheckAll(recheckAllBtn, t("recovery.recheckAll")));
   dismissAllBtn.addEventListener("click", () => dismissAll());

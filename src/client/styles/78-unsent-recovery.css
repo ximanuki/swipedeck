@@ -10,11 +10,28 @@
   --sd-rec-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* Header pill beside #headerSnoozePill (outside #arena, zero gesture interference) */
+/* Header pill beside #headerSnoozePill (outside #arena, zero gesture interference).
+   The button itself spans the full 44px header height for a genuine >= 44px touch target,
+   while the inner chip keeps the compact visual silhouette without overlapping the filter bar. */
 .recovery-pill {
   position: relative;
+  height: 44px;
+  min-height: 44px;
+  min-width: 44px;
+  max-width: 156px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--ink-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 1;
+  -webkit-tap-highlight-color: transparent;
+}
+.recovery-pill-chip {
   height: 28px;
-  max-width: 148px;
+  max-width: 100%;
   padding: 0 10px;
   border-radius: var(--r-pill);
   corner-shape: var(--corner-curve-pill, superellipse(1.25));
@@ -23,44 +40,44 @@
   color: var(--ink-primary);
   font: 620 11px/1 var(--panel-type, var(--font-ui));
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
-  flex-shrink: 1;
   min-width: 0;
-  -webkit-tap-highlight-color: transparent;
+  overflow: hidden;
   transition: transform 90ms var(--sd-rec-ease-out), background-color 140ms var(--sd-rec-ease-out), border-color 140ms var(--sd-rec-ease-out);
 }
-.recovery-pill::before {
+.recovery-pill-chip::before {
   content: "";
   width: 6px;
   height: 6px;
   border-radius: 50%;
+  corner-shape: round;
   background: var(--brand-point, var(--signal-red, currentColor));
   flex: none;
 }
-/* Guarantee >= 44px touch hit target without inflating the 44px header bar */
-.recovery-pill::after {
-  content: "";
-  position: absolute;
-  inset: -8px -4px;
+.recovery-pill-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
-.recovery-pill:active:not(:disabled):not([aria-disabled="true"]):not([data-disabled]) {
+.recovery-pill:active:not(:disabled):not([aria-disabled="true"]):not([data-disabled]) .recovery-pill-chip {
   transform: scale(0.97);
   background: var(--option-selected-bg, var(--active-surface));
 }
 .recovery-pill:focus-visible {
+  outline: none;
+}
+.recovery-pill:focus-visible .recovery-pill-chip {
   outline: 2px solid var(--focus-ring, var(--selected-accent-bar));
   outline-offset: 2px;
   transition-duration: 0ms;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .recovery-pill:hover {
+  .recovery-pill:hover .recovery-pill-chip {
     background: var(--active-surface, var(--option-selected-bg));
   }
 }
@@ -171,7 +188,19 @@
 
 #recoveryItems {
   margin: 0;
-  padding: 0;
+  padding: 0 0 8px;
+}
+#recoveryItems[data-scroll-overflow="bottom"] {
+  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 26px), rgb(0 0 0 / 0.22) 100%);
+  mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 26px), rgb(0 0 0 / 0.22) 100%);
+}
+#recoveryItems[data-scroll-overflow="top"] {
+  -webkit-mask-image: linear-gradient(to bottom, rgb(0 0 0 / 0.22) 0, #000 20px, #000 100%);
+  mask-image: linear-gradient(to bottom, rgb(0 0 0 / 0.22) 0, #000 20px, #000 100%);
+}
+#recoveryItems[data-scroll-overflow="both"] {
+  -webkit-mask-image: linear-gradient(to bottom, rgb(0 0 0 / 0.22) 0, #000 20px, #000 calc(100% - 26px), rgb(0 0 0 / 0.22) 100%);
+  mask-image: linear-gradient(to bottom, rgb(0 0 0 / 0.22) 0, #000 20px, #000 calc(100% - 26px), rgb(0 0 0 / 0.22) 100%);
 }
 
 .rec-row {
@@ -333,7 +362,7 @@
 }
 
 /* Square designs (8-Bit / Terminal) stay strictly crisp */
-html:is([data-design="eight"], [data-design="terminal"]) :is(.recovery-pill, #recoveryDialog, #recoveryDialog .rec-btn, #recoveryDialog .recovery-foot-btn, #recoveryDialog .rec-kind, #recoveryDialog .rec-note, #recoveryDialog #recoveryClose) {
+html:is([data-design="eight"], [data-design="terminal"]) :is(.recovery-pill, .recovery-pill-chip, #recoveryDialog, #recoveryDialog .rec-btn, #recoveryDialog .recovery-foot-btn, #recoveryDialog .rec-kind, #recoveryDialog .rec-note, #recoveryDialog #recoveryClose) {
   border-radius: 0 !important;
   corner-shape: round !important;
 }
@@ -346,6 +375,7 @@ html:is([data-design="eight"], [data-design="terminal"]) :is(.recovery-pill, #re
     transform: none;
   }
   .recovery-pill,
+  .recovery-pill-chip,
   #recoveryDialog #recoveryClose,
   .rec-btn,
   .recovery-foot-btn {
@@ -357,6 +387,6 @@ body[data-user-motion="off"] #recoveryDialog[open] {
   opacity: 1;
   transform: none;
 }
-body[data-user-motion="off"] :is(.recovery-pill, #recoveryDialog #recoveryClose, .rec-btn, .recovery-foot-btn) {
+body[data-user-motion="off"] :is(.recovery-pill, .recovery-pill-chip, #recoveryDialog #recoveryClose, .rec-btn, .recovery-foot-btn) {
   transition: none;
 }

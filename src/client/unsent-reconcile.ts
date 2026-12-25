@@ -113,8 +113,13 @@ export function isActiveInAnyTab(
 function findHistoryMatch(rec: UnsentRecord, history: readonly HistoryRecord[]): HistoryRecord | undefined {
   const byReq = history.find((h) => h.requestId && h.requestId === rec.requestId);
   if (byReq) return byReq;
-  // Match same card answered at or shortly around/after the journal entry was created.
-  return history.find((h) => h.cardId === rec.cardId && h.kind !== "cancelled" && h.answeredAt >= rec.createdAt - 60_000);
+  // Only sources whose cardId uniquely identifies a single question (inbox:<askId>) may match
+  // by cardId + timestamp. Sources that reuse cardId across questions on one item (e.g. Orca)
+  // must never infer already_resolved from a prior question's history entry.
+  if (rec.source === "inbox") {
+    return history.find((h) => h.cardId === rec.cardId && h.kind !== "cancelled" && h.answeredAt >= rec.createdAt);
+  }
+  return undefined;
 }
 
 export async function reconcileUnsentRecords(input: ReconcileInput): Promise<ReconcileResult> {
@@ -134,17 +139,25 @@ export async function reconcileUnsentRecords(input: ReconcileInput): Promise<Rec
 
   let historyLoaded = false;
   let historyItems: HistoryRecord[] = [];
-  const loadHistoryOnce = async (): Promise<readonly HistoryRecord[]> => {
-    if (historyLoaded) return historyItems;
-    historyLoaded = true;
-    if (!input.fetchHistory) return historyItems;
+  const loadHistoryOnce = async (): Promise<{ ok: true; items: readonly HistoryRecord[] } | { ok: false; authBlocked: boolean }> => {
+    if (historyLoaded) return { ok: true, items: historyItems };
+    if (!input.fetchHistory) {
+      historyLoaded = true;
+      return { ok: true, items: historyItems };
+    }
     try {
       const res = await input.fetchHistory();
+      historyLoaded = true;
       if (Array.isArray(res.items)) historyItems = res.items;
-    } catch {
-      /* history lookup is best-effort; never used as proof of unsent */
+      return { ok: true, items: historyItems };
+    } catch (err) {
+      if (isAuthError(err)) {
+        return { ok: false, authBlocked: true };
+      }
+      historyLoaded = true;
+      /* history lookup is best-effort for non-auth failures; never used as proof of unsent */
+      return { ok: false, authBlocked: false };
     }
-    return historyItems;
   };
 
   const items: ReconciledItem[] = [];
@@ -198,9 +211,16 @@ export async function reconcileUnsentRecords(input: ReconcileInput): Promise<Rec
         items.push({ record: rec, status: "inflight", canOpenCard: false });
         continue;
       }
-      if (code === "already_resolved" || code === "unknown_card") {
-        const hist = await loadHistoryOnce();
-        const match = findHistoryMatch(rec, hist);
+      if (code === "already_resolved") {
+        items.push({ record: rec, status: "already_resolved", canOpenCard: false });
+        continue;
+      }
+      if (code === "unknown_card") {
+        const histRes = await loadHistoryOnce();
+        if (!histRes.ok && histRes.authBlocked) {
+          return { items: [], confirmedSent: [], authBlocked: true, skippedDemo: false };
+        }
+        const match = histRes.ok ? findHistoryMatch(rec, histRes.items) : undefined;
         items.push({
           record: rec,
           status: match ? "already_resolved" : "not_in_queue",
@@ -252,8 +272,11 @@ export async function reconcileUnsentRecords(input: ReconcileInput): Promise<Rec
       continue;
     }
 
-    const hist = await loadHistoryOnce();
-    const match = findHistoryMatch(rec, hist);
+    const histRes = await loadHistoryOnce();
+    if (!histRes.ok && histRes.authBlocked) {
+      return { items: [], confirmedSent: [], authBlocked: true, skippedDemo: false };
+    }
+    const match = histRes.ok ? findHistoryMatch(rec, histRes.items) : undefined;
     if (match) {
       if (match.requestId === rec.requestId) {
         confirmedSent.push(rec);
@@ -311,7 +334,9 @@ export async function recheckInflightOutcome(
       if (isExpiredCode(outcome.code)) return { kind: "status", status: "expired_rejected" };
       if (outcome.code === "stale_target" || outcome.code === "target_mismatch") return { kind: "status", status: "question_changed" };
       if (outcome.code === "already_sending") return { kind: "status", status: "inflight" };
-      return { kind: "status", status: "not_in_queue" };
+      if (outcome.code === "already_resolved") return { kind: "status", status: "already_resolved" };
+      if (outcome.code === "unknown_card") return { kind: "status", status: "not_in_queue" };
+      return { kind: "status", status: "unknown_delivery" };
     case "unknown":
     case "failed":
       return { kind: "status", status: "unknown_delivery" };

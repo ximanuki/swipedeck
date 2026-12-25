@@ -117,6 +117,7 @@ export async function runUnsentRecoveryE2E(): Promise<void> {
   const tmp = mkdtempSync(join(tmpdir(), "swipedeck-unsent-e2e-"));
   const sends: number[] = [];
   const waiting = new Set([81, 82, 83, 84, 85, 86, 87]);
+  const eventOverrides = new Map<number, string>();
   const ok = (result: unknown): RunResult => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "" });
   const item = (n: number) => ({
     number: n,
@@ -124,7 +125,7 @@ export async function runUnsentRecoveryE2E(): Promise<void> {
     title: `Release check ${n}`,
     status: waiting.has(n) ? "needs_you" : "in_progress",
     question: {
-      eventId: `evt-${n}`,
+      eventId: eventOverrides.get(n) ?? `evt-${n}`,
       text: `Confirm deployment step ${n}?`,
       decisions: [
         {
@@ -239,19 +240,30 @@ export async function runUnsentRecoveryE2E(): Promise<void> {
       const hdr = document.querySelector("header.top")!.getBoundingClientRect();
       const pill = document.querySelector("[data-testid=header-recovery-pill]")!.getBoundingClientRect();
       const right = document.querySelector(".top-right")!.getBoundingClientRect();
+      const ledbar = document.querySelector(".ledbar")?.getBoundingClientRect() ?? null;
+      const bannerAction = document.querySelector(".arena-msg-action")?.getBoundingClientRect() ?? null;
       const wordmark = document.getElementById("headerWordmark")!;
       return {
         hdrHeight: hdr.height,
+        hdrTop: hdr.top,
+        hdrBottom: hdr.bottom,
         pillTop: pill.top,
         pillBottom: pill.bottom,
+        pillHeight: pill.height,
         pillRight: pill.right,
         rightLeft: right.left,
+        ledbarTop: ledbar?.top ?? null,
+        bannerActionHeight: bannerAction?.height ?? null,
         wordmarkDisplay: getComputedStyle(wordmark).display,
       };
     });
     expect(headerGeom.wordmarkDisplay === "none", `412px hides wordmark when recovery pill is shown (${headerGeom.wordmarkDisplay})`);
     expect(headerGeom.pillRight <= headerGeom.rightLeft + 2, `pill does not collide with top-right (${headerGeom.pillRight} <= ${headerGeom.rightLeft})`);
     expect(headerGeom.hdrHeight <= 52, `header stays single row (${headerGeom.hdrHeight}px)`);
+    expect(headerGeom.pillHeight >= 44, `header recovery pill tap height >= 44px (${headerGeom.pillHeight}px)`);
+    expect(headerGeom.pillTop >= headerGeom.hdrTop - 1 && headerGeom.pillBottom <= headerGeom.hdrBottom + 1, `pill fits inside header vertically (${headerGeom.pillTop}..${headerGeom.pillBottom} vs ${headerGeom.hdrTop}..${headerGeom.hdrBottom})`);
+    expect(headerGeom.ledbarTop === null || headerGeom.pillBottom <= headerGeom.ledbarTop + 1, `pill does not overlap filter bar (${headerGeom.pillBottom} <= ${headerGeom.ledbarTop})`);
+    expect(headerGeom.bannerActionHeight !== null && headerGeom.bannerActionHeight >= 44, `banner action button tap height >= 44px (${headerGeom.bannerActionHeight}px)`);
 
     // First-visit banner appeared with [確認する]
     const b2 = await readBanners(page2);
@@ -260,6 +272,8 @@ export async function runUnsentRecoveryE2E(): Promise<void> {
     // Open recovery dialog via pill
     await page2.locator("[data-testid=header-recovery-pill]").click();
     await page2.waitForSelector("#recoveryDialog[open]", { timeout: 5000 });
+    const title1 = await page2.locator("#recoveryTitle").textContent();
+    expect(title1 === "未確認の回答（1件）", `recovery dialog title shows count (${title1})`);
     const row1Status = await page2.locator("[data-testid=recovery-row-status]").first().textContent();
     expect(row1Status?.includes("未送信の可能性があります"), `pending row says likely unsent (${row1Status})`);
     const freeTextNote = await page2.locator("[data-testid=recovery-free-text-note]").first().textContent();
@@ -285,7 +299,7 @@ export async function runUnsentRecoveryE2E(): Promise<void> {
     );
     expect(sends.filter((n) => n === 81).length === 1, `card 81 sent exactly once (${sends.join(",")})`);
     expect(errors1.length === 0 && errors2.length === 0, `no pageerrors (${errors1.concat(errors2).join("; ")})`);
-    console.log("  [1/6] crash in 8s undo + free-text notice + manual resend OK");
+    console.log("  [1/9] crash in 8s undo + free-text notice + manual resend OK");
 
     // =========================================================================
     // 2. Crash mid-sending when server already delivered -> /api/outcome=sent,
@@ -331,7 +345,7 @@ export async function runUnsentRecoveryE2E(): Promise<void> {
     );
     expect(sends.filter((n) => n === 82).length === 1, `card 82 sent only once (0 duplicates)`);
     expect(await page3.locator("[data-testid=header-recovery-pill]").isHidden(), "pill hidden after sent confirmation");
-    console.log("  [2/6] crash mid-sending + already delivered -> confirmed sent, 0 duplicates OK");
+    console.log("  [2/9] crash mid-sending + already delivered -> confirmed sent, 0 duplicates OK");
 
     // =========================================================================
     // 3. Crash immediately after Undo -> 0 auto-resends, no pill
@@ -351,7 +365,7 @@ export async function runUnsentRecoveryE2E(): Promise<void> {
     await sleep(500);
     expect(sends.filter((n) => n === 83).length === 0, "undone card 83 never sent");
     expect(await page4.locator("[data-testid=header-recovery-pill]").isHidden(), "no pill after crash post-undo");
-    console.log("  [3/6] crash after undo -> 0 resends, no pill OK");
+    console.log("  [3/9] crash after undo -> 0 resends, no pill OK");
 
     // =========================================================================
     // 4. Crash then expired (absent from queue, expiresAt <= now, NO expired_*
@@ -405,7 +419,7 @@ export async function runUnsentRecoveryE2E(): Promise<void> {
     await page5.locator("[data-testid=recovery-dismiss-all]").click();
     await page5.waitForFunction(() => !(document.getElementById("recoveryDialog") as HTMLDialogElement).open, undefined, { timeout: 5000 });
     expect(await page5.locator("[data-testid=header-recovery-pill]").isHidden(), "pill hidden after dismiss all");
-    console.log("  [4/6] expired (non-assertive) & resolved elsewhere after crash OK");
+    console.log("  [4/9] expired (non-assertive) & resolved elsewhere after crash OK");
 
     // =========================================================================
     // 5. /api/outcome 502 -> non-assertive unreachable + "もう一度確認" works
@@ -441,7 +455,7 @@ export async function runUnsentRecoveryE2E(): Promise<void> {
       { timeout: 8000 },
     );
     expect(await page6.locator("[data-testid=recovery-open-card]").isVisible(), "Open card appears after retry succeeds");
-    console.log("  [5/6] /api/outcome 502 non-assertive + retry check OK");
+    console.log("  [5/9] /api/outcome 502 non-assertive + retry check OK");
 
     // =========================================================================
     // 6. reduced-motion (opacity===1), 412x915 swipe non-interference,
@@ -523,11 +537,204 @@ export async function runUnsentRecoveryE2E(): Promise<void> {
     await waitCard(brokenPage, cardId(86));
     await brokenPage.keyboard.press("ArrowRight");
     await brokenPage.waitForSelector("#undoToast:not([hidden])", { timeout: 5000 });
-    await sleep(200);
+    await sleep(420);
+    await brokenPage.locator("[data-testid=undo-btn]").click();
+    await brokenPage.waitForSelector("#undoToast[hidden]", { state: "attached", timeout: 5000 });
     expect(brokenErrors.length === 0, `localStorage exception caused 0 uncaught pageerrors (${brokenErrors.join("; ")})`);
     await brokenCtx.close();
+    console.log("  [6/9] reduced-motion + 412x915 swipe non-interference + localStorage exception resilience OK");
+
+    // =========================================================================
+    // 7. Delayed /api/outcome race: dismissing OR confirming manual re-answer
+    //    while reconciliation is in flight must NEVER resurrect pill or row
+    // =========================================================================
+    // (a) Dismiss during delayed reconcile (card 86 is already in localStorage from step 5)
+    const page7a = await context.newPage();
+    let delayOutcome7a = false;
+    await page7a.route("**/api/outcome*", async (route: Route) => {
+      if (delayOutcome7a) await sleep(1200);
+      await route.continue();
+    });
+    await page7a.goto(base, { waitUntil: "load" });
+    await waitReady(page7a);
+    await page7a.waitForSelector("[data-testid=header-recovery-pill]:not([hidden])", { timeout: 8000 });
+    await page7a.locator("[data-testid=header-recovery-pill]").click();
+    await page7a.waitForSelector("#recoveryDialog[open]", { timeout: 5000 });
+
+    // Trigger a refresh (which re-runs reconcile with delayed /api/outcome), then dismiss mid-flight.
+    delayOutcome7a = true;
+    await page7a.evaluate(() => {
+      document.getElementById("refreshQueue")?.click();
+    });
+    await sleep(250);
+    await page7a.locator("[data-testid=recovery-dismiss]").first().click();
+    await page7a.waitForFunction(
+      () => document.querySelector("[data-testid=header-recovery-pill]")?.hasAttribute("hidden") === true,
+      undefined,
+      { timeout: 5000 },
+    );
+    await sleep(1800);
+    const afterDismiss7a = await page7a.evaluate(() => ({
+      pillHidden: document.querySelector("[data-testid=header-recovery-pill]")?.hasAttribute("hidden") === true,
+      stored: localStorage.getItem("swipedeck.unsent.v1"),
+    }));
+    expect(afterDismiss7a.pillHidden && !afterDismiss7a.stored, `dismissed row did not revive after slow outcome (${JSON.stringify(afterDismiss7a)})`);
+    await page7a.unrouteAll({ behavior: "ignoreErrors" }).catch(() => {});
+    await page7a.close();
+
+    // (b) Manual re-answer confirmed during delayed reconcile
+    const page7bSeed = await context.newPage();
+    await page7bSeed.goto(base, { waitUntil: "load" });
+    await waitReady(page7bSeed);
+    await waitCard(page7bSeed, cardId(86));
+    await page7bSeed.keyboard.press("ArrowRight");
+    await page7bSeed.waitForSelector("#undoToast:not([hidden])", { timeout: 5000 });
+    await crashTab(context, page7bSeed);
+
+    const page7b = await context.newPage();
+    let outcomeCalls7b = 0;
+    await page7b.route("**/api/outcome*", async (route: Route) => {
+      outcomeCalls7b++;
+      if (outcomeCalls7b >= 2) await sleep(1300);
+      await route.continue();
+    });
+    await page7b.goto(base, { waitUntil: "load" });
+    await waitReady(page7b);
+    await page7b.waitForSelector("[data-testid=header-recovery-pill]:not([hidden])", { timeout: 8000 });
+    // Trigger refresh so a slow reconcile is in flight, then manually re-answer & send card 86.
+    await page7b.locator("[data-testid=refresh-queue-btn]").click();
+    await sleep(200);
+    await waitCard(page7b, cardId(86));
+    await page7b.keyboard.press("ArrowRight");
+    await page7b.waitForSelector("#undoToast:not([hidden])", { timeout: 5000 });
+    await sleep(420);
+    await page7b.locator("[data-testid=send-now-btn]").click();
+    await page7b.waitForFunction(
+      () => document.querySelector("[data-testid=header-recovery-pill]")?.hasAttribute("hidden") === true,
+      undefined,
+      { timeout: 10_000 },
+    );
+    await sleep(1800);
+    const afterManual7b = await page7b.evaluate(() => ({
+      pillHidden: document.querySelector("[data-testid=header-recovery-pill]")?.hasAttribute("hidden") === true,
+      stored: localStorage.getItem("swipedeck.unsent.v1"),
+    }));
+    expect(afterManual7b.pillHidden && !afterManual7b.stored, `manually confirmed card did not revive after slow outcome (${JSON.stringify(afterManual7b)})`);
+    expect(sends.filter((n) => n === 86).length === 1, `card 86 sent exactly once (${sends.join(",")})`);
+    await page7b.unrouteAll({ behavior: "ignoreErrors" }).catch(() => {});
+    await page7b.close();
+    console.log("  [7/9] delayed /api/outcome race (dismiss & manual confirmation) never revives OK");
+
+    // =========================================================================
+    // 8. Prior Orca question Q1 history on the same item must NEVER mark Q2
+    //    (pending or sending) as already_resolved after crash
+    // =========================================================================
+    eventOverrides.set(87, "evt-87-q1");
+    const page8a = await context.newPage();
+    await page8a.goto(base, { waitUntil: "load" });
+    await waitReady(page8a);
+    await waitCard(page8a, cardId(87));
+    // Answer Q1 on item 87 and send it so it lands in /api/history.
+    await page8a.keyboard.press("ArrowRight");
+    await page8a.waitForSelector("#undoToast:not([hidden])", { timeout: 5000 });
+    await sleep(420);
+    await page8a.locator("[data-testid=send-now-btn]").click();
+    await sleep(500);
+    expect(sends.filter((n) => n === 87).length === 1, "Q1 on item 87 sent once");
+
+    // Within seconds (< 60s), item 87 asks a second question Q2.
+    eventOverrides.set(87, "evt-87-q2");
+    waiting.add(87);
+    await page8a.locator("[data-testid=refresh-queue-btn]").click();
+    await waitCard(page8a, cardId(87));
+    await page8a.keyboard.press("ArrowRight");
+    await page8a.waitForSelector("#undoToast:not([hidden])", { timeout: 5000 });
+    // Q2 leaves the queue before revisit; crash while Q2 is still pending.
+    waiting.delete(87);
+    await crashTab(context, page8a);
+
+    const page8b = await context.newPage();
+    await page8b.goto(base, { waitUntil: "load" });
+    await waitReady(page8b);
+    await page8b.waitForSelector("[data-testid=header-recovery-pill]:not([hidden])", { timeout: 8000 });
+    await page8b.locator("[data-testid=header-recovery-pill]").click();
+    await page8b.waitForSelector("#recoveryDialog[open]", { timeout: 5000 });
+    const q2PendingRow = await page8b.evaluate(() => {
+      const row = document.querySelector<HTMLElement>("[data-testid=recovery-row]")!;
+      return { status: row.dataset.status, text: row.querySelector("[data-testid=recovery-row-status]")?.textContent ?? "" };
+    });
+    expect(q2PendingRow.status === "not_in_queue", `Q2 pending after Q1 history must be not_in_queue, not already_resolved (${JSON.stringify(q2PendingRow)})`);
+    expect(!q2PendingRow.text.includes("すでに解決済み"), `Q2 pending copy must not claim already resolved (${q2PendingRow.text})`);
+
+    // Now test the same Q1 -> Q2 scenario when Q2 had phase="sending" before crash.
+    await page8b.evaluate(() => {
+      const list = JSON.parse(localStorage.getItem("swipedeck.unsent.v1") ?? "[]");
+      for (const r of list) r.phase = "sending";
+      localStorage.setItem("swipedeck.unsent.v1", JSON.stringify(list));
+    });
+    await page8b.locator("[data-testid=recovery-close]").click();
+    await page8b.reload({ waitUntil: "load" });
+    await waitReady(page8b);
+    await page8b.waitForSelector("[data-testid=header-recovery-pill]:not([hidden])", { timeout: 8000 });
+    await page8b.locator("[data-testid=header-recovery-pill]").click();
+    await page8b.waitForSelector("#recoveryDialog[open]", { timeout: 5000 });
+    const q2SendingRow = await page8b.evaluate(() => {
+      const row = document.querySelector<HTMLElement>("[data-testid=recovery-row]")!;
+      return { status: row.dataset.status, text: row.querySelector("[data-testid=recovery-row-status]")?.textContent ?? "" };
+    });
+    expect(q2SendingRow.status === "unknown_delivery", `Q2 sending after Q1 history must be unknown_delivery, not already_resolved (${JSON.stringify(q2SendingRow)})`);
+    expect(!q2SendingRow.text.includes("すでに解決済み"), `Q2 sending copy must not claim already resolved (${q2SendingRow.text})`);
+    await page8b.locator("[data-testid=recovery-dismiss]").first().click();
+    await page8b.close();
+    console.log("  [8/9] Orca Q1 history never misclassifies Q2 (pending or sending) as already_resolved OK");
+
+    // =========================================================================
+    // 9. Banner action button wrapping & 44px touch height on narrow viewports
+    //    (including 360px long Japanese bot name and 320px 64-char bot name)
+    // =========================================================================
+    const narrowCtx = await browser.newContext({
+      viewport: { width: 320, height: 740 },
+      isMobile: true,
+      hasTouch: true,
+      locale: "ja-JP",
+      serviceWorkers: "block",
+    });
+    const narrowPage = await narrowCtx.newPage();
+    await narrowPage.goto(base, { waitUntil: "load" });
+    await waitReady(narrowPage);
+    for (const [vw, label] of [
+      [360, "非常に長い日本語ボット名称の運用担当者 に伝える"],
+      [320, `${"A".repeat(64)} に伝える`],
+    ] as const) {
+      await narrowPage.setViewportSize({ width: vw, height: 740 });
+      const metrics = await narrowPage.evaluate((btnLabel) => {
+        const msg = document.getElementById("arenaMsg")!;
+        msg.hidden = false;
+        msg.dataset.tone = "error";
+        const span = document.createElement("span");
+        span.className = "msg-text";
+        span.textContent = "期限が来たため、推奨「月曜の朝」で進みました。あなたの回答は届いていません。";
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "arena-msg-action";
+        btn.textContent = btnLabel;
+        msg.replaceChildren(span, " ", btn);
+        const mr = msg.getBoundingClientRect();
+        const br = btn.getBoundingClientRect();
+        return {
+          overflowX: document.documentElement.scrollWidth - window.innerWidth,
+          btnHeight: br.height,
+          btnRightOverflow: br.right - mr.right,
+          msgRightOverflow: mr.right - window.innerWidth,
+        };
+      }, label);
+      expect(metrics.overflowX <= 0, `narrow banner ${vw}px horizontal overflow (${JSON.stringify(metrics)})`);
+      expect(metrics.btnHeight >= 44, `narrow banner ${vw}px action button >= 44px (${JSON.stringify(metrics)})`);
+      expect(metrics.btnRightOverflow <= 1 && metrics.msgRightOverflow <= 1, `narrow banner ${vw}px button stays inside banner (${JSON.stringify(metrics)})`);
+    }
+    await narrowCtx.close();
+    console.log("  [9/9] narrow viewport (360px/320px) banner action wrapping & 44px height OK");
     await context.close();
-    console.log("  [6/6] reduced-motion + 412x915 swipe non-interference + localStorage exception resilience OK");
     console.log("unsent-recovery E2E passed");
   } finally {
     await Promise.race([browser?.close().catch(() => {}) ?? Promise.resolve(), sleep(5_000)]);

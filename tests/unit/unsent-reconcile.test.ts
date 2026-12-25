@@ -212,6 +212,224 @@ describe("reconcileUnsentRecords", () => {
     ]);
   });
 
+  test("Orca history from a prior question on the same item never marks a newer unanswered ask as already_resolved", async () => {
+    const q1History: HistoryRecord = {
+      id: "orca:41-q1",
+      cardId: "orca:HarborBot:41",
+      source: "orca",
+      agent: "HarborBot",
+      itemNumber: 41,
+      title: "Multi-round task",
+      kind: "decide",
+      summary: "Approve Q1",
+      answeredAt: NOW - 5_000,
+      requestId: "req-q1-00001",
+    };
+    const q2Pending = makeRec({
+      requestId: "req-q2-00002",
+      cardId: "orca:HarborBot:41",
+      itemNumber: 41,
+      askEventId: "evt-41-2",
+      phase: "pending",
+      createdAt: NOW - 2_000,
+      deadline: NOW - 1_000,
+    });
+    const q2Sending = makeRec({
+      requestId: "req-q2-00003",
+      cardId: "orca:HarborBot:41",
+      itemNumber: 41,
+      askEventId: "evt-41-2",
+      phase: "sending",
+      createdAt: NOW - 2_000,
+      deadline: NOW - 1_000,
+    });
+    const q2Verifying = makeRec({
+      requestId: "req-q2-00004",
+      cardId: "orca:HarborBot:41",
+      itemNumber: 41,
+      askEventId: "evt-41-2",
+      phase: "verifying",
+      createdAt: NOW - 2_000,
+      deadline: NOW - 1_000,
+    });
+    const q2RejectedUnknown = makeRec({
+      requestId: "req-q2-00005",
+      cardId: "orca:HarborBot:41",
+      itemNumber: 41,
+      askEventId: "evt-41-2",
+      phase: "sending",
+      createdAt: NOW - 2_000,
+      deadline: NOW - 1_000,
+    });
+    const q1ExactMatch = makeRec({
+      requestId: "req-q1-00001",
+      cardId: "orca:HarborBot:41",
+      itemNumber: 41,
+      askEventId: "evt-41-1",
+      phase: "sending",
+      createdAt: NOW - 10_000,
+      deadline: NOW - 8_000,
+    });
+
+    const res = await reconcileUnsentRecords({
+      records: [q2Pending, q2Sending, q2Verifying, q2RejectedUnknown, q1ExactMatch],
+      ownTabId: "tab-new",
+      ownActiveRequestIds: new Set(),
+      peer: noPeers,
+      queue: { ok: true, cards: [], errors: [] },
+      fetchOutcome: async (id) =>
+        id === "req-q2-00005"
+          ? { ok: true, state: "rejected", status: 409, code: "unknown_card" }
+          : { ok: true, state: "unknown" },
+      fetchHistory: async () => ({ ok: true, items: [q1History] }),
+      now: () => NOW,
+    });
+    expect(res.confirmedSent.map((r) => r.requestId)).toEqual(["req-q1-00001"]);
+    expect(res.items.map((i) => [i.record.requestId, i.status])).toEqual([
+      ["req-q2-00002", "not_in_queue"],
+      ["req-q2-00003", "unknown_delivery"],
+      ["req-q2-00004", "unknown_delivery"],
+      ["req-q2-00005", "not_in_queue"],
+    ]);
+  });
+
+  test("inbox history matches by unique cardId only when answered at or after record creation", async () => {
+    const recAfter = makeRec({
+      requestId: "req-inb-0001",
+      cardId: "inbox:ask-unique-1",
+      source: "inbox",
+      askId: "ask-unique-1",
+      askEventId: undefined,
+      phase: "pending",
+      createdAt: NOW - 10_000,
+      deadline: NOW - 2_000,
+    });
+    const recBefore = makeRec({
+      requestId: "req-inb-0002",
+      cardId: "inbox:ask-unique-2",
+      source: "inbox",
+      askId: "ask-unique-2",
+      askEventId: undefined,
+      phase: "pending",
+      createdAt: NOW - 10_000,
+      deadline: NOW - 2_000,
+    });
+    const res = await reconcileUnsentRecords({
+      records: [recAfter, recBefore],
+      ownTabId: "tab-new",
+      ownActiveRequestIds: new Set(),
+      peer: noPeers,
+      queue: { ok: true, cards: [], errors: [] },
+      fetchOutcome: async () => ({ ok: true, state: "unknown" }),
+      fetchHistory: async () => ({
+        ok: true,
+        items: [
+          {
+            id: "inbox:ask-unique-1",
+            cardId: "inbox:ask-unique-1",
+            source: "inbox",
+            agent: "HarborBot",
+            itemNumber: 1,
+            title: "Inbox ask 1",
+            kind: "decide",
+            summary: "Approve",
+            answeredAt: NOW - 5_000,
+          },
+          {
+            id: "inbox:ask-unique-2",
+            cardId: "inbox:ask-unique-2",
+            source: "inbox",
+            agent: "HarborBot",
+            itemNumber: 2,
+            title: "Inbox ask 2",
+            kind: "decide",
+            summary: "Approve",
+            answeredAt: NOW - 15_000,
+          },
+        ],
+      }),
+      now: () => NOW,
+    });
+    expect(res.items.map((i) => [i.record.requestId, i.status])).toEqual([
+      ["req-inb-0001", "already_resolved"],
+      ["req-inb-0002", "not_in_queue"],
+    ]);
+  });
+
+  test("queue.ok === false reports unreachable even when errors array is empty and stale cards remain", async () => {
+    const rec = makeRec({ phase: "pending" });
+    const rEmpty = await reconcileUnsentRecords({
+      records: [rec],
+      ownTabId: "tab-new",
+      ownActiveRequestIds: new Set(),
+      peer: noPeers,
+      queue: { ok: false, cards: [], errors: [] },
+      fetchOutcome: async () => ({ ok: true, state: "unknown" }),
+      fetchHistory: async () => ({ ok: true, items: [] }),
+      now: () => NOW,
+    });
+    expect(rEmpty.items).toEqual([{ record: rec, status: "unreachable", canOpenCard: false }]);
+
+    const rStaleCard = await reconcileUnsentRecords({
+      records: [rec],
+      ownTabId: "tab-new",
+      ownActiveRequestIds: new Set(),
+      peer: noPeers,
+      queue: { ok: false, cards: [makeCard()], errors: [] },
+      fetchOutcome: async () => ({ ok: true, state: "unknown" }),
+      fetchHistory: async () => ({ ok: true, items: [] }),
+      now: () => NOW,
+    });
+    expect(rStaleCard.items).toEqual([{ record: rec, status: "unreachable", canOpenCard: false }]);
+  });
+
+  test("/api/history 401 or 403 aborts reconciliation as authBlocked instead of continuing with empty history", async () => {
+    for (const status of [401, 403] as const) {
+      const rec = makeRec({ phase: "pending" });
+      const res = await reconcileUnsentRecords({
+        records: [rec],
+        ownTabId: "tab-new",
+        ownActiveRequestIds: new Set(),
+        peer: noPeers,
+        queue: { ok: true, cards: [], errors: [] },
+        fetchOutcome: async () => ({ ok: true, state: "unknown" }),
+        fetchHistory: async () => {
+          throw new ApiError("Auth required", status);
+        },
+        now: () => NOW,
+      });
+      expect(res.authBlocked, `history HTTP ${status}`).toBe(true);
+      expect(res.items, `history HTTP ${status}`).toHaveLength(0);
+    }
+  });
+
+  test("recheckInflightOutcome maps unknown rejected codes to unknown_delivery consistently with batch reconcile", async () => {
+    const rec = makeRec({ phase: "sending" });
+    const rUnknown = await recheckInflightOutcome(rec, async () => ({
+      ok: true,
+      state: "rejected",
+      status: 409,
+      code: "unexpected_rejection_code",
+    }));
+    expect(rUnknown).toEqual({ kind: "status", status: "unknown_delivery" });
+
+    const rResolved = await recheckInflightOutcome(rec, async () => ({
+      ok: true,
+      state: "rejected",
+      status: 409,
+      code: "already_resolved",
+    }));
+    expect(rResolved).toEqual({ kind: "status", status: "already_resolved" });
+
+    const rNotInQueue = await recheckInflightOutcome(rec, async () => ({
+      ok: true,
+      state: "rejected",
+      status: 409,
+      code: "unknown_card",
+    }));
+    expect(rNotInQueue).toEqual({ kind: "status", status: "not_in_queue" });
+  });
+
   test("5xx outcome failure, queue failure, or partial source error -> unreachable (never asserts unsent)", async () => {
     const rec = makeRec({ phase: "pending" });
 
