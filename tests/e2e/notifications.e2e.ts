@@ -49,6 +49,7 @@ const runner: Runner = async (args) => {
   }
 };
 
+const INBOX_TOKEN = randomUUID();
 const { app, server } = startServer({
   host: "127.0.0.1",
   port: 0,
@@ -59,7 +60,7 @@ const { app, server } = startServer({
   ssePollMs: 300,
   chatUnreadSyncCooldownMs: 0,
   chatCacheTtlMs: 0,
-  inboxToken: randomUUID(),
+  inboxToken: INBOX_TOKEN,
   inboxStorePath: null,
   notifySettingsPath: null, // the default would read the owner's own settings
   historyStorePath: join(tmp, "history.json"),
@@ -413,7 +414,201 @@ try {
   assert.equal(await input.inputValue(), "書きかけの指示");
   assert.equal(await currentCard(page), stay);
   assert.equal(await page.locator("#agentDialog[open]").count(), 0);
+  await input.fill("");
+  await page.locator("#drawerClose").click();
+  await page.locator("#drawerBackdrop").waitFor({ state: "hidden" });
   console.log("PASS draft: not interrupted");
+
+  // P1-2: tapping notifications while a chat dialog is open.
+  const relayToken = await page.evaluate(() => document.querySelector<HTMLMetaElement>('meta[name="swipedeck-token"]')?.content ?? "");
+  await tapNotification(worker, `/?open=chat&agent=${BOT}&channel=${channel}`);
+  await page.locator("#agentDialog[open]").waitFor();
+  await page.locator("#agentName").filter({ hasText: BOT }).waitFor();
+  // 1) Chat open with NO draft -> card notification closes chat and opens the tapped card.
+  await tapNotification(worker, cardPath(awayId));
+  await page.locator("#agentDialog").waitFor({ state: "hidden" });
+  await page.locator(`#card[data-card-id="${awayId}"]`).waitFor();
+  console.log("PASS open chat (no draft) -> card tap closes chat and focuses card");
+
+  // 2) Chat open with NO draft -> another bot's chat notification switches in place.
+  const secondBot = "RelayBot";
+  const secondChId = "relay-ch-01";
+  const pollRes = await app.fetch(new Request(`${origin}/api/inbox/chat`, {
+    method: "POST",
+    headers: { host: new URL(origin).host, authorization: `Bearer ${INBOX_TOKEN}`, "content-type": "application/json" },
+    body: JSON.stringify({ agent: secondBot, session: "連絡用", action: "poll", channelId: secondChId }),
+  }));
+  assert.equal(pollRes.status, 200);
+  const relayThread = await (await app.fetch(new Request(`${origin}/api/agent/thread`, {
+    method: "POST",
+    headers: { host: new URL(origin).host, origin, "x-swipedeck-token": relayToken, "content-type": "application/json" },
+    body: JSON.stringify({ agent: secondBot }),
+  }))).json() as { selected: string };
+  const relayChannel = relayThread.selected;
+  const relayReqId = "req-e2e-relay-01";
+  const msgRes = await app.fetch(new Request(`${origin}/api/agent/message`, {
+    method: "POST",
+    headers: { host: new URL(origin).host, origin, "x-swipedeck-token": relayToken, "content-type": "application/json" },
+    body: JSON.stringify({ agent: secondBot, channel: relayChannel, text: "確認お願い", requestId: relayReqId, confirmSend: true }),
+  }));
+  assert.equal(msgRes.status, 200);
+  const repRes = await app.fetch(new Request(`${origin}/api/inbox/chat`, {
+    method: "POST",
+    headers: { host: new URL(origin).host, authorization: `Bearer ${INBOX_TOKEN}`, "content-type": "application/json" },
+    body: JSON.stringify({ agent: secondBot, session: "連絡用", action: "reply", channelId: secondChId, replyTo: relayReqId, text: "RelayBot の返信です", requestId: "rep-e2e-relay-01" }),
+  }));
+  assert.equal(repRes.status, 200);
+
+  // Open BOT chat (empty composer), then tap RelayBot chat notification via window.__swipedeckOpen (same path as Android).
+  await tapNotification(worker, `/?open=chat&agent=${BOT}&channel=${channel}`);
+  await page.locator("#agentDialog[open]").waitFor();
+  await page.locator("#agentName").filter({ hasText: BOT }).waitFor();
+  const switched = await page.evaluate((p) => (window as unknown as { __swipedeckOpen?: (x: string) => boolean }).__swipedeckOpen?.(p), `/?open=chat&agent=${secondBot}&channel=${relayChannel}`);
+  assert.equal(switched, true);
+  await page.locator("#agentName").filter({ hasText: secondBot }).waitFor();
+  await page.locator("#agentFeed").filter({ hasText: "RelayBot の返信です" }).waitFor();
+  console.log("PASS open chat (no draft) -> another chat tap switches in place");
+
+  // 3) Chat open WITH draft:
+  //    3a) Tapping the SAME chat's own notification keeps draft and shows NO "couldn't open" banner (P3-5).
+  //    Clear any earlier persistent banner from AC-C4 first so we strictly observe step 3a's behavior.
+  await page.evaluate(() => {
+    const msg = document.getElementById("arenaMsg");
+    if (msg && !msg.hidden) msg.click();
+  });
+  const deferredBtn = page.locator('[data-testid="arena-message-action"]');
+  assert.equal(await deferredBtn.count(), 0);
+  await page.locator("#agentDraft").fill("書きかけの返信");
+  const sameChatHandled = await page.evaluate(
+    (p) => (window as unknown as { __swipedeckOpen?: (x: string, trusted?: boolean) => boolean }).__swipedeckOpen?.(p, true),
+    `/?open=chat&agent=${secondBot}&channel=${relayChannel}`,
+  );
+  assert.equal(sameChatHandled, true);
+  await page.waitForTimeout(200);
+  assert.equal(await deferredBtn.count(), 0);
+  assert.equal(await page.locator("#agentName").textContent(), secondBot);
+  assert.equal(await page.locator("#agentDraft").inputValue(), "書きかけの返信");
+  console.log("PASS open chat (with draft) -> same chat tap keeps draft without busy banner");
+
+  //    3b) Tapping a DIFFERENT chat's notification keeps draft and shows actionable deferred button.
+  await tapNotification(worker, `/?open=chat&agent=${BOT}&channel=${channel}`);
+  await deferredBtn.waitFor({ state: "visible" });
+  assert.equal(await page.locator("#agentName").textContent(), secondBot);
+  assert.equal(await page.locator("#agentDraft").inputValue(), "書きかけの返信");
+  // Clicking the deferred "通知を開く" button switches to BOT without dropping RelayBot's draft.
+  await deferredBtn.click();
+  await page.locator("#agentName").filter({ hasText: BOT }).waitFor();
+  await page.locator("#agentClose").click();
+  await page.locator("#agentDialog").waitFor({ state: "hidden" });
+  console.log("PASS open chat (with draft) -> keeps draft and opens via deferred banner action");
+
+  // Aggregate notifications ({ kind: "cards" } and { kind: "chats" }) protect chat drafts & staged attachments
+  // without reloading the page, show the deferred banner, navigate on button click, and preserve drafts on return.
+  {
+    // Seed an unread reply on BOT so { kind: "chats" } has an unread destination to switch to.
+    await reply("まとめ通知から開く未読返信です。");
+    await page.locator('[data-testid="bot-unread-badge"]').waitFor();
+
+    // Open RelayBot chat, type a draft, and stage a PNG attachment.
+    await page.evaluate(
+      (p) => (window as unknown as { __swipedeckOpen?: (x: unknown, trusted?: boolean) => boolean }).__swipedeckOpen?.(p, true),
+      `/?open=chat&agent=${secondBot}&channel=${relayChannel}`,
+    );
+    await page.locator("#agentDialog[open]").waitFor();
+    await page.locator("#agentName").filter({ hasText: secondBot }).waitFor();
+    await page.locator("#agentDraft").fill("添付つきの書きかけ下書き");
+    const png1x1 = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+      "base64",
+    );
+    await page.locator("#agentAttachInput").setInputFiles({
+      name: "draft-shot.png",
+      mimeType: "image/png",
+      buffer: png1x1,
+    });
+    await page.locator('[data-testid="staged-item-image"]').waitFor({ state: "visible" });
+    await page.evaluate(() => {
+      (window as unknown as { __noReloadToken?: string }).__noReloadToken = "alive";
+    });
+
+    // Invalid aggregate payloads are strictly rejected.
+    const rejectedPayloads = await page.evaluate(() => {
+      const fn = (window as unknown as { __swipedeckOpen?: (x: unknown, trusted?: boolean) => boolean }).__swipedeckOpen!;
+      return [
+        fn({ kind: "cards", extra: 1 }),
+        fn({ kind: "chats", url: "https://evil.example/" }),
+        fn("/?open=cards&extra=1"),
+        fn("/?open=chats&extra=1"),
+        fn({ kind: "unknown" }),
+      ];
+    });
+    assert.deepEqual(rejectedPayloads, [false, false, false, false, false]);
+
+    // 1) Aggregate cards notification while chat has draft + attachment -> no reload, shows deferred banner.
+    const cardsHandled = await page.evaluate(() =>
+      (window as unknown as { __swipedeckOpen?: (x: unknown, trusted?: boolean) => boolean }).__swipedeckOpen?.({ kind: "cards" }, true),
+    );
+    assert.equal(cardsHandled, true);
+    await deferredBtn.waitFor({ state: "visible" });
+    assert.equal(await page.evaluate(() => (window as unknown as { __noReloadToken?: string }).__noReloadToken), "alive");
+    assert.equal(await page.locator("#agentName").textContent(), secondBot);
+    assert.equal(await page.locator("#agentDraft").inputValue(), "添付つきの書きかけ下書き");
+    assert.equal(await page.locator('[data-testid="staged-item-image"]').count(), 1);
+
+    // Click "通知を開く" -> closes chat dialog to show card deck without reloading; returning keeps draft + attachment.
+    await deferredBtn.click();
+    await page.locator("#agentDialog").waitFor({ state: "hidden" });
+    await page.locator("#card").waitFor({ state: "visible" });
+    assert.equal(await page.evaluate(() => (window as unknown as { __noReloadToken?: string }).__noReloadToken), "alive");
+
+    await page.evaluate(
+      (p) => (window as unknown as { __swipedeckOpen?: (x: unknown, trusted?: boolean) => boolean }).__swipedeckOpen?.(p, true),
+      `/?open=chat&agent=${secondBot}&channel=${relayChannel}`,
+    );
+    await page.locator("#agentDialog[open]").waitFor();
+    await page.locator("#agentName").filter({ hasText: secondBot }).waitFor();
+    assert.equal(await page.locator("#agentDraft").inputValue(), "添付つきの書きかけ下書き");
+    await page.locator('[data-testid="staged-item-image"]').waitFor({ state: "visible" });
+
+    // 2) Aggregate chats notification while chat has draft + attachment -> no reload, shows deferred banner.
+    const chatsHandled = await page.evaluate(() =>
+      (window as unknown as { __swipedeckOpen?: (x: unknown, trusted?: boolean) => boolean }).__swipedeckOpen?.({ kind: "chats" }, true),
+    );
+    assert.equal(chatsHandled, true);
+    await deferredBtn.waitFor({ state: "visible" });
+    assert.equal(await page.evaluate(() => (window as unknown as { __noReloadToken?: string }).__noReloadToken), "alive");
+    assert.equal(await page.locator("#agentName").textContent(), secondBot);
+    assert.equal(await page.locator("#agentDraft").inputValue(), "添付つきの書きかけ下書き");
+    assert.equal(await page.locator('[data-testid="staged-item-image"]').count(), 1);
+
+    // Click "通知を開く" -> switches to unread BOT chat without reloading; returning to RelayBot keeps draft + attachment.
+    await deferredBtn.click();
+    await page.locator("#agentName").filter({ hasText: BOT }).waitFor();
+    await page.locator("#agentFeed").filter({ hasText: "まとめ通知から開く未読返信です" }).waitFor();
+    assert.equal(await page.evaluate(() => (window as unknown as { __noReloadToken?: string }).__noReloadToken), "alive");
+
+    // Clear BOT chat (no draft) and verify returning to RelayBot preserves both draft text and staged attachment.
+    await page.evaluate(
+      (p) => (window as unknown as { __swipedeckOpen?: (x: unknown, trusted?: boolean) => boolean }).__swipedeckOpen?.(p, true),
+      `/?open=chat&agent=${secondBot}&channel=${relayChannel}`,
+    );
+    await page.locator("#agentName").filter({ hasText: secondBot }).waitFor();
+    assert.equal(await page.locator("#agentDraft").inputValue(), "添付つきの書きかけ下書き");
+    await page.locator('[data-testid="staged-item-image"]').waitFor({ state: "visible" });
+
+    // Clean up draft + staged attachment so subsequent steps start clean, then verify non-busy aggregate open.
+    await page.locator("#agentDraft").fill("");
+    await page.locator('[data-testid="staged-remove"]').click();
+    await page.locator('[data-testid="staged-item-image"]').waitFor({ state: "detached" });
+    const immediateCards = await page.evaluate(() =>
+      (window as unknown as { __swipedeckOpen?: (x: unknown, trusted?: boolean) => boolean }).__swipedeckOpen?.("/?open=cards", true),
+    );
+    assert.equal(immediateCards, true);
+    await page.locator("#agentDialog").waitFor({ state: "hidden" });
+    assert.equal(await deferredBtn.count(), 0);
+    assert.equal(await page.evaluate(() => (window as unknown as { __noReloadToken?: string }).__noReloadToken), "alive");
+    console.log("PASS aggregate cards/chats notifications protect chat drafts & attachments without reload");
+  }
 
   // A message that does not come from the service worker is ignored.
   const forged = await context.newPage();

@@ -14,6 +14,8 @@ data class NotificationAlert(
     val newCards: List<SummaryCard>,
     val pendingCount: Int,
     val urgentCount: Int,
+    /** Set only when this alert stands for a single card with a valid deep-link id. */
+    val target: OpenTarget.Card? = null,
 )
 
 data class DedupeOutcome(
@@ -151,14 +153,16 @@ object NotificationDeduper {
         channel: NotificationChannelKind,
     ): NotificationAlert {
         val (title, body) = formatMessage(payload, cards, urgentCard, channel)
+        val leadId = (urgentCard ?: cards.first()).id
         return NotificationAlert(
             channel = channel,
             title = title,
             body = body,
-            leadId = (urgentCard ?: cards.first()).id,
+            leadId = leadId,
             newCards = cards,
             pendingCount = payload.pendingCount,
             urgentCount = payload.urgentCount,
+            target = cards.singleOrNull()?.let { OpenTarget.card(it.id) },
         )
     }
 
