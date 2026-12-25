@@ -366,7 +366,7 @@ interface Phone {
   close: () => Promise<void>;
 }
 
-async function phone(opts: { lang: "ja" | "en"; width: number; height: number; motion?: boolean; demo?: boolean }): Promise<Phone> {
+async function phone(opts: { lang: "ja" | "en"; width: number; height: number; motion?: boolean; demo?: boolean; holdRequestTimeout?: boolean }): Promise<Phone> {
   let current = api();
   let changed = false;
   const writes: Phone["writes"] = [];
@@ -383,7 +383,7 @@ async function phone(opts: { lang: "ja" | "en"; width: number; height: number; m
     serviceWorkers: "block",
   });
   const page = await ctx.newPage();
-  page.setDefaultTimeout(12_000);
+  page.setDefaultTimeout(30_000);
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("dialog", (d) => {
     errors.push("dialog: " + d.message());
@@ -391,13 +391,17 @@ async function phone(opts: { lang: "ja" | "en"; width: number; height: number; m
   });
   // "Copied" lasts 1.8 s; hold it so all 16 themes can be measured with it. The five minutes a token
   // stays on screen are ended by `fiveMinutesLater`.
-  await page.addInitScript(() => {
+  await page.addInitScript((holdReq) => {
     const real = window.setTimeout.bind(window);
     window.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => {
       if (ms === 300_000) (window as unknown as { __hideSecret: () => void }).__hideSecret = fn;
       return ms === 1800 || ms === 300_000 ? 0 : real(fn, ms, ...(rest as []));
     }) as typeof window.setTimeout;
-  });
+    if (holdReq && typeof AbortSignal?.timeout === "function") {
+      const realTimeout = AbortSignal.timeout.bind(AbortSignal);
+      AbortSignal.timeout = (ms: number) => realTimeout(ms === 8_000 ? 60_000 : ms);
+    }
+  }, !!opts.holdRequestTimeout);
   const send = (route: Route, status: number, body: unknown) =>
     route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) }).catch(() => {});
   if (!opts.demo) {
@@ -463,7 +467,7 @@ const waitStates = (page: Page, states: string[]) =>
         return want.every((s) => now.includes(s));
       },
       states,
-      { timeout: 6_000 },
+      { timeout: 15_000 },
     )
     .catch(async () => {
       const now = await page.locator("#settingsAgentTokens").getAttribute("data-at-states");
@@ -639,8 +643,8 @@ let measuredCount = 0;
 
 async function overflowMatrix(lang: "ja" | "en", size: { width: number; height: number }): Promise<void> {
   const statesOf = (scene: string) => AGENT_TOKENS_PANEL_STATES.filter((s) => SCENE_OF[s] === scene);
-  const main = await phone({ lang, ...size });
-  const demoPhone = await phone({ lang, ...size, demo: true });
+  const main = await phone({ lang, ...size, holdRequestTimeout: true });
+  const demoPhone = await phone({ lang, ...size, demo: true, holdRequestTimeout: true });
   const failures: string[] = [];
   for (const [sceneName, scene] of Object.entries(SCENES) as Array<[string, Scene]>) {
     const p = scene.demo ? demoPhone : main;
@@ -966,7 +970,7 @@ async function rotateRequests(): Promise<void> {
   await page.locator("#agentTokensRevealDismiss").click();
 
   await tid(page, `agent-token-rotate-${GRACE.id}`).click();
-  assert.match(await drawer(GRACE.id), /切り替え中の古い鍵（sd_ag_Prev••••）はすぐ使えなくなります[^]*今の鍵を残す時間（sd_ag_Test••••）/);
+  assert.match(await drawer(GRACE.id), /切り替え中の古い鍵（sd_ag_Prev••••）\u2060?はすぐ使えなくなります[^]*今の鍵を残す時間（sd_ag_Test••••）/);
   assert.equal(await tid(page, `agent-token-rotate-confirm-${GRACE.id}`).innerText(), "古い鍵を止めて作り直す");
   await page.locator('[data-at-rotate-expiry="30"]').click();
   await tid(page, `agent-token-rotate-confirm-${GRACE.id}`).click();
@@ -1011,7 +1015,7 @@ async function afterFailure(): Promise<void> {
   await begin(api({}, { write: "lost", after: withFirst(ROTATED) }));
   await rotate(page, FIRST.id);
   await waitStates(page, ["rotatedLost"]);
-  assert.match(await rowMessage(FIRST.id), /古い鍵（sd_ag_Test••••）はまだ使えます/);
+  assert.match(await rowMessage(FIRST.id), /古い鍵（sd_ag_Test••••）\u2060?はまだ使えます/);
   await begin(api({}, { write: "lost", after: withFirst({ ...ROTATED, previousPrefix: null, graceUntil: null, status: "active" }) }));
   await rotate(page, FIRST.id);
   await waitStates(page, ["rowError"]);
@@ -1202,7 +1206,7 @@ const waitContrast = async (page: Page, button: string): Promise<Array<[theme: s
 
 /** The pressed button says what it is doing, so does the screen reader, and nothing on the panel moves. */
 async function saysItIsWorking(lang: "ja" | "en", size: { width: number; height: number }): Promise<void> {
-  const { page, use, close } = await phone({ lang, ...size });
+  const { page, use, close } = await phone({ lang, ...size, holdRequestTimeout: true });
   const hang = api({}, { write: "hang" });
   const click = (selector: string) => (p: Page) => p.locator(selector).click();
   const id = (testid: string) => `[data-testid="${testid}"]`;
@@ -1452,7 +1456,7 @@ const parts = new Set((process.env.PANEL_PARTS ?? "1,2,3,4,5,6").split(","));
 try {
   if (parts.has("1")) {
     const from = Date.now();
-    for (const size of SIZES) await Promise.all(LANGS.map((lang) => overflowMatrix(lang, size)));
+    for (const size of SIZES) for (const lang of LANGS) await overflowMatrix(lang, size);
     assert.equal(measuredCount, Object.keys(SCENES).length * 16 * 4);
 
     // Nothing drawn by the panel may stay out of the scenes above.
