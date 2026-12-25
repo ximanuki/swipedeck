@@ -64,6 +64,33 @@ class NotificationPrefsStore(context: Context) {
         prefs.edit().remove(KEY_NOTIFIED_CARD_IDS).remove(KEY_NOTIFIED_IDS_COVER_ALL).persist(sync)
     }
 
+    fun isCardsNeedRebaseline(): Boolean = prefs.getBoolean(KEY_CARDS_NEED_REBASELINE, false)
+
+    fun setCardsNeedRebaseline(needed: Boolean, sync: Boolean = true) {
+        if (needed == isCardsNeedRebaseline()) return
+        prefs.edit().putBoolean(KEY_CARDS_NEED_REBASELINE, needed).persist(sync)
+    }
+
+    fun hasRequestedNotificationPermission(): Boolean =
+        prefs.getBoolean(KEY_PERMISSION_ASKED, false)
+
+    fun setRequestedNotificationPermission(asked: Boolean, sync: Boolean = false) {
+        if (asked == hasRequestedNotificationPermission()) return
+        prefs.edit().putBoolean(KEY_PERMISSION_ASKED, asked).persist(sync)
+    }
+
+    fun getLastEffectivePermission(): Boolean? =
+        if (prefs.contains(KEY_LAST_EFFECTIVE_PERMISSION)) {
+            prefs.getBoolean(KEY_LAST_EFFECTIVE_PERMISSION, false)
+        } else {
+            null
+        }
+
+    fun setLastEffectivePermission(effective: Boolean, sync: Boolean = false) {
+        if (getLastEffectivePermission() == effective) return
+        prefs.edit().putBoolean(KEY_LAST_EFFECTIVE_PERMISSION, effective).persist(sync)
+    }
+
     /** Per-device 256-bit random hex token minted once and attached only to our notification PendingIntents. */
     fun getOrCreateTapToken(): String {
         val existing = prefs.getString(KEY_TAP_TOKEN, null)
@@ -198,6 +225,9 @@ class NotificationPrefsStore(context: Context) {
         private const val KEY_LIVE_MONITOR_ENABLED = "live_monitor_enabled"
         private const val KEY_NOTIFIED_CARD_IDS = "notified_card_ids"
         private const val KEY_NOTIFIED_IDS_COVER_ALL = "notified_ids_cover_all"
+        private const val KEY_CARDS_NEED_REBASELINE = "cards_need_rebaseline"
+        private const val KEY_PERMISSION_ASKED = "notification_permission_asked"
+        private const val KEY_LAST_EFFECTIVE_PERMISSION = "last_effective_permission"
         private const val KEY_CHAT_NOTIFIED_AT = "chat_notified_at"
         private const val KEY_CHAT_BASELINE_AT = "chat_baseline_at"
         private const val KEY_CHAT_NOTIFIED_SEQ = "chat_notified_seq"

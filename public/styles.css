@@ -21727,3 +21727,146 @@ html:is([data-design="eight"], [data-design="terminal"]) :is(#settingsSheet, #fs
 @media (pointer: coarse) and (max-height: 480px) {
   #fs .au-panel > .au-seek { margin-block: -14px 0; }
 }
+/* Android in-page notification and live-monitor settings controls.
+   44px+ tap targets, transparent tap highlight, pointer-guarded hover,
+   superellipse corners, reduced-motion safety, and 0px retro corners. */
+
+#settingsSheet #settingsNotifyLive,
+#settingsSheet #notifyOpenOsSettings {
+  -webkit-tap-highlight-color: transparent;
+}
+
+#settingsSheet #settingsNotifyLive {
+  width: 100%;
+  text-align: left;
+  min-height: 58px;
+  padding-block: 11px;
+  align-items: center;
+  transition: transform 80ms var(--ease-out), background-color 140ms var(--ease-out);
+}
+
+#settingsSheet #settingsNotifyLive[hidden] {
+  display: none;
+}
+
+#settingsSheet #settingsNotifyLive .an-text-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+#settingsSheet #settingsNotifyLive .an-hint {
+  margin: 0;
+  font: 430 12.5px/1.45 var(--panel-type);
+  color: color-mix(in srgb, var(--panel-ink) 80%, var(--sheet-bg));
+  min-width: 0;
+  word-break: auto-phrase;
+  overflow-wrap: break-word;
+}
+
+#settingsSheet #settingsNotifyLive:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+  border-radius: var(--panel-radius);
+  corner-shape: var(--corner-curve, round);
+  transition: none;
+}
+
+#settingsSheet #settingsNotifyLive:active:not(:disabled):not([aria-disabled="true"]) {
+  transform: scale(0.985);
+}
+
+#settingsSheet #settingsNotifyLive:is(:disabled, [aria-disabled="true"]) {
+  cursor: default;
+}
+
+#settingsSheet #settingsNotifyLive:is(:disabled, [aria-disabled="true"]) .st-switch {
+  opacity: 0.42;
+  filter: saturate(0);
+}
+
+#settingsSheet #settingsNotifyLive:is(:disabled, [aria-disabled="true"]) :is(> [data-icon], > .line-icon, .st-item-title, .an-hint) {
+  opacity: 0.5;
+}
+
+#settingsSheet #notifyOpenOsSettings {
+  align-self: flex-start;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 16px;
+  border: 1px solid var(--panel-ink);
+  border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, var(--corner-curve, round));
+  background: transparent;
+  color: var(--panel-ink);
+  font: 600 13px/1.4 var(--panel-type);
+  cursor: pointer;
+  transition: transform 80ms var(--ease-out), background-color 140ms var(--ease-out);
+}
+
+#settingsSheet #notifyOpenOsSettings[hidden] {
+  display: none;
+}
+
+#settingsSheet #notifyOpenOsSettings:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  transition: none;
+}
+
+#settingsSheet #notifyOpenOsSettings:active:not(:disabled):not([aria-disabled="true"]) {
+  transform: scale(0.97);
+  background: color-mix(in srgb, var(--panel-ink) 10%, transparent);
+}
+
+#settingsSheet #notifyOpenOsSettings:not([hidden]) ~ #notifyPrefsPanel {
+  margin-top: 0;
+}
+
+#settingsSheet:has(#settingsNotify[data-push-state="androidDenied"]) #phonePushHint {
+  color: var(--panel-ink);
+  font-weight: 560;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  #settingsSheet #settingsNotifyLive:not(:disabled):not([aria-disabled="true"]):hover {
+    background: var(--panel-hit);
+  }
+  #settingsSheet #settingsNotifyLive:is(:disabled, [aria-disabled="true"]):hover {
+    background: transparent;
+  }
+  #settingsSheet #notifyOpenOsSettings:not(:disabled):hover {
+    background: var(--panel-hit);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #settingsSheet #settingsNotifyLive,
+  #settingsSheet #notifyOpenOsSettings,
+  #settingsSheet #settingsNotifyLive .st-switch-knob {
+    transition-duration: 0.01ms;
+  }
+  #settingsSheet #settingsNotifyLive:active,
+  #settingsSheet #notifyOpenOsSettings:active {
+    transform: none;
+  }
+}
+
+body[data-user-motion="off"] #settingsSheet #settingsNotifyLive,
+body[data-user-motion="off"] #settingsSheet #notifyOpenOsSettings,
+body[data-user-motion="off"] #settingsSheet #settingsNotifyLive .st-switch-knob {
+  transition: none;
+}
+
+body[data-user-motion="off"] #settingsSheet #settingsNotifyLive:active,
+body[data-user-motion="off"] #settingsSheet #notifyOpenOsSettings:active {
+  transform: none;
+}
+
+html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet :is(#settingsNotifyLive, #notifyOpenOsSettings) {
+  border-radius: 0;
+  corner-shape: round;
+}

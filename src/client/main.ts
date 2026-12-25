@@ -23,9 +23,9 @@ import {
   isNotifyCardId,
 } from "../shared/notify";
 import { closeResolvedNotifications, createArrivalAnnouncer, createChatArrivalTracker, createWaitingConfirmer, resolvedNotifications, trackVisibleTab, withoutViewedChannel, type ArrivalItem, type ResolvedScope } from "./arrival";
+import { createAndroidSeenReporter, pageNotificationsEnabled } from "./android-notify";
 import { attachDirectConfirm, cancelActiveHold, confirmSettling, holdInProgress, initConfirm, noteActiveAsk } from "./confirm";
 import { consumeTapMarker, createDeepLinkRouter, type OpenTarget } from "./deep-link";
-import { getNotificationPreference } from "./feature-utils";
 import { activeRegistration } from "./web-push-client";
 import { AssetVersionGuard } from "./asset-guard";
 import { ASSET_VERSION } from "./build-meta";
@@ -1033,6 +1033,7 @@ const isClientCardUrgent = (c: Card, now: number): boolean =>
   c.risk?.irreversible === true ||
   (typeof c.expiresAt === "number" && Number.isFinite(c.expiresAt) && c.expiresAt - now <= NOTIFY_URGENT_WINDOW_MS);
 
+const androidSeen = createAndroidSeenReporter();
 const arrivals = createArrivalAnnouncer({
   playSound: () => {
     fx.tone("tick");
@@ -1040,7 +1041,7 @@ const arrivals = createArrivalAnnouncer({
   },
   visible: () => document.visibilityState === "visible",
   otherTabVisible: visibleTab,
-  enabled: getNotificationPreference,
+  enabled: () => pageNotificationsEnabled(),
   permission: () => (typeof Notification === "undefined" ? "unsupported" : Notification.permission),
   registration: async () => ("serviceWorker" in navigator ? activeRegistration(navigator.serviceWorker) : undefined),
   serverKey: () => webPushKey,
@@ -1089,6 +1090,7 @@ const chatUnread = createChatUnreadController({
   onChange: (unreadSummary, asOf) => {
     if (summaryMode === "demo") unreadChannels.reset();
     else {
+      androidSeen.replies(unreadSummary);
       const ids = new Set(Object.keys(unreadSummary.byChannel).filter((k) => unreadSummary.byChannel[k]!.unreadCount > 0));
       const confirmed = unreadChannels.observe({ ids, asOf });
       closeResolved({ unreadChannels: ids, asOf }, confirmed && { unreadChannels: confirmed.ids, asOf: confirmed.asOf });
@@ -2365,6 +2367,7 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
     const same = !!current && previous?.id === current.id && cardEl.dataset.cardId === current.id &&
       priorView === JSON.stringify([current, state.filteredPosition()]);
     render(same);
+    if (summaryMode !== "demo") androidSeen.cards(data.cards, !data.errors?.length);
     syncOpenTargets();
     // A sync may drop the UI state of delivered cards (unsent checks / picks): a deferred reload can run now.
     queueMicrotask(() => assetGuard.check());

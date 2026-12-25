@@ -80,6 +80,10 @@ export interface ChatUnreadSummary {
   byAgent: Record<string, AgentUnreadEntry>;
   byChannel: Record<string, ChannelUnreadEntry>;
   latest: LatestUnreadTarget | null;
+  /** Current monotonic server reply counter when the chat log is healthy. */
+  serverSeq?: number;
+  /** Highest monotonic sequence number among unread agent replies per channel key, when available. */
+  latestSeqByChannel?: Record<string, number>;
   /**
    * Newest message per agent in its SWIPEDECK chats (agent name as logged -> epoch ms): the bot's
    * newest reply (when it reached the owner, see `arrivedAt`) or the owner's own newest send,
@@ -181,6 +185,8 @@ export function computeChatUnread(
   }
 
   const byChannel: Record<string, ChannelUnreadEntry> = {};
+  const latestSeqByChannel: Record<string, number> = {};
+  let hasChannelSeq = false;
   const channelAgent = new Map<string, string>();
 
   for (const row of rows) {
@@ -188,6 +194,7 @@ export function computeChatUnread(
     if (!ownerChannels.has(row.channel) || !Number.isFinite(row.at)) continue;
     if (!isReplyUnread(row, readAtMap[row.channel] ?? 0, readSeqMap?.[row.channel])) continue;
     const at = arrivedAt(row);
+    const seq = typeof row.seq === "number" && Number.isSafeInteger(row.seq) && row.seq >= 1 ? row.seq : undefined;
 
     const existing = byChannel[row.channel];
     if (existing) {
@@ -195,6 +202,12 @@ export function computeChatUnread(
       if (at > existing.latestAt) existing.latestAt = at;
     } else {
       byChannel[row.channel] = { unreadCount: 1, latestAt: at };
+    }
+    if (seq !== undefined) {
+      hasChannelSeq = true;
+      if (latestSeqByChannel[row.channel] === undefined || seq > latestSeqByChannel[row.channel]!) {
+        latestSeqByChannel[row.channel] = seq;
+      }
     }
     channelAgent.set(row.channel, row.agent);
   }
@@ -249,7 +262,15 @@ export function computeChatUnread(
       }
     : null;
 
-  return { ok: true, totalUnread, byAgent, byChannel, latest, lastAtByAgent };
+  return {
+    ok: true,
+    totalUnread,
+    byAgent,
+    byChannel,
+    latest,
+    ...(hasChannelSeq ? { latestSeqByChannel } : {}),
+    lastAtByAgent,
+  };
 }
 
 /** Unread count for a single agent (0 when none). */

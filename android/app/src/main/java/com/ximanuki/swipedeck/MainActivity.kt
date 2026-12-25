@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Bundle
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.webkit.ValueCallback
 import android.speech.RecognizerIntent
 import android.webkit.WebView
@@ -64,7 +65,7 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var configStore: ServerConfigStore
     private lateinit var notificationPrefs: NotificationPrefsStore
-    private lateinit var voiceBridge: AndroidVoiceBridge
+    internal lateinit var voiceBridge: AndroidVoiceBridge
     private lateinit var mediaBridge: AndroidMediaBridge
     private lateinit var fullscreenController: WebFullscreenController
     private val ioExecutor = Executors.newSingleThreadExecutor()
@@ -87,6 +88,7 @@ class MainActivity : ComponentActivity() {
     private var isDarkChrome by mutableStateOf(true)
     private var chromeCanvasColor by mutableStateOf<Color?>(null)
     private var lastLoadedUrl: String? = null
+    private var lastDeliveredNotificationState: String? = null
 
     /** Between `onResume` and `onPause`: only then may the app open a screen, or count as looked at. */
     private var inFront = false
@@ -200,6 +202,7 @@ class MainActivity : ComponentActivity() {
             notificationPermissionDenied = true
             applyNotificationsEnabled(false)
         }
+        deliverNotificationState(force = true)
     }
 
     private val backCallback = object : OnBackPressedCallback(true) {
@@ -215,6 +218,7 @@ class MainActivity : ComponentActivity() {
                 healthCheckSeq.incrementAndGet()
                 showSetup = false
                 setupStatus = SetupStatus.Idle
+                deliverNotificationState()
                 return
             }
             if (offlineError != null) {
@@ -278,11 +282,12 @@ class MainActivity : ComponentActivity() {
 
         notificationsEnabled = notificationPrefs.isNotificationsEnabled()
         liveMonitorEnabled = notificationPrefs.isLiveMonitorEnabled()
+        lastDeliveredNotificationState = buildNotificationStateJson()
 
         // Ensure notification channels exist and keep previously opted-in background checks synced
         // without ever prompting for POST_NOTIFICATIONS on cold start.
         SwipedeckNotifications.ensureChannels(applicationContext)
-        if (notificationsEnabled && SwipedeckNotifications.hasNotificationPermission(applicationContext)) {
+        if (notificationsEnabled && SwipedeckNotifications.hasEffectiveNotificationPermission(applicationContext)) {
             SwipedeckNotifications.syncBackgroundMonitoring(applicationContext, triggerImmediateCheck = false)
         }
 
@@ -311,6 +316,14 @@ class MainActivity : ComponentActivity() {
                 setupStatus = SetupStatus.Idle
                 showQrScanner = false
                 showSetup = true
+            },
+            notificationSettings = object : NotificationSettingsHost {
+                override fun stateJson(): String = buildNotificationStateJson()
+                override fun setNotificationsEnabled(enabled: Boolean) = handleNotificationsToggle(enabled)
+                override fun setLiveMonitorEnabled(enabled: Boolean) = handleLiveMonitorToggle(enabled)
+                override fun openOsNotificationSettings() = launchOsNotificationSettings()
+                override fun reportSeenCards(json: String) = DeckSnapshot.reportCards(json)
+                override fun reportSeenReplies(json: String) = DeckSnapshot.reportReplies(json)
             },
         )
 
@@ -423,6 +436,7 @@ class MainActivity : ComponentActivity() {
                                 healthCheckSeq.incrementAndGet()
                                 setupStatus = SetupStatus.Idle
                                 showSetup = false
+                                deliverNotificationState()
                             },
                             onScanQr = {
                                 healthCheckSeq.incrementAndGet()
@@ -698,17 +712,44 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         inFront = true
+        val recoveredPermission = SwipedeckNotifications.onAppForegrounded(applicationContext)
         webView?.onResume()
-        if (notificationPermissionDenied && SwipedeckNotifications.hasNotificationPermission(applicationContext)) {
-            notificationPermissionDenied = false
+        refreshNotificationUiState()
+        if (recoveredPermission && notificationsEnabled) {
+            SwipedeckNotifications.syncBackgroundMonitoring(
+                applicationContext,
+                triggerImmediateCheck = false,
+            )
         }
+        deliverNotificationState()
         showWaitingToasts()
         // After `onNewIntent`, which has to know what was not seen yet.
         if (::mediaBridge.isInitialized) mediaBridge.onInFront()
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && inFront) {
+            val recoveredPermission = SwipedeckNotifications.onAppForegrounded(applicationContext)
+            refreshNotificationUiState()
+            if (recoveredPermission && notificationsEnabled) {
+                SwipedeckNotifications.syncBackgroundMonitoring(
+                    applicationContext,
+                    triggerImmediateCheck = false,
+                )
+            }
+            deliverNotificationState()
+        }
+    }
+
     override fun onPause() {
         inFront = false
+        val deckVisible = !showSetup &&
+            !showQrScanner &&
+            offlineError == null &&
+            !waitingForFrame &&
+            activeServerUrl != null
+        SwipedeckNotifications.onAppBackgrounded(applicationContext, deckVisible = deckVisible)
         webView?.onPause()
         super.onPause()
     }
@@ -734,22 +775,101 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
+    private fun refreshNotificationUiState() {
+        if (!::notificationPrefs.isInitialized) return
+        notificationsEnabled = notificationPrefs.isNotificationsEnabled()
+        liveMonitorEnabled = notificationPrefs.isLiveMonitorEnabled()
+        if (notificationPermissionDenied && SwipedeckNotifications.hasEffectiveNotificationPermission(applicationContext)) {
+            notificationPermissionDenied = false
+        }
+    }
+
+    internal fun buildNotificationStateJson(): String {
+        val effectivePermission = SwipedeckNotifications.hasEffectiveNotificationPermission(applicationContext)
+        val enabled = notificationPrefs.isNotificationsEnabled() && effectivePermission
+        val live = enabled && notificationPrefs.isLiveMonitorEnabled()
+        val permission = when {
+            effectivePermission -> "granted"
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                !SwipedeckNotifications.hasNotificationPermission(applicationContext) -> {
+                val canPrompt = !notificationPrefs.hasRequestedNotificationPermission() ||
+                    shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
+                if (canPrompt && !notificationPermissionDenied) "default" else "denied"
+            }
+            else -> "denied"
+        }
+        return JSONObject()
+            .put("enabled", enabled)
+            .put("live", live)
+            .put("permission", permission)
+            .put("canOpenOsSettings", true)
+            .toString()
+    }
+
+    private fun deliverNotificationState(force: Boolean = false) {
+        if (!::voiceBridge.isInitialized || !::notificationPrefs.isInitialized) return
+        val json = buildNotificationStateJson()
+        if (!force && json == lastDeliveredNotificationState) return
+        lastDeliveredNotificationState = json
+        voiceBridge.deliverNotificationState(json)
+    }
+
+    private fun launchOsNotificationSettings() {
+        val appNotifyIntent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        }
+        val appDetailsIntent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", packageName, null),
+        )
+        val launched = runCatching {
+            startActivity(appNotifyIntent)
+            true
+        }.getOrElse {
+            runCatching {
+                startActivity(appDetailsIntent)
+                true
+            }.getOrDefault(false)
+        }
+        if (!launched) {
+            healthCheckSeq.incrementAndGet()
+            setupUrlInput = activeServerUrl.orEmpty()
+            setupStatus = SetupStatus.Idle
+            showQrScanner = false
+            showSetup = true
+        }
+    }
+
     private fun handleNotificationsToggle(enabled: Boolean) {
         if (!enabled) {
             notificationPermissionDenied = false
             applyNotificationsEnabled(false)
+            deliverNotificationState(force = true)
+            return
+        }
+
+        if (SwipedeckNotifications.hasEffectiveNotificationPermission(applicationContext)) {
+            notificationPermissionDenied = false
+            applyNotificationsEnabled(true)
+            deliverNotificationState(force = true)
             return
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !SwipedeckNotifications.hasNotificationPermission(applicationContext)
         ) {
-            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            return
+            val canPrompt = !notificationPrefs.hasRequestedNotificationPermission() ||
+                shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
+            if (canPrompt) {
+                notificationPrefs.setRequestedNotificationPermission(true)
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                return
+            }
         }
 
-        notificationPermissionDenied = false
-        applyNotificationsEnabled(true)
+        notificationPermissionDenied = true
+        applyNotificationsEnabled(false)
+        deliverNotificationState(force = true)
     }
 
     private fun applyNotificationsEnabled(enabled: Boolean) {
@@ -759,13 +879,17 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleLiveMonitorToggle(enabled: Boolean) {
-        if (!notificationsEnabled) return
+        if (!notificationsEnabled || !SwipedeckNotifications.hasEffectiveNotificationPermission(applicationContext)) {
+            deliverNotificationState(force = true)
+            return
+        }
         notificationPrefs.setLiveMonitorEnabled(enabled)
         liveMonitorEnabled = notificationPrefs.isLiveMonitorEnabled()
         SwipedeckNotifications.syncBackgroundMonitoring(
             applicationContext,
             triggerImmediateCheck = false,
         )
+        deliverNotificationState(force = true)
     }
 
     private fun releaseWebView(view: WebView) {
@@ -823,6 +947,7 @@ class MainActivity : ComponentActivity() {
                         lastLoadedUrl = null
                         setupStatus = SetupStatus.Idle
                         showSetup = false
+                        deliverNotificationState()
                         SwipedeckNotifications.syncBackgroundMonitoring(
                             applicationContext,
                             triggerImmediateCheck = notificationsEnabled,

@@ -47,8 +47,18 @@ object SwipedeckNotifications {
     /** Test seam for simulating crashes/failures during OS chat notification posting. */
     internal var chatNotifyPoster: (Context, ChatAlert) -> Boolean = ::postChatAlert
 
+    /** Test seam for OS-level notification toggle (`NotificationManagerCompat.areNotificationsEnabled`). */
+    internal var osNotificationsEnabledProvider: (Context) -> Boolean = { ctx ->
+        runCatching { NotificationManagerCompat.from(ctx).areNotificationsEnabled() }.getOrDefault(true)
+    }
+
     internal fun resetTestHooks() {
         chatNotifyPoster = ::postChatAlert
+        osNotificationsEnabledProvider = { ctx ->
+            runCatching { NotificationManagerCompat.from(ctx).areNotificationsEnabled() }.getOrDefault(true)
+        }
+        AppVisibility.resetForTests()
+        DeckSnapshot.clear()
     }
 
     private const val COLOR_SMOKED_SLATE = 0xFF14161B.toInt()
@@ -107,6 +117,11 @@ object SwipedeckNotifications {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
+    fun areOsNotificationsEnabled(context: Context): Boolean = osNotificationsEnabledProvider(context)
+
+    fun hasEffectiveNotificationPermission(context: Context): Boolean =
+        hasNotificationPermission(context) && areOsNotificationsEnabled(context)
+
     fun createLaunchPendingIntent(context: Context, requestCode: Int = 100): PendingIntent {
         val launchIntent = Intent(context, MainActivity::class.java).apply {
             action = Intent.ACTION_MAIN
@@ -142,14 +157,15 @@ object SwipedeckNotifications {
 
     /** `silent` changes the text of the notification that is showing without sound or vibration. */
     fun postDecisionAlert(context: Context, alert: NotificationAlert, silent: Boolean = false) {
-        if (!hasNotificationPermission(context)) return
+        if (!hasEffectiveNotificationPermission(context)) return
         ensureChannels(context)
 
         val isUrgent = alert.channel == NotificationChannelKind.URGENT
         val channelId = if (isUrgent) CHANNEL_URGENT else CHANNEL_PENDING
+        val color = if (isUrgent) COLOR_SIGNAL_RED else COLOR_SMOKED_SLATE
         val notification = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_notification_swipedeck)
-            .setColor(if (isUrgent) COLOR_SIGNAL_RED else COLOR_SMOKED_SLATE)
+            .setColor(color)
             .setContentTitle(alert.title)
             .setContentText(alert.body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(alert.body))
@@ -160,6 +176,15 @@ object SwipedeckNotifications {
             .setAutoCancel(true)
             .setOnlyAlertOnce(silent)
             .setSilent(silent)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(
+                NotificationCompat.Builder(context, channelId)
+                    .setSmallIcon(R.drawable.ic_notification_swipedeck)
+                    .setColor(color)
+                    .setContentTitle(alert.title)
+                    .setCategory(NotificationCompat.CATEGORY_STATUS)
+                    .build(),
+            )
             .addExtras(Bundle().apply { putString(EXTRA_LEAD_ID, alert.leadId) })
             .setNumber(alert.pendingCount)
             .setContentIntent(createOpenPendingIntent(context, REQUEST_DECISION, alert.target ?: OpenTarget.Cards))
@@ -209,7 +234,7 @@ object SwipedeckNotifications {
 
     /** Posts a per-channel reply notification (tagged by channelKey). Returns whether it was handed to the OS. */
     fun postChatAlert(context: Context, alert: ChatAlert): Boolean {
-        if (!hasNotificationPermission(context)) return false
+        if (!hasEffectiveNotificationPermission(context)) return false
         ensureChannels(context)
 
         val notification = NotificationCompat.Builder(context, CHANNEL_CHAT)
@@ -278,13 +303,134 @@ object SwipedeckNotifications {
         }
     }
 
-    private fun resetForServerUrlChangeLocked(context: Context, prefs: NotificationPrefsStore, sync: Boolean) {
+    private fun cancelAllAlertsLocked(context: Context, prefs: NotificationPrefsStore, sync: Boolean) {
         cancelDecisionAlert(context)
-        val postedKeys = prefs.getChatDedupState().posted.keys
-        cancelAllChatTagsLocked(context, postedKeys)
+        cancelChatAlertLocked(context, prefs, sync = sync)
+    }
+
+    /**
+     * Tracks effective OS notification permission transitions (`!effective -> effective`) while the
+     * user's in-app preference stays ON. Recovering from an OS-level block silently re-baselines
+     * cards and replies so accumulated offline items never burst.
+     */
+    private fun syncEffectivePermissionLocked(
+        context: Context,
+        prefs: NotificationPrefsStore,
+        sync: Boolean,
+    ): Pair<Boolean, Boolean> {
+        val effectiveNow = hasEffectiveNotificationPermission(context)
+        val wasEffective = prefs.getLastEffectivePermission()
+        var recovered = false
+        if (!effectiveNow) {
+            prefs.setLastEffectivePermission(false, sync = sync)
+            if (prefs.isNotificationsEnabled()) {
+                cancelAllAlertsLocked(context, prefs, sync = sync)
+            }
+        } else {
+            if (wasEffective == false && prefs.isNotificationsEnabled()) {
+                stateEpoch++
+                prefs.clearChatDedupState(sync = sync)
+                prefs.setCardsNeedRebaseline(true, sync = sync)
+                recovered = true
+            }
+            prefs.setLastEffectivePermission(true, sync = sync)
+        }
+        return effectiveNow to recovered
+    }
+
+    /**
+     * Called when `MainActivity` resumes or gains interactive window focus after unlock.
+     * Clears shown decision and chat alerts (never touching `NOTIF_ID_LIVE_FOREGROUND = 4102`),
+     * and returns true when effective OS notification permission just transitioned from OFF to ON.
+     */
+    fun onAppForegrounded(context: Context): Boolean {
+        val appContext = context.applicationContext
+        return synchronized(stateLock) {
+            AppVisibility.resumed = true
+            val prefs = NotificationPrefsStore(appContext)
+            val (_, recovered) = syncEffectivePermissionLocked(appContext, prefs, sync = false)
+            if (AppVisibility.isDeviceInteractiveAndUnlocked(appContext)) {
+                cancelAllAlertsLocked(appContext, prefs, sync = false)
+            }
+            recovered
+        }
+    }
+
+    /**
+     * Called when `MainActivity` pauses. When leaving a live visible deck, commits whatever the
+     * WebView had already displayed into dedup baselines so background checks do not re-announce it,
+     * while arrivals landing after pause still notify normally.
+     */
+    fun onAppBackgrounded(context: Context, deckVisible: Boolean) {
+        val appContext = context.applicationContext
+        synchronized(stateLock) {
+            val prefs = NotificationPrefsStore(appContext)
+            if (deckVisible && prefs.isNotificationsEnabled() && hasEffectiveNotificationPermission(appContext)) {
+                commitDeckSnapshotLocked(prefs)
+            }
+            AppVisibility.resumed = false
+        }
+    }
+
+    private fun commitDeckSnapshotLocked(prefs: NotificationPrefsStore) {
+        DeckSnapshot.cards?.let { seenCards ->
+            val existing = prefs.getNotifiedCardIds()
+            val merged = LinkedHashSet<String>(existing.size + seenCards.ids.size)
+            merged.addAll(existing)
+            merged.addAll(seenCards.ids)
+            val bounded = if (merged.size > NotificationPrefsStore.MAX_NOTIFIED_IDS) {
+                val keep = LinkedHashSet<String>(seenCards.ids)
+                val extras = existing.filter { it !in keep }
+                val room = (NotificationPrefsStore.MAX_NOTIFIED_IDS - keep.size).coerceAtLeast(0)
+                LinkedHashSet<String>(extras.takeLast(room) + keep)
+            } else {
+                merged
+            }
+            val nextCoverAll = prefs.notifiedIdsCoverAll() ||
+                (seenCards.complete && (existing.isEmpty() || prefs.isCardsNeedRebaseline()))
+            prefs.saveNotifiedCardIds(bounded, nextCoverAll)
+            if (seenCards.complete) {
+                prefs.setCardsNeedRebaseline(false, sync = false)
+            }
+        }
+        DeckSnapshot.replies?.let { seenReplies ->
+            val state = prefs.getChatDedupState()
+            val nextNotifiedSeq = LinkedHashMap(state.notifiedSeq)
+            for ((key, seq) in seenReplies.replySeq) {
+                nextNotifiedSeq[key] = maxOf(nextNotifiedSeq[key] ?: 0L, seq)
+            }
+            val nextNotifiedAt = LinkedHashMap(state.notifiedAt)
+            for ((key, at) in seenReplies.replyAt) {
+                nextNotifiedAt[key] = maxOf(nextNotifiedAt[key] ?: 0L, at)
+            }
+            val nextBaselineSeq = when {
+                seenReplies.serverSeq != null -> maxOf(state.baselineSeq ?: seenReplies.serverSeq, seenReplies.serverSeq)
+                else -> state.baselineSeq
+            }
+            val nextBaselineAt = when {
+                state.baselineAt != null -> state.baselineAt
+                nextBaselineSeq == null && seenReplies.replyAt.isNotEmpty() -> seenReplies.replyAt.values.max()
+                else -> null
+            }
+            val nextState = state.copy(
+                notifiedAt = nextNotifiedAt,
+                baselineAt = nextBaselineAt,
+                notifiedSeq = nextNotifiedSeq,
+                baselineSeq = nextBaselineSeq,
+            )
+            if (nextState != state) {
+                prefs.saveChatDedupState(nextState, sync = false)
+            }
+        }
+    }
+
+    private fun resetForServerUrlChangeLocked(context: Context, prefs: NotificationPrefsStore, sync: Boolean) {
+        cancelAllAlertsLocked(context, prefs, sync = sync)
+        DeckSnapshot.clear()
         prefs.clearNotifiedCardIds(sync = sync)
         prefs.clearChatDedupState(sync = sync)
         prefs.clearLastSummary(sync = sync)
+        prefs.setCardsNeedRebaseline(false, sync = sync)
     }
 
     fun cancelChatAlert(context: Context) = synchronized(stateLock) {
@@ -302,10 +448,14 @@ object SwipedeckNotifications {
                 stateEpoch++
             }
             if (!enabled) {
-                cancelDecisionAlert(appContext)
-                cancelChatAlertLocked(appContext, prefs, sync = false)
+                cancelAllAlertsLocked(appContext, prefs, sync = false)
+                DeckSnapshot.clear()
+                prefs.setCardsNeedRebaseline(false, sync = false)
+            } else if (!wasEnabled) {
+                prefs.setCardsNeedRebaseline(true, sync = false)
             }
             prefs.setNotificationsEnabled(enabled, sync = false)
+            prefs.setLastEffectivePermission(hasEffectiveNotificationPermission(appContext), sync = false)
         }
         syncBackgroundMonitoring(appContext, triggerImmediateCheck = enabled)
     }
@@ -408,6 +558,9 @@ object SwipedeckNotifications {
 
         if (!prefs.isNotificationsEnabled()) return
 
+        val (effectivePermission, _) = syncEffectivePermissionLocked(context, prefs, sync = true)
+        val suppressPost = AppVisibility.isForegroundInteractive(context) || !effectivePermission
+
         val notifiedIds = prefs.getNotifiedCardIds()
         val coverAll = prefs.notifiedIdsCoverAll()
         val withLastList = NotificationDeduper.idsFromLastList(notifiedIds, coverAll, lastList)
@@ -418,7 +571,11 @@ object SwipedeckNotifications {
             previousIdsCoverAll = coverAll || withLastList != null,
         )
         prefs.saveNotifiedCardIds(outcome.updatedNotifiedIds, outcome.idsCoverAll)
-        if (outcome.shouldCancelNotifications) {
+        val rebaseliningCards = prefs.isCardsNeedRebaseline()
+        if (rebaseliningCards) {
+            prefs.setCardsNeedRebaseline(false, sync = true)
+            cancelDecisionAlert(context)
+        } else if (outcome.shouldCancelNotifications || suppressPost) {
             cancelDecisionAlert(context)
         } else if (outcome.alert != null) {
             postDecisionAlert(context, outcome.alert)
@@ -426,7 +583,7 @@ object SwipedeckNotifications {
             refreshShownAlert(context, result.payload, nowMs)
         }
 
-        processChatLocked(context, prefs, result.payload.chat, result.payload.serverTime)
+        processChatLocked(context, prefs, result.payload.chat, result.payload.serverTime, suppressPost)
     }
 
     private fun processChatLocked(
@@ -434,6 +591,7 @@ object SwipedeckNotifications {
         prefs: NotificationPrefsStore,
         chat: SummaryChat?,
         serverTime: Long,
+        suppressPost: Boolean = false,
     ) {
         val before = prefs.getChatDedupState()
         val outcome = ChatNotificationDeduper.evaluate(chat, before, serverTime)
@@ -463,6 +621,20 @@ object SwipedeckNotifications {
                     .orEmpty()
             }.getOrDefault(emptyList())
             for (orphan in orphans) cancelChatTag(context, orphan)
+        }
+        if (suppressPost) {
+            val clearedState = if (outcome.state.posted.isNotEmpty()) {
+                outcome.state.copy(posted = emptyMap())
+            } else {
+                outcome.state
+            }
+            if (before.posted.isNotEmpty() || outcome.state.posted.isNotEmpty()) {
+                cancelAllChatTagsLocked(context, before.posted.keys + outcome.state.posted.keys)
+            }
+            if (clearedState != before) {
+                prefs.saveChatDedupState(clearedState, sync = true)
+            }
+            return
         }
         // Persist dedup state BEFORE posting so a crash/kill during notify never announces twice.
         if (outcome.state != before) {
