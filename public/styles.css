@@ -3530,6 +3530,29 @@ html:lang(ja) .arena-msg:is([data-tone="error"], [data-tone="ok"]) { word-break:
   border-radius: calc(var(--r-well, 10px) * var(--corner-k, 1));
   corner-shape: var(--corner-curve, round);
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.arena-msg-action:active:not(:disabled):not([aria-disabled="true"]):not([data-disabled]) {
+  transform: scale(0.97);
+}
+.arena-msg-action:focus-visible {
+  outline: 2px solid var(--accent, var(--ink-primary));
+  outline-offset: 2px;
+  transition-duration: 0ms;
+}
+@media (hover: hover) and (pointer: fine) {
+  .arena-msg-action:hover:not(:disabled):not([aria-disabled="true"]):not([data-disabled]) {
+    background: var(--surface-hover, color-mix(in srgb, var(--ink-primary) 8%, transparent));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .arena-msg-action {
+    transition: none;
+  }
+  .arena-msg-action:active:not(:disabled):not([aria-disabled="true"]):not([data-disabled]) {
+    transform: none;
+  }
 }
 
 /* Non-layout-shifting floating completion receipt: reparented to document.body above header.top

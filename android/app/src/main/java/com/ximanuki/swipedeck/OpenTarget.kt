@@ -2,6 +2,7 @@ package com.ximanuki.swipedeck
 
 import android.content.Intent
 import android.net.Uri
+import java.security.MessageDigest
 
 /**
  * Validated deep-link target carried by a notification tap.
@@ -14,6 +15,8 @@ import android.net.Uri
 sealed class OpenTarget {
     data class Card(val cardId: String) : OpenTarget()
     data class Chat(val agent: String, val channelKey: String) : OpenTarget()
+    /** Validated target paired with whether it came from this app's own notification PendingIntent. */
+    data class IntentOpen(val target: OpenTarget, val trusted: Boolean)
 
     fun toExtra(): String = when (this) {
         is Card -> "$CARD_PREFIX$cardId"
@@ -45,6 +48,8 @@ sealed class OpenTarget {
 
     companion object {
         const val EXTRA_OPEN_TARGET = "com.ximanuki.swipedeck.EXTRA_OPEN_TARGET"
+        /** Per-device random secret stamped only onto this app's immutable notification PendingIntents. */
+        const val EXTRA_TAP_TOKEN = "com.ximanuki.swipedeck.EXTRA_TAP_TOKEN"
 
         private const val CARD_PREFIX = "card:"
         private const val CHAT_PREFIX = "chat:"
@@ -105,6 +110,23 @@ sealed class OpenTarget {
             if (intent == null) return null
             if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
             return parse(runCatching { intent.getStringExtra(EXTRA_OPEN_TARGET) }.getOrNull())
+        }
+
+        /**
+         * Parses an incoming Intent target and checks whether it carries this device's private tap
+         * token. External apps can still pass a validated target, but only this app's own notification
+         * PendingIntent gets `trusted = true`.
+         */
+        fun fromIntentWithTrust(intent: Intent?, expectedTapToken: String?): IntentOpen? {
+            val target = fromIntent(intent) ?: return null
+            val supplied = runCatching { intent?.getStringExtra(EXTRA_TAP_TOKEN) }.getOrNull()
+            val trusted = !expectedTapToken.isNullOrEmpty() &&
+                !supplied.isNullOrEmpty() &&
+                MessageDigest.isEqual(
+                    expectedTapToken.toByteArray(Charsets.UTF_8),
+                    supplied.toByteArray(Charsets.UTF_8),
+                )
+            return IntentOpen(target = target, trusted = trusted)
         }
 
         private fun isJsWhitespace(ch: Char): Boolean = when (ch) {

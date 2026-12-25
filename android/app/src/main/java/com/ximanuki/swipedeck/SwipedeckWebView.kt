@@ -28,6 +28,7 @@ data class WebViewCallbacks(
     val onHideCustomView: () -> Unit = {},
     val onMainFrameError: (detail: String) -> Unit,
     val onMainFrameReady: () -> Unit,
+    val onMainFramePageFinished: (WebView, String?, Boolean) -> Unit = { _, _, _ -> },
     val onThemeDetected: (isDark: Boolean, themeColorHex: String?) -> Unit,
 )
 
@@ -84,6 +85,13 @@ object SwipedeckWebView {
             }
 
             webViewClient = object : WebViewClient() {
+                private var mainFrameFailed = false
+
+                override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                    super.onPageStarted(view, url, favicon)
+                    mainFrameFailed = false
+                }
+
                 override fun shouldOverrideUrlLoading(
                     view: WebView?,
                     request: WebResourceRequest?,
@@ -94,17 +102,21 @@ object SwipedeckWebView {
 
                 override fun onPageCommitVisible(view: WebView?, url: String?) {
                     super.onPageCommitVisible(view, url)
-                    if (OriginGuard.isSameOrigin(url, configuredServerUrlProvider())) {
+                    if (!mainFrameFailed && OriginGuard.isSameOrigin(url, configuredServerUrlProvider())) {
                         callbacks.onMainFrameReady()
                     }
                 }
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
-                    if (view != null && OriginGuard.isSameOrigin(url, configuredServerUrlProvider())) {
+                    val succeeded = !mainFrameFailed && OriginGuard.isSameOrigin(url, configuredServerUrlProvider())
+                    if (view != null && succeeded) {
                         syncThemeFromDocument(view, callbacks.onThemeDetected)
                     }
                     callbacks.onMainFrameReady()
+                    if (view != null) {
+                        callbacks.onMainFramePageFinished(view, url, succeeded)
+                    }
                 }
 
                 override fun onReceivedError(
@@ -113,6 +125,7 @@ object SwipedeckWebView {
                     error: WebResourceError?,
                 ) {
                     if (request?.isForMainFrame == true) {
+                        mainFrameFailed = true
                         val desc = error?.description?.toString().orEmpty()
                         val code = error?.errorCode ?: 0
                         callbacks.onMainFrameError(
@@ -128,6 +141,7 @@ object SwipedeckWebView {
                 ) {
                     val status = errorResponse?.statusCode ?: 0
                     if (request?.isForMainFrame == true && status >= 500) {
+                        mainFrameFailed = true
                         val reason = errorResponse?.reasonPhrase.orEmpty()
                         callbacks.onMainFrameError(
                             if (reason.isNotBlank()) "HTTP $status $reason" else "HTTP $status",

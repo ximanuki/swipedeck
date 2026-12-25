@@ -49,6 +49,7 @@ const runner: Runner = async (args) => {
   }
 };
 
+const INBOX_TOKEN = randomUUID();
 const { app, server } = startServer({
   host: "127.0.0.1",
   port: 0,
@@ -59,7 +60,7 @@ const { app, server } = startServer({
   ssePollMs: 300,
   chatUnreadSyncCooldownMs: 0,
   chatCacheTtlMs: 0,
-  inboxToken: randomUUID(),
+  inboxToken: INBOX_TOKEN,
   inboxStorePath: null,
   notifySettingsPath: null, // the default would read the owner's own settings
   historyStorePath: join(tmp, "history.json"),
@@ -413,7 +414,74 @@ try {
   assert.equal(await input.inputValue(), "書きかけの指示");
   assert.equal(await currentCard(page), stay);
   assert.equal(await page.locator("#agentDialog[open]").count(), 0);
+  await input.fill("");
+  await page.locator("#drawerClose").click();
+  await page.locator("#drawerBackdrop").waitFor({ state: "hidden" });
   console.log("PASS draft: not interrupted");
+
+  // P1-2: tapping notifications while a chat dialog is open.
+  const relayToken = await page.evaluate(() => document.querySelector<HTMLMetaElement>('meta[name="swipedeck-token"]')?.content ?? "");
+  await tapNotification(worker, `/?open=chat&agent=${BOT}&channel=${channel}`);
+  await page.locator("#agentDialog[open]").waitFor();
+  await page.locator("#agentName").filter({ hasText: BOT }).waitFor();
+  // 1) Chat open with NO draft -> card notification closes chat and opens the tapped card.
+  await tapNotification(worker, cardPath(awayId));
+  await page.locator("#agentDialog").waitFor({ state: "hidden" });
+  await page.locator(`#card[data-card-id="${awayId}"]`).waitFor();
+  console.log("PASS open chat (no draft) -> card tap closes chat and focuses card");
+
+  // 2) Chat open with NO draft -> another bot's chat notification switches in place.
+  const secondBot = "RelayBot";
+  const secondChId = "relay-ch-01";
+  const pollRes = await app.fetch(new Request(`${origin}/api/inbox/chat`, {
+    method: "POST",
+    headers: { host: new URL(origin).host, authorization: `Bearer ${INBOX_TOKEN}`, "content-type": "application/json" },
+    body: JSON.stringify({ agent: secondBot, session: "連絡用", action: "poll", channelId: secondChId }),
+  }));
+  assert.equal(pollRes.status, 200);
+  const relayThread = await (await app.fetch(new Request(`${origin}/api/agent/thread`, {
+    method: "POST",
+    headers: { host: new URL(origin).host, origin, "x-swipedeck-token": relayToken, "content-type": "application/json" },
+    body: JSON.stringify({ agent: secondBot }),
+  }))).json() as { selected: string };
+  const relayChannel = relayThread.selected;
+  const relayReqId = "req-e2e-relay-01";
+  const msgRes = await app.fetch(new Request(`${origin}/api/agent/message`, {
+    method: "POST",
+    headers: { host: new URL(origin).host, origin, "x-swipedeck-token": relayToken, "content-type": "application/json" },
+    body: JSON.stringify({ agent: secondBot, channel: relayChannel, text: "確認お願い", requestId: relayReqId, confirmSend: true }),
+  }));
+  assert.equal(msgRes.status, 200);
+  const repRes = await app.fetch(new Request(`${origin}/api/inbox/chat`, {
+    method: "POST",
+    headers: { host: new URL(origin).host, authorization: `Bearer ${INBOX_TOKEN}`, "content-type": "application/json" },
+    body: JSON.stringify({ agent: secondBot, session: "連絡用", action: "reply", channelId: secondChId, replyTo: relayReqId, text: "RelayBot の返信です", requestId: "rep-e2e-relay-01" }),
+  }));
+  assert.equal(repRes.status, 200);
+
+  // Open BOT chat (empty composer), then tap RelayBot chat notification via window.__swipedeckOpen (same path as Android).
+  await tapNotification(worker, `/?open=chat&agent=${BOT}&channel=${channel}`);
+  await page.locator("#agentDialog[open]").waitFor();
+  await page.locator("#agentName").filter({ hasText: BOT }).waitFor();
+  const switched = await page.evaluate((p) => (window as unknown as { __swipedeckOpen?: (x: string) => boolean }).__swipedeckOpen?.(p), `/?open=chat&agent=${secondBot}&channel=${relayChannel}`);
+  assert.equal(switched, true);
+  await page.locator("#agentName").filter({ hasText: secondBot }).waitFor();
+  await page.locator("#agentFeed").filter({ hasText: "RelayBot の返信です" }).waitFor();
+  console.log("PASS open chat (no draft) -> another chat tap switches in place");
+
+  // 3) Chat open WITH draft -> notification tap does NOT lose draft and shows actionable deferred button.
+  await page.locator("#agentDraft").fill("書きかけの返信");
+  await tapNotification(worker, `/?open=chat&agent=${BOT}&channel=${channel}`);
+  const deferredBtn = page.locator('[data-testid="arena-message-action"]');
+  await deferredBtn.waitFor({ state: "visible" });
+  assert.equal(await page.locator("#agentName").textContent(), secondBot);
+  assert.equal(await page.locator("#agentDraft").inputValue(), "書きかけの返信");
+  // Clicking the deferred "通知を開く" button switches to BOT without dropping RelayBot's draft.
+  await deferredBtn.click();
+  await page.locator("#agentName").filter({ hasText: BOT }).waitFor();
+  await page.locator("#agentClose").click();
+  await page.locator("#agentDialog").waitFor({ state: "hidden" });
+  console.log("PASS open chat (with draft) -> keeps draft and opens via deferred banner action");
 
   // A message that does not come from the service worker is ignored.
   const forged = await context.newPage();

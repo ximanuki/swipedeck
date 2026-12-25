@@ -21,6 +21,12 @@ export const SUMMARY_URGENT_WINDOW_MS = 60_000;
  * this response and drop a longer one, notifications with it; half is left for everything else.
  */
 export const SUMMARY_PENDING_MAX_BYTES = 64 * 1024;
+/**
+ * Bounds on `GET /api/summary` `chat.channels`. Keeping `chat.channels` within 32 items and 16 KiB
+ * preserves `pending`'s 64 KiB budget and leaves >= 48 KiB headroom inside Android's 128 KiB limit.
+ */
+export const SUMMARY_CHAT_CHANNELS_MAX = 32;
+export const SUMMARY_CHAT_MAX_BYTES = 16 * 1024;
 
 /** Synthetic active-work entries returned in demo mode using existing demo bots. */
 export const DEMO_ACTIVE_WORK: readonly SummaryActiveWork[] = [

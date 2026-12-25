@@ -33,7 +33,7 @@ import { ASSET_VERSION } from "../client/build-meta";
 import { homedir } from "node:os";
 import { dirname, extname, join, normalize, resolve, sep } from "node:path";
 import { contentDispositionAttachment, downloadLengthHeader, isDownloadRequested } from "../shared/media-download";
-import type { BotStatus, CodexReceipt, DispatchResult, HistoryRecord, MediaAsset, SummaryResponse, ClarifyPayload, CommentPayload, ConnectQrReachability, ConnectQrResponse, DecisionPayload, HistoryResponse, LexiconOpPayload, LexiconResponse, QueueResponse, RunMode, SummaryActiveWork } from "../shared/types";
+import type { BotStatus, CodexReceipt, DispatchResult, HistoryRecord, MediaAsset, SummaryChatItem, SummaryResponse, ClarifyPayload, CommentPayload, ConnectQrReachability, ConnectQrResponse, DecisionPayload, HistoryResponse, LexiconOpPayload, LexiconResponse, QueueResponse, RunMode, SummaryActiveWork } from "../shared/types";
 import { CLARIFY_REASONS } from "../shared/types";
 import { ClarifyCaptureStore, isCaptureStatus, loadClarifyCaptureConfig, validRecordPath } from "./clarify-capture";
 import { LexiconSyncScheduler, loadLexiconSyncConfig } from "./wiki-sync";
@@ -63,7 +63,7 @@ import { ProviderRegistry } from "./providers/registry";
 import { SandboxProvider } from "./providers/sandbox-provider";
 import { SANDBOX_BOTS } from "./sandbox-deck";
 import { serveSandboxMedia } from "./sandbox-media";
-import { buildDemoSummary, buildSummary, isCardUrgent, notifyPlainText } from "./summary";
+import { buildDemoSummary, buildSummary, isCardUrgent, notifyPlainText, SUMMARY_CHAT_CHANNELS_MAX, SUMMARY_CHAT_MAX_BYTES } from "./summary";
 import { NotificationHub, type ChatSource, type NotifySink } from "./notify/hub";
 import { NotifySettingsStore } from "./notify/settings";
 import {
@@ -2160,6 +2160,9 @@ export function createApp(opts: AppOptions = {}): App {
           for (const ask of inbox.list("pending")) updatedAtByCardId.set(ask.cardId, ask.updatedAt);
         }
         const activeWork: SummaryActiveWork[] = providers.orca ? await adapter.fetchActiveWork() : [];
+        const unread = await chatUnread.getUnread().catch(() => chatUnread.summary());
+        // Read notification settings AFTER all async fetches so a showPreview=false or mute update
+        // made while waiting takes effect immediately on this response.
         const settings = notifySettings.get();
         // U3 Q6/Q8/Q9: Android notifications & widget consume /api/summary, so exclude priority:"low"
         // and mutedAgents from pendingCount/urgentCount/topCards/pending, and hide title/ask when showPreview=false.
@@ -2172,77 +2175,75 @@ export function createApp(opts: AppOptions = {}): App {
           serverTime: Date.now(),
           showPreview: settings.showPreview,
         });
-        // Chat replies for the Android app. Exclude mutedAgents, keep replies
-        // from before an unmute suppressed, and omit channelLabel/text when showPreview is off.
-        const unread = await chatUnread.getUnread().catch(() => chatUnread.summary());
+        // Chat replies for the Android app. Exclude mutedAgents, keep replies from before an unmute
+        // suppressed, and omit channelLabel/text on every row when showPreview is off.
         let totalUnread = 0;
-        let latestChat: NonNullable<SummaryResponse["chat"]>["latest"] = null;
+        const eligibleChannels: Array<{ agent: string; channelKey: string; at: number }> = [];
         for (const [agent, entry] of Object.entries(unread.byAgent)) {
           if (isAgentMuted(agent, settings.mutedAgents)) continue;
           const floor = notifySettings.unmutedAtFor(agent);
-          let agentUnread = entry.unreadCount;
-          let latestChannelKey = entry.latestChannelKey;
-          let latestAt = entry.latestAt;
-          if (floor > 0) {
-            agentUnread = 0;
-            latestChannelKey = "";
-            latestAt = 0;
-            for (const chKey of entry.unreadChannels) {
-              const ch = unread.byChannel[chKey];
-              if (!ch || ch.latestAt <= floor) continue;
+          for (const chKey of entry.unreadChannels) {
+            const ch = unread.byChannel[chKey];
+            if (!ch) continue;
+            let count = ch.unreadCount;
+            if (floor > 0) {
+              if (ch.latestAt <= floor) continue;
               let postFloor = 0;
               for (const row of messageLog.forChannel(chKey)) {
                 if (row.role === "agent" && arrivedAt(row) > floor) postFloor++;
               }
               if (postFloor <= 0) continue;
-              agentUnread += Math.min(ch.unreadCount, postFloor);
-              if (
-                !latestChannelKey ||
-                ch.latestAt > latestAt ||
-                (ch.latestAt === latestAt && chKey.localeCompare(latestChannelKey, "en") < 0)
-              ) {
-                latestChannelKey = chKey;
-                latestAt = ch.latestAt;
-              }
+              count = Math.min(ch.unreadCount, postFloor);
             }
-            if (agentUnread <= 0 || !latestChannelKey) continue;
-          }
-          totalUnread += agentUnread;
-          if (
-            !latestChat ||
-            latestAt > latestChat.at ||
-            (latestAt === latestChat.at && latestChannelKey.localeCompare(latestChat.channelKey, "en") < 0)
-          ) {
-            let channelLabel: string | undefined;
-            let text: string | undefined;
-            if (settings.showPreview) {
-              const rows = messageLog.forChannel(latestChannelKey);
-              let rawLabel = unread.latest && unread.latest.channelKey === latestChannelKey ? unread.latest.channelLabel : undefined;
-              let newestRow: { text: string; at: number } | null = null;
-              for (let i = rows.length - 1; i >= 0; i--) {
-                const row = rows[i]!;
-                if (!rawLabel) {
-                  const title = row.title?.trim();
-                  if (title) rawLabel = title;
-                }
-                if (row.role === "agent") {
-                  const at = arrivedAt(row);
-                  if (!newestRow || at > newestRow.at) newestRow = { text: row.text, at };
-                }
-              }
-              channelLabel = clipNotifyText(rawLabel, NOTIFY_TITLE_MAX) || undefined;
-              text = newestRow ? clipNotifyText(notifyPlainText(newestRow.text), NOTIFY_TITLE_MAX) || undefined : undefined;
-            }
-            latestChat = {
-              agent,
-              channelKey: latestChannelKey,
-              ...(channelLabel ? { channelLabel } : {}),
-              ...(text ? { text } : {}),
-              at: latestAt,
-            };
+            totalUnread += count;
+            eligibleChannels.push({ agent, channelKey: chKey, at: ch.latestAt });
           }
         }
-        summary.chat = { totalUnread, latest: latestChat };
+        eligibleChannels.sort((a, b) => (b.at - a.at) || a.channelKey.localeCompare(b.channelKey, "en"));
+        const chatChannels: SummaryChatItem[] = [];
+        let chatBytes = 0;
+        for (const item of eligibleChannels) {
+          if (chatChannels.length >= SUMMARY_CHAT_CHANNELS_MAX) break;
+          let channelLabel: string | undefined;
+          let text: string | undefined;
+          if (settings.showPreview) {
+            const rows = messageLog.forChannel(item.channelKey);
+            let rawLabel = unread.latest && unread.latest.channelKey === item.channelKey ? unread.latest.channelLabel : undefined;
+            let newestRow: { text: string; at: number } | null = null;
+            for (let i = rows.length - 1; i >= 0; i--) {
+              const row = rows[i]!;
+              if (!rawLabel) {
+                const title = row.title?.trim();
+                if (title) rawLabel = title;
+              }
+              if (row.role === "agent") {
+                const at = arrivedAt(row);
+                if (!newestRow || at > newestRow.at) newestRow = { text: row.text, at };
+              }
+            }
+            channelLabel = clipNotifyText(rawLabel, NOTIFY_TITLE_MAX) || undefined;
+            text = newestRow ? clipNotifyText(notifyPlainText(newestRow.text), NOTIFY_TITLE_MAX) || undefined : undefined;
+          }
+          const entryObj: SummaryChatItem = {
+            agent: item.agent,
+            channelKey: item.channelKey,
+            ...(channelLabel ? { channelLabel } : {}),
+            ...(text ? { text } : {}),
+            at: item.at,
+          };
+          const size = Buffer.byteLength(JSON.stringify(entryObj), "utf8") + 1;
+          if (chatChannels.length > 0 && chatBytes + size > SUMMARY_CHAT_MAX_BYTES) break;
+          chatBytes += size;
+          chatChannels.push(entryObj);
+        }
+        summary.chat = chatChannels.length
+          ? {
+              totalUnread,
+              latest: chatChannels[0]!,
+              channels: chatChannels,
+              complete: chatChannels.length === eligibleChannels.length,
+            }
+          : { totalUnread: 0, latest: null };
         // Web UI Queue Zero receipt (never rendered by Android notifications/widgets).
         if (opts.codexReceipt) {
           const latest = providerRegistry.historyItems(1)[0];

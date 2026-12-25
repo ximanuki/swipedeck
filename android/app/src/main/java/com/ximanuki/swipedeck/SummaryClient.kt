@@ -40,6 +40,10 @@ data class SummaryChatReply(
 data class SummaryChat(
     val totalUnread: Int,
     val latest: SummaryChatReply?,
+    /** Every eligible unread channel (newest first); null on older servers that only send [latest]. */
+    val channels: List<SummaryChatReply>? = null,
+    /** False when the server truncated [channels] due to size/count limits (or omitted [channels]). */
+    val complete: Boolean = false,
 )
 
 data class SummaryPayload(
@@ -160,24 +164,33 @@ object SummaryClient {
     private fun parseChat(obj: JSONObject?): SummaryChat? {
         if (obj == null) return null
         val totalUnread = parseNonNegativeInt(obj, "totalUnread") ?: return null
-        val latest = obj.optJSONObject("latest")?.let { item ->
-            val agent = (item.opt("agent") as? String)?.trim().orEmpty()
-            val channelKey = item.opt("channelKey") as? String ?: ""
-            val rawAt = item.opt("at")
-            val at = (rawAt as? Long) ?: (rawAt as? Int)?.toLong() ?: 0L
-            if (agent.isEmpty() || channelKey.isEmpty() || at <= 0L) {
-                null
-            } else {
-                SummaryChatReply(
-                    agent = agent,
-                    channelKey = channelKey,
-                    channelLabel = (item.opt("channelLabel") as? String)?.trim()?.takeIf { it.isNotEmpty() },
-                    text = (item.opt("text") as? String)?.trim()?.takeIf { it.isNotEmpty() },
-                    at = at,
-                )
+        val latest = parseChatReply(obj.optJSONObject("latest"))
+        val channelsArray = obj.optJSONArray("channels")
+        val channels = channelsArray?.let { arr ->
+            val list = ArrayList<SummaryChatReply>(arr.length())
+            for (i in 0 until arr.length()) {
+                parseChatReply(arr.optJSONObject(i))?.let { list += it }
             }
+            list
         }
-        return SummaryChat(totalUnread = totalUnread, latest = latest)
+        val complete = if (channels != null) obj.optBoolean("complete", false) else false
+        return SummaryChat(totalUnread = totalUnread, latest = latest, channels = channels, complete = complete)
+    }
+
+    private fun parseChatReply(item: JSONObject?): SummaryChatReply? {
+        if (item == null) return null
+        val agent = (item.opt("agent") as? String)?.trim().orEmpty()
+        val channelKey = item.opt("channelKey") as? String ?: ""
+        val rawAt = item.opt("at")
+        val at = (rawAt as? Long) ?: (rawAt as? Int)?.toLong() ?: 0L
+        if (agent.isEmpty() || channelKey.isEmpty() || at <= 0L) return null
+        return SummaryChatReply(
+            agent = agent,
+            channelKey = channelKey,
+            channelLabel = (item.opt("channelLabel") as? String)?.trim()?.takeIf { it.isNotEmpty() },
+            text = (item.opt("text") as? String)?.trim()?.takeIf { it.isNotEmpty() },
+            at = at,
+        )
     }
 
     private fun parseNonNegativeInt(obj: JSONObject, key: String): Int? {

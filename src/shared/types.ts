@@ -754,11 +754,24 @@ export interface SummaryActiveWork {
 }
 
 /** Unified lightweight snapshot for Android widgets/notifications and Web UI status views (`GET /api/summary`). */
+/** One unread chat channel entry in `GET /api/summary`. `channelLabel` / `text` are omitted when previews are off. */
+export interface SummaryChatItem {
+  agent: string;
+  channelKey: string;
+  channelLabel?: string;
+  /** Opening of that channel's newest agent reply, plain text, at most 80 characters. */
+  text?: string;
+  at: number;
+}
+
 /** `GET /api/summary` chat block (#411, for the Android app). Older servers omit it. */
 export interface SummaryChat {
   totalUnread: number;
-  /** `text`: opening of that channel's newest agent reply, plain text, at most 80 characters (omitted when showPreview is off). */
-  latest: { agent: string; channelKey: string; channelLabel?: string; text?: string; at: number } | null;
+  latest: SummaryChatItem | null;
+  /** Unread channels (newest first), bounded so `pending` keeps its 64 KiB budget. Older servers omit it. */
+  channels?: SummaryChatItem[];
+  /** True when every eligible unread channel is included in `channels` (false if truncated). */
+  complete?: boolean;
 }
 
 export interface SummaryResponse {

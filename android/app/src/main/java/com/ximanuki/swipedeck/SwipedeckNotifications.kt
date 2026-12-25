@@ -30,11 +30,19 @@ object SwipedeckNotifications {
     const val NOTIF_ID_CHAT = 4103
 
     private const val REQUEST_DECISION = 101
-    private const val REQUEST_CHAT = 103
+    private const val REQUEST_CHAT_BASE = 10_000
+    private const val CHAT_TAG_PREFIX = "chat:"
     private const val EXTRA_LEAD_ID = "swipedeck.leadId"
 
     /** The live monitor and the periodic check run on their own threads; see [checkAndNotify]. */
     private val checkLock = Any()
+
+    /** Test seam for simulating crashes/failures during OS chat notification posting. */
+    internal var chatNotifyPoster: (Context, ChatAlert) -> Boolean = ::postChatAlert
+
+    internal fun resetTestHooks() {
+        chatNotifyPoster = ::postChatAlert
+    }
 
     private const val COLOR_SMOKED_SLATE = 0xFF14161B.toInt()
     private const val COLOR_SIGNAL_RED = 0xFFD63626.toInt()
@@ -107,7 +115,7 @@ object SwipedeckNotifications {
         )
     }
 
-    /** Tap intent for a validated deep-link target; without one the tap reloads the deck as before. */
+    /** Tap intent for a validated deep-link target; stamps our per-device tap token for trust verification. */
     fun createOpenPendingIntent(context: Context, requestCode: Int, target: OpenTarget?): PendingIntent {
         if (target == null) return createLaunchPendingIntent(context, requestCode)
         val launchIntent = Intent(context, MainActivity::class.java).apply {
@@ -115,6 +123,7 @@ object SwipedeckNotifications {
             addCategory(Intent.CATEGORY_LAUNCHER)
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(OpenTarget.EXTRA_OPEN_TARGET, target.toExtra())
+            putExtra(OpenTarget.EXTRA_TAP_TOKEN, NotificationPrefsStore(context).getOrCreateTapToken())
         }
         return PendingIntent.getActivity(
             context,
@@ -181,7 +190,13 @@ object SwipedeckNotifications {
         }
     }
 
-    /** Posts the single reply notification. Returns whether it was handed to the OS. */
+    private fun chatTag(channelKey: String): String = "$CHAT_TAG_PREFIX$channelKey"
+
+    /** Distinct PendingIntent requestCode per channel so multiple chat notifications never overwrite each other's tap target. */
+    private fun chatRequestCode(channelKey: String): Int =
+        REQUEST_CHAT_BASE + (channelKey.take(7).toIntOrNull(16) ?: (channelKey.hashCode() and 0x0FFF_FFFF))
+
+    /** Posts a per-channel reply notification (tagged by channelKey). Returns whether it was handed to the OS. */
     fun postChatAlert(context: Context, alert: ChatAlert): Boolean {
         if (!hasNotificationPermission(context)) return false
         ensureChannels(context)
@@ -205,11 +220,11 @@ object SwipedeckNotifications {
                     .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                     .build(),
             )
-            .setContentIntent(createOpenPendingIntent(context, REQUEST_CHAT, alert.target))
+            .setContentIntent(createOpenPendingIntent(context, chatRequestCode(alert.channelKey), alert.target))
             .build()
 
         return try {
-            NotificationManagerCompat.from(context).notify(NOTIF_ID_CHAT, notification)
+            NotificationManagerCompat.from(context).notify(chatTag(alert.channelKey), NOTIF_ID_CHAT, notification)
             true
         } catch (_: SecurityException) {
             false
@@ -218,13 +233,32 @@ object SwipedeckNotifications {
         }
     }
 
-    fun cancelChatAlert(context: Context) {
+    private fun cancelChatTag(context: Context, channelKey: String) {
         runCatching {
-            NotificationManagerCompat.from(context).cancel(NOTIF_ID_CHAT)
+            NotificationManagerCompat.from(context).cancel(chatTag(channelKey), NOTIF_ID_CHAT)
         }
+    }
+
+    fun cancelChatAlert(context: Context) = synchronized(checkLock) {
         val prefs = NotificationPrefsStore(context)
         val state = prefs.getChatDedupState()
-        if (state.posted != null) prefs.saveChatDedupState(state.copy(posted = null))
+        val manager = NotificationManagerCompat.from(context)
+        for (channelKey in state.posted.keys) {
+            runCatching { manager.cancel(chatTag(channelKey), NOTIF_ID_CHAT) }
+        }
+        // Also cancel any untagged chat notification left by an earlier build.
+        runCatching { manager.cancel(NOTIF_ID_CHAT) }
+        if (state.posted.isNotEmpty()) prefs.saveChatDedupState(state.copy(posted = emptyMap()))
+    }
+
+    /** Clears dedup baselines and active alerts when switching to a different server URL. */
+    fun onServerUrlChanged(context: Context) = synchronized(checkLock) {
+        cancelDecisionAlert(context)
+        cancelChatAlert(context)
+        val prefs = NotificationPrefsStore(context)
+        prefs.clearNotifiedCardIds()
+        prefs.clearChatDedupState()
+        prefs.clearLastSummary()
     }
 
     fun buildLiveMonitorNotification(context: Context, statusText: String): Notification {
@@ -248,7 +282,17 @@ object SwipedeckNotifications {
      * last would make a card that was already announced look new at the next check.
      */
     fun checkAndNotify(context: Context, serverUrl: String): SummaryFetchResult = synchronized(checkLock) {
-        SummaryClient.fetch(serverUrl).also { processSummaryAndNotify(context, it) }
+        val normalized = (ServerUrlValidator.validate(serverUrl.trim()) as? ServerUrlResult.Valid)?.normalizedUrl
+        val result = SummaryClient.fetch(serverUrl)
+        if (result is SummaryFetchResult.Success && normalized != null) {
+            val prefs = NotificationPrefsStore(context)
+            val prevUrl = prefs.getLastServerUrl()
+            if (prevUrl != null && prevUrl != normalized) {
+                onServerUrlChanged(context)
+            }
+            prefs.saveLastServerUrl(normalized)
+        }
+        result.also { processSummaryAndNotify(context, it) }
     }
 
     fun processSummaryAndNotify(
@@ -256,51 +300,64 @@ object SwipedeckNotifications {
         result: SummaryFetchResult,
         nowMs: Long = System.currentTimeMillis(),
     ) {
-        if (result !is SummaryFetchResult.Success) return
-        val prefs = NotificationPrefsStore(context)
-        // Read before it is written over: after an update it names the cards the old app did not keep.
-        val lastList = prefs.getLastSummaryPayload()?.pending
-        prefs.saveLastSummary(result.rawJson, nowMs)
-        SwipedeckWidgetProvider.updateAllWidgets(context)
+        synchronized(checkLock) {
+            if (result !is SummaryFetchResult.Success) return
+            val prefs = NotificationPrefsStore(context)
+            // Read before it is written over: after an update it names the cards the old app did not keep.
+            val lastList = prefs.getLastSummaryPayload()?.pending
+            prefs.saveLastSummary(result.rawJson, nowMs)
+            SwipedeckWidgetProvider.updateAllWidgets(context)
 
-        if (!prefs.isNotificationsEnabled()) return
+            if (!prefs.isNotificationsEnabled()) return
 
-        val notifiedIds = prefs.getNotifiedCardIds()
-        val coverAll = prefs.notifiedIdsCoverAll()
-        val withLastList = NotificationDeduper.idsFromLastList(notifiedIds, coverAll, lastList)
-        val outcome = NotificationDeduper.evaluate(
-            payload = result.payload,
-            previouslyNotifiedIds = withLastList ?: notifiedIds,
-            nowMs = nowMs,
-            previousIdsCoverAll = coverAll || withLastList != null,
-        )
-        prefs.saveNotifiedCardIds(outcome.updatedNotifiedIds, outcome.idsCoverAll)
-        if (outcome.shouldCancelNotifications) {
-            cancelDecisionAlert(context)
-        } else if (outcome.alert != null) {
-            postDecisionAlert(context, outcome.alert)
-        } else {
-            refreshShownAlert(context, result.payload, nowMs)
+            val notifiedIds = prefs.getNotifiedCardIds()
+            val coverAll = prefs.notifiedIdsCoverAll()
+            val withLastList = NotificationDeduper.idsFromLastList(notifiedIds, coverAll, lastList)
+            val outcome = NotificationDeduper.evaluate(
+                payload = result.payload,
+                previouslyNotifiedIds = withLastList ?: notifiedIds,
+                nowMs = nowMs,
+                previousIdsCoverAll = coverAll || withLastList != null,
+            )
+            prefs.saveNotifiedCardIds(outcome.updatedNotifiedIds, outcome.idsCoverAll)
+            if (outcome.shouldCancelNotifications) {
+                cancelDecisionAlert(context)
+            } else if (outcome.alert != null) {
+                postDecisionAlert(context, outcome.alert)
+            } else {
+                refreshShownAlert(context, result.payload, nowMs)
+            }
+
+            processChat(context, prefs, result.payload.chat)
         }
-
-        processChat(context, prefs, result.payload.chat)
     }
 
     private fun processChat(context: Context, prefs: NotificationPrefsStore, chat: SummaryChat?) {
         val before = prefs.getChatDedupState()
         val outcome = ChatNotificationDeduper.evaluate(chat, before)
-        val alert = outcome.alert
-        if (outcome.shouldCancel) {
+        if (outcome.cancelAll) {
             prefs.saveChatDedupState(outcome.state)
             cancelChatAlert(context)
-        } else if (alert != null) {
-            // Persist dedup state before posting so a crash in between never announces twice.
+            return
+        }
+        // Persist dedup state BEFORE posting so a crash/kill during notify never announces twice.
+        if (outcome.state != before) {
             prefs.saveChatDedupState(outcome.state)
-            if (postChatAlert(context, alert)) {
-                prefs.saveChatDedupState(outcome.state.copy(posted = ChatPosted(alert.channelKey, alert.at)))
+        }
+        for (channelKey in outcome.cancelChannelKeys) {
+            cancelChatTag(context, channelKey)
+        }
+        if (outcome.alerts.isEmpty()) return
+        val nextPosted = LinkedHashMap(outcome.state.posted)
+        var postedChanged = false
+        for (alert in outcome.alerts) {
+            if (chatNotifyPoster(context, alert)) {
+                nextPosted[alert.channelKey] = alert.at
+                postedChanged = true
             }
-        } else if (outcome.state != before) {
-            prefs.saveChatDedupState(outcome.state)
+        }
+        if (postedChanged) {
+            prefs.saveChatDedupState(outcome.state.copy(posted = nextPosted))
         }
     }
 

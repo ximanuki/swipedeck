@@ -1,15 +1,13 @@
 package com.ximanuki.swipedeck
 
-/** The chat notification currently shown in the shade. */
-data class ChatPosted(val channelKey: String, val at: Long)
-
 data class ChatDedupState(
     /** Newest reply timestamp already handled, per channel key. */
     val notifiedAt: Map<String, Long> = emptyMap(),
-    val posted: ChatPosted? = null,
+    /** Currently posted per-channel notifications (`channelKey -> at`). */
+    val posted: Map<String, Long> = emptyMap(),
     /**
-     * Replies at or before this time were already waiting at the first check and are never announced.
-     * Null until that first check has happened (fresh install, or update from an older APK).
+     * Replies at or before this time were already waiting at the first check (or server switch)
+     * and are never announced. Null until that first check has happened.
      */
     val baselineAt: Long? = 0L,
 )
@@ -24,20 +22,26 @@ data class ChatAlert(
 )
 
 data class ChatDedupOutcome(
-    val alert: ChatAlert?,
-    /** `posted` is only carried over or cleared here; the caller sets it once it really posts. */
+    /** Every channel with a new reply since the previous check. */
+    val alerts: List<ChatAlert>,
+    /** Updated dedup state (`posted` has cancelled keys removed; caller records newly posted alerts). */
     val state: ChatDedupState,
-    val shouldCancel: Boolean,
+    /** Individual posted channel keys that were read/muted and should be cancelled. */
+    val cancelChannelKeys: Set<String> = emptySet(),
+    /** True when totalUnread == 0 and all posted chat notifications should be cancelled. */
+    val cancelAll: Boolean = false,
 )
 
 /**
- * Pure deduplication for agent-reply notifications, keyed by channel and reply time.
+ * Pure deduplication for agent-reply notifications, keyed per channel and reply timestamp.
  *
- * - The same `latest.at` of a channel is announced once; a newer one is announced again.
- * - `totalUnread == 0`, or the posted channel leaving `latest` (read or muted), cancels the shown
- *   notification without forgetting what was already announced.
- * - A server without the `chat` block changes nothing.
- * - The very first check only records a baseline, so old unread replies never burst on install or update.
+ * - Evaluates every channel in [SummaryChat.channels] so multiple bots/channels replying between
+ *   checks are all announced without hiding or overwriting one another.
+ * - Falls back to [SummaryChat.latest] on older servers that do not send `channels`.
+ * - Cancels only channels that disappeared from a complete unread list (never prematurely cancels
+ *   channels omitted from a truncated list when `complete == false`).
+ * - The very first check (install, upgrade, or server switch) only records a baseline covering
+ *   every channel in the snapshot so old unread replies never burst.
  */
 object ChatNotificationDeduper {
 
@@ -45,56 +49,80 @@ object ChatNotificationDeduper {
     private const val TEXT_MAX_CODE_POINTS = 80
 
     fun evaluate(chat: SummaryChat?, state: ChatDedupState): ChatDedupOutcome {
-        if (chat == null) return ChatDedupOutcome(null, state, shouldCancel = false)
+        if (chat == null) return ChatDedupOutcome(emptyList(), state)
 
         if (chat.totalUnread <= 0) {
             return ChatDedupOutcome(
-                null,
-                state.copy(posted = null, baselineAt = state.baselineAt ?: 0L),
-                shouldCancel = true,
+                alerts = emptyList(),
+                state = state.copy(posted = emptyMap(), baselineAt = state.baselineAt ?: 0L),
+                cancelChannelKeys = state.posted.keys,
+                cancelAll = true,
             )
         }
 
-        val latest = chat.latest ?: return ChatDedupOutcome(null, state, shouldCancel = false)
-        if (!OpenTarget.isChannelKey(latest.channelKey)) {
-            return ChatDedupOutcome(null, state, shouldCancel = false)
+        val rawItems = chat.channels ?: listOfNotNull(chat.latest)
+        val validItems = LinkedHashMap<String, SummaryChatReply>()
+        for (item in rawItems) {
+            if (!OpenTarget.isChannelKey(item.channelKey)) continue
+            val existing = validItems[item.channelKey]
+            if (existing == null || item.at > existing.at) validItems[item.channelKey] = item
         }
-        // `latest` is the newest unread reply, so its timestamp covers older unread channels too.
-        val baselineAt = state.baselineAt
-            ?: return ChatDedupOutcome(null, state.copy(baselineAt = latest.at), shouldCancel = false)
+        if (validItems.isEmpty()) return ChatDedupOutcome(emptyList(), state)
 
-        val seenAt = maxOf(state.notifiedAt[latest.channelKey] ?: 0L, baselineAt)
-        if (latest.at <= seenAt) {
-            val posted = state.posted
-            val postedGone = posted != null && (
-                posted.at > latest.at ||
-                    (posted.at == latest.at && posted.channelKey != latest.channelKey)
-                )
-            return if (postedGone) {
-                ChatDedupOutcome(null, state.copy(posted = null), shouldCancel = true)
-            } else {
-                ChatDedupOutcome(null, state, shouldCancel = false)
+        // First check (fresh install, update, or server switch): baseline covers all unread channels.
+        val baselineAt = state.baselineAt
+            ?: return ChatDedupOutcome(
+                alerts = emptyList(),
+                state = state.copy(baselineAt = validItems.values.maxOf { it.at }),
+            )
+
+        val mergedNotified = LinkedHashMap(state.notifiedAt)
+        val alerts = ArrayList<ChatAlert>()
+        for (item in validItems.values) {
+            val seenAt = maxOf(state.notifiedAt[item.channelKey] ?: 0L, baselineAt)
+            if (item.at <= seenAt) continue
+            mergedNotified[item.channelKey] = item.at
+            val body = clip(item.text.orEmpty())
+                .ifEmpty { clip(item.channelLabel.orEmpty()) }
+                .ifEmpty { "新しい返信が届きました" }
+            alerts += ChatAlert(
+                channelKey = item.channelKey,
+                // Keep raw sender name for deep-link matching; only tidy whitespace for the title.
+                target = OpenTarget.chat(item.agent, item.channelKey),
+                at = item.at,
+                title = "${clip(item.agent)} から返信",
+                body = body,
+            )
+        }
+
+        val cancelKeys = LinkedHashSet<String>()
+        val remainingPosted = LinkedHashMap(state.posted)
+        if (chat.channels != null) {
+            for ((channelKey, postedAt) in state.posted) {
+                val current = validItems[channelKey]
+                val gone = if (chat.complete) current == null || current.at < postedAt else current != null && current.at < postedAt
+                if (gone) {
+                    cancelKeys += channelKey
+                    remainingPosted.remove(channelKey)
+                }
+            }
+        } else {
+            // Older server sending only `latest`: cancel a posted channel once latest moves past it.
+            val latest = validItems.values.first()
+            for ((channelKey, postedAt) in state.posted) {
+                if (postedAt > latest.at || (postedAt == latest.at && channelKey != latest.channelKey)) {
+                    cancelKeys += channelKey
+                    remainingPosted.remove(channelKey)
+                }
             }
         }
 
-        val merged = LinkedHashMap(state.notifiedAt)
-        merged[latest.channelKey] = latest.at
-        val bounded = boundChannels(merged)
-
-        val body = clip(latest.text.orEmpty())
-            .ifEmpty { clip(latest.channelLabel.orEmpty()) }
-            .ifEmpty { "新しい返信が届きました" }
+        val boundedNotified = if (alerts.isNotEmpty()) boundChannels(mergedNotified) else state.notifiedAt
         return ChatDedupOutcome(
-            alert = ChatAlert(
-                channelKey = latest.channelKey,
-                // Keep the raw sender name for the deep link; only tidy whitespace for the title.
-                target = OpenTarget.chat(latest.agent, latest.channelKey),
-                at = latest.at,
-                title = "${clip(latest.agent)} から返信",
-                body = body,
-            ),
-            state = state.copy(notifiedAt = bounded),
-            shouldCancel = false,
+            alerts = alerts,
+            state = state.copy(notifiedAt = boundedNotified, posted = remainingPosted),
+            cancelChannelKeys = cancelKeys,
+            cancelAll = false,
         )
     }
 

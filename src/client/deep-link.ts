@@ -83,6 +83,8 @@ export async function consumeTapMarker(
 export interface DeepLinkDeps {
   /** True while navigating away would interrupt the owner (draft, sheet, press in progress…). */
   isBlocked(): boolean;
+  /** Optional stricter guard used when the owner explicitly taps a deferred-open action button. */
+  isHardBlocked?(): boolean;
   /** Asks for a new queue load; `loadStarted` / `loadSucceeded` report it back. */
   refresh(): void;
   /**
@@ -90,14 +92,15 @@ export interface DeepLinkDeps {
    * wake a snoozed card; otherwise a snoozed card answers "snoozed" and stays snoozed.
    */
   showCard(cardId: string, trusted: boolean): boolean | "snoozed";
-  /** Opens the chat (`trusted`: may mark it read); false when the agent is not known to this deck. */
-  openChat(agent: string, channel: string, trusted: boolean): Promise<boolean>;
-  notice(key: DeepLinkNotice): void;
+  /** Opens the chat (`trusted`: may mark it read); false when unknown, `"busy"` if interrupted mid-flight. */
+  openChat(agent: string, channel: string, trusted: boolean, forced?: boolean): Promise<boolean | "busy">;
+  /** Shows a status notice. On `"deeplink.busy"`, `deferred.open()` lets the owner open it later. */
+  notice(key: DeepLinkNotice, deferred?: { open: () => void }): void;
 }
 
 export interface DeepLinkRouter {
   /** False when `path` is not a valid deep link (the caller may fall back to a navigation). */
-  open(path: unknown): boolean;
+  open(path: unknown, opts?: { trusted?: boolean }): boolean;
   /**
    * Takes the deep-link keys out of the page URL, valid or not, and keeps a valid target for the
    * first load. `isTap` decides whether the URL came from a notification tap (default: no).
@@ -113,23 +116,34 @@ export interface DeepLinkRouter {
 }
 
 export function createDeepLinkRouter(deps: DeepLinkDeps): DeepLinkRouter {
-  let pending: { target: OpenTarget; afterLoad: number; trusted: boolean; deciding: boolean } | null = null;
+  let pending: { target: OpenTarget; afterLoad: number; trusted: boolean; deciding: boolean; forced?: boolean } | null = null;
   let loads = 0;
   let loaded = false;
+
+  const defer = (target: OpenTarget, trusted: boolean) => ({
+    open: () => {
+      pending = { target, afterLoad: loads, trusted, deciding: false, forced: true };
+      if (loaded) run(null);
+    },
+  });
 
   function run(finishedLoad: number | null): void {
     const req = pending;
     if (!req || req.deciding) return;
-    if (deps.isBlocked()) {
+    const blocked = req.forced ? (deps.isHardBlocked ? deps.isHardBlocked() : deps.isBlocked()) : deps.isBlocked();
+    if (blocked) {
       pending = null;
-      deps.notice("deeplink.busy");
+      deps.notice("deeplink.busy", defer(req.target, req.trusted));
       return;
     }
     const target = req.target;
     if (target.kind === "chat") {
       pending = null;
-      void deps.openChat(target.agent, target.channel, req.trusted).then(
-        (ok) => { if (!ok) deps.notice("deeplink.chatMissing"); },
+      void deps.openChat(target.agent, target.channel, req.trusted, req.forced).then(
+        (res) => {
+          if (res === "busy") deps.notice("deeplink.busy", defer(target, req.trusted));
+          else if (!res) deps.notice("deeplink.chatMissing");
+        },
         () => deps.notice("deeplink.chatMissing"),
       );
       return;
@@ -154,11 +168,11 @@ export function createDeepLinkRouter(deps: DeepLinkDeps): DeepLinkRouter {
   }
 
   return {
-    open(path) {
+    open(path, opts) {
       const target = parseOpenPath(path);
       if (!target) return false;
-      // Handed over by the service worker after a notification tap.
-      pending = { target, afterLoad: loads, trusted: true, deciding: false };
+      // Handed over by the service worker or the Android app after a notification tap.
+      pending = { target, afterLoad: loads, trusted: opts?.trusted !== false, deciding: false };
       if (loaded) run(null);
       return true;
     },
