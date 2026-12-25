@@ -273,6 +273,7 @@ class MainActivity : ComponentActivity() {
         showSetup = initialUrl == null || isOpenSetupIntent(intent)
         if (savedInstanceState == null && !isOpenSetupIntent(intent)) {
             pendingOpenTarget = OpenTarget.fromIntentWithTrust(intent, notificationPrefs.getOrCreateTapToken())
+                ?.takeUnless { it.target.isAggregate && !it.trusted }
         }
 
         notificationsEnabled = notificationPrefs.isNotificationsEnabled()
@@ -527,7 +528,10 @@ class MainActivity : ComponentActivity() {
             return
         }
         val open = OpenTarget.fromIntentWithTrust(intent, notificationPrefs.getOrCreateTapToken())
-        if (open != null && openTarget(open)) return
+        if (open != null) {
+            if (open.target.isAggregate && !open.trusted) return
+            if (openTarget(open)) return
+        }
         if (intent.getBooleanExtra(EXTRA_REFRESH_WEBVIEW, false)) {
             val targetUrl = activeServerUrl
             if (targetUrl != null) {
@@ -660,10 +664,15 @@ class MainActivity : ComponentActivity() {
         if (!OriginGuard.isSameOrigin(url, serverUrl)) return
         val open = pendingOpenTarget ?: return
         pendingOpenTarget = null
-        deliverOpenTargetToWebView(view, open, serverUrl)
+        deliverOpenTargetToWebView(view, open, serverUrl, fromColdLoad = true)
     }
 
-    private fun deliverOpenTargetToWebView(view: WebView, open: OpenTarget.IntentOpen, serverUrl: String) {
+    private fun deliverOpenTargetToWebView(
+        view: WebView,
+        open: OpenTarget.IntentOpen,
+        serverUrl: String,
+        fromColdLoad: Boolean = false,
+    ) {
         val fallbackUrl = open.target.buildUrl(serverUrl) ?: return
         val quoted = JSONObject.quote(open.target.webPath())
         val trustedLit = if (open.trusted) "true" else "false"
@@ -674,7 +683,14 @@ class MainActivity : ComponentActivity() {
                 return@evaluateJavascript
             }
             if (!::mediaBridge.isInitialized || !mediaBridge.pageAwaitsResult()) {
-                view.loadUrl(fallbackUrl)
+                if (open.target.isAggregate) {
+                    if (!fromColdLoad) {
+                        SwipedeckWebView.resetMainFrameFailure(view)
+                        view.reload()
+                    }
+                } else {
+                    view.loadUrl(fallbackUrl)
+                }
             }
         }
     }

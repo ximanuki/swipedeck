@@ -162,7 +162,7 @@ object SwipedeckNotifications {
             .setSilent(silent)
             .addExtras(Bundle().apply { putString(EXTRA_LEAD_ID, alert.leadId) })
             .setNumber(alert.pendingCount)
-            .setContentIntent(createOpenPendingIntent(context, REQUEST_DECISION, alert.target))
+            .setContentIntent(createOpenPendingIntent(context, REQUEST_DECISION, alert.target ?: OpenTarget.Cards))
             .build()
 
         try {
@@ -231,7 +231,7 @@ object SwipedeckNotifications {
                     .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                     .build(),
             )
-            .setContentIntent(createOpenPendingIntent(context, chatRequestCode(alert.channelKey), alert.target))
+            .setContentIntent(createOpenPendingIntent(context, chatRequestCode(alert.channelKey), alert.target ?: OpenTarget.Chats))
             .build()
 
         return try {

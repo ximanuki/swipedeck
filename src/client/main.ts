@@ -2122,6 +2122,55 @@ const deepLinks = createDeepLinkRouter({
     noticeReturnedCards(returned);
     return true;
   },
+  showCards(alreadyFresh) {
+    if (navigation.isOpen()) navigation.close();
+    conversations.close();
+    if (state.filterBot) applyBotFilter(null);
+    cancelActiveHold();
+    render();
+    if (!alreadyFresh) void load({ background: true });
+  },
+  async openChats(trusted, forced) {
+    const unread = await chatUnread.refresh();
+    if (forced ? deepLinkHardBlocked() : deepLinkBlocked({ kind: "chats" })) return "busy";
+    const currentChannel = conversations.viewingChannel();
+    let best: { agent: string; channelKey: string; at: number } | null = null;
+    for (const [agent, entry] of Object.entries(unread.byAgent)) {
+      if (!agent || entry.unreadCount <= 0) continue;
+      for (const ch of entry.unreadChannels) {
+        if (ch === currentChannel) continue;
+        const at = unread.byChannel[ch]?.latestAt ?? entry.latestAt;
+        if (!best || at > best.at || (at === best.at && agent.localeCompare(best.agent, "en") < 0)) {
+          best = { agent, channelKey: ch, at };
+        }
+      }
+    }
+    if (best) {
+      if (navigation.isOpen()) navigation.close();
+      cancelActiveHold();
+      conversations.open(best.agent, undefined, best.channelKey, { peek: !trusted });
+      return true;
+    }
+    if (!currentChannel) {
+      const fallback = resolveDockChatTarget({
+        currentCard: null,
+        unread,
+        recentChat,
+        bots: dockChatCandidates(),
+      });
+      if (fallback) {
+        if (navigation.isOpen()) navigation.close();
+        cancelActiveHold();
+        conversations.open(fallback.agent, fallback.card, fallback.channelKey, { peek: !trusted });
+        return true;
+      }
+    } else {
+      conversations.close();
+      cancelActiveHold();
+      render();
+    }
+    return true;
+  },
   async openChat(agent, channel, trusted, forced) {
     if (conversations.viewingChannel() === channel) {
       return deepLinkHardBlocked() ? "busy" : true;

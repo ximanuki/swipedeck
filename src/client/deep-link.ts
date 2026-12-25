@@ -10,9 +10,21 @@ import { NOTIFY_AGENT_MAX, isNotifyCardId, isNotifyChannel } from "../shared/not
 
 export type OpenTarget =
   | { kind: "card"; cardId: string }
-  | { kind: "chat"; agent: string; channel: string };
+  | { kind: "chat"; agent: string; channel: string }
+  | { kind: "cards" }
+  | { kind: "chats" };
 
 const HAS_CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+
+function isValidAgentName(agent: unknown): agent is string {
+  return typeof agent === "string" && !!agent && !!agent.trim() && agent.length <= NOTIFY_AGENT_MAX && !HAS_CONTROL.test(agent);
+}
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  if (v === null || typeof v !== "object" || Array.isArray(v)) return false;
+  const proto = Object.getPrototypeOf(v);
+  return proto === Object.prototype || proto === null;
+}
 
 /** Validated target of a query string (with or without the leading `?`), else null. */
 export function parseOpenSearch(search: string): OpenTarget | null {
@@ -30,18 +42,49 @@ export function parseOpenSearch(search: string): OpenTarget | null {
     case "chat": {
       const agent = one("agent");
       const channel = one("channel");
-      if (!agent || !agent.trim() || agent.length > NOTIFY_AGENT_MAX || HAS_CONTROL.test(agent)) return null;
+      if (!isValidAgentName(agent)) return null;
       return isNotifyChannel(channel) ? { kind: "chat", agent, channel } : null;
     }
+    case "cards":
+      return !q.has("id") && !q.has("agent") && !q.has("channel") ? { kind: "cards" } : null;
+    case "chats":
+      return !q.has("id") && !q.has("agent") && !q.has("channel") ? { kind: "chats" } : null;
     default:
       return null;
   }
 }
 
-/** Same as `parseOpenSearch`, for a same-origin path such as `/?open=card&id=…`. */
+/** Same as `parseOpenSearch`, for a same-origin path such as `/?open=card&id=…`, `/?open=cards`, or `/?open=chats`. */
 export function parseOpenPath(path: unknown): OpenTarget | null {
   if (typeof path !== "string" || !path.startsWith("/?")) return null;
-  return parseOpenSearch(path.slice(1));
+  const target = parseOpenSearch(path.slice(1));
+  if (!target) return null;
+  if (target.kind === "cards" && path !== "/?open=cards") return null;
+  if (target.kind === "chats" && path !== "/?open=chats") return null;
+  return target;
+}
+
+/** Validated target from either a same-origin path string or a strict plain target object. */
+export function parseOpenTarget(input: unknown): OpenTarget | null {
+  if (typeof input === "string") return parseOpenPath(input);
+  if (!isPlainObject(input)) return null;
+  const keys = Object.keys(input);
+  switch (input.kind) {
+    case "cards":
+      return keys.length === 1 ? { kind: "cards" } : null;
+    case "chats":
+      return keys.length === 1 ? { kind: "chats" } : null;
+    case "card":
+      return keys.length === 2 && isNotifyCardId(input.cardId) && !HAS_CONTROL.test(input.cardId)
+        ? { kind: "card", cardId: input.cardId }
+        : null;
+    case "chat":
+      return keys.length === 3 && isValidAgentName(input.agent) && isNotifyChannel(input.channel)
+        ? { kind: "chat", agent: input.agent, channel: input.channel }
+        : null;
+    default:
+      return null;
+  }
 }
 
 export type DeepLinkNotice = "deeplink.busy" | "deeplink.cardMissing" | "deeplink.chatMissing" | "deeplink.snoozed";
@@ -94,6 +137,10 @@ export interface DeepLinkDeps {
   showCard(cardId: string, trusted: boolean): boolean | "snoozed";
   /** Opens the chat (`trusted`: may mark it read); false when unknown, `"busy"` if interrupted mid-flight. */
   openChat(agent: string, channel: string, trusted: boolean, forced?: boolean): Promise<boolean | "busy">;
+  /** Shows the card deck and refreshes pending questions in place (aggregate cards notification). */
+  showCards?(alreadyFresh?: boolean): void;
+  /** Opens unread chats / chat switcher and refreshes unread replies in place (aggregate chats notification). */
+  openChats?(trusted: boolean, forced?: boolean): Promise<boolean | "busy">;
   /** Shows a status notice. On `"deeplink.busy"`, `deferred.open()` lets the owner open it later. */
   notice(key: DeepLinkNotice, deferred?: { open: () => void }): void;
 }
@@ -137,6 +184,27 @@ export function createDeepLinkRouter(deps: DeepLinkDeps): DeepLinkRouter {
       return;
     }
     const target = req.target;
+    if (target.kind === "cards") {
+      pending = null;
+      const alreadyFresh = finishedLoad !== null && finishedLoad >= req.afterLoad;
+      if (deps.showCards) deps.showCards(alreadyFresh);
+      else if (!alreadyFresh) deps.refresh();
+      return;
+    }
+    if (target.kind === "chats") {
+      pending = null;
+      if (deps.openChats) {
+        void deps.openChats(req.trusted, req.forced).then(
+          (res) => {
+            if (res === "busy") deps.notice("deeplink.busy", defer(target, req.trusted));
+          },
+          () => {},
+        );
+      } else {
+        deps.refresh();
+      }
+      return;
+    }
     if (target.kind === "chat") {
       pending = null;
       void deps.openChat(target.agent, target.channel, req.trusted, req.forced).then(
@@ -169,7 +237,7 @@ export function createDeepLinkRouter(deps: DeepLinkDeps): DeepLinkRouter {
 
   return {
     open(path, opts) {
-      const target = parseOpenPath(path);
+      const target = parseOpenTarget(path);
       if (!target) return false;
       // Handed over by the service worker or the Android app after a notification tap.
       pending = { target, afterLoad: loads, trusted: opts?.trusted !== false, deciding: false };

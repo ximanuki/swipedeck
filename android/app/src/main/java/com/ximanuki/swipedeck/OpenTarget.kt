@@ -7,7 +7,7 @@ import java.security.MessageDigest
 /**
  * Validated deep-link target carried by a notification tap.
  *
- * Wire format in [EXTRA_OPEN_TARGET]: `card:<cardId>` or `chat:<agent>:<channelKey>`.
+ * Wire format in [EXTRA_OPEN_TARGET]: `card:<cardId>`, `chat:<agent>:<channelKey>`, `cards`, or `chats`.
  * `MainActivity` is exported, so every incoming extra is re-validated against the same rules as
  * `NOTIFY_CARD_ID_RE` / `NOTIFY_CHANNEL_RE` in `src/shared/notify.ts` and only ever becomes query
  * parameters on the configured server URL.
@@ -15,17 +15,26 @@ import java.security.MessageDigest
 sealed class OpenTarget {
     data class Card(val cardId: String) : OpenTarget()
     data class Chat(val agent: String, val channelKey: String) : OpenTarget()
+    data object Cards : OpenTarget()
+    data object Chats : OpenTarget()
     /** Validated target paired with whether it came from this app's own notification PendingIntent. */
     data class IntentOpen(val target: OpenTarget, val trusted: Boolean)
+
+    /** True for aggregate summary notifications (`cards` / `chats`) that require a trusted tap token. */
+    val isAggregate: Boolean get() = this is Cards || this is Chats
 
     fun toExtra(): String = when (this) {
         is Card -> "$CARD_PREFIX$cardId"
         is Chat -> "$CHAT_PREFIX$agent:$channelKey"
+        Cards -> CARDS_EXTRA
+        Chats -> CHATS_EXTRA
     }
 
     private fun queryParameters(): List<Pair<String, String>> = when (this) {
         is Card -> listOf("open" to "card", "id" to cardId)
         is Chat -> listOf("open" to "chat", "agent" to agent, "channel" to channelKey)
+        Cards -> listOf("open" to "cards")
+        Chats -> listOf("open" to "chats")
     }
 
     /** `/?open=…` handed to an already loaded page via `window.__swipedeckOpen`. */
@@ -53,6 +62,8 @@ sealed class OpenTarget {
 
         private const val CARD_PREFIX = "card:"
         private const val CHAT_PREFIX = "chat:"
+        private const val CARDS_EXTRA = "cards"
+        private const val CHATS_EXTRA = "chats"
         private const val ORCA_PREFIX = "orca:"
 
         internal const val MAX_RAW_LENGTH = 512
@@ -91,6 +102,8 @@ sealed class OpenTarget {
         fun parse(raw: String?): OpenTarget? {
             if (raw.isNullOrEmpty() || raw.length > MAX_RAW_LENGTH) return null
             return when {
+                raw == CARDS_EXTRA -> Cards
+                raw == CHATS_EXTRA -> Chats
                 raw.startsWith(CARD_PREFIX) -> card(raw.substring(CARD_PREFIX.length))
                 raw.startsWith(CHAT_PREFIX) -> {
                     val rest = raw.substring(CHAT_PREFIX.length)

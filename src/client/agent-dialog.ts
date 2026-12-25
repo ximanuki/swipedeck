@@ -1786,7 +1786,8 @@ export function initAgentDialog(d: DialogOptions) {
     if (draft.value.trim().length > 0) return true;
     const k = draftKey();
     if (k && (drafts.get(k)?.trim().length ?? 0) > 0) return true;
-    return !!(attachments.hasAnyStaged() || optimistic.hasSending() || uncertain.size > 0);
+    if (k && (attachments.readyIds(k).length > 0 || attachments.isUploading(k))) return true;
+    return !!(optimistic.hasSending() || uncertain.size > 0);
   };
   const close = () => {
     if (dialog.open) dialog.close();

@@ -219,11 +219,13 @@ export class NotifySettingsStore {
           changed = true;
         }
       }
-      const currentSeq = Math.max(0, Math.floor(this.currentChatSeq?.() ?? 0));
+      const unmuteFloor = this.isChatLogCorrupt?.()
+        ? Number.MAX_SAFE_INTEGER
+        : Math.max(0, Math.floor(this.currentChatSeq?.() ?? 0));
       for (const prevAgent of this.settings.mutedAgents) {
         const key = normalizeNotifyAgentKey(prevAgent);
         if (!key || nextMutedKeys.has(key)) continue;
-        copy[key] = currentSeq;
+        copy[key] = unmuteFloor;
         changed = true;
       }
       if (changed) nextUnmutedSeq = sanitizeUnmutedSeq(copy);

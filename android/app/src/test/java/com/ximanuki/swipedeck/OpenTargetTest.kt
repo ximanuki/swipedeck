@@ -114,6 +114,24 @@ class OpenTargetTest {
     }
 
     @Test
+    fun acceptsAggregateCardsAndChatsTargetsAndRejectsMalformedVariants() {
+        assertEquals(OpenTarget.Cards, OpenTarget.parse("cards"))
+        assertEquals(OpenTarget.Chats, OpenTarget.parse("chats"))
+        assertEquals("cards", OpenTarget.Cards.toExtra())
+        assertEquals("chats", OpenTarget.Chats.toExtra())
+        assertEquals("/?open=cards", OpenTarget.Cards.webPath())
+        assertEquals("/?open=chats", OpenTarget.Chats.webPath())
+        assertEquals("$server/?open=cards", OpenTarget.Cards.buildUrl(server))
+        assertEquals("$server/?open=chats", OpenTarget.Chats.buildUrl(server))
+        assertTrue(OpenTarget.Cards.isAggregate)
+        assertTrue(OpenTarget.Chats.isAggregate)
+
+        for (bad in listOf("cards:", "cards/1", "cards?x=1", "CARDS", "chats:", "chats:Forge", "CHATS", "cards ")) {
+            assertNull("Expected rejection of <$bad>", OpenTarget.parse(bad))
+        }
+    }
+
+    @Test
     fun agentNamesCannotInjectQueryParametersOrChangeOrigin() {
         val chat = OpenTarget.Chat("A&open=card#evil", key)
         val url = chat.buildUrl(server)

@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createDeepLinkRouter, parseOpenPath } from "../../src/client/deep-link";
+import { createDeepLinkRouter, parseOpenPath, parseOpenTarget } from "../../src/client/deep-link";
 import { OrcaChats } from "../../src/server/agent-channels";
 import { ChatLog, messageView, type ChatRow } from "../../src/server/chat-log";
 import { repairReplyTimes } from "../../src/server/chat-reply-repair";
@@ -1633,6 +1633,216 @@ describe("GET /api/summary chat reply preview & redaction", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("unmuting a bot while the chat ledger is corrupt preserves suppression after ledger recovery", async () => {
+    const dir = makeTempDir();
+    try {
+      const historyPath = join(dir, "history.json");
+      const msgPath = `${historyPath}.messages`;
+      const notifyPath = join(dir, "notify-settings.json");
+      const common = {
+        inboxStorePath: join(dir, "inbox.json"),
+        historyStorePath: historyPath,
+        chatReadStatePath: join(dir, "chat-read-state.json"),
+        inboxChannelsPath: join(dir, "inbox-channels.json"),
+        notifySettingsPath: notifyPath,
+      };
+      const app1 = makeApp(common);
+      app1.notifySettings.update({ showPreview: true, mutedAgents: ["MutedBotA"] });
+
+      // Accumulate 4 unread chats on MutedBotA (seq 1..4) and 1 unread chat on ActiveBotB (seq 5).
+      let lastBotACh = "";
+      for (let i = 1; i <= 4; i++) {
+        lastBotACh = await createReply(app1, app1.token, {
+          agent: "MutedBotA",
+          channelId: `ch-corrupt-unmute-a-${i}`,
+          session: `muted-chat-${i}`,
+          reqId: `req-cu-a-${i}`,
+          repId: `rep-cu-a-${i}`,
+          text: `muted-reply-${i}`,
+        });
+      }
+      const botBCh = await createReply(app1, app1.token, {
+        agent: "ActiveBotB",
+        channelId: "ch-corrupt-unmute-b-1",
+        session: "active-chat-b",
+        reqId: "req-cu-b-1",
+        repId: "rep-cu-b-1",
+        text: "active-bot-b-reply",
+      });
+      expect((await getSummary(app1)).chat?.totalUnread).toBe(1);
+      expect((await getSummary(app1)).chat?.channels?.map((c) => c.channelKey)).toEqual([botBCh]);
+
+      // Back up the valid ledger, corrupt it on disk, and restart.
+      const backup = readFileSync(msgPath, "utf8");
+      writeFileSync(msgPath, "{corrupt-ledger-json");
+
+      const corruptApp = makeApp(common);
+      const browserHeaders = {
+        host: HOST,
+        origin: ORIGIN,
+        "x-swipedeck-token": corruptApp.token,
+        "content-type": "application/json",
+      };
+
+      // Writes to the corrupt ledger fail cleanly with 503 chat_storage.
+      const blockedMsg = await corruptApp.fetch(
+        new Request(`${ORIGIN}/api/agent/message`, {
+          method: "POST",
+          headers: browserHeaders,
+          body: JSON.stringify({
+            agent: "MutedBotA",
+            channel: lastBotACh,
+            text: "write while corrupt",
+            requestId: "req-cu-blocked-1",
+            confirmSend: true,
+          }),
+        }),
+      );
+      expect(blockedMsg.status).toBe(503);
+
+      // Unmute MutedBotA via HTTP API while ledger is corrupt -> saves Number.MAX_SAFE_INTEGER.
+      const unmuteRes = await corruptApp.fetch(
+        new Request(`${ORIGIN}/api/notify/settings`, {
+          method: "PUT",
+          headers: browserHeaders,
+          body: JSON.stringify({ mutedAgents: [] }),
+        }),
+      );
+      expect(unmuteRes.status).toBe(200);
+      expect(corruptApp.notifySettings.unmutedSeqFor("MutedBotA")).toBe(Number.MAX_SAFE_INTEGER);
+      const diskWhileCorrupt = JSON.parse(readFileSync(notifyPath, "utf8")) as Record<string, unknown>;
+      expect((diskWhileCorrupt.unmutedSeq as Record<string, number>)?.mutedbota).toBe(Number.MAX_SAFE_INTEGER);
+      expect(sanitizeNotifySettings(diskWhileCorrupt).ok).toBe(true);
+
+      // Re-muting while corrupt removes the watermark; unmuting again restores Number.MAX_SAFE_INTEGER.
+      const remuteRes = await corruptApp.fetch(
+        new Request(`${ORIGIN}/api/notify/settings`, {
+          method: "PUT",
+          headers: browserHeaders,
+          body: JSON.stringify({ mutedAgents: ["MutedBotA"] }),
+        }),
+      );
+      expect(remuteRes.status).toBe(200);
+      expect(corruptApp.notifySettings.unmutedSeqFor("MutedBotA")).toBeUndefined();
+
+      const unmuteAgainRes = await corruptApp.fetch(
+        new Request(`${ORIGIN}/api/notify/settings`, {
+          method: "PUT",
+          headers: browserHeaders,
+          body: JSON.stringify({ mutedAgents: [] }),
+        }),
+      );
+      expect(unmuteAgainRes.status).toBe(200);
+      expect(corruptApp.notifySettings.unmutedSeqFor("MutedBotA")).toBe(Number.MAX_SAFE_INTEGER);
+
+      // Restore healthy ledger and restart -> startup reconciliation shrinks unmutedSeq to currentSeq (5).
+      writeFileSync(msgPath, backup);
+      const recoveredApp = makeApp(common);
+      expect(recoveredApp.notifySettings.unmutedSeqFor("MutedBotA")).toBe(5);
+      const diskAfterRecovery = JSON.parse(readFileSync(notifyPath, "utf8")) as { unmutedSeq?: Record<string, number> };
+      expect(diskAfterRecovery.unmutedSeq?.mutedbota).toBe(5);
+
+      // None of MutedBotA's 4 accumulated muted chats leak into /api/summary; ActiveBotB stays unread.
+      const summaryAfterRecovery = await getSummary(recoveredApp);
+      expect(summaryAfterRecovery.chat?.totalUnread).toBe(1);
+      expect(summaryAfterRecovery.chat?.serverSeq).toBe(5);
+      expect(summaryAfterRecovery.chat?.channels?.map((c) => c.channelKey)).toEqual([botBCh]);
+      expect(JSON.stringify(summaryAfterRecovery.chat)).not.toContain("muted-reply-");
+
+      // A single new reply to MutedBotA after recovery (seq=6) becomes the only new notification target for MutedBotA.
+      await createReply(recoveredApp, recoveredApp.token, {
+        agent: "MutedBotA",
+        channelId: "ch-corrupt-unmute-a-4",
+        session: "muted-chat-4",
+        reqId: "req-cu-a-after",
+        repId: "rep-cu-a-after",
+        text: "fresh-reply-after-recovery",
+        channelKey: lastBotACh,
+      });
+      const summaryAfterNew = await getSummary(recoveredApp);
+      expect(summaryAfterNew.chat?.totalUnread).toBe(2);
+      expect(summaryAfterNew.chat?.serverSeq).toBe(6);
+      expect(summaryAfterNew.chat?.channels?.map((c) => c.channelKey)).toEqual([lastBotACh, botBCh]);
+      expect(summaryAfterNew.chat?.latest).toMatchObject({
+        agent: "MutedBotA",
+        channelKey: lastBotACh,
+        text: "fresh-reply-after-recovery",
+        seq: 6,
+      });
+      expect(JSON.stringify(summaryAfterNew.chat)).not.toContain("muted-reply-");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("unmuting a bot while live mode is disabled preserves suppression once live mode resumes", async () => {
+    const dir = makeTempDir();
+    try {
+      const historyPath = join(dir, "history.json");
+      const notifyPath = join(dir, "notify-settings.json");
+      const common = {
+        inboxStorePath: join(dir, "inbox.json"),
+        historyStorePath: historyPath,
+        chatReadStatePath: join(dir, "chat-read-state.json"),
+        inboxChannelsPath: join(dir, "inbox-channels.json"),
+        notifySettingsPath: notifyPath,
+      };
+      const app1 = makeApp(common);
+      app1.notifySettings.update({ showPreview: true, mutedAgents: ["MutedBotA"] });
+
+      let lastBotACh = "";
+      for (let i = 1; i <= 4; i++) {
+        lastBotACh = await createReply(app1, app1.token, {
+          agent: "MutedBotA",
+          channelId: `ch-liveoff-unmute-a-${i}`,
+          session: `muted-lo-${i}`,
+          reqId: `req-lo-a-${i}`,
+          repId: `rep-lo-a-${i}`,
+          text: `muted-liveoff-${i}`,
+        });
+      }
+      const botBCh = await createReply(app1, app1.token, {
+        agent: "ActiveBotB",
+        channelId: "ch-liveoff-unmute-b-1",
+        session: "active-lo-b",
+        reqId: "req-lo-b-1",
+        repId: "rep-lo-b-1",
+        text: "active-liveoff-b",
+      });
+
+      // Boot with liveEnabled: false (SWIPEDECK_LIVE=0) and unmute MutedBotA -> persists Number.MAX_SAFE_INTEGER.
+      const liveOffApp = makeApp({ ...common, liveEnabled: false });
+      liveOffApp.notifySettings.update({ mutedAgents: [] });
+      expect(liveOffApp.notifySettings.unmutedSeqFor("MutedBotA")).toBe(Number.MAX_SAFE_INTEGER);
+      const diskLiveOff = JSON.parse(readFileSync(notifyPath, "utf8")) as { unmutedSeq?: Record<string, number> };
+      expect(diskLiveOff.unmutedSeq?.mutedbota).toBe(Number.MAX_SAFE_INTEGER);
+
+      // Resume live mode -> reconciles to currentSeq (5), suppressing the 4 accumulated chats.
+      const resumedApp = makeApp(common);
+      expect(resumedApp.notifySettings.unmutedSeqFor("MutedBotA")).toBe(5);
+      const summary = await getSummary(resumedApp);
+      expect(summary.chat?.totalUnread).toBe(1);
+      expect(summary.chat?.channels?.map((c) => c.channelKey)).toEqual([botBCh]);
+      expect(JSON.stringify(summary.chat)).not.toContain("muted-liveoff-");
+
+      // A new reply after resuming notifies cleanly.
+      await createReply(resumedApp, resumedApp.token, {
+        agent: "MutedBotA",
+        channelId: "ch-liveoff-unmute-a-4",
+        session: "muted-lo-4",
+        reqId: "req-lo-a-after",
+        repId: "rep-lo-a-after",
+        text: "fresh-after-live-resume",
+        channelKey: lastBotACh,
+      });
+      const afterNew = await getSummary(resumedApp);
+      expect(afterNew.chat?.totalUnread).toBe(2);
+      expect(afterNew.chat?.latest).toMatchObject({ agent: "MutedBotA", channelKey: lastBotACh, seq: 6 });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("deep-link router with spaces in bot names and missing cards", () => {
@@ -1763,5 +1973,79 @@ describe("deep-link router with spaces in bot names and missing cards", () => {
   test("src/client/main.ts wires window.__swipedeckOpen to deepLinks.open with trusted flag", async () => {
     const mainTs = await Bun.file(join(import.meta.dir, "../../src/client/main.ts")).text();
     expect(mainTs).toContain(".__swipedeckOpen = (path, trusted = true) => deepLinks.open(path, { trusted: trusted !== false })");
+  });
+
+  test("parseOpenPath and parseOpenTarget strictly validate aggregate cards and chats targets", () => {
+    expect(parseOpenPath("/?open=cards")).toEqual({ kind: "cards" });
+    expect(parseOpenPath("/?open=chats")).toEqual({ kind: "chats" });
+    expect(parseOpenTarget("/?open=cards")).toEqual({ kind: "cards" });
+    expect(parseOpenTarget("/?open=chats")).toEqual({ kind: "chats" });
+    expect(parseOpenTarget({ kind: "cards" })).toEqual({ kind: "cards" });
+    expect(parseOpenTarget({ kind: "chats" })).toEqual({ kind: "chats" });
+    expect(parseOpenTarget({ kind: "card", cardId: "orca:My Bot:12" })).toEqual({ kind: "card", cardId: "orca:My Bot:12" });
+    expect(parseOpenTarget({ kind: "chat", agent: "My Bot", channel: key })).toEqual({ kind: "chat", agent: "My Bot", channel: key });
+
+    for (const bad of [
+      "/?open=cards&extra=1",
+      "/?open=chats&agent=Forge",
+      "/?open=cards&id=inbox:1",
+      { kind: "cards", extra: true },
+      { kind: "chats", url: "https://evil.example/" },
+      { kind: "card", cardId: "javascript:alert(1)" },
+      { kind: "chat", agent: "   ", channel: key },
+      { kind: "unknown" },
+      [],
+      null,
+      123,
+    ]) {
+      expect(parseOpenTarget(bad)).toBeNull();
+    }
+  });
+
+  test("createDeepLinkRouter defers aggregate cards and chats while busy and executes them on explicit action", async () => {
+    let blocked = true;
+    const events: string[] = [];
+    const deferredActions: Array<() => void> = [];
+    const router = createDeepLinkRouter({
+      isBlocked: () => blocked,
+      isHardBlocked: () => false,
+      refresh: () => events.push("refresh"),
+      showCard: () => true,
+      openChat: async () => true,
+      showCards: (alreadyFresh) => events.push(`showCards:${Boolean(alreadyFresh)}`),
+      openChats: async (trusted, forced) => {
+        events.push(`openChats:${trusted}:${Boolean(forced)}`);
+        return true;
+      },
+      notice: (k, d) => {
+        events.push(`notice:${k}`);
+        if (d) deferredActions.push(d.open);
+      },
+    });
+    router.loadSucceeded(router.loadStarted());
+
+    expect(router.open({ kind: "cards" }, { trusted: true })).toBe(true);
+    expect(router.open({ kind: "chats" }, { trusted: true })).toBe(true);
+    expect(events).toEqual(["notice:deeplink.busy", "notice:deeplink.busy"]);
+    expect(deferredActions).toHaveLength(2);
+
+    // Explicit deferred clicks execute even while soft-blocked (preserving drafts in memory).
+    deferredActions[0]!();
+    deferredActions[1]!();
+    await Promise.resolve();
+    expect(events).toEqual([
+      "notice:deeplink.busy",
+      "notice:deeplink.busy",
+      "showCards:false",
+      "openChats:true:true",
+    ]);
+
+    // When not busy, aggregate targets run immediately without notice.
+    blocked = false;
+    events.length = 0;
+    expect(router.open("/?open=cards", { trusted: true })).toBe(true);
+    expect(router.open("/?open=chats", { trusted: true })).toBe(true);
+    await Promise.resolve();
+    expect(events).toEqual(["showCards:false", "openChats:true:false"]);
   });
 });

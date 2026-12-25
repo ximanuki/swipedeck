@@ -1113,11 +1113,13 @@ export function createApp(opts: AppOptions = {}): App {
       );
     }
   }
+  const notifySettingsPath = demoMode ? null : opts.notifySettingsPath;
   const currentChatSeq = (): number => messageLog.currentSeq();
-  const isChatLogCorrupt = (): boolean => messageLogPath === null || messageLog.isCorrupt();
+  const isChatLogCorrupt = (): boolean =>
+    messageLog.isCorrupt() || !liveEnabled || demoMode || (messageLogPath === null && notifySettingsPath !== null);
   let notifySettings: NotifySettingsStore;
   try {
-    notifySettings = new NotifySettingsStore({ path: demoMode ? null : opts.notifySettingsPath, log, currentChatSeq, isChatLogCorrupt });
+    notifySettings = new NotifySettingsStore({ path: notifySettingsPath, log, currentChatSeq, isChatLogCorrupt });
   } catch (e) {
     log(`[notify-settings] ${(e as Error).message}; using in-memory defaults`);
     notifySettings = new NotifySettingsStore({ path: null, log, currentChatSeq, isChatLogCorrupt });

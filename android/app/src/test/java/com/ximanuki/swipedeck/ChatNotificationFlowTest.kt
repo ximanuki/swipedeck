@@ -531,10 +531,11 @@ class ChatNotificationFlowTest {
         assertNotNull(ovNotif.publicVersion)
         assertEquals("ほか 34 件の返信", ovNotif.publicVersion.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
         assertTrue(ovNotif.flags and Notification.FLAG_AUTO_CANCEL != 0)
-        // Must not leak bot/channel/text and tap opens safe base deck (no EXTRA_OPEN_TARGET).
+        // Must not leak bot/channel/text and tap carries trusted aggregate chats target (never unconditional reload).
         val ovIntent = shadowOf(ovNotif.contentIntent).savedIntent
-        assertTrue(ovIntent.getBooleanExtra(MainActivity.EXTRA_REFRESH_WEBVIEW, false))
-        assertNull(ovIntent.getStringExtra(OpenTarget.EXTRA_OPEN_TARGET))
+        assertFalse(ovIntent.getBooleanExtra(MainActivity.EXTRA_REFRESH_WEBVIEW, false))
+        assertEquals("chats", ovIntent.getStringExtra(OpenTarget.EXTRA_OPEN_TARGET))
+        assertEquals(NotificationPrefsStore(app).getOrCreateTapToken(), ovIntent.getStringExtra(OpenTarget.EXTRA_TAP_TOKEN))
         assertFalse(ovNotif.extras.getCharSequence(Notification.EXTRA_TITLE).toString().contains("Secret"))
         assertFalse(ovNotif.extras.getCharSequence(Notification.EXTRA_TEXT).toString().contains("秘密"))
 
@@ -1563,5 +1564,148 @@ class ChatNotificationFlowTest {
         val replay = tapIntent("card:inbox:abc", withValidToken = true)
             .addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)
         assertNull(OpenTarget.fromIntentWithTrust(replay, NotificationPrefsStore(app).getOrCreateTapToken()))
+    }
+
+    @Test
+    fun aggregateOverflowAndMultiCardNotificationsUseOpenHookWithoutReloadingLoadedPage() {
+        val serverOrigin = "https://deck.example.com:7443"
+        ServerConfigStore(app).saveUrl(serverOrigin)
+        val token = NotificationPrefsStore(app).getOrCreateTapToken()
+
+        // 1) Post real overflow chat notification and 2-card decision notification to obtain real PendingIntents.
+        processRawJson(buildSeqSummary(emptyList(), serverSeq = 0L, serverTime = 1_000L))
+        val burst = (1..34).map { i ->
+            replyObj("Bot$i", i.toString(16).padStart(32, '0'), at = 2_000L + i * 10L, text = "reply-$i").put("seq", i.toLong())
+        }
+        val twoCards = listOf(
+            JSONObject().put("id", "inbox:c1").put("bot", "Forge").put("title", "Q1").put("ask", "A1"),
+            JSONObject().put("id", "inbox:c2").put("bot", "Forge").put("title", "Q2").put("ask", "A2"),
+        )
+        val raw = JSONObject(buildSeqSummary(burst, serverSeq = 34L, serverTime = 3_000L))
+            .put("pendingCount", 2)
+            .put("topCards", JSONArray(twoCards))
+            .put("pending", JSONObject().put("cards", JSONArray(twoCards)).put("complete", true))
+            .toString()
+        processRawJson(raw)
+
+        val ovTag = "chat:${ChatNotificationDeduper.OVERFLOW_CHANNEL_KEY}"
+        val ovNotif = shownChats()[ovTag]
+        assertNotNull("overflow chat notification must be posted", ovNotif)
+        val decisionNotif = manager.activeNotifications.firstOrNull { it.id == SwipedeckNotifications.NOTIF_ID_DECISION }?.notification
+        assertNotNull("multi-card decision notification must be posted", decisionNotif)
+
+        val ovIntent = shadowOf(ovNotif!!.contentIntent).savedIntent
+        val cardsIntent = shadowOf(decisionNotif!!.contentIntent).savedIntent
+        assertEquals("chats", ovIntent.getStringExtra(OpenTarget.EXTRA_OPEN_TARGET))
+        assertEquals("cards", cardsIntent.getStringExtra(OpenTarget.EXTRA_OPEN_TARGET))
+        assertFalse(ovIntent.getBooleanExtra(MainActivity.EXTRA_REFRESH_WEBVIEW, false))
+        assertFalse(cardsIntent.getBooleanExtra(MainActivity.EXTRA_REFRESH_WEBVIEW, false))
+
+        // 2) Loaded new server: delivering real PendingIntent intents to MainActivity.onNewIntent never reloads.
+        val controller = Robolectric.buildActivity(
+            MainActivity::class.java,
+            Intent(app, MainActivity::class.java).setAction(MainActivity.ACTION_OPEN_SETUP),
+        ).create()
+        val activity = controller.get()
+        val deck = TrackingWebView(app)
+        deck.currentUrl = "$serverOrigin/"
+        MainActivity::class.java.getDeclaredField("webView").apply { isAccessible = true }.set(activity, deck)
+        MainActivity::class.java.getDeclaredField("lastLoadedUrl").apply { isAccessible = true }.set(activity, serverOrigin)
+        activity.waitingForFrame = false
+
+        controller.newIntent(ovIntent)
+        controller.newIntent(cardsIntent)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("new server must never call reload() for aggregate taps", 0, deck.reloadCount)
+        assertTrue(deck.loadedUrls.isEmpty())
+        assertEquals(2, deck.evaluatedScripts.size)
+        assertTrue(deck.evaluatedScripts[0], deck.evaluatedScripts[0].contains("/?open=chats") && deck.evaluatedScripts[0].contains(",true)"))
+        assertTrue(deck.evaluatedScripts[1], deck.evaluatedScripts[1].contains("/?open=cards") && deck.evaluatedScripts[1].contains(",true)"))
+        assertTrue("tapToken must never leak into scripts", deck.evaluatedScripts.none { it.contains(token) })
+
+        // 3) Older server without window.__swipedeckOpen falls back to reload() on warm tap.
+        deck.evalResult = "false"
+        controller.newIntent(ovIntent)
+        controller.newIntent(cardsIntent)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("older server warm taps fall back to reload()", 2, deck.reloadCount)
+        assertTrue("aggregate fallback uses reload(), not loadUrl()", deck.loadedUrls.isEmpty())
+
+        // 4) Untrusted external intents for aggregate targets execute neither __swipedeckOpen nor reload().
+        val scriptsBefore = deck.evaluatedScripts.size
+        val reloadsBefore = deck.reloadCount
+        deck.evalResult = "true"
+        controller.newIntent(tapIntent("chats", withValidToken = false))
+        controller.newIntent(tapIntent("cards", withValidToken = false))
+        controller.newIntent(
+            tapIntent("chats", withValidToken = false)
+                .putExtra(OpenTarget.EXTRA_TAP_TOKEN, "f".repeat(64))
+                .putExtra(MainActivity.EXTRA_REFRESH_WEBVIEW, true),
+        )
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("untrusted aggregate intent must not invoke __swipedeckOpen", scriptsBefore, deck.evaluatedScripts.size)
+        assertEquals("untrusted aggregate intent must not invoke reload()", reloadsBefore, deck.reloadCount)
+        assertTrue(deck.loadedUrls.isEmpty())
+    }
+
+    @Test
+    fun aggregateColdStartSurvivesHttp5xxAndDeliversOnceWithoutExtraReload() {
+        val serverOrigin = "https://deck.example.com:7443"
+        ServerConfigStore(app).saveUrl(serverOrigin)
+
+        val controller = Robolectric.buildActivity(
+            MainActivity::class.java,
+            tapIntent("cards", withValidToken = true),
+        ).create()
+        val activity = controller.get()
+        lateinit var deck: TrackingWebView
+        activity.createDeckWebView(app, serverOrigin) { ctx ->
+            TrackingWebView(ctx).also { deck = it }
+        }
+        val client = deck.webViewClient
+        fun openCalls(): List<String> = deck.evaluatedScripts.filter { it.contains("__swipedeckOpen") }
+
+        client.onReceivedHttpError(
+            deck,
+            mainFrameRequest("$serverOrigin/"),
+            WebResourceResponse("text/plain", "utf-8", 502, "Bad Gateway", emptyMap(), null),
+        )
+        client.onPageStarted(deck, "$serverOrigin/", null)
+        client.onPageFinished(deck, "$serverOrigin/")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNotNull("aggregate target must survive 502 error", activity.pendingOpenTarget)
+        assertTrue(openCalls().isEmpty())
+
+        client.onPageStarted(deck, "$serverOrigin/", null)
+        client.onPageFinished(deck, "$serverOrigin/")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNull(activity.pendingOpenTarget)
+        assertEquals(1, openCalls().size)
+        assertTrue(openCalls().single().contains("/?open=cards"))
+        assertEquals(0, deck.reloadCount)
+    }
+
+    @Test
+    fun unmuteDuringCorruptLedgerRecoveryDoesNotBurstAccumulatedRepliesAndAlertsNextNewReply() {
+        // Initial baseline at seq=0; ActiveBotB gets seq=5 while MutedBotA's 4 chats (seq 1..4) are muted.
+        processRawJson(buildSeqSummary(emptyList(), serverSeq = 0L, serverTime = 1_000L))
+        val activeB = replyObj("ActiveBotB", chB, at = 2_000L, text = "active-b").put("seq", 5L)
+        processRawJson(buildSeqSummary(listOf(activeB), serverSeq = 5L, serverTime = 2_000L))
+        assertEquals(setOf("chat:$chB"), shownChats().keys)
+
+        // Ledger becomes corrupt -> server omits serverSeq and returns 0 unread while user unmutes MutedBotA.
+        val corruptSummary = summaryJson(chat = JSONObject().put("totalUnread", 0).put("latest", JSONObject.NULL))
+        processRawJson(corruptSummary)
+        assertTrue(shownChats().isEmpty())
+
+        // Ledger recovers -> server reconciles unmutedSeq[MutedBotA] from MAX_SAFE_INTEGER to 5,
+        // so /api/summary returns only ActiveBotB (seq=5) and 0 of MutedBotA's 4 muted chats.
+        processRawJson(buildSeqSummary(listOf(activeB), serverSeq = 5L, serverTime = 4_000L))
+        assertTrue("recovery must not alert MutedBotA or re-alert ActiveBotB", shownChats().isEmpty())
+
+        // A single new reply to MutedBotA after recovery (seq=6) alerts once.
+        val freshA = replyObj("MutedBotA", chA, at = 5_000L, text = "fresh-after-recovery").put("seq", 6L)
+        processRawJson(buildSeqSummary(listOf(freshA, activeB), serverSeq = 6L, serverTime = 5_000L))
+        assertEquals(setOf("chat:$chA"), shownChats().keys)
     }
 }
