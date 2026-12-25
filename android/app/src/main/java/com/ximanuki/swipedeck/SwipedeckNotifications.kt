@@ -23,14 +23,33 @@ object SwipedeckNotifications {
     const val CHANNEL_PENDING = "swipedeck_pending"
     const val CHANNEL_URGENT = "swipedeck_urgent"
     const val CHANNEL_LIVE_STATUS = "swipedeck_live_status"
+    const val CHANNEL_CHAT = "swipedeck_chat"
 
     const val NOTIF_ID_DECISION = 4101
     const val NOTIF_ID_LIVE_FOREGROUND = 4102
+    const val NOTIF_ID_CHAT = 4103
 
+    private const val REQUEST_DECISION = 101
+    private const val REQUEST_CHAT_OVERFLOW = 103
+    private const val REQUEST_CHAT_BASE = 10_000
+    private const val CHAT_TAG_PREFIX = "chat:"
     private const val EXTRA_LEAD_ID = "swipedeck.leadId"
 
-    /** The live monitor and the periodic check run on their own threads; see [checkAndNotify]. */
-    private val checkLock = Any()
+    /** Serializes background [checkAndNotify] HTTP fetches; never acquired by UI-thread operations. */
+    private val fetchLock = Any()
+
+    /** Guards non-I/O dedup state and OS notification operations. Lock order is always fetchLock -> stateLock. */
+    private val stateLock = Any()
+
+    /** Monotonic epoch bumped on UI disable/re-enable/server-switch so in-flight HTTP results are discarded. */
+    private var stateEpoch: Long = 0L
+
+    /** Test seam for simulating crashes/failures during OS chat notification posting. */
+    internal var chatNotifyPoster: (Context, ChatAlert) -> Boolean = ::postChatAlert
+
+    internal fun resetTestHooks() {
+        chatNotifyPoster = ::postChatAlert
+    }
 
     private const val COLOR_SMOKED_SLATE = 0xFF14161B.toInt()
     private const val COLOR_SIGNAL_RED = 0xFFD63626.toInt()
@@ -64,9 +83,20 @@ object SwipedeckNotifications {
             setShowBadge(false)
         }
 
+        val chatChannel = NotificationChannel(
+            CHANNEL_CHAT,
+            context.getString(R.string.notif_channel_chat_name),
+            NotificationManager.IMPORTANCE_DEFAULT,
+        ).apply {
+            description = context.getString(R.string.notif_channel_chat_desc)
+            // Launcher icon badge reflects waiting questions only.
+            setShowBadge(false)
+        }
+
         manager.createNotificationChannel(pendingChannel)
         manager.createNotificationChannel(urgentChannel)
         manager.createNotificationChannel(liveChannel)
+        manager.createNotificationChannel(chatChannel)
     }
 
     fun hasNotificationPermission(context: Context): Boolean {
@@ -83,6 +113,24 @@ object SwipedeckNotifications {
             addCategory(Intent.CATEGORY_LAUNCHER)
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(MainActivity.EXTRA_REFRESH_WEBVIEW, true)
+        }
+        return PendingIntent.getActivity(
+            context,
+            requestCode,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    /** Tap intent for a validated deep-link target; stamps our per-device tap token for trust verification. */
+    fun createOpenPendingIntent(context: Context, requestCode: Int, target: OpenTarget?): PendingIntent {
+        if (target == null) return createLaunchPendingIntent(context, requestCode)
+        val launchIntent = Intent(context, MainActivity::class.java).apply {
+            action = Intent.ACTION_MAIN
+            addCategory(Intent.CATEGORY_LAUNCHER)
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(OpenTarget.EXTRA_OPEN_TARGET, target.toExtra())
+            putExtra(OpenTarget.EXTRA_TAP_TOKEN, NotificationPrefsStore(context).getOrCreateTapToken())
         }
         return PendingIntent.getActivity(
             context,
@@ -114,11 +162,15 @@ object SwipedeckNotifications {
             .setSilent(silent)
             .addExtras(Bundle().apply { putString(EXTRA_LEAD_ID, alert.leadId) })
             .setNumber(alert.pendingCount)
-            .setContentIntent(createLaunchPendingIntent(context, requestCode = 101))
+            .setContentIntent(createOpenPendingIntent(context, REQUEST_DECISION, alert.target ?: OpenTarget.Cards))
             .build()
 
-        runCatching {
+        try {
             NotificationManagerCompat.from(context).notify(NOTIF_ID_DECISION, notification)
+        } catch (_: SecurityException) {
+            // Permission may be revoked concurrently; ignore cleanly.
+        } catch (_: Throwable) {
+            // Best-effort notification delivery.
         }
     }
 
@@ -133,6 +185,7 @@ object SwipedeckNotifications {
         val channel = if (shown.channelId == CHANNEL_URGENT) NotificationChannelKind.URGENT else NotificationChannelKind.PENDING
         val alert = NotificationDeduper.refresh(payload, shown.extras.getString(EXTRA_LEAD_ID), channel, nowMs) ?: return
         val unchanged = alert.channel == channel &&
+            alert.leadId == shown.extras.getString(EXTRA_LEAD_ID) &&
             alert.title == shown.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() &&
             alert.body == shown.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
         if (!unchanged) postDecisionAlert(context, alert, silent = true)
@@ -142,6 +195,142 @@ object SwipedeckNotifications {
         runCatching {
             NotificationManagerCompat.from(context).cancel(NOTIF_ID_DECISION)
         }
+    }
+
+    private fun chatTag(channelKey: String): String = "$CHAT_TAG_PREFIX$channelKey"
+
+    /** Distinct PendingIntent requestCode per channel so multiple chat notifications never overwrite each other's tap target. */
+    private fun chatRequestCode(channelKey: String): Int =
+        if (channelKey == ChatNotificationDeduper.OVERFLOW_CHANNEL_KEY) {
+            REQUEST_CHAT_OVERFLOW
+        } else {
+            REQUEST_CHAT_BASE + (channelKey.take(7).toIntOrNull(16) ?: (channelKey.hashCode() and 0x0FFF_FFFF))
+        }
+
+    /** Posts a per-channel reply notification (tagged by channelKey). Returns whether it was handed to the OS. */
+    fun postChatAlert(context: Context, alert: ChatAlert): Boolean {
+        if (!hasNotificationPermission(context)) return false
+        ensureChannels(context)
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_CHAT)
+            .setSmallIcon(R.drawable.ic_notification_swipedeck)
+            .setColor(COLOR_SMOKED_SLATE)
+            .setContentTitle(alert.title)
+            .setContentText(alert.body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(alert.body))
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(false)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(
+                NotificationCompat.Builder(context, CHANNEL_CHAT)
+                    .setSmallIcon(R.drawable.ic_notification_swipedeck)
+                    .setColor(COLOR_SMOKED_SLATE)
+                    .setContentTitle(alert.title)
+                    .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                    .build(),
+            )
+            .setContentIntent(createOpenPendingIntent(context, chatRequestCode(alert.channelKey), alert.target ?: OpenTarget.Chats))
+            .build()
+
+        return try {
+            NotificationManagerCompat.from(context).notify(chatTag(alert.channelKey), NOTIF_ID_CHAT, notification)
+            true
+        } catch (_: SecurityException) {
+            false
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun cancelChatTag(context: Context, channelKey: String) {
+        runCatching {
+            NotificationManagerCompat.from(context).cancel(chatTag(channelKey), NOTIF_ID_CHAT)
+        }
+    }
+
+    private fun cancelAllChatTagsLocked(context: Context, knownKeys: Collection<String>) {
+        val tags = LinkedHashSet<String>(knownKeys.size + 2)
+        for (channelKey in knownKeys) tags += chatTag(channelKey)
+        tags += chatTag(ChatNotificationDeduper.OVERFLOW_CHANNEL_KEY)
+        val sysManager = context.getSystemService(NotificationManager::class.java)
+        runCatching {
+            sysManager?.activeNotifications
+                ?.asSequence()
+                ?.filter { it.id == NOTIF_ID_CHAT }
+                ?.mapNotNull { it.tag }
+                ?.forEach { tags += it }
+        }
+        val manager = NotificationManagerCompat.from(context)
+        for (tag in tags) {
+            runCatching { manager.cancel(tag, NOTIF_ID_CHAT) }
+        }
+        // Also cancel any untagged chat notification left by an earlier build.
+        runCatching { manager.cancel(NOTIF_ID_CHAT) }
+    }
+
+    private fun cancelChatAlertLocked(context: Context, prefs: NotificationPrefsStore, sync: Boolean) {
+        val state = prefs.getChatDedupState()
+        cancelAllChatTagsLocked(context, state.posted.keys)
+        if (state.posted.isNotEmpty()) {
+            prefs.saveChatDedupState(state.copy(posted = emptyMap()), sync = sync)
+        }
+    }
+
+    private fun resetForServerUrlChangeLocked(context: Context, prefs: NotificationPrefsStore, sync: Boolean) {
+        cancelDecisionAlert(context)
+        val postedKeys = prefs.getChatDedupState().posted.keys
+        cancelAllChatTagsLocked(context, postedKeys)
+        prefs.clearNotifiedCardIds(sync = sync)
+        prefs.clearChatDedupState(sync = sync)
+        prefs.clearLastSummary(sync = sync)
+    }
+
+    fun cancelChatAlert(context: Context) = synchronized(stateLock) {
+        stateEpoch++
+        cancelChatAlertLocked(context, NotificationPrefsStore(context), sync = false)
+    }
+
+    /** UI entry point for toggling notifications without blocking on in-flight HTTP fetches. */
+    fun applyNotificationsEnabled(context: Context, enabled: Boolean) {
+        val appContext = context.applicationContext
+        synchronized(stateLock) {
+            val prefs = NotificationPrefsStore(appContext)
+            val wasEnabled = prefs.isNotificationsEnabled()
+            if (!enabled || !wasEnabled) {
+                stateEpoch++
+            }
+            if (!enabled) {
+                cancelDecisionAlert(appContext)
+                cancelChatAlertLocked(appContext, prefs, sync = false)
+            }
+            prefs.setNotificationsEnabled(enabled, sync = false)
+        }
+        syncBackgroundMonitoring(appContext, triggerImmediateCheck = enabled)
+    }
+
+    /** Clears dedup baselines and active alerts when switching to a different server URL. */
+    fun onServerUrlChanged(context: Context) {
+        val appContext = context.applicationContext
+        val shouldRestartLive: Boolean
+        synchronized(stateLock) {
+            stateEpoch++
+            val prefs = NotificationPrefsStore(appContext)
+            resetForServerUrlChangeLocked(appContext, prefs, sync = false)
+            shouldRestartLive = prefs.isLiveMonitorEnabled() &&
+                ServerConfigStore(appContext).getEffectiveUrl() != null
+        }
+        if (shouldRestartLive) {
+            LiveMonitorService.start(appContext)
+        }
+    }
+
+    /** Returns true when a server URL is configured and differs from [normalizedUrl]. */
+    private fun isStaleServerUrl(context: Context, normalizedUrl: String?): Boolean {
+        if (normalizedUrl == null) return false
+        val configured = ServerConfigStore(context).getEffectiveUrl() ?: return false
+        return configured != normalizedUrl
     }
 
     fun buildLiveMonitorNotification(context: Context, statusText: String): Notification {
@@ -163,9 +352,36 @@ object SwipedeckNotifications {
      * The one check behind the live monitor, the periodic worker and the widget's refresh button. One at
      * a time, request included: two at once would announce a card twice, and an older answer handled
      * last would make a card that was already announced look new at the next check.
+     *
+     * Network I/O runs under [fetchLock] only so UI-thread operations on [stateLock] never stall.
      */
-    fun checkAndNotify(context: Context, serverUrl: String): SummaryFetchResult = synchronized(checkLock) {
-        SummaryClient.fetch(serverUrl).also { processSummaryAndNotify(context, it) }
+    fun checkAndNotify(context: Context, serverUrl: String): SummaryFetchResult = synchronized(fetchLock) {
+        val normalized = (ServerUrlValidator.validate(serverUrl.trim()) as? ServerUrlResult.Valid)?.normalizedUrl
+        if (isStaleServerUrl(context, normalized)) {
+            return@synchronized SummaryFetchResult.Failure("Server URL changed")
+        }
+        val epochBefore = synchronized(stateLock) { stateEpoch }
+        val result = SummaryClient.fetch(serverUrl)
+        if (result !is SummaryFetchResult.Success) return@synchronized result
+        val updated = synchronized(stateLock) {
+            if (stateEpoch != epochBefore || isStaleServerUrl(context, normalized)) {
+                return@synchronized false
+            }
+            val prefs = NotificationPrefsStore(context)
+            if (normalized != null) {
+                val prevUrl = prefs.getLastServerUrl()
+                if (prevUrl != null && prevUrl != normalized) {
+                    resetForServerUrlChangeLocked(context, prefs, sync = true)
+                }
+                prefs.saveLastServerUrl(normalized, sync = true)
+            }
+            processSummaryAndNotifyLocked(context, prefs, result, System.currentTimeMillis())
+            true
+        }
+        if (updated) {
+            SwipedeckWidgetProvider.updateAllWidgets(context)
+        }
+        result
     }
 
     fun processSummaryAndNotify(
@@ -174,11 +390,21 @@ object SwipedeckNotifications {
         nowMs: Long = System.currentTimeMillis(),
     ) {
         if (result !is SummaryFetchResult.Success) return
-        val prefs = NotificationPrefsStore(context)
+        synchronized(stateLock) {
+            processSummaryAndNotifyLocked(context, NotificationPrefsStore(context), result, nowMs)
+        }
+        SwipedeckWidgetProvider.updateAllWidgets(context)
+    }
+
+    private fun processSummaryAndNotifyLocked(
+        context: Context,
+        prefs: NotificationPrefsStore,
+        result: SummaryFetchResult.Success,
+        nowMs: Long,
+    ) {
         // Read before it is written over: after an update it names the cards the old app did not keep.
         val lastList = prefs.getLastSummaryPayload()?.pending
         prefs.saveLastSummary(result.rawJson, nowMs)
-        SwipedeckWidgetProvider.updateAllWidgets(context)
 
         if (!prefs.isNotificationsEnabled()) return
 
@@ -198,6 +424,61 @@ object SwipedeckNotifications {
             postDecisionAlert(context, outcome.alert)
         } else {
             refreshShownAlert(context, result.payload, nowMs)
+        }
+
+        processChatLocked(context, prefs, result.payload.chat, result.payload.serverTime)
+    }
+
+    private fun processChatLocked(
+        context: Context,
+        prefs: NotificationPrefsStore,
+        chat: SummaryChat?,
+        serverTime: Long,
+    ) {
+        val before = prefs.getChatDedupState()
+        val outcome = ChatNotificationDeduper.evaluate(chat, before, serverTime)
+        if (outcome.cancelAll) {
+            // Cancel using the pre-clear snapshot BEFORE saving empty `posted` so tags are never lost.
+            cancelAllChatTagsLocked(context, before.posted.keys + outcome.cancelChannelKeys)
+            if (outcome.state != before) {
+                prefs.saveChatDedupState(outcome.state, sync = true)
+            }
+            return
+        }
+        for (channelKey in outcome.cancelChannelKeys) {
+            cancelChatTag(context, channelKey)
+        }
+        if (chat?.channels != null && chat.complete) {
+            val liveKeys = chat.channels.asSequence().map { it.channelKey }.toSet()
+            val sysManager = context.getSystemService(NotificationManager::class.java)
+            val orphans = runCatching {
+                sysManager?.activeNotifications
+                    ?.asSequence()
+                    ?.filter { it.id == NOTIF_ID_CHAT }
+                    ?.mapNotNull { it.tag }
+                    ?.filter { it.startsWith(CHAT_TAG_PREFIX) }
+                    ?.map { it.removePrefix(CHAT_TAG_PREFIX) }
+                    ?.filter { (OpenTarget.isChannelKey(it) && it !in liveKeys) || it == ChatNotificationDeduper.OVERFLOW_CHANNEL_KEY }
+                    ?.toList()
+                    .orEmpty()
+            }.getOrDefault(emptyList())
+            for (orphan in orphans) cancelChatTag(context, orphan)
+        }
+        // Persist dedup state BEFORE posting so a crash/kill during notify never announces twice.
+        if (outcome.state != before) {
+            prefs.saveChatDedupState(outcome.state, sync = true)
+        }
+        if (outcome.alerts.isEmpty()) return
+        val nextPosted = LinkedHashMap(outcome.state.posted)
+        var postedChanged = false
+        for (alert in outcome.alerts) {
+            if (chatNotifyPoster(context, alert)) {
+                nextPosted[alert.channelKey] = alert.at
+                postedChanged = true
+            }
+        }
+        if (postedChanged) {
+            prefs.saveChatDedupState(outcome.state.copy(posted = nextPosted), sync = true)
         }
     }
 
@@ -223,6 +504,7 @@ object SwipedeckNotifications {
             PendingCheckWorker.cancelPeriodic(appContext)
             LiveMonitorService.stop(appContext)
             cancelDecisionAlert(appContext)
+            cancelChatAlert(appContext)
         }
     }
 }

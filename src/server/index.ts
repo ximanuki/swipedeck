@@ -63,7 +63,7 @@ import { ProviderRegistry } from "./providers/registry";
 import { SandboxProvider } from "./providers/sandbox-provider";
 import { SANDBOX_BOTS } from "./sandbox-deck";
 import { serveSandboxMedia } from "./sandbox-media";
-import { buildDemoSummary, buildSummary, isCardUrgent, notifyPlainText } from "./summary";
+import { buildDemoSummary, buildSummary, buildSummaryChat, isCardUrgent, notifyPlainText, SUMMARY_CHAT_CHANNELS_MAX, type SummaryChatCandidate } from "./summary";
 import { NotificationHub, type ChatSource, type NotifySink } from "./notify/hub";
 import { NotifySettingsStore } from "./notify/settings";
 import {
@@ -97,11 +97,11 @@ import {
   type MediaPolicy,
 } from "./security";
 
-import { EMPTY_CHAT_UNREAD } from "../shared/chat-unread";
+import { arrivedAt, EMPTY_CHAT_UNREAD, isReplyUnread } from "../shared/chat-unread";
 import { isValidBotName } from "../shared/bot-name";
 import { latestActivityAt, type InboxHealthResponse } from "../shared/agent-liveness";
 import { isExternalBot, normalizeAgentKey as normalizeRailAgentKey } from "../shared/rail-prefs";
-import { isAgentMuted, isNotifyTargetId, NOTIFY_SETTINGS_MAX_BYTES } from "../shared/notify";
+import { clipNotifyText, isAgentMuted, isNotifyTargetId, NOTIFY_SETTINGS_MAX_BYTES, NOTIFY_TITLE_MAX } from "../shared/notify";
 import { AgentActivityTracker } from "./agent-activity";
 import { AgentChat } from "./agent-chat";
 import { InboxChats, OrcaChats } from "./agent-channels";
@@ -1113,12 +1113,16 @@ export function createApp(opts: AppOptions = {}): App {
       );
     }
   }
+  const notifySettingsPath = demoMode ? null : opts.notifySettingsPath;
+  const currentChatSeq = (): number => messageLog.currentSeq();
+  const isChatLogCorrupt = (): boolean =>
+    messageLog.isCorrupt() || !liveEnabled || demoMode || (messageLogPath === null && notifySettingsPath !== null);
   let notifySettings: NotifySettingsStore;
   try {
-    notifySettings = new NotifySettingsStore({ path: demoMode ? null : opts.notifySettingsPath, log });
+    notifySettings = new NotifySettingsStore({ path: notifySettingsPath, log, currentChatSeq, isChatLogCorrupt });
   } catch (e) {
     log(`[notify-settings] ${(e as Error).message}; using in-memory defaults`);
-    notifySettings = new NotifySettingsStore({ path: null, log });
+    notifySettings = new NotifySettingsStore({ path: null, log, currentChatSeq, isChatLogCorrupt });
   }
   const notifySink: NotifySink | null = opts.notifySink ?? webPush;
   // Notifications (#411 / #421 U3): only for a LIVE, non-demo server with a sender and a card source.
@@ -2150,55 +2154,88 @@ export function createApp(opts: AppOptions = {}): App {
           for (const ask of inbox.list("pending")) updatedAtByCardId.set(ask.cardId, ask.updatedAt);
         }
         const activeWork: SummaryActiveWork[] = providers.orca ? await adapter.fetchActiveWork() : [];
+        const unread = await chatUnread.getUnread().catch(() => chatUnread.summary());
+        // Read notification settings AFTER all async fetches so a showPreview=false or mute update
+        // made while waiting takes effect immediately on this response.
         const settings = notifySettings.get();
         // U3 Q6/Q8/Q9: Android notifications & widget consume /api/summary, so exclude priority:"low"
         // and mutedAgents from pendingCount/urgentCount/topCards/pending, and hide title/ask when showPreview=false.
         const audibleCards = cards.filter((c) => c.priority !== "low" && !isAgentMuted(c.botName, settings.mutedAgents));
+        const serverTime = Date.now();
         const summary: SummaryResponse = buildSummary({
           cards: audibleCards,
           complete,
           activeWork,
           updatedAtByCardId,
-          serverTime: Date.now(),
+          serverTime,
           showPreview: settings.showPreview,
         });
-        // Chat replies for the Android app (#411 / #421 U3). Exclude mutedAgents and omit channelLabel
-        // when showPreview is off so lock-screen notifications / widgets stay private.
-        const unread = await chatUnread.getUnread().catch(() => chatUnread.summary());
-        let totalUnread = 0;
-        let latestChat: NonNullable<SummaryResponse["chat"]>["latest"] = null;
+        // Chat replies for the Android app. Exclude mutedAgents, suppress replies at or before
+        // unmutedSeq, order strictly by monotonic seq (desc), and omit channelLabel/text when showPreview is off.
+        const rowsByChannel = new Map<string, ReturnType<typeof messageLog.all>[number][]>();
+        for (const row of messageLog.all()) {
+          let list = rowsByChannel.get(row.channel);
+          if (!list) {
+            list = [];
+            rowsByChannel.set(row.channel, list);
+          }
+          list.push(row);
+        }
+        const eligibleChannels: Array<SummaryChatCandidate & { bestText?: string }> = [];
         for (const [agent, entry] of Object.entries(unread.byAgent)) {
           if (isAgentMuted(agent, settings.mutedAgents)) continue;
-          totalUnread += entry.unreadCount;
-          if (
-            !latestChat ||
-            entry.latestAt > latestChat.at ||
-            (entry.latestAt === latestChat.at && entry.latestChannelKey.localeCompare(latestChat.channelKey, "en") < 0)
-          ) {
-            let channelLabel: string | undefined;
-            if (settings.showPreview) {
-              if (unread.latest && unread.latest.channelKey === entry.latestChannelKey) {
-                channelLabel = unread.latest.channelLabel;
-              } else {
-                const rows = messageLog.forChannel(entry.latestChannelKey);
-                for (let i = rows.length - 1; i >= 0; i--) {
-                  const title = rows[i]?.title?.trim();
-                  if (title) {
-                    channelLabel = title;
-                    break;
-                  }
+          for (const chKey of entry.unreadChannels) {
+            const ch = unread.byChannel[chKey];
+            if (!ch) continue;
+            const readAt = chatUnread.readStore.get(chKey);
+            const readSeq = chatUnread.readStore.getSeq(chKey);
+            const rows = rowsByChannel.get(chKey) ?? [];
+            let eligibleCount = 0;
+            let bestSeq = -1;
+            let bestAt = 0;
+            let bestText: string | undefined;
+            for (const row of rows) {
+              if (row.role !== "agent") continue;
+              if (!isReplyUnread(row, readAt, readSeq)) continue;
+              const at = arrivedAt(row);
+              const seq = row.seq ?? 0;
+              if (notifySettings.isSuppressedByUnmute(agent, seq)) continue;
+              eligibleCount++;
+              if (seq > bestSeq || (seq === bestSeq && at > bestAt)) {
+                bestSeq = seq;
+                bestAt = at;
+                bestText = row.text;
+              }
+            }
+            if (eligibleCount <= 0) continue;
+            eligibleChannels.push({ agent, channelKey: chKey, at: bestAt, seq: bestSeq, unreadCount: eligibleCount, bestText });
+          }
+        }
+        eligibleChannels.sort(
+          (a, b) => ((b.seq ?? 0) - (a.seq ?? 0)) || (b.at - a.at) || a.channelKey.localeCompare(b.channelKey, "en"),
+        );
+        if (settings.showPreview) {
+          for (let idx = 0; idx < Math.min(eligibleChannels.length, SUMMARY_CHAT_CHANNELS_MAX); idx++) {
+            const item = eligibleChannels[idx]!;
+            const rows = rowsByChannel.get(item.channelKey) ?? [];
+            let rawLabel = unread.latest && unread.latest.channelKey === item.channelKey ? unread.latest.channelLabel : undefined;
+            if (!rawLabel) {
+              for (let i = rows.length - 1; i >= 0; i--) {
+                const title = rows[i]!.title?.trim();
+                if (title) {
+                  rawLabel = title;
+                  break;
                 }
               }
             }
-            latestChat = {
-              agent,
-              channelKey: entry.latestChannelKey,
-              ...(channelLabel ? { channelLabel } : {}),
-              at: entry.latestAt,
-            };
+            item.channelLabel = clipNotifyText(rawLabel, NOTIFY_TITLE_MAX) || undefined;
+            item.text = item.bestText ? clipNotifyText(notifyPlainText(item.bestText), NOTIFY_TITLE_MAX) || undefined : undefined;
           }
         }
-        summary.chat = { totalUnread, latest: latestChat };
+        summary.chat = buildSummaryChat(eligibleChannels, {
+          showPreview: settings.showPreview,
+          ...(messageLog.isCorrupt() ? {} : { serverSeq: messageLog.currentSeq() }),
+        });
         // Web UI Queue Zero receipt (never rendered by Android notifications/widgets).
         if (opts.codexReceipt) {
           const latest = providerRegistry.historyItems(1)[0];
