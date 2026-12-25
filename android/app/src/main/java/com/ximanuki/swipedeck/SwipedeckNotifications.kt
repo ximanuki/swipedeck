@@ -23,10 +23,14 @@ object SwipedeckNotifications {
     const val CHANNEL_PENDING = "swipedeck_pending"
     const val CHANNEL_URGENT = "swipedeck_urgent"
     const val CHANNEL_LIVE_STATUS = "swipedeck_live_status"
+    const val CHANNEL_CHAT = "swipedeck_chat"
 
     const val NOTIF_ID_DECISION = 4101
     const val NOTIF_ID_LIVE_FOREGROUND = 4102
+    const val NOTIF_ID_CHAT = 4103
 
+    private const val REQUEST_DECISION = 101
+    private const val REQUEST_CHAT = 103
     private const val EXTRA_LEAD_ID = "swipedeck.leadId"
 
     /** The live monitor and the periodic check run on their own threads; see [checkAndNotify]. */
@@ -64,9 +68,20 @@ object SwipedeckNotifications {
             setShowBadge(false)
         }
 
+        val chatChannel = NotificationChannel(
+            CHANNEL_CHAT,
+            context.getString(R.string.notif_channel_chat_name),
+            NotificationManager.IMPORTANCE_DEFAULT,
+        ).apply {
+            description = context.getString(R.string.notif_channel_chat_desc)
+            // Launcher icon badge reflects waiting questions only.
+            setShowBadge(false)
+        }
+
         manager.createNotificationChannel(pendingChannel)
         manager.createNotificationChannel(urgentChannel)
         manager.createNotificationChannel(liveChannel)
+        manager.createNotificationChannel(chatChannel)
     }
 
     fun hasNotificationPermission(context: Context): Boolean {
@@ -83,6 +98,23 @@ object SwipedeckNotifications {
             addCategory(Intent.CATEGORY_LAUNCHER)
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(MainActivity.EXTRA_REFRESH_WEBVIEW, true)
+        }
+        return PendingIntent.getActivity(
+            context,
+            requestCode,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    /** Tap intent for a validated deep-link target; without one the tap reloads the deck as before. */
+    fun createOpenPendingIntent(context: Context, requestCode: Int, target: OpenTarget?): PendingIntent {
+        if (target == null) return createLaunchPendingIntent(context, requestCode)
+        val launchIntent = Intent(context, MainActivity::class.java).apply {
+            action = Intent.ACTION_MAIN
+            addCategory(Intent.CATEGORY_LAUNCHER)
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(OpenTarget.EXTRA_OPEN_TARGET, target.toExtra())
         }
         return PendingIntent.getActivity(
             context,
@@ -114,11 +146,15 @@ object SwipedeckNotifications {
             .setSilent(silent)
             .addExtras(Bundle().apply { putString(EXTRA_LEAD_ID, alert.leadId) })
             .setNumber(alert.pendingCount)
-            .setContentIntent(createLaunchPendingIntent(context, requestCode = 101))
+            .setContentIntent(createOpenPendingIntent(context, REQUEST_DECISION, alert.target))
             .build()
 
-        runCatching {
+        try {
             NotificationManagerCompat.from(context).notify(NOTIF_ID_DECISION, notification)
+        } catch (_: SecurityException) {
+            // Permission may be revoked concurrently; ignore cleanly.
+        } catch (_: Throwable) {
+            // Best-effort notification delivery.
         }
     }
 
@@ -133,6 +169,7 @@ object SwipedeckNotifications {
         val channel = if (shown.channelId == CHANNEL_URGENT) NotificationChannelKind.URGENT else NotificationChannelKind.PENDING
         val alert = NotificationDeduper.refresh(payload, shown.extras.getString(EXTRA_LEAD_ID), channel, nowMs) ?: return
         val unchanged = alert.channel == channel &&
+            alert.leadId == shown.extras.getString(EXTRA_LEAD_ID) &&
             alert.title == shown.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() &&
             alert.body == shown.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
         if (!unchanged) postDecisionAlert(context, alert, silent = true)
@@ -142,6 +179,52 @@ object SwipedeckNotifications {
         runCatching {
             NotificationManagerCompat.from(context).cancel(NOTIF_ID_DECISION)
         }
+    }
+
+    /** Posts the single reply notification. Returns whether it was handed to the OS. */
+    fun postChatAlert(context: Context, alert: ChatAlert): Boolean {
+        if (!hasNotificationPermission(context)) return false
+        ensureChannels(context)
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_CHAT)
+            .setSmallIcon(R.drawable.ic_notification_swipedeck)
+            .setColor(COLOR_SMOKED_SLATE)
+            .setContentTitle(alert.title)
+            .setContentText(alert.body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(alert.body))
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(false)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(
+                NotificationCompat.Builder(context, CHANNEL_CHAT)
+                    .setSmallIcon(R.drawable.ic_notification_swipedeck)
+                    .setColor(COLOR_SMOKED_SLATE)
+                    .setContentTitle(alert.title)
+                    .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                    .build(),
+            )
+            .setContentIntent(createOpenPendingIntent(context, REQUEST_CHAT, alert.target))
+            .build()
+
+        return try {
+            NotificationManagerCompat.from(context).notify(NOTIF_ID_CHAT, notification)
+            true
+        } catch (_: SecurityException) {
+            false
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun cancelChatAlert(context: Context) {
+        runCatching {
+            NotificationManagerCompat.from(context).cancel(NOTIF_ID_CHAT)
+        }
+        val prefs = NotificationPrefsStore(context)
+        val state = prefs.getChatDedupState()
+        if (state.posted != null) prefs.saveChatDedupState(state.copy(posted = null))
     }
 
     fun buildLiveMonitorNotification(context: Context, statusText: String): Notification {
@@ -199,6 +282,26 @@ object SwipedeckNotifications {
         } else {
             refreshShownAlert(context, result.payload, nowMs)
         }
+
+        processChat(context, prefs, result.payload.chat)
+    }
+
+    private fun processChat(context: Context, prefs: NotificationPrefsStore, chat: SummaryChat?) {
+        val before = prefs.getChatDedupState()
+        val outcome = ChatNotificationDeduper.evaluate(chat, before)
+        val alert = outcome.alert
+        if (outcome.shouldCancel) {
+            prefs.saveChatDedupState(outcome.state)
+            cancelChatAlert(context)
+        } else if (alert != null) {
+            // Persist dedup state before posting so a crash in between never announces twice.
+            prefs.saveChatDedupState(outcome.state)
+            if (postChatAlert(context, alert)) {
+                prefs.saveChatDedupState(outcome.state.copy(posted = ChatPosted(alert.channelKey, alert.at)))
+            }
+        } else if (outcome.state != before) {
+            prefs.saveChatDedupState(outcome.state)
+        }
     }
 
     fun syncBackgroundMonitoring(context: Context, triggerImmediateCheck: Boolean = false) {
@@ -223,6 +326,7 @@ object SwipedeckNotifications {
             PendingCheckWorker.cancelPeriodic(appContext)
             LiveMonitorService.stop(appContext)
             cancelDecisionAlert(appContext)
+            cancelChatAlert(appContext)
         }
     }
 }

@@ -28,6 +28,20 @@ data class ActiveWorkItem(
     val updatedAt: Long,
 )
 
+data class SummaryChatReply(
+    val agent: String,
+    val channelKey: String,
+    val channelLabel: String?,
+    /** Opening of the newest reply as plain text; omitted when previews are off or on older servers. */
+    val text: String?,
+    val at: Long,
+)
+
+data class SummaryChat(
+    val totalUnread: Int,
+    val latest: SummaryChatReply?,
+)
+
 data class SummaryPayload(
     val ok: Boolean,
     val pendingCount: Int,
@@ -37,6 +51,8 @@ data class SummaryPayload(
     val serverTime: Long,
     /** Every card the owner may be notified about; `null` from a server that sends only [topCards]. */
     val pending: PendingCards? = null,
+    /** Null on servers without chat notifications (or when the block is malformed). */
+    val chat: SummaryChat? = null,
 )
 
 /**
@@ -136,7 +152,32 @@ object SummaryClient {
                 val cards = pending.optJSONArray("cards") ?: return@let null
                 PendingCards(cards = parseTopCards(cards), complete = pending.optBoolean("complete", false))
             },
+            chat = parseChat(json.optJSONObject("chat")),
         )
+    }
+
+    /** A missing or malformed chat block never invalidates the card part of the summary. */
+    private fun parseChat(obj: JSONObject?): SummaryChat? {
+        if (obj == null) return null
+        val totalUnread = parseNonNegativeInt(obj, "totalUnread") ?: return null
+        val latest = obj.optJSONObject("latest")?.let { item ->
+            val agent = (item.opt("agent") as? String)?.trim().orEmpty()
+            val channelKey = item.opt("channelKey") as? String ?: ""
+            val rawAt = item.opt("at")
+            val at = (rawAt as? Long) ?: (rawAt as? Int)?.toLong() ?: 0L
+            if (agent.isEmpty() || channelKey.isEmpty() || at <= 0L) {
+                null
+            } else {
+                SummaryChatReply(
+                    agent = agent,
+                    channelKey = channelKey,
+                    channelLabel = (item.opt("channelLabel") as? String)?.trim()?.takeIf { it.isNotEmpty() },
+                    text = (item.opt("text") as? String)?.trim()?.takeIf { it.isNotEmpty() },
+                    at = at,
+                )
+            }
+        }
+        return SummaryChat(totalUnread = totalUnread, latest = latest)
     }
 
     private fun parseNonNegativeInt(obj: JSONObject, key: String): Int? {

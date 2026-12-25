@@ -2124,6 +2124,8 @@ const deepLinks = createDeepLinkRouter({
   },
   notice: (key) => showMessage(t(key), key === "deeplink.busy" || key === "deeplink.snoozed" ? "info" : "error", 4500),
 });
+// Android WebView hands a validated notification tap (`/?open=…`) to the already loaded page here.
+(window as Window & { __swipedeckOpen?: (path: unknown) => boolean }).__swipedeckOpen = (path) => deepLinks.open(path);
 deepLinks.takeFromLocation(window.location, window.history, (path) => consumeTapMarker(path));
 
 let livenessTicker: number | null = null;

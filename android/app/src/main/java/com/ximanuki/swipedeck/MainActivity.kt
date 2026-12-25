@@ -52,6 +52,7 @@ import com.ximanuki.swipedeck.ui.SetupStatus
 import com.ximanuki.swipedeck.ui.SmokedSlateDark
 import com.ximanuki.swipedeck.ui.SmokedSlateLight
 import com.ximanuki.swipedeck.ui.SwipedeckTheme
+import org.json.JSONObject
 import java.util.Collections
 import java.util.Locale
 import java.util.WeakHashMap
@@ -70,6 +71,8 @@ class MainActivity : ComponentActivity() {
     private val destroyedWebViews = Collections.newSetFromMap(WeakHashMap<WebView, Boolean>())
 
     private var webView: WebView? = null
+    /** Notification tap waiting for a WebView to exist (cold start, or the setup screen was up). */
+    internal var pendingOpenTarget: OpenTarget? = null
     private var activeServerUrl by mutableStateOf<String?>(null)
     private var showSetup by mutableStateOf(false)
     private var showQrScanner by mutableStateOf(false)
@@ -267,6 +270,9 @@ class MainActivity : ComponentActivity() {
         activeServerUrl = initialUrl
         setupUrlInput = initialUrl.orEmpty()
         showSetup = initialUrl == null || isOpenSetupIntent(intent)
+        if (savedInstanceState == null && !isOpenSetupIntent(intent)) {
+            pendingOpenTarget = OpenTarget.fromIntent(intent)
+        }
 
         notificationsEnabled = notificationPrefs.isNotificationsEnabled()
         liveMonitorEnabled = notificationPrefs.isLiveMonitorEnabled()
@@ -492,7 +498,8 @@ class MainActivity : ComponentActivity() {
                                         lastLoadedUrl = targetUrl
                                         offlineError = null
                                         waitingForFrame = true
-                                        created.loadUrl(targetUrl)
+                                        created.loadUrl(pendingOpenTarget?.buildUrl(targetUrl) ?: targetUrl)
+                                        pendingOpenTarget = null
                                     }
                                 },
                                 update = { view ->
@@ -500,7 +507,8 @@ class MainActivity : ComponentActivity() {
                                         lastLoadedUrl = targetUrl
                                         offlineError = null
                                         waitingForFrame = true
-                                        view.loadUrl(targetUrl)
+                                        view.loadUrl(pendingOpenTarget?.buildUrl(targetUrl) ?: targetUrl)
+                                        pendingOpenTarget = null
                                     }
                                 },
                                 onRelease = { view ->
@@ -567,6 +575,8 @@ class MainActivity : ComponentActivity() {
             showSetup = true
             return
         }
+        val target = OpenTarget.fromIntent(intent)
+        if (target != null && openTarget(target)) return
         if (intent.getBooleanExtra(EXTRA_REFRESH_WEBVIEW, false)) {
             val targetUrl = activeServerUrl
             if (targetUrl != null) {
@@ -586,6 +596,44 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    /**
+     * Shows a validated notification target. A loaded deck handles it in place (keeping unsent
+     * drafts); otherwise the deck is loaded with `/?open=…`. Returns false without a server.
+     */
+    private fun openTarget(target: OpenTarget): Boolean {
+        val serverUrl = activeServerUrl ?: return false
+        val url = target.buildUrl(serverUrl) ?: return false
+        healthCheckSeq.incrementAndGet()
+        setupStatus = SetupStatus.Idle
+        showQrScanner = false
+        showSetup = false
+        val hadError = offlineError != null
+        offlineError = null
+        val current = webView
+        if (current == null) {
+            pendingOpenTarget = target
+            return true
+        }
+        if (hadError || lastLoadedUrl != serverUrl || !OriginGuard.isSameOrigin(current.url, serverUrl)) {
+            lastLoadedUrl = serverUrl
+            waitingForFrame = true
+            current.loadUrl(url)
+            return true
+        }
+        val quoted = JSONObject.quote(target.webPath())
+        val script = "(function(){try{return typeof window.__swipedeckOpen==='function'" +
+            "&&window.__swipedeckOpen($quoted)===true}catch(e){return false}})()"
+        current.evaluateJavascript(script) { handled ->
+            if (handled == "true" || webView !== current || isFinishing || isDestroyed) {
+                return@evaluateJavascript
+            }
+            if (!::mediaBridge.isInitialized || !mediaBridge.pageAwaitsResult()) {
+                current.loadUrl(url)
+            }
+        }
+        return true
     }
 
     override fun onResume() {
@@ -711,6 +759,7 @@ class MainActivity : ComponentActivity() {
                         configStore.saveUrl(result.normalizedUrl)
                         activeServerUrl = result.normalizedUrl
                         setupUrlInput = result.normalizedUrl
+                        pendingOpenTarget = null
                         offlineError = null
                         lastLoadedUrl = null
                         setupStatus = SetupStatus.Idle

@@ -1,6 +1,7 @@
 package com.ximanuki.swipedeck
 
 import android.content.Context
+import org.json.JSONObject
 
 /**
  * SharedPreferences store for notification toggles, bounded notified-card deduplication IDs,
@@ -53,6 +54,46 @@ class NotificationPrefsStore(context: Context) {
         prefs.edit().remove(KEY_NOTIFIED_CARD_IDS).remove(KEY_NOTIFIED_IDS_COVER_ALL).apply()
     }
 
+    fun getChatDedupState(): ChatDedupState {
+        val notifiedAt = LinkedHashMap<String, Long>()
+        runCatching {
+            val json = JSONObject(prefs.getString(KEY_CHAT_NOTIFIED_AT, null) ?: "{}")
+            for (key in json.keys()) {
+                val at = json.optLong(key, 0L)
+                if (at > 0L) notifiedAt[key] = at
+            }
+        }
+        val postedKey = prefs.getString(KEY_CHAT_POSTED_CHANNEL, null)
+        val postedAt = prefs.getLong(KEY_CHAT_POSTED_AT, 0L)
+        val posted = if (postedKey != null && postedAt > 0L) ChatPosted(postedKey, postedAt) else null
+        val baselineAt = when {
+            prefs.contains(KEY_CHAT_BASELINE_AT) -> prefs.getLong(KEY_CHAT_BASELINE_AT, 0L)
+            prefs.contains(KEY_CHAT_NOTIFIED_AT) -> 0L
+            else -> null
+        }
+        return ChatDedupState(notifiedAt = notifiedAt, posted = posted, baselineAt = baselineAt)
+    }
+
+    /** Committed synchronously so a process kill before/after posting cannot notify twice. */
+    fun saveChatDedupState(state: ChatDedupState) {
+        // No baseline yet: writing anything would make the next check look like a later one.
+        val baselineAt = state.baselineAt ?: return
+        val json = JSONObject()
+        for ((key, at) in ChatNotificationDeduper.boundChannels(state.notifiedAt)) json.put(key, at)
+        prefs.edit().apply {
+            putString(KEY_CHAT_NOTIFIED_AT, json.toString())
+            putLong(KEY_CHAT_BASELINE_AT, baselineAt)
+            val posted = state.posted
+            if (posted == null) {
+                remove(KEY_CHAT_POSTED_CHANNEL)
+                remove(KEY_CHAT_POSTED_AT)
+            } else {
+                putString(KEY_CHAT_POSTED_CHANNEL, posted.channelKey)
+                putLong(KEY_CHAT_POSTED_AT, posted.at)
+            }
+        }.commit()
+    }
+
     fun getLastSummaryJson(): String? = prefs.getString(KEY_LAST_SUMMARY_JSON, null)
 
     fun getLastUpdatedAt(): Long = prefs.getLong(KEY_LAST_UPDATED_AT, 0L)
@@ -75,6 +116,10 @@ class NotificationPrefsStore(context: Context) {
         private const val KEY_LIVE_MONITOR_ENABLED = "live_monitor_enabled"
         private const val KEY_NOTIFIED_CARD_IDS = "notified_card_ids"
         private const val KEY_NOTIFIED_IDS_COVER_ALL = "notified_ids_cover_all"
+        private const val KEY_CHAT_NOTIFIED_AT = "chat_notified_at"
+        private const val KEY_CHAT_BASELINE_AT = "chat_baseline_at"
+        private const val KEY_CHAT_POSTED_CHANNEL = "chat_posted_channel"
+        private const val KEY_CHAT_POSTED_AT = "chat_posted_at"
         private const val KEY_LAST_SUMMARY_JSON = "last_summary_json"
         private const val KEY_LAST_UPDATED_AT = "last_updated_at"
         const val MAX_NOTIFIED_IDS = 200

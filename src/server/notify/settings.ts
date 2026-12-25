@@ -12,6 +12,8 @@ import { join } from "node:path";
 import {
   cloneNotifySettings,
   defaultNotifySettings,
+  normalizeNotifyAgentKey,
+  NOTIFY_MUTED_AGENTS_MAX,
   NOTIFY_SETTINGS_MAX_BYTES,
   NOTIFY_SETTINGS_VERSION,
   sanitizeNotifySettings,
@@ -38,20 +40,43 @@ export interface NotifySettingsStoreOptions {
   path?: string | null;
   log?: (msg: string) => void;
   now?: () => number;
+  /** Lookup for an agent's newest chat reply timestamp so unmuting suppresses replies sent while muted. */
+  latestChatAt?: (agentKey: string) => number;
+}
+
+function sanitizeUnmutedAt(raw: unknown): Record<string, number> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const entries: Array<[string, number]> = [];
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const key = normalizeNotifyAgentKey(k);
+    if (!key) continue;
+    if (typeof v !== "number" || !Number.isFinite(v) || v <= 0) continue;
+    entries.push([key, Math.floor(v)]);
+  }
+  entries.sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0], "en"));
+  const out: Record<string, number> = {};
+  for (const [key, at] of entries.slice(0, NOTIFY_MUTED_AGENTS_MAX)) {
+    if (out[key] === undefined) out[key] = at;
+  }
+  return out;
 }
 
 export class NotifySettingsStore {
   readonly path: string | null;
   private settings: NotifySettings = defaultNotifySettings();
+  /** Internal watermark per normalized agent key: replies at or before this timestamp arrived while muted. */
+  private unmutedAt: Record<string, number> = {};
   /** True when the on-disk target was a symlink or an unreadable file that could not be moved aside. */
   readOnly = false;
   private readonly log: (msg: string) => void;
   private readonly now: () => number;
+  private readonly latestChatAt?: (agentKey: string) => number;
 
   constructor(opts: NotifySettingsStoreOptions = {}) {
     this.path = resolveNotifySettingsPath(opts.path);
     this.log = opts.log ?? (() => {});
     this.now = opts.now ?? Date.now;
+    this.latestChatAt = opts.latestChatAt;
     this.load();
   }
 
@@ -86,6 +111,7 @@ export class NotifySettingsStore {
       const clean = sanitizeNotifySettings(parsed);
       if (!clean.ok) throw new Error(clean.reason);
       this.settings = clean.settings;
+      this.unmutedAt = sanitizeUnmutedAt((parsed as Record<string, unknown>).unmutedAt);
     } catch (e) {
       this.settings = defaultNotifySettings();
       try {
@@ -102,6 +128,12 @@ export class NotifySettingsStore {
     return cloneNotifySettings(this.settings);
   }
 
+  /** Replies at or before this timestamp arrived while `agent` was muted (0 when never unmuted). */
+  unmutedAtFor(agent: string): number {
+    const key = normalizeNotifyAgentKey(agent);
+    return key ? (this.unmutedAt[key] ?? 0) : 0;
+  }
+
   private nextTimestamp(): number {
     return Math.max(this.now(), this.settings.updatedAt + 1);
   }
@@ -113,20 +145,39 @@ export class NotifySettingsStore {
       throw new DispatchError("bad_notify_settings", validated.error, 400);
     }
     const patch = validated.patch;
+    const nextMutedList = patch.mutedAgents !== undefined ? patch.mutedAgents.slice() : this.settings.mutedAgents.slice();
     const next: NotifySettings = {
       v: NOTIFY_SETTINGS_VERSION,
       showPreview: patch.showPreview !== undefined ? patch.showPreview : this.settings.showPreview,
       batchThreshold: patch.batchThreshold !== undefined ? patch.batchThreshold : this.settings.batchThreshold,
       batchMaxWaitMin: patch.batchMaxWaitMin !== undefined ? patch.batchMaxWaitMin : this.settings.batchMaxWaitMin,
-      mutedAgents: patch.mutedAgents !== undefined ? patch.mutedAgents.slice() : this.settings.mutedAgents.slice(),
+      mutedAgents: nextMutedList,
       updatedAt: this.nextTimestamp(),
     };
-    const serialized = JSON.stringify(next, null, 2) + "\n";
+    let nextUnmutedAt = this.unmutedAt;
+    if (patch.mutedAgents !== undefined) {
+      const nextMutedKeys = new Set(nextMutedList.map(normalizeNotifyAgentKey));
+      let changed = false;
+      const copy: Record<string, number> = { ...this.unmutedAt };
+      for (const prevAgent of this.settings.mutedAgents) {
+        const key = normalizeNotifyAgentKey(prevAgent);
+        if (!key || nextMutedKeys.has(key)) continue;
+        const floor = Math.max(this.now(), this.latestChatAt?.(key) ?? 0);
+        if (floor > (copy[key] ?? 0)) {
+          copy[key] = floor;
+          changed = true;
+        }
+      }
+      if (changed) nextUnmutedAt = sanitizeUnmutedAt(copy);
+    }
+    const payload = Object.keys(nextUnmutedAt).length ? { ...next, unmutedAt: nextUnmutedAt } : next;
+    const serialized = JSON.stringify(payload, null, 2) + "\n";
     if (Buffer.byteLength(serialized, "utf8") > NOTIFY_SETTINGS_MAX_BYTES) {
       throw new DispatchError("too_large", "notify settings payload is too large", 413);
     }
     this.persist(serialized);
     this.settings = next;
+    this.unmutedAt = nextUnmutedAt;
     return this.get();
   }
 

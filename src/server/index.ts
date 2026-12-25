@@ -97,11 +97,11 @@ import {
   type MediaPolicy,
 } from "./security";
 
-import { EMPTY_CHAT_UNREAD } from "../shared/chat-unread";
+import { arrivedAt, EMPTY_CHAT_UNREAD } from "../shared/chat-unread";
 import { isValidBotName } from "../shared/bot-name";
 import { latestActivityAt, type InboxHealthResponse } from "../shared/agent-liveness";
 import { isExternalBot, normalizeAgentKey as normalizeRailAgentKey } from "../shared/rail-prefs";
-import { isAgentMuted, isNotifyTargetId, NOTIFY_SETTINGS_MAX_BYTES } from "../shared/notify";
+import { clipNotifyText, isAgentMuted, isNotifyTargetId, NOTIFY_SETTINGS_MAX_BYTES, NOTIFY_TITLE_MAX } from "../shared/notify";
 import { AgentActivityTracker } from "./agent-activity";
 import { AgentChat } from "./agent-chat";
 import { InboxChats, OrcaChats } from "./agent-channels";
@@ -1113,12 +1113,22 @@ export function createApp(opts: AppOptions = {}): App {
       );
     }
   }
+  const latestChatAt = (agentKey: string): number => {
+    let maxAt = 0;
+    for (const row of messageLog.all()) {
+      if (row.role === "agent" && row.agent.trim().toLowerCase() === agentKey) {
+        const at = arrivedAt(row);
+        if (at > maxAt) maxAt = at;
+      }
+    }
+    return maxAt;
+  };
   let notifySettings: NotifySettingsStore;
   try {
-    notifySettings = new NotifySettingsStore({ path: demoMode ? null : opts.notifySettingsPath, log });
+    notifySettings = new NotifySettingsStore({ path: demoMode ? null : opts.notifySettingsPath, log, latestChatAt });
   } catch (e) {
     log(`[notify-settings] ${(e as Error).message}; using in-memory defaults`);
-    notifySettings = new NotifySettingsStore({ path: null, log });
+    notifySettings = new NotifySettingsStore({ path: null, log, latestChatAt });
   }
   const notifySink: NotifySink | null = opts.notifySink ?? webPush;
   // Notifications (#411 / #421 U3): only for a LIVE, non-demo server with a sender and a card source.
@@ -2162,39 +2172,73 @@ export function createApp(opts: AppOptions = {}): App {
           serverTime: Date.now(),
           showPreview: settings.showPreview,
         });
-        // Chat replies for the Android app (#411 / #421 U3). Exclude mutedAgents and omit channelLabel
-        // when showPreview is off so lock-screen notifications / widgets stay private.
+        // Chat replies for the Android app. Exclude mutedAgents, keep replies
+        // from before an unmute suppressed, and omit channelLabel/text when showPreview is off.
         const unread = await chatUnread.getUnread().catch(() => chatUnread.summary());
         let totalUnread = 0;
         let latestChat: NonNullable<SummaryResponse["chat"]>["latest"] = null;
         for (const [agent, entry] of Object.entries(unread.byAgent)) {
           if (isAgentMuted(agent, settings.mutedAgents)) continue;
-          totalUnread += entry.unreadCount;
+          const floor = notifySettings.unmutedAtFor(agent);
+          let agentUnread = entry.unreadCount;
+          let latestChannelKey = entry.latestChannelKey;
+          let latestAt = entry.latestAt;
+          if (floor > 0) {
+            agentUnread = 0;
+            latestChannelKey = "";
+            latestAt = 0;
+            for (const chKey of entry.unreadChannels) {
+              const ch = unread.byChannel[chKey];
+              if (!ch || ch.latestAt <= floor) continue;
+              let postFloor = 0;
+              for (const row of messageLog.forChannel(chKey)) {
+                if (row.role === "agent" && arrivedAt(row) > floor) postFloor++;
+              }
+              if (postFloor <= 0) continue;
+              agentUnread += Math.min(ch.unreadCount, postFloor);
+              if (
+                !latestChannelKey ||
+                ch.latestAt > latestAt ||
+                (ch.latestAt === latestAt && chKey.localeCompare(latestChannelKey, "en") < 0)
+              ) {
+                latestChannelKey = chKey;
+                latestAt = ch.latestAt;
+              }
+            }
+            if (agentUnread <= 0 || !latestChannelKey) continue;
+          }
+          totalUnread += agentUnread;
           if (
             !latestChat ||
-            entry.latestAt > latestChat.at ||
-            (entry.latestAt === latestChat.at && entry.latestChannelKey.localeCompare(latestChat.channelKey, "en") < 0)
+            latestAt > latestChat.at ||
+            (latestAt === latestChat.at && latestChannelKey.localeCompare(latestChat.channelKey, "en") < 0)
           ) {
             let channelLabel: string | undefined;
+            let text: string | undefined;
             if (settings.showPreview) {
-              if (unread.latest && unread.latest.channelKey === entry.latestChannelKey) {
-                channelLabel = unread.latest.channelLabel;
-              } else {
-                const rows = messageLog.forChannel(entry.latestChannelKey);
-                for (let i = rows.length - 1; i >= 0; i--) {
-                  const title = rows[i]?.title?.trim();
-                  if (title) {
-                    channelLabel = title;
-                    break;
-                  }
+              const rows = messageLog.forChannel(latestChannelKey);
+              let rawLabel = unread.latest && unread.latest.channelKey === latestChannelKey ? unread.latest.channelLabel : undefined;
+              let newestRow: { text: string; at: number } | null = null;
+              for (let i = rows.length - 1; i >= 0; i--) {
+                const row = rows[i]!;
+                if (!rawLabel) {
+                  const title = row.title?.trim();
+                  if (title) rawLabel = title;
+                }
+                if (row.role === "agent") {
+                  const at = arrivedAt(row);
+                  if (!newestRow || at > newestRow.at) newestRow = { text: row.text, at };
                 }
               }
+              channelLabel = clipNotifyText(rawLabel, NOTIFY_TITLE_MAX) || undefined;
+              text = newestRow ? clipNotifyText(notifyPlainText(newestRow.text), NOTIFY_TITLE_MAX) || undefined : undefined;
             }
             latestChat = {
               agent,
-              channelKey: entry.latestChannelKey,
+              channelKey: latestChannelKey,
               ...(channelLabel ? { channelLabel } : {}),
-              at: entry.latestAt,
+              ...(text ? { text } : {}),
+              at: latestAt,
             };
           }
         }
