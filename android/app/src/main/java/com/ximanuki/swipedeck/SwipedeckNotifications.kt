@@ -311,9 +311,26 @@ object SwipedeckNotifications {
     }
 
     /** Clears dedup baselines and active alerts when switching to a different server URL. */
-    fun onServerUrlChanged(context: Context) = synchronized(stateLock) {
-        stateEpoch++
-        resetForServerUrlChangeLocked(context, NotificationPrefsStore(context), sync = false)
+    fun onServerUrlChanged(context: Context) {
+        val appContext = context.applicationContext
+        val shouldRestartLive: Boolean
+        synchronized(stateLock) {
+            stateEpoch++
+            val prefs = NotificationPrefsStore(appContext)
+            resetForServerUrlChangeLocked(appContext, prefs, sync = false)
+            shouldRestartLive = prefs.isLiveMonitorEnabled() &&
+                ServerConfigStore(appContext).getEffectiveUrl() != null
+        }
+        if (shouldRestartLive) {
+            LiveMonitorService.start(appContext)
+        }
+    }
+
+    /** Returns true when a server URL is configured and differs from [normalizedUrl]. */
+    private fun isStaleServerUrl(context: Context, normalizedUrl: String?): Boolean {
+        if (normalizedUrl == null) return false
+        val configured = ServerConfigStore(context).getEffectiveUrl() ?: return false
+        return configured != normalizedUrl
     }
 
     fun buildLiveMonitorNotification(context: Context, statusText: String): Notification {
@@ -340,11 +357,16 @@ object SwipedeckNotifications {
      */
     fun checkAndNotify(context: Context, serverUrl: String): SummaryFetchResult = synchronized(fetchLock) {
         val normalized = (ServerUrlValidator.validate(serverUrl.trim()) as? ServerUrlResult.Valid)?.normalizedUrl
+        if (isStaleServerUrl(context, normalized)) {
+            return@synchronized SummaryFetchResult.Failure("Server URL changed")
+        }
         val epochBefore = synchronized(stateLock) { stateEpoch }
         val result = SummaryClient.fetch(serverUrl)
         if (result !is SummaryFetchResult.Success) return@synchronized result
         val updated = synchronized(stateLock) {
-            if (stateEpoch != epochBefore) return@synchronized false
+            if (stateEpoch != epochBefore || isStaleServerUrl(context, normalized)) {
+                return@synchronized false
+            }
             val prefs = NotificationPrefsStore(context)
             if (normalized != null) {
                 val prevUrl = prefs.getLastServerUrl()

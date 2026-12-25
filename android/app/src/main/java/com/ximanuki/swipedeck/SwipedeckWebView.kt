@@ -85,71 +85,10 @@ object SwipedeckWebView {
                 }
             }
 
-            webViewClient = object : WebViewClient() {
-                private var mainFrameFailed = false
-
-                override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
-                    super.onPageStarted(view, url, favicon)
-                    mainFrameFailed = false
-                }
-
-                override fun shouldOverrideUrlLoading(
-                    view: WebView?,
-                    request: WebResourceRequest?,
-                ): Boolean {
-                    val uri = request?.url ?: return true
-                    return handleNavigation(uri, configuredServerUrlProvider(), callbacks.onOpenExternalUrl)
-                }
-
-                override fun onPageCommitVisible(view: WebView?, url: String?) {
-                    super.onPageCommitVisible(view, url)
-                    if (!mainFrameFailed && OriginGuard.isSameOrigin(url, configuredServerUrlProvider())) {
-                        callbacks.onMainFrameReady()
-                    }
-                }
-
-                override fun onPageFinished(view: WebView?, url: String?) {
-                    super.onPageFinished(view, url)
-                    val succeeded = !mainFrameFailed && OriginGuard.isSameOrigin(url, configuredServerUrlProvider())
-                    if (view != null && succeeded) {
-                        syncThemeFromDocument(view, callbacks.onThemeDetected)
-                    }
-                    callbacks.onMainFrameReady()
-                    if (view != null) {
-                        callbacks.onMainFramePageFinished(view, url, succeeded)
-                    }
-                }
-
-                override fun onReceivedError(
-                    view: WebView?,
-                    request: WebResourceRequest?,
-                    error: WebResourceError?,
-                ) {
-                    if (request?.isForMainFrame == true) {
-                        mainFrameFailed = true
-                        val desc = error?.description?.toString().orEmpty()
-                        val code = error?.errorCode ?: 0
-                        callbacks.onMainFrameError(
-                            if (desc.isNotBlank()) "$desc (code $code)" else "接続エラー (code $code)",
-                        )
-                    }
-                }
-
-                override fun onReceivedHttpError(
-                    view: WebView?,
-                    request: WebResourceRequest?,
-                    errorResponse: WebResourceResponse?,
-                ) {
-                    val status = errorResponse?.statusCode ?: 0
-                    if (request?.isForMainFrame == true && status >= 500) {
-                        mainFrameFailed = true
-                        val reason = errorResponse?.reasonPhrase.orEmpty()
-                        callbacks.onMainFrameError(
-                            if (reason.isNotBlank()) "HTTP $status $reason" else "HTTP $status",
-                        )
-                    }
-                }
-            }
+            webViewClient = DeckWebViewClient(
+                configuredServerUrlProvider = configuredServerUrlProvider,
+                callbacks = callbacks,
+            )
 
             webChromeClient = object : WebChromeClient() {
                 override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
@@ -246,6 +185,85 @@ object SwipedeckWebView {
                     resultMsg.sendToTarget()
                     return true
                 }
+            }
+        }
+    }
+
+    internal fun resetMainFrameFailure(view: WebView?) {
+        (view?.webViewClient as? DeckWebViewClient)?.resetMainFrameFailure()
+    }
+
+    internal class DeckWebViewClient(
+        private val configuredServerUrlProvider: () -> String?,
+        private val callbacks: WebViewCallbacks,
+    ) : WebViewClient() {
+        private var mainFrameFailed = false
+
+        fun resetMainFrameFailure() {
+            mainFrameFailed = false
+        }
+
+        override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+            // Do not clear mainFrameFailed here: Chromium calls onReceivedHttpError(5xx) BEFORE onPageStarted.
+            super.onPageStarted(view, url, favicon)
+        }
+
+        override fun shouldOverrideUrlLoading(
+            view: WebView?,
+            request: WebResourceRequest?,
+        ): Boolean {
+            val uri = request?.url ?: return true
+            return handleNavigation(uri, configuredServerUrlProvider(), callbacks.onOpenExternalUrl)
+        }
+
+        override fun onPageCommitVisible(view: WebView?, url: String?) {
+            super.onPageCommitVisible(view, url)
+            if (!mainFrameFailed && OriginGuard.isSameOrigin(url, configuredServerUrlProvider())) {
+                callbacks.onMainFrameReady()
+            }
+        }
+
+        override fun onPageFinished(view: WebView?, url: String?) {
+            super.onPageFinished(view, url)
+            val failed = mainFrameFailed
+            mainFrameFailed = false
+            val succeeded = !failed && OriginGuard.isSameOrigin(url, configuredServerUrlProvider())
+            if (view != null && succeeded) {
+                syncThemeFromDocument(view, callbacks.onThemeDetected)
+            }
+            callbacks.onMainFrameReady()
+            if (view != null && !failed) {
+                callbacks.onMainFramePageFinished(view, url, succeeded)
+            }
+        }
+
+        override fun onReceivedError(
+            view: WebView?,
+            request: WebResourceRequest?,
+            error: WebResourceError?,
+        ) {
+            if (request?.isForMainFrame == true) {
+                mainFrameFailed = true
+                val desc = error?.description?.toString().orEmpty()
+                val code = error?.errorCode ?: 0
+                callbacks.onMainFrameError(
+                    if (desc.isNotBlank()) "$desc (code $code)" else "接続エラー (code $code)",
+                )
+            }
+        }
+
+        override fun onReceivedHttpError(
+            view: WebView?,
+            request: WebResourceRequest?,
+            errorResponse: WebResourceResponse?,
+        ) {
+            val status = errorResponse?.statusCode ?: 0
+            if (request?.isForMainFrame == true && status >= 500) {
+                mainFrameFailed = true
+                val reason = errorResponse?.reasonPhrase.orEmpty()
+                callbacks.onMainFrameError(
+                    if (reason.isNotBlank()) "HTTP $status $reason" else "HTTP $status",
+                )
             }
         }
     }

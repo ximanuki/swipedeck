@@ -87,7 +87,8 @@ object ChatNotificationDeduper {
 
         // First check (fresh install, update, re-enable, or server switch): baseline covers every unread channel
         // and any already-overflowed channels without bursting. If serverTime lags behind message timestamps
-        // (clock skew), also record per-item / overflow watermarks so check #2 does not false-alert.
+        // (clock skew), also record per-item watermarks so check #2 does not false-alert. Always record the
+        // overflow watermark when `!complete` so resurfaced overflowed chats stay covered.
         val storedBaseline = state.baselineAt
         if (storedBaseline == null) {
             val rawMax = maxOf(validItems.values.maxOf { it.at }, overflowAt)
@@ -98,7 +99,7 @@ object ChatNotificationDeduper {
                     initialNotified[item.channelKey] = maxOf(initialNotified[item.channelKey] ?: 0L, item.at)
                 }
             }
-            if (overflowCount > 0 && overflowAt > baseline) {
+            if (overflowCount > 0 && overflowAt > 0L) {
                 initialNotified[OVERFLOW_CHANNEL_KEY] = maxOf(initialNotified[OVERFLOW_CHANNEL_KEY] ?: 0L, overflowAt)
             }
             val bounded = boundChannels(initialNotified, validItems.keys + OVERFLOW_CHANNEL_KEY)
@@ -108,15 +109,34 @@ object ChatNotificationDeduper {
             )
         }
 
-        // Clock rollback recovery: shrink a future baselineAt to serverTime without shrinking
-        // per-channel notifiedAt entries (so already-notified items with at > serverTime never re-alert).
-        val effectiveBaseline = if (serverTime > 0L && storedBaseline > serverTime) serverTime else storedBaseline
-
         val mergedNotified = LinkedHashMap(state.notifiedAt)
+
+        // Clock rollback recovery: before lowering baselineAt to serverTime, record any unread items
+        // (and overflow watermark) that were silenced by oldBaseline so they never burst as "new".
+        val effectiveBaseline = if (serverTime > 0L && storedBaseline > serverTime) {
+            for (item in validItems.values) {
+                if (item.at > serverTime && item.at <= storedBaseline) {
+                    mergedNotified[item.channelKey] = maxOf(mergedNotified[item.channelKey] ?: 0L, item.at)
+                }
+            }
+            if (overflowCount > 0 && overflowAt > serverTime && overflowAt <= storedBaseline) {
+                mergedNotified[OVERFLOW_CHANNEL_KEY] = maxOf(mergedNotified[OVERFLOW_CHANNEL_KEY] ?: 0L, overflowAt)
+            }
+            serverTime
+        } else {
+            storedBaseline
+        }
+
+        // Highest already-notified individual timestamp prior to this poll (excluding future pre-rollback stamps).
+        val prevNotifiedMax = state.notifiedAt.entries
+            .filter { it.key != OVERFLOW_CHANNEL_KEY && (serverTime <= 0L || it.value <= serverTime) }
+            .maxOfOrNull { it.value } ?: 0L
+        val prevOverflowNotifiedAt = mergedNotified[OVERFLOW_CHANNEL_KEY] ?: 0L
+
         val alerts = ArrayList<ChatAlert>()
         for (item in validItems.values) {
-            val seenAt = maxOf(state.notifiedAt[item.channelKey] ?: 0L, effectiveBaseline)
-            if (item.at <= seenAt) continue
+            val seenAt = maxOf(mergedNotified[item.channelKey] ?: 0L, effectiveBaseline)
+            if (item.at <= seenAt || isCoveredByOverflow(item.at, prevOverflowNotifiedAt, serverTime)) continue
             mergedNotified[item.channelKey] = item.at
             val body = clip(item.text.orEmpty())
                 .ifEmpty { clip(item.channelLabel.orEmpty()) }
@@ -131,18 +151,20 @@ object ChatNotificationDeduper {
             )
         }
 
-        if (overflowCount > 0 && overflowAt > 0L) {
-            val overflowSeenAt = maxOf(state.notifiedAt[OVERFLOW_CHANNEL_KEY] ?: 0L, effectiveBaseline)
-            if (overflowAt > overflowSeenAt) {
-                mergedNotified[OVERFLOW_CHANNEL_KEY] = overflowAt
-                alerts += ChatAlert(
-                    channelKey = OVERFLOW_CHANNEL_KEY,
-                    target = null,
-                    at = overflowAt,
-                    title = "ほか $overflowCount 件の返信",
-                    body = "SWIPEDECK で確認してください",
-                )
-            }
+        if (
+            overflowCount > 0 &&
+            overflowAt > 0L &&
+            overflowAt > maxOf(effectiveBaseline, prevNotifiedMax) &&
+            !isCoveredByOverflow(overflowAt, prevOverflowNotifiedAt, serverTime)
+        ) {
+            mergedNotified[OVERFLOW_CHANNEL_KEY] = overflowAt
+            alerts += ChatAlert(
+                channelKey = OVERFLOW_CHANNEL_KEY,
+                target = null,
+                at = overflowAt,
+                title = "ほか $overflowCount 件の返信",
+                body = "SWIPEDECK で確認してください",
+            )
         }
 
         val cancelKeys = LinkedHashSet<String>()
@@ -174,7 +196,7 @@ object ChatNotificationDeduper {
         }
 
         val protectedKeys = validItems.keys + remainingPosted.keys + OVERFLOW_CHANNEL_KEY
-        val boundedNotified = if (alerts.isNotEmpty() || mergedNotified.size > MAX_TRACKED_CHANNELS) {
+        val boundedNotified = if (mergedNotified != state.notifiedAt || mergedNotified.size > MAX_TRACKED_CHANNELS) {
             boundChannels(mergedNotified, protectedKeys)
         } else {
             state.notifiedAt
@@ -189,6 +211,20 @@ object ChatNotificationDeduper {
             cancelChannelKeys = cancelKeys,
             cancelAll = false,
         )
+    }
+
+    /**
+     * Returns true when [itemAt] is already covered by a previously recorded aggregate overflow watermark.
+     * Under clock rollback ([overflowNotifiedAt] > [serverTime]), only pre-rollback future replies
+     * (`serverTime < itemAt <= overflowNotifiedAt`) are suppressed so new post-rollback replies still alert.
+     */
+    private fun isCoveredByOverflow(itemAt: Long, overflowNotifiedAt: Long, serverTime: Long): Boolean {
+        if (overflowNotifiedAt <= 0L) return false
+        return if (serverTime <= 0L || overflowNotifiedAt <= serverTime) {
+            itemAt <= overflowNotifiedAt
+        } else {
+            itemAt > serverTime && itemAt <= overflowNotifiedAt
+        }
     }
 
     /**

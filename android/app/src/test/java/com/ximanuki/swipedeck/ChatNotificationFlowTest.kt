@@ -543,8 +543,13 @@ class ChatNotificationFlowTest {
         check()
         assertNull("Duplicate overflow must not re-alert", shownChats()[ovTag])
 
-        // Newer overflow timestamp alerts again, then disabling notifications cancels it.
-        summaryBody = summaryJson(chat = JSONObject(overflowBlock.toString()).put("overflowLatestAt", 5_500L))
+        // Newer overflow burst (> previously notified chA=6_000) alerts again, then disabling notifications cancels it.
+        val newerListed = replyObj("SecretBot", chA, at = 7_000L, label = "秘密部屋", text = "秘密本文")
+        val newerOverflowBlock = JSONObject(overflowBlock.toString())
+            .put("latest", newerListed)
+            .put("channels", JSONArray(listOf(newerListed)))
+            .put("overflowLatestAt", 6_500L)
+        summaryBody = summaryJson(chat = newerOverflowBlock)
         check()
         assertNotNull(shownChats()[ovTag])
         SwipedeckNotifications.applyNotificationsEnabled(app, false)
@@ -627,18 +632,20 @@ class ChatNotificationFlowTest {
             }
         }
 
-    private fun mainFrameRequest(targetUrl: String): WebResourceRequest = object : WebResourceRequest {
+    private fun webRequest(targetUrl: String, forMainFrame: Boolean = true): WebResourceRequest = object : WebResourceRequest {
         override fun getUrl(): Uri = Uri.parse(targetUrl)
-        override fun isForMainFrame(): Boolean = true
+        override fun isForMainFrame(): Boolean = forMainFrame
         override fun isRedirect(): Boolean = false
         override fun hasGesture(): Boolean = false
         override fun getMethod(): String = "GET"
         override fun getRequestHeaders(): MutableMap<String, String> = mutableMapOf()
     }
 
+    private fun mainFrameRequest(targetUrl: String): WebResourceRequest = webRequest(targetUrl, forMainFrame = true)
+
     @Test
     fun coldStartWebViewClientWiringSurvivesNetworkAndHttpErrorsThenDeliversOnce() {
-        // P2-4: exercises real SwipedeckWebView.create -> webViewClient -> MainActivity.onMainFramePageFinished wiring.
+        // Exercises real SwipedeckWebView.create -> webViewClient -> MainActivity.onMainFramePageFinished wiring.
         val serverOrigin = "https://deck.example.com:7443"
         ServerConfigStore(app).saveUrl(serverOrigin)
         val token = NotificationPrefsStore(app).getOrCreateTapToken()
@@ -657,7 +664,7 @@ class ChatNotificationFlowTest {
 
         fun openCalls(): List<String> = deck.evaluatedScripts.filter { it.contains("__swipedeckOpen") }
 
-        // 1) Network error on main frame -> onPageFinished must NOT consume or deliver target.
+        // 1) Network error order: onPageStarted -> onReceivedError(mainFrame=true) -> onPageFinished.
         client.onPageStarted(deck, "$serverOrigin/", null)
         client.onReceivedError(deck, mainFrameRequest("$serverOrigin/"), null)
         client.onPageFinished(deck, "$serverOrigin/")
@@ -665,16 +672,16 @@ class ChatNotificationFlowTest {
         assertNotNull("target must survive onReceivedError", activity.pendingOpenTarget)
         assertTrue("must not deliver on network error", openCalls().isEmpty())
 
-        // 2) HTTP 502 error on main frame -> onPageFinished must NOT consume or deliver target.
-        client.onPageStarted(deck, "$serverOrigin/", null)
+        // 2) Real Chromium 5xx order: onReceivedHttpError(mainFrame=true, 502) -> onPageStarted -> onPageFinished.
         client.onReceivedHttpError(
             deck,
             mainFrameRequest("$serverOrigin/"),
             WebResourceResponse("text/plain", "utf-8", 502, "Bad Gateway", emptyMap(), null),
         )
+        client.onPageStarted(deck, "$serverOrigin/", null)
         client.onPageFinished(deck, "$serverOrigin/")
         shadowOf(Looper.getMainLooper()).idle()
-        assertNotNull("target must survive HTTP 5xx error", activity.pendingOpenTarget)
+        assertNotNull("target must survive Chromium 5xx callback order", activity.pendingOpenTarget)
         assertTrue("must not deliver on HTTP 5xx error", openCalls().isEmpty())
 
         // 3) Retry succeeds -> delivers via __swipedeckOpen ONCE with trusted=true and never leaks tapToken.
@@ -692,6 +699,429 @@ class ChatNotificationFlowTest {
         client.onPageFinished(deck, "$serverOrigin/")
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals("must not double-deliver on subsequent page finish", 1, openCalls().size)
+    }
+
+    @Test
+    fun coldStartWebViewClientSurvivesChromiumHttp5xxCallbackOrder() {
+        // P2-2: real Chromium order for 5xx is onReceivedHttpError -> onPageStarted -> onPageFinished.
+        val serverOrigin = "https://deck.example.com:7443"
+        ServerConfigStore(app).saveUrl(serverOrigin)
+
+        val controller = Robolectric.buildActivity(
+            MainActivity::class.java,
+            tapIntent("card:orca:My Bot:77", withValidToken = true),
+        ).create()
+        val activity = controller.get()
+        lateinit var deck: TrackingWebView
+        activity.createDeckWebView(app, serverOrigin) { ctx ->
+            TrackingWebView(ctx).also { deck = it }
+        }
+        val client = deck.webViewClient
+        fun openCalls(): List<String> = deck.evaluatedScripts.filter { it.contains("__swipedeckOpen") }
+
+        client.onReceivedHttpError(
+            deck,
+            mainFrameRequest("$serverOrigin/"),
+            WebResourceResponse("text/plain", "utf-8", 502, "Bad Gateway", emptyMap(), null),
+        )
+        client.onPageStarted(deck, "$serverOrigin/", null)
+        client.onPageFinished(deck, "$serverOrigin/")
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertNotNull("pendingOpenTarget must be preserved after 502 in real Chromium order", activity.pendingOpenTarget)
+        assertTrue("must not deliver to error page", openCalls().isEmpty())
+
+        // Retry succeeds -> delivers once, and a second onPageFinished does not re-fire.
+        client.onPageStarted(deck, "$serverOrigin/", null)
+        client.onPageFinished(deck, "$serverOrigin/")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNull(activity.pendingOpenTarget)
+        assertEquals(1, openCalls().size)
+
+        client.onPageFinished(deck, "$serverOrigin/")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, openCalls().size)
+    }
+
+    @Test
+    fun coldStartWebViewClientIgnoresSubresourceHttp500() {
+        // P2-2: subresource 500 (isForMainFrame=false) must NOT block pendingOpenTarget delivery.
+        val serverOrigin = "https://deck.example.com:7443"
+        ServerConfigStore(app).saveUrl(serverOrigin)
+
+        val controller = Robolectric.buildActivity(
+            MainActivity::class.java,
+            tapIntent("chat:My Bot:$chA", withValidToken = true),
+        ).create()
+        val activity = controller.get()
+        lateinit var deck: TrackingWebView
+        activity.createDeckWebView(app, serverOrigin) { ctx ->
+            TrackingWebView(ctx).also { deck = it }
+        }
+        val client = deck.webViewClient
+        fun openCalls(): List<String> = deck.evaluatedScripts.filter { it.contains("__swipedeckOpen") }
+
+        client.onReceivedHttpError(
+            deck,
+            webRequest("$serverOrigin/favicon.ico", forMainFrame = false),
+            WebResourceResponse("text/plain", "utf-8", 500, "Internal Server Error", emptyMap(), null),
+        )
+        client.onPageStarted(deck, "$serverOrigin/", null)
+        client.onPageFinished(deck, "$serverOrigin/")
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertNull("subresource 500 must not block target delivery", activity.pendingOpenTarget)
+        assertEquals(1, openCalls().size)
+    }
+
+    @Test
+    fun coldStartWebViewClientResetAllowsRetryAfterAbortedErrorLoad() {
+        // P2-2: if a failed navigation is interrupted before onPageFinished, explicit reset allows Retry to deliver.
+        val serverOrigin = "https://deck.example.com:7443"
+        ServerConfigStore(app).saveUrl(serverOrigin)
+
+        val controller = Robolectric.buildActivity(
+            MainActivity::class.java,
+            tapIntent("card:orca:My Bot:88", withValidToken = true),
+        ).create()
+        val activity = controller.get()
+        lateinit var deck: TrackingWebView
+        activity.createDeckWebView(app, serverOrigin) { ctx ->
+            TrackingWebView(ctx).also { deck = it }
+        }
+        val client = deck.webViewClient
+        fun openCalls(): List<String> = deck.evaluatedScripts.filter { it.contains("__swipedeckOpen") }
+
+        // Main frame 502 arrives, user immediately taps Retry before onPageFinished ever fires.
+        client.onReceivedHttpError(
+            deck,
+            mainFrameRequest("$serverOrigin/"),
+            WebResourceResponse("text/plain", "utf-8", 502, "Bad Gateway", emptyMap(), null),
+        )
+        SwipedeckWebView.resetMainFrameFailure(deck)
+        client.onPageStarted(deck, "$serverOrigin/", null)
+        client.onPageFinished(deck, "$serverOrigin/")
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertNull("explicit reset must allow retry load to deliver target", activity.pendingOpenTarget)
+        assertEquals(1, openCalls().size)
+    }
+
+    @Test
+    fun checkAndNotifyDiscardsStaleUrlBeforeAndDuringFetchWithoutWipingState() {
+        // P1-1: stale URL checks are rejected both before HTTP and inside stateLock without touching active URL state.
+        val serverB = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val cardB = JSONObject().put("id", "inbox:b1").put("bot", "Forge").put("title", "Card B").put("ask", "Ask B")
+        val replyB = replyObj("Bot B", chB, at = 12_000L, text = "B からの返信")
+        val bodyB = java.util.concurrent.atomic.AtomicReference(
+            summaryJson(cards = listOf(cardB), chat = chatBlock(emptyList(), unread = 0)),
+        )
+        serverB.createContext("/api/summary") { ex ->
+            val bytes = bodyB.get().toByteArray(Charsets.UTF_8)
+            ex.sendResponseHeaders(200, bytes.size.toLong())
+            ex.responseBody.use { it.write(bytes) }
+        }
+        serverB.start()
+        try {
+            val urlB = "http://127.0.0.1:${serverB.address.port}"
+            ServerConfigStore(app).saveUrl(urlB)
+            check(urlB)
+            bodyB.set(summaryJson(cards = listOf(cardB), chat = chatBlock(listOf(replyB))))
+            check(urlB)
+            assertNotNull(shownChat(chB))
+            val savedSummaryB = NotificationPrefsStore(app).getLastSummaryJson()
+            val savedCardsB = NotificationPrefsStore(app).getNotifiedCardIds()
+            val savedChatB = NotificationPrefsStore(app).getChatDedupState()
+
+            // 1) Pre-fetch guard: calling checkAndNotify with stale URL A must NOT hit server A or wipe B's state.
+            val staleHit = java.util.concurrent.atomic.AtomicInteger(0)
+            val serverA = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+            serverA.createContext("/api/summary") { ex ->
+                staleHit.incrementAndGet()
+                val bytes = summaryBody.toByteArray(Charsets.UTF_8)
+                ex.sendResponseHeaders(200, bytes.size.toLong())
+                ex.responseBody.use { it.write(bytes) }
+            }
+            serverA.start()
+            try {
+                val urlA = "http://127.0.0.1:${serverA.address.port}"
+                val staleRes = check(urlA)
+                assertTrue("Stale URL check must fail before network I/O", staleRes is SummaryFetchResult.Failure)
+                assertEquals("Stale URL must not issue HTTP request", 0, staleHit.get())
+                assertNotNull("Active chat alert from B must remain", shownChat(chB))
+                assertEquals(savedSummaryB, NotificationPrefsStore(app).getLastSummaryJson())
+                assertEquals(savedCardsB, NotificationPrefsStore(app).getNotifiedCardIds())
+                assertEquals(savedChatB, NotificationPrefsStore(app).getChatDedupState())
+            } finally {
+                serverA.stop(0)
+            }
+
+            // 2) In-flight (stateLock) guard: URL changes from `url` -> `urlB` while fetch to `url` is in flight,
+            // without calling onServerUrlChanged (stateEpoch unchanged).
+            ServerConfigStore(app).saveUrl(url)
+            val started = CountDownLatch(1)
+            fetchStartedLatch = started
+            summaryDelayMs = 1_500L
+            summaryBody = summaryJson(chat = chatBlock(listOf(replyObj("StaleA", chA, at = 19_000L, text = "旧A遅延"))))
+
+            val executor = Executors.newSingleThreadExecutor()
+            try {
+                val future = executor.submit<SummaryFetchResult> { check(url) }
+                assertTrue("In-flight fetch to old URL should reach server", started.await(5, TimeUnit.SECONDS))
+                // Switch configured URL to urlB while old fetch is in flight (no onServerUrlChanged call).
+                ServerConfigStore(app).saveUrl(urlB)
+                future.get(10, TimeUnit.SECONDS)
+
+                assertNull("In-flight stale URL response must NOT post notification", shownChat(chA))
+                assertNotNull("Active chat alert from B must stay intact", shownChat(chB))
+                assertEquals(savedSummaryB, NotificationPrefsStore(app).getLastSummaryJson())
+                assertEquals(savedCardsB, NotificationPrefsStore(app).getNotifiedCardIds())
+                assertEquals(savedChatB, NotificationPrefsStore(app).getChatDedupState())
+            } finally {
+                executor.shutdownNow()
+            }
+        } finally {
+            serverB.stop(0)
+        }
+    }
+
+    @Test
+    fun liveMonitorServerUrlSwitchPreventsPingPongReAlertsAndMissedReplies() {
+        // Real LiveMonitorService + dual-URL server (127.0.0.1 vs localhost) URL switch reproduction.
+        val pool = Executors.newCachedThreadPool()
+        val dualServer = HttpServer.create(InetSocketAddress(0), 0)
+        dualServer.executor = pool
+        val port = dualServer.address.port
+        val urlA = "http://127.0.0.1:$port"
+        val urlB = "http://localhost:$port"
+
+        val ch1 = "1".repeat(32)
+        val ch2 = "2".repeat(32)
+        val ch3 = "3".repeat(32)
+        val card1 = JSONObject().put("id", "inbox:c1").put("bot", "Forge").put("title", "確認カード").put("ask", "承認しますか")
+
+        val currentReplies = java.util.concurrent.atomic.AtomicReference<List<JSONObject>>(emptyList())
+        val streamAConnected = CountDownLatch(1)
+        val streamBConnected = CountDownLatch(1)
+        val afterSwitchPing = CountDownLatch(1)
+        val releaseStreams = CountDownLatch(1)
+        val streamBWriter = java.util.concurrent.atomic.AtomicReference<java.io.OutputStream?>(null)
+        val summaryHitsFromAAfterSwitch = java.util.concurrent.atomic.AtomicInteger(0)
+        val switchedToB = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        dualServer.createContext("/api/summary") { ex ->
+            val host = ex.requestHeaders.getFirst("Host").orEmpty()
+            if (switchedToB.get() && host.startsWith("127.0.0.1")) {
+                summaryHitsFromAAfterSwitch.incrementAndGet()
+            }
+            val body = summaryJson(cards = listOf(card1), chat = chatBlock(currentReplies.get()))
+            val bytes = body.toByteArray(Charsets.UTF_8)
+            ex.sendResponseHeaders(200, bytes.size.toLong())
+            ex.responseBody.use { it.write(bytes) }
+        }
+        dualServer.createContext("/api/events") { ex ->
+            val host = ex.requestHeaders.getFirst("Host").orEmpty()
+            ex.sendResponseHeaders(200, 0)
+            val out = ex.responseBody
+            if (host.startsWith("127.0.0.1")) {
+                runCatching {
+                    // SSE comment lets the monitor park in readLine() without triggering debounce sleep.
+                    out.write(": connected\n\n".toByteArray())
+                    out.flush()
+                    streamAConnected.countDown()
+                    // Hold stream A open silently until URL switch, then attempt sending a ping to ensure old stream does not trigger checks.
+                    afterSwitchPing.await(15, TimeUnit.SECONDS)
+                    out.write("event: ping\ndata: {}\n\n".toByteArray())
+                    out.flush()
+                    releaseStreams.await(15, TimeUnit.SECONDS)
+                }
+                runCatching { ex.close() }
+            } else {
+                streamBWriter.set(out)
+                runCatching {
+                    out.write("event: ping\ndata: {}\n\n".toByteArray())
+                    out.flush()
+                    streamBConnected.countDown()
+                    releaseStreams.await(20, TimeUnit.SECONDS)
+                }
+                streamBWriter.compareAndSet(out, null)
+                runCatching { ex.close() }
+            }
+        }
+        dualServer.start()
+
+        fun awaitCondition(what: String, condition: () -> Boolean) {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+            while (!condition()) {
+                assertTrue("Timed out waiting for $what", System.nanoTime() < deadline)
+                Thread.sleep(25)
+            }
+        }
+
+        val serviceController = Robolectric.buildService(LiveMonitorService::class.java).create()
+        try {
+            NotificationPrefsStore(app).setNotificationsEnabled(true)
+            NotificationPrefsStore(app).setLiveMonitorEnabled(true)
+            ServerConfigStore(app).saveUrl(urlA)
+
+            serviceController.startCommand(0, 1)
+            assertTrue("SSE should connect to URL A", streamAConnected.await(10, TimeUnit.SECONDS))
+            awaitCondition("initial check on A") { shownCard() != null && NotificationPrefsStore(app).getLastServerUrl() == urlA }
+            // Wait briefly so the monitor finishes consuming the SSE comment and blocks in readLine() on stream A.
+            Thread.sleep(150)
+
+            // Switch server URL A -> B while LiveMonitorService is running.
+            ServerConfigStore(app).saveUrl(urlB)
+            SwipedeckNotifications.onServerUrlChanged(app)
+            switchedToB.set(true)
+            // Android forwards LiveMonitorService.start() to onStartCommand on the running service.
+            serviceController.get().onStartCommand(Intent(app, LiveMonitorService::class.java), 0, 2)
+
+            assertTrue("LiveMonitorService must reconnect SSE to URL B", streamBConnected.await(5, TimeUnit.SECONDS))
+            afterSwitchPing.countDown()
+            awaitCondition("initial check on B") {
+                shownCard() != null &&
+                    NotificationPrefsStore(app).getLastServerUrl() == urlB &&
+                    NotificationPrefsStore(app).getChatDedupState().baselineAt != null
+            }
+
+            // Dismiss the initial card notification on B so any subsequent re-alert is caught immediately.
+            manager.cancel(SwipedeckNotifications.NOTIF_ID_DECISION)
+            assertNull(shownCard())
+
+            // Even if a stray check for old URL A fires, it must be discarded with zero state reset.
+            assertTrue(SwipedeckNotifications.checkAndNotify(app, urlA) is SummaryFetchResult.Failure)
+            assertNull("Stray check to A must not re-alert card", shownCard())
+
+            // Reply 1 arrives -> push SSE event on B.
+            currentReplies.set(listOf(replyObj("Bot 1", ch1, at = 11_000L, text = "返信 1")))
+            streamBWriter.get()!!.apply {
+                write("event: chat_message\ndata: {}\n\n".toByteArray())
+                flush()
+            }
+            awaitCondition("Reply 1 notification") { shownChat(ch1) != null }
+            assertNull("Card must NOT re-alert on Reply 1", shownCard())
+
+            // Reply 2 arrives -> push SSE event on B.
+            currentReplies.set(currentReplies.get() + replyObj("Bot 2", ch2, at = 12_000L, text = "返信 2"))
+            streamBWriter.get()!!.apply {
+                write("event: chat_message\ndata: {}\n\n".toByteArray())
+                flush()
+            }
+            awaitCondition("Reply 2 notification") { shownChat(ch2) != null }
+            assertNotNull("Reply 1 must remain shown", shownChat(ch1))
+            assertNull("Card must NOT re-alert on Reply 2", shownCard())
+
+            // Periodic check on B runs -> unread replies must NOT disappear and card must NOT re-alert.
+            SwipedeckNotifications.checkAndNotify(app, urlB)
+            assertNotNull("Reply 1 must remain after periodic check", shownChat(ch1))
+            assertNotNull("Reply 2 must remain after periodic check", shownChat(ch2))
+            assertNull("Card must NOT re-alert on periodic check", shownCard())
+
+            // Reply 3 arrives -> push SSE event on B.
+            currentReplies.set(currentReplies.get() + replyObj("Bot 3", ch3, at = 13_000L, text = "返信 3"))
+            streamBWriter.get()!!.apply {
+                write("event: chat_message\ndata: {}\n\n".toByteArray())
+                flush()
+            }
+            awaitCondition("Reply 3 notification") { shownChat(ch3) != null }
+            assertNotNull("Reply 1 must still be shown", shownChat(ch1))
+            assertNotNull("Reply 2 must still be shown", shownChat(ch2))
+            assertNotNull("Reply 3 must be shown", shownChat(ch3))
+            assertNull("Card must NEVER re-alert after switching to B", shownCard())
+            assertEquals("No /api/summary calls should hit old URL A after switch", 0, summaryHitsFromAAfterSwitch.get())
+        } finally {
+            NotificationPrefsStore(app).setNotificationsEnabled(false)
+            afterSwitchPing.countDown()
+            releaseStreams.countDown()
+            serviceController.destroy()
+            dualServer.stop(0)
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun mainActivityVerifyAndConnectCallsOnServerUrlChangedAndRestartsLiveMonitor() {
+        // P3-1 wiring test: deleting SwipedeckNotifications.onServerUrlChanged(...) in MainActivity.verifyAndConnect must fail this test.
+        val dualServer = HttpServer.create(InetSocketAddress(0), 0)
+        val port = dualServer.address.port
+        val urlA = "http://127.0.0.1:$port"
+        val urlB = "http://localhost:$port"
+        val summaryAvailable = java.util.concurrent.atomic.AtomicBoolean(true)
+        val card1 = JSONObject().put("id", "inbox:wire1").put("bot", "Forge").put("title", "Card").put("ask", "Ask")
+        val wireBody = java.util.concurrent.atomic.AtomicReference(
+            summaryJson(cards = listOf(card1), chat = chatBlock(emptyList(), unread = 0)),
+        )
+
+        dualServer.createContext("/api/health") { ex ->
+            val bytes = """{"ok":true,"version":"0.6.1"}""".toByteArray(Charsets.UTF_8)
+            ex.sendResponseHeaders(200, bytes.size.toLong())
+            ex.responseBody.use { it.write(bytes) }
+        }
+        dualServer.createContext("/api/summary") { ex ->
+            if (!summaryAvailable.get()) {
+                ex.sendResponseHeaders(503, -1)
+                ex.close()
+                return@createContext
+            }
+            val bytes = wireBody.get().toByteArray(Charsets.UTF_8)
+            ex.sendResponseHeaders(200, bytes.size.toLong())
+            ex.responseBody.use { it.write(bytes) }
+        }
+        dualServer.start()
+        try {
+            // Seed active state on URL A (card + chat notification + dedup + live monitor enabled).
+            ServerConfigStore(app).saveUrl(urlA)
+            NotificationPrefsStore(app).setNotificationsEnabled(true)
+            NotificationPrefsStore(app).setLiveMonitorEnabled(true)
+            check(urlA)
+            wireBody.set(summaryJson(cards = listOf(card1), chat = chatBlock(listOf(replyObj("Bot A", chA, at = 12_000L, text = "返信")))))
+            check(urlA)
+            assertNotNull(shownCard())
+            assertNotNull(shownChat(chA))
+            assertTrue(NotificationPrefsStore(app).getNotifiedCardIds().isNotEmpty())
+            assertNotNull(NotificationPrefsStore(app).getChatDedupState().baselineAt)
+            assertNotNull(NotificationPrefsStore(app).getLastSummaryJson())
+
+            // Disable /api/summary so only MainActivity -> onServerUrlChanged can clear the old state.
+            summaryAvailable.set(false)
+
+            val controller = Robolectric.buildActivity(
+                MainActivity::class.java,
+                Intent(app, MainActivity::class.java).setAction(MainActivity.ACTION_OPEN_SETUP),
+            ).create()
+            // Drain any service intents from onCreate before testing URL switch.
+            while (shadowOf(app).nextStartedService != null) { /* drain */ }
+
+            controller.get().verifyAndConnect(urlB)
+
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+            while (ServerConfigStore(app).getEffectiveUrl() != urlB) {
+                assertTrue("Timed out waiting for MainActivity.verifyAndConnect", System.nanoTime() < deadline)
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(20)
+            }
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertNull("MainActivity URL switch must cancel active card notification", shownCard())
+            assertTrue("MainActivity URL switch must cancel active chat notifications", shownChats().isEmpty())
+            assertTrue("MainActivity URL switch must clear notified card IDs", NotificationPrefsStore(app).getNotifiedCardIds().isEmpty())
+            assertNull("MainActivity URL switch must clear chat dedup baseline", NotificationPrefsStore(app).getChatDedupState().baselineAt)
+            assertNull("MainActivity URL switch must clear cached summary", NotificationPrefsStore(app).getLastSummaryJson())
+
+            val startedServices = mutableListOf<String>()
+            while (true) {
+                val next = shadowOf(app).nextStartedService ?: break
+                startedServices += next.component?.className.orEmpty()
+            }
+            assertTrue(
+                "MainActivity URL switch must trigger LiveMonitorService restart when live monitor is enabled ($startedServices)",
+                startedServices.any { it.endsWith("LiveMonitorService") },
+            )
+            controller.destroy()
+        } finally {
+            dualServer.stop(0)
+        }
     }
 
     @Test

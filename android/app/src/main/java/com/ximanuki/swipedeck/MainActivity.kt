@@ -457,6 +457,7 @@ class MainActivity : ComponentActivity() {
                                         lastLoadedUrl = targetUrl
                                         offlineError = null
                                         waitingForFrame = true
+                                        SwipedeckWebView.resetMainFrameFailure(view)
                                         view.loadUrl(targetUrl)
                                     }
                                 },
@@ -490,6 +491,7 @@ class MainActivity : ComponentActivity() {
                                     onRetry = {
                                         offlineError = null
                                         waitingForFrame = true
+                                        SwipedeckWebView.resetMainFrameFailure(webView)
                                         webView?.loadUrl(targetUrl)
                                     },
                                     onChangeUrl = {
@@ -536,10 +538,12 @@ class MainActivity : ComponentActivity() {
                 webView?.let { wv ->
                     if (lastLoadedUrl != targetUrl) {
                         lastLoadedUrl = targetUrl
+                        SwipedeckWebView.resetMainFrameFailure(wv)
                         wv.loadUrl(targetUrl)
                     } else if (pageFailed || !mediaBridge.pageAwaitsResult()) {
                         // Not while a save or a share is under way or unseen: loading again would drop it.
                         // The page reads the list again by itself when it is shown.
+                        SwipedeckWebView.resetMainFrameFailure(wv)
                         wv.reload()
                     }
                 }
@@ -570,6 +574,7 @@ class MainActivity : ComponentActivity() {
             pendingOpenTarget = open
             lastLoadedUrl = serverUrl
             waitingForFrame = true
+            SwipedeckWebView.resetMainFrameFailure(current)
             current.loadUrl(serverUrl)
             return true
         }
@@ -643,6 +648,7 @@ class MainActivity : ComponentActivity() {
             waitingForFrame = true
             // Load the base deck URL; pendingOpenTarget is delivered via __swipedeckOpen
             // once onMainFramePageFinished succeeds (retaining it across offline Retry).
+            SwipedeckWebView.resetMainFrameFailure(created)
             created.loadUrl(targetUrl)
         }
     }
@@ -767,7 +773,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun verifyAndConnect(rawInput: String) {
+    internal fun verifyAndConnect(rawInput: String) {
         val seq = healthCheckSeq.incrementAndGet()
         val trimmed = rawInput.trim()
         when (val validation = ServerUrlValidator.validate(trimmed)) {
