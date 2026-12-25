@@ -458,7 +458,7 @@ object SwipedeckNotifications {
                     ?.mapNotNull { it.tag }
                     ?.filter { it.startsWith(CHAT_TAG_PREFIX) }
                     ?.map { it.removePrefix(CHAT_TAG_PREFIX) }
-                    ?.filter { OpenTarget.isChannelKey(it) && it !in liveKeys }
+                    ?.filter { (OpenTarget.isChannelKey(it) && it !in liveKeys) || it == ChatNotificationDeduper.OVERFLOW_CHANNEL_KEY }
                     ?.toList()
                     .orEmpty()
             }.getOrDefault(emptyList())

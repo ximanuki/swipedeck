@@ -1114,7 +1114,7 @@ export function createApp(opts: AppOptions = {}): App {
     }
   }
   const currentChatSeq = (): number => messageLog.currentSeq();
-  const isChatLogCorrupt = (): boolean => messageLog.isCorrupt();
+  const isChatLogCorrupt = (): boolean => messageLogPath === null || messageLog.isCorrupt();
   let notifySettings: NotifySettingsStore;
   try {
     notifySettings = new NotifySettingsStore({ path: demoMode ? null : opts.notifySettingsPath, log, currentChatSeq, isChatLogCorrupt });

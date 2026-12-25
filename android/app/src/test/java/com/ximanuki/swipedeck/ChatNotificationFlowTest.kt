@@ -1416,6 +1416,47 @@ class ChatNotificationFlowTest {
     }
 
     @Test
+    fun r7P2_1LiveOffRestartPreservingUnmutedSeqKeepsMutedRepliesSilentInAndroidFlow() {
+        // Baseline at serverSeq=0 -> OtherBot (seq=4) arrives while MutedB1..3 (seq 1..3) are suppressed by unmutedSeq=4.
+        processRawJson(buildSeqSummary(emptyList(), serverSeq = 0L, serverTime = 1_000L))
+        val otherReply = replyObj("OtherBot", chA, at = 2_000L, text = "other-unread").put("seq", 4L)
+        processRawJson(buildSeqSummary(listOf(otherReply), serverSeq = 4L, serverTime = 2_000L))
+        assertEquals(setOf("chat:$chA"), shownChats().keys)
+
+        // After SWIPEDECK_LIVE=0 restart and returning to live=1, unmutedSeq stays 4 so /api/summary still returns only OtherBot.
+        processRawJson(buildSeqSummary(listOf(otherReply), serverSeq = 4L, serverTime = 3_000L))
+        assertEquals(setOf("chat:$chA"), shownChats().keys)
+    }
+
+    @Test
+    fun r7P3_2OrphanOverflowNotificationWithoutPostedPrefsIsCancelledWhenComplete() {
+        val ov = ChatNotificationDeduper.OVERFLOW_CHANNEL_KEY
+        val ovTag = "chat:$ov"
+        // Baseline empty at serverSeq=0.
+        processRawJson(buildSeqSummary(emptyList(), serverSeq = 0L, serverTime = 1_000L))
+
+        // Overflow arrives (35 unread -> top 32 + 1 overflow notification).
+        val burst = (1..35).map { i ->
+            replyObj("Bot$i", i.toString(16).padStart(32, '0'), at = 2_000L + i * 10L, text = "返信$i").put("seq", i.toLong())
+        }
+        processRawJson(buildSeqSummary(burst, serverSeq = 35L, serverTime = 3_000L))
+        assertNotNull("Overflow notification should be shown", shownChats()[ovTag])
+
+        // Simulate crash right after OS notify before `posted` persisted OVERFLOW_CHANNEL_KEY.
+        val prefs = NotificationPrefsStore(app)
+        val state = prefs.getChatDedupState()
+        prefs.saveChatDedupState(state.copy(posted = state.posted - ov), sync = true)
+        assertFalse(ov in prefs.getChatDedupState().posted)
+
+        // Next poll has complete=true (only 1 channel remains unread): orphan chat:__overflow__ MUST be cancelled while remaining channel stays.
+        val remaining = burst.last()
+        val remainingKey = remaining.getString("channelKey")
+        processRawJson(buildSeqSummary(listOf(remaining), serverSeq = 35L, serverTime = 4_000L))
+        assertNull("Orphan chat:__overflow__ must be cancelled once complete=true", shownChats()[ovTag])
+        assertNotNull("Remaining unread channel notification must stay shown", shownChat(remainingKey))
+    }
+
+    @Test
     fun coldStartFailureRetainsTargetAcrossRetryDeliversOnceWithTrustAndNeverLeaksTokenToUrl() {
         // P2-1, P2-2 #1, P3-2, P3-3
         val serverOrigin = "https://deck.example.com:7443"

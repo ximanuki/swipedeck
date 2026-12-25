@@ -1496,6 +1496,143 @@ describe("GET /api/summary chat reply preview & redaction", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("R7 P2-1 SWIPEDECK_LIVE=0 startup (messageLogPath=null) preserves unmutedSeq and does not release muted replies on next live startup", async () => {
+    const dir = makeTempDir();
+    try {
+      const notifyPath = join(dir, "notify-settings.json");
+      const common = {
+        inboxStorePath: join(dir, "inbox.json"),
+        historyStorePath: join(dir, "history.json"),
+        chatReadStatePath: join(dir, "chat-read-state.json"),
+        inboxChannelsPath: join(dir, "inbox-channels.json"),
+        notifySettingsPath: notifyPath,
+      };
+      const mutedBots = ["MutedB1", "MutedB2", "MutedB3"];
+      const app1 = makeApp(common);
+      app1.notifySettings.update({ showPreview: true, mutedAgents: mutedBots });
+
+      // 3 replies across muted bots (seq 1..3) + 1 unread reply on OtherBot (seq 4)
+      for (let i = 0; i < mutedBots.length; i++) {
+        await createReply(app1, app1.token, {
+          agent: mutedBots[i]!,
+          channelId: `ch-r7-m-${i}`,
+          session: `muted-${i}`,
+          reqId: `req-r7-m-${i}`,
+          repId: `rep-r7-m-${i}`,
+          text: `muted-msg-${i + 1}`,
+        });
+      }
+      const otherCh = await createReply(app1, app1.token, {
+        agent: "OtherBot",
+        channelId: "ch-r7-other",
+        session: "other-session",
+        reqId: "req-r7-other",
+        repId: "rep-r7-other",
+        text: "other-unread",
+      });
+
+      // Unmute all 3 muted bots -> unmutedSeq === 4 for each, only OtherBot (1 unread) appears in /api/summary
+      app1.notifySettings.update({ mutedAgents: [] });
+      for (const bot of mutedBots) {
+        expect(app1.notifySettings.unmutedSeqFor(bot)).toBe(4);
+      }
+      const beforeLiveOff = await getSummary(app1);
+      expect(beforeLiveOff.chat?.totalUnread).toBe(1);
+      expect(beforeLiveOff.chat?.channels?.map((c) => c.channelKey)).toEqual([otherCh]);
+
+      // Boot once with liveEnabled: false (SWIPEDECK_LIVE=0 -> messageLogPath === null) using the same dataDir
+      const liveOffApp = makeApp({ ...common, liveEnabled: false });
+      for (const bot of mutedBots) {
+        expect(liveOffApp.notifySettings.unmutedSeqFor(bot)).toBe(4);
+      }
+      const persistedAfterLiveOff = JSON.parse(readFileSync(notifyPath, "utf8")) as { unmutedSeq?: Record<string, number> };
+      expect(persistedAfterLiveOff.unmutedSeq).toEqual({ mutedb1: 4, mutedb2: 4, mutedb3: 4 });
+
+      // Return to normal liveEnabled: true startup -> /api/summary MUST still contain ONLY OtherBot's 1 unread reply
+      const app2 = makeApp(common);
+      const afterLiveBackOn = await getSummary(app2);
+      expect(afterLiveBackOn.chat?.totalUnread).toBe(1);
+      expect(afterLiveBackOn.chat?.serverSeq).toBe(4);
+      expect(afterLiveBackOn.chat?.channels).toHaveLength(1);
+      expect(afterLiveBackOn.chat?.latest).toMatchObject({
+        agent: "OtherBot",
+        channelKey: otherCh,
+        seq: 4,
+        text: "other-unread",
+      });
+      expect(JSON.stringify(afterLiveBackOn.chat)).not.toContain("muted-msg-");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("R7 P3-4 /api/agent/thread (markChannelViewed) persists readSeq so reply 2 after -60m clock rollback is unread 1", async () => {
+    const dir = makeTempDir();
+    const realNow = Date.now;
+    let clock = realNow() + 3_600_000;
+    Date.now = () => clock;
+    try {
+      const app = makeApp({
+        inboxStorePath: join(dir, "inbox.json"),
+        historyStorePath: join(dir, "history.json"),
+        chatReadStatePath: join(dir, "chat-read-state.json"),
+        inboxChannelsPath: join(dir, "inbox-channels.json"),
+        notifySettingsPath: join(dir, "notify-settings.json"),
+      });
+      app.notifySettings.update({ showPreview: true });
+      const browserHeaders = { host: HOST, origin: ORIGIN, "x-swipedeck-token": app.token, "content-type": "application/json" };
+
+      // Reply 1 (seq=1) at T
+      const ch = await createReply(app, app.token, {
+        agent: "ThreadBot",
+        channelId: "ch-r7-thread",
+        session: "スレッド既読",
+        reqId: "req-r7-th-1",
+        repId: "rep-r7-th-1",
+        text: "返信1",
+      });
+      expect((await getSummary(app)).chat?.totalUnread).toBe(1);
+
+      // 5 minutes later, mark read via POST /api/agent/thread (markChannelViewed, NOT /api/agent/read)
+      clock += 5 * 60_000;
+      const viewRes = await app.fetch(
+        new Request(`${ORIGIN}/api/agent/thread`, {
+          method: "POST",
+          headers: browserHeaders,
+          body: JSON.stringify({ agent: "ThreadBot", channel: ch }),
+        }),
+      );
+      expect(viewRes.status).toBe(200);
+      expect(app.chatUnread.readStore.getSeq(ch)).toBe(1);
+      expect((await getSummary(app)).chat).toEqual({ totalUnread: 0, latest: null, serverSeq: 1 });
+
+      // Roll server clock back 60 minutes -> Reply 2 (seq=2) arrives in the same channel
+      clock -= 60 * 60_000;
+      await createReply(app, app.token, {
+        agent: "ThreadBot",
+        channelId: "ch-r7-thread",
+        session: "スレッド既読",
+        reqId: "req-r7-th-2",
+        repId: "rep-r7-th-2",
+        text: "thread既読後の返信2",
+        channelKey: ch,
+      });
+
+      const afterRollback = await getSummary(app);
+      expect(afterRollback.chat?.totalUnread).toBe(1);
+      expect(afterRollback.chat?.serverSeq).toBe(2);
+      expect(afterRollback.chat?.latest).toMatchObject({
+        agent: "ThreadBot",
+        channelKey: ch,
+        seq: 2,
+        text: "thread既読後の返信2",
+      });
+    } finally {
+      Date.now = realNow;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("deep-link router with spaces in bot names and missing cards", () => {
