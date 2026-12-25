@@ -10,6 +10,7 @@
 //     WCAG 2.1 AA >= 4.5:1 contrast, 0px horizontal overflow, >= 44x44px fullscreen targets
 //   - Captures 5 @2x PNGs (IHDR,IDAT,IEND only, Signal-Red <= 0.50%, 0 PII) into .jade/media-fullscreen-shots/
 
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -355,7 +356,7 @@ async function run(): Promise<void> {
   const { server } = startServer({
     host: "127.0.0.1",
     port: 0,
-    demoMode: true,
+    demoMode: true, lexiconPath: null,
     publicDir: join(ROOT, "public"),
     allowedHosts: buildAllowedHosts("127.0.0.1,localhost"),
   });

@@ -3,10 +3,13 @@
 //   (showSaveFilePicker called synchronously inside click gesture before fetch) -> verified Blob fallback
 // - Share priority: Android FileProvider bridge -> Web Share API Level 2 (files) ->
 //   desktop raster image clipboard PNG copy (Promise passed to ClipboardItem to preserve gesture)
-// - Silent on user cancellation (AbortError / Android cancelled); explicit error on failures.
+// - Silent on user cancellation (AbortError / Android cancelled); explicit error with a short reason on failures.
+// - Inside the Android app only the native bridge is used: a WebView drops blob: downloads and image
+//   clipboard writes without an error, so those paths would report a save that never happened.
 
+import { isAndroidApp } from "./android-app";
 import {
-  mimeToExtension,
+  DOWNLOAD_LENGTH_HEADER,
   parseContentDispositionFilename,
   type ResolvedDownloadTarget,
   safeDownloadFilename,
@@ -45,6 +48,9 @@ export interface FileSystemWritableLike {
 export interface FileSystemFileHandleLike {
   name?: string;
   createWritable(): Promise<FileSystemWritableLike>;
+  getFile?(): Promise<{ size: number; lastModified: number }>;
+  /** Chromium only. */
+  remove?(): Promise<void>;
 }
 
 type ShowSaveFilePickerFn = (options?: SaveFilePickerOptions) => Promise<FileSystemFileHandleLike>;
@@ -56,18 +62,108 @@ interface MediaActionWindow {
   location?: { origin?: string };
 }
 
+/** Why a save or a share failed, in the few kinds worth telling apart on screen (never a URL or a path). */
+export type ShareFailReason =
+  | "network"
+  | "noSpace"
+  | "unsupported"
+  | "tooLarge"
+  | "missing"
+  /** The viewer closed before a browser's share sheet could open. */
+  | "closed"
+  | "other";
+export type MediaFailReason =
+  | ShareFailReason
+  // The rest is about where a file is saved: a share has no such place.
+  | "destination"
+  /** The save failed and the file it was replacing could not be put back. */
+  | "restore"
+  /** The screen for choosing where to save is already open. */
+  | "pickerBusy";
+
 export type SaveMediaOutcome =
   | { status: "saved"; filename: string }
   | { status: "saved-fallback"; filename: string }
   | { status: "cancelled" }
-  | { status: "error" };
+  /** Android app v0.5.0 or earlier: it cannot save or share at all. */
+  | { status: "update-app" }
+  | { status: "error"; reason: MediaFailReason };
 
 export type ShareMediaOutcome =
   | { status: "shared" }
   | { status: "share-sheet-opened" }
   | { status: "copied-image" }
   | { status: "cancelled" }
-  | { status: "error" };
+  | { status: "update-app" }
+  /** `null`: the app gave a reason that only makes sense for a save. */
+  | { status: "error"; reason: ShareFailReason | null };
+
+const failed = <R extends MediaFailReason | null>(reason: R): { status: "error"; reason: R } => ({ status: "error", reason });
+
+function httpFailReason(status: number): ShareFailReason {
+  if (status === 404 || status === 410) return "missing";
+  return status === 413 ? "tooLarge" : "network";
+}
+
+/** Maps the code the Android app reports (AndroidMediaBridge.kt) to a reason; unknown codes stay generic. */
+export function androidFailReason(code: string): MediaFailReason {
+  const http = /^http-(\d{3})$/.exec(code);
+  if (http) return httpFailReason(Number(http[1]));
+  switch (code) {
+    case "io-error":
+      return "network";
+    case "destination-error":
+    case "picker-unavailable":
+    case "invalid-target-uri":
+      return "destination";
+    case "no-space":
+      return "noSpace";
+    case "invalid-url":
+    case "redirect-blocked":
+    case "cross-origin-blocked":
+      return "unsupported";
+    case "too-large":
+      return "tooLarge";
+    case "restore-failed":
+      return "restore";
+    case "picker-busy":
+      return "pickerBusy";
+    default:
+      return "other";
+  }
+}
+
+/** The same for a share, where a word about the place to save would only confuse. */
+export function androidShareFailReason(code: string): ShareFailReason | null {
+  const reason = androidFailReason(code);
+  if (reason === "destination" || reason === "restore" || reason === "pickerBusy") return null;
+  return code === "picker-interrupted" ? null : reason;
+}
+
+/**
+ * A save / share button stays busy until the result is here: a second request beside the first one would
+ * open a second picker or save the file twice. Only when nothing at all is heard for this long (no answer
+ * from the Android app, no more bytes from the server in a browser) does the button come back, so that an
+ * answer that never comes (app v0.6.0 dropped some requests) does not leave it dead for good. Counted
+ * while the page is on screen; a result that comes later is still announced.
+ */
+export const BUSY_RELEASE_MS = 10 * 60_000;
+
+/** Calls `fn` once after `ms` of uninterrupted visibility. Returns a function that stops waiting. */
+export function afterVisible(ms: number, fn: () => void): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stop = () => {
+    clearTimeout(timer);
+    document.removeEventListener("visibilitychange", arm);
+  };
+  const arm = () => {
+    clearTimeout(timer);
+    if (document.visibilityState !== "hidden") timer = setTimeout(() => { stop(); fn(); }, ms);
+  };
+  document.addEventListener("visibilitychange", arm);
+  arm();
+  return stop;
+}
 
 interface PendingBridgeEntry {
   resolve: (payload: AndroidMediaCallbackPayload) => void;
@@ -244,29 +340,11 @@ function invokeAndroidMediaBridge(
   url: string,
   suggestedName: string,
   mime: string,
-  signal?: AbortSignal,
 ): Promise<AndroidMediaCallbackPayload> {
-  if (signal?.aborted) {
-    return Promise.resolve({ status: "cancelled", detail: "" });
-  }
   installAndroidCallbackReceiver(win);
   const requestId = nextMediaRequestId();
   return new Promise<AndroidMediaCallbackPayload>((resolve) => {
-    const cleanup = () => {
-      pendingBridgeRequests.delete(requestId);
-      signal?.removeEventListener("abort", onAbort);
-    };
-    const onAbort = () => {
-      cleanup();
-      resolve({ status: "cancelled", detail: "" });
-    };
-    pendingBridgeRequests.set(requestId, {
-      resolve: (payload) => {
-        cleanup();
-        resolve(payload);
-      },
-    });
-    signal?.addEventListener("abort", onAbort, { once: true });
+    pendingBridgeRequests.set(requestId, { resolve });
     try {
       if (kind === "save") {
         bridge.saveMedia(requestId, url, suggestedName, mime);
@@ -274,14 +352,15 @@ function invokeAndroidMediaBridge(
         bridge.shareMedia(requestId, url, suggestedName, mime);
       }
     } catch {
-      cleanup();
+      pendingBridgeRequests.delete(requestId);
       resolve({ status: "error", detail: "bridge-throw" });
     }
   });
 }
 
-/** Clears any leaked bridge callbacks (for test teardown). */
+/** Ends every request still waiting for the app, as cancelled (for test teardown). */
 export function clearPendingMediaBridgeRequests(): void {
+  for (const entry of pendingBridgeRequests.values()) entry.resolve({ status: "cancelled", detail: "" });
   pendingBridgeRequests.clear();
 }
 
@@ -319,7 +398,7 @@ function probeWebShareFiles(filename: string, mime: string): boolean {
   }
 }
 
-export type ShareMode = "android" | "web-share" | "clipboard-image" | "none";
+export type ShareMode = "android" | "app-update" | "web-share" | "clipboard-image" | "none";
 
 /**
  * Determines the active share mode for an asset. Returns `"none"` when sharing is not
@@ -330,10 +409,15 @@ export function resolveShareMode(
   target: ResolvedDownloadTarget | null | undefined,
 ): ShareMode {
   if (!asset || !target) return "none";
-  const bridge = getAndroidMediaBridge();
-  if (bridge && isBridgeSupportedHref(target.href)) {
-    return "android";
+  if (getAndroidMediaBridge()) {
+    return isBridgeSupportedHref(target.href) ? "android" : "none";
   }
+  const mode = webShareMode(asset, target);
+  // An older app keeps the button where it was, but tapping it says to update instead of failing.
+  return mode !== "none" && isAndroidApp() ? "app-update" : mode;
+}
+
+function webShareMode(asset: MediaAsset, target: ResolvedDownloadTarget): "web-share" | "clipboard-image" | "none" {
   const mime = resolveAssetMime(asset, target.filename);
   if (probeWebShareFiles(target.filename, mime)) {
     return "web-share";
@@ -383,91 +467,163 @@ async function openSavePickerSafely(
 }
 
 /**
+ * Told `true` whenever an answer is due (a request was made, or a piece of the file arrived and the next
+ * one is awaited) and `false` once everything asked for is here.
+ */
+export type WaitListener = (waiting: boolean) => void;
+
+const wholeNumber = (value: string | null | undefined): number | null =>
+  /^\d+$/.test(value?.trim() ?? "") ? Number(value) : null;
+
+/**
+ * The size the received file must have. A connection cut half way can look like a normal end, so the
+ * server names the whole size itself; `Content-Length` stands in for a server older than that, unless
+ * the body was compressed on the way. `null` when neither is there (a `blob:` / `data:` file, or an
+ * older server behind a relay that drops the length): such a file cannot be checked and is accepted,
+ * otherwise nothing could be saved there at all.
+ */
+export function expectedLength(headers: Headers | undefined): number | null {
+  const whole = wholeNumber(headers?.get(DOWNLOAD_LENGTH_HEADER));
+  if (whole !== null) return whole;
+  return headers?.get("content-encoding") ? null : wholeNumber(headers?.get("content-length"));
+}
+
+type Received =
+  | { status: "received"; blob: Blob; headers: Headers | undefined }
+  | { status: "error"; reason: ShareFailReason };
+
+/** Fetches a media file and hands it over only when all of it arrived. Giving up by `signal` is a failure, "closed". */
+async function receiveMedia(href: string, opts: { signal?: AbortSignal; onWait?: WaitListener } = {}): Promise<Received> {
+  const { signal, onWait } = opts;
+  onWait?.(true);
+  try {
+    const res = await fetch(href, { credentials: "same-origin", cache: "no-store", signal });
+    // Only 200 carries the whole file. A 206 is a part of it, and its Content-Length is that of the part.
+    if (res.status !== 200) return failed(httpFailReason(res.status));
+    const blob = await readBody(res, () => onWait?.(true));
+    if (signal?.aborted) return failed("closed");
+    const size = expectedLength(res.headers);
+    if (size !== null && size !== blob.size) return failed("network");
+    return { status: "received", blob, headers: res.headers };
+  } catch {
+    return failed(signal?.aborted ? "closed" : "network");
+  } finally {
+    onWait?.(false);
+  }
+}
+
+/**
+ * The name a browser saves or shares the file under: the one on screen. The server keeps one copy of the same
+ * content, under the name it came with first (perhaps on another card): its word counts only for a file
+ * without a name.
+ */
+function givenName(target: ResolvedDownloadTarget, headers: Headers | undefined, mime: string): string {
+  const type = mime || headers?.get("content-type");
+  const answered = target.unnamed ? parseContentDispositionFilename(headers?.get("content-disposition"), type) : null;
+  return answered ?? safeDownloadFilename(target.filename, type);
+}
+
+async function readBody(res: Response, onBytes: () => void): Promise<Blob> {
+  const reader = res.body?.getReader();
+  if (!reader) return res.blob();
+  const parts: BlobPart[] = [];
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value as BlobPart);
+    onBytes();
+  }
+  return new Blob(parts, { type: res.headers?.get("content-type") ?? "" });
+}
+
+/**
+ * A save that fails after the picker leaves the new, empty file the browser made for it. Only that one
+ * is removed: still empty, and changed after the picker opened. Browsers that cannot remove a file keep it.
+ */
+async function removeNewEmptyFile(handle: FileSystemFileHandleLike, pickerOpenedAt: number): Promise<void> {
+  if (typeof handle.remove !== "function" || typeof handle.getFile !== "function") return;
+  try {
+    const file = await handle.getFile();
+    if (file.size === 0 && file.lastModified >= pickerOpenedAt) await handle.remove();
+  } catch {
+    /* the failure itself is what gets reported */
+  }
+}
+
+/**
  * Saves the validated media target using the strongest available mechanism:
  * 1. Android SAF native bridge (`window.SwipedeckMedia.saveMedia`)
  * 2. File System Access API (`window.showSaveFilePicker` called BEFORE `fetch`)
  * 3. Verified `fetch` -> `Blob` -> `<a download>` fallback
+ * A save always runs to its end; only the user cancels it, in the picker.
  */
 export async function saveMediaAsset(
   target: ResolvedDownloadTarget,
-  opts: { mime?: string | null; signal?: AbortSignal } = {},
+  opts: { mime?: string | null; onWait?: WaitListener } = {},
 ): Promise<SaveMediaOutcome> {
   const win = getActionWindow();
   const mime = normalizeBaseMime(opts.mime) || resolveAssetMime(null, target.filename);
-  const signal = opts.signal;
+  const onWait = opts.onWait;
 
   // 1. Android WebView native SAF bridge
-  const bridge = getAndroidMediaBridge(win);
-  if (win && bridge && isBridgeSupportedHref(target.href)) {
+  if (win && isAndroidApp(win)) {
+    const bridge = getAndroidMediaBridge(win);
+    if (!bridge) return { status: "update-app" };
+    if (!isBridgeSupportedHref(target.href)) return failed("unsupported");
     const absUrl = toAbsoluteSameOriginUrl(target.href, win);
-    const res = await invokeAndroidMediaBridge(win, bridge, "save", absUrl, target.filename, mime, signal);
+    onWait?.(true);
+    const res = await invokeAndroidMediaBridge(win, bridge, "save", absUrl, target.filename, mime);
     if (res.status === "saved") {
       return { status: "saved", filename: res.detail || target.filename };
     }
     if (res.status === "cancelled") {
       return { status: "cancelled" };
     }
-    return { status: "error" };
+    return failed(androidFailReason(res.detail));
   }
 
   // 2. Desktop File System Access API: MUST invoke showSaveFilePicker before any await fetch
   if (win && typeof win.showSaveFilePicker === "function") {
+    const pickerOpenedAt = Date.now();
     let handle: FileSystemFileHandleLike;
     try {
       handle = await openSavePickerSafely(win.showSaveFilePicker.bind(win), target.filename, mime);
     } catch (err) {
       if (isAbortError(err)) return { status: "cancelled" };
-      return { status: "error" };
+      return failed("destination");
     }
-    if (signal?.aborted) return { status: "cancelled" };
 
-    let blob: Blob;
-    try {
-      const res = await fetch(target.href, { credentials: "same-origin", cache: "no-store", signal });
-      if (!res.ok) return { status: "error" };
-      blob = await res.blob();
-    } catch (err) {
-      if (signal?.aborted || isAbortError(err)) return { status: "cancelled" };
-      return { status: "error" };
+    const got = await receiveMedia(target.href, { onWait });
+    if (got.status !== "received") {
+      await removeNewEmptyFile(handle, pickerOpenedAt);
+      return got;
     }
-    if (signal?.aborted) return { status: "cancelled" };
 
     let writable: FileSystemWritableLike | null = null;
     try {
       writable = await handle.createWritable();
-      await writable.write(blob);
+      await writable.write(got.blob);
       await writable.close();
-      writable = null;
-    } catch (err) {
-      if (writable) {
-        try {
-          if (typeof writable.abort === "function") await writable.abort();
-          else await writable.close();
-        } catch {
-          /* ignore */
-        }
+    } catch {
+      // Never close() here: that would put the half-written data in place of the picked file.
+      try {
+        await writable?.abort?.();
+      } catch {
+        /* ignore */
       }
-      if (signal?.aborted || isAbortError(err)) return { status: "cancelled" };
-      return { status: "error" };
+      await removeNewEmptyFile(handle, pickerOpenedAt);
+      return failed("destination");
     }
     const savedName = handle.name?.trim() || target.filename;
     return { status: "saved", filename: savedName };
   }
 
-  // 3. Fallback (Safari / Firefox / Android Chrome PWA): fetch first, verify HTTP 200, then Blob download
-  try {
-    const res = await fetch(target.href, { credentials: "same-origin", cache: "no-store", signal });
-    if (!res.ok) return { status: "error" };
-    const headerName = parseContentDispositionFilename(res.headers?.get("content-disposition"), mime || res.headers?.get("content-type"));
-    const finalName = headerName || target.filename;
-    const blob = await res.blob();
-    if (signal?.aborted) return { status: "cancelled" };
-    triggerBlobDownload(blob, finalName);
-    return { status: "saved-fallback", filename: finalName };
-  } catch (err) {
-    if (signal?.aborted || isAbortError(err)) return { status: "cancelled" };
-    return { status: "error" };
-  }
+  // 3. Fallback (Safari / Firefox / Android Chrome PWA): fetch first, verify it arrived whole, then Blob download
+  const got = await receiveMedia(target.href, { onWait });
+  if (got.status !== "received") return got;
+  const finalName = givenName(target, got.headers, mime);
+  triggerBlobDownload(got.blob, finalName);
+  return { status: "saved-fallback", filename: finalName };
 }
 
 /** Converts JPEG/WEBP/GIF/AVIF/etc. image blobs to `image/png` via Canvas for universal ClipboardItem support. */
@@ -529,44 +685,44 @@ function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
  * 1. Android FileProvider bridge (`window.SwipedeckMedia.shareMedia`)
  * 2. Web Share API Level 2 (`navigator.canShare({ files })` -> `navigator.share({ files, title })`)
  * 3. Desktop raster image copy (`navigator.clipboard.write([new ClipboardItem({ "image/png": pngBlobPromise })])`)
+ * `signal` gives up a Web Share whose sheet has not opened yet, which then fails as "closed"; nothing
+ * else is cut short. "cancelled" is only ever the user's own doing, in the share sheet.
  */
 export async function shareMediaAsset(
   asset: MediaAsset,
   target: ResolvedDownloadTarget,
-  opts: { signal?: AbortSignal } = {},
+  opts: { signal?: AbortSignal; onWait?: WaitListener } = {},
 ): Promise<ShareMediaOutcome> {
   const win = getActionWindow();
-  const signal = opts.signal;
+  const { signal, onWait } = opts;
   const mime = resolveAssetMime(asset, target.filename);
   const mode = resolveShareMode(asset, target);
 
-  if (mode === "none") {
-    return { status: "error" };
-  }
+  if (mode === "none") return failed("unsupported");
+  if (mode === "app-update") return { status: "update-app" };
 
   // 1. Android FileProvider native share sheet
   if (mode === "android") {
     const bridge = getAndroidMediaBridge(win);
-    if (!win || !bridge) return { status: "error" };
+    if (!win || !bridge) return failed("other");
     const absUrl = toAbsoluteSameOriginUrl(target.href, win);
-    const res = await invokeAndroidMediaBridge(win, bridge, "share", absUrl, target.filename, mime, signal);
+    onWait?.(true);
+    const res = await invokeAndroidMediaBridge(win, bridge, "share", absUrl, target.filename, mime);
     if (res.status === "shared") return { status: "share-sheet-opened" };
     if (res.status === "cancelled") return { status: "cancelled" };
-    return { status: "error" };
+    return failed(androidShareFailReason(res.detail));
   }
 
   // 3. Desktop Chrome/etc. image copy: MUST pass Promise directly into ClipboardItem synchronously in click gesture!
   if (mode === "clipboard-image") {
+    let reason: ShareFailReason = "other";
     const pngBlobPromise = (async (): Promise<Blob> => {
-      const res = await fetch(target.href, { credentials: "same-origin", cache: "no-store", signal });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const blob = await res.blob();
-      if (signal?.aborted) {
-        const abortErr = new Error("Aborted");
-        abortErr.name = "AbortError";
-        throw abortErr;
+      const got = await receiveMedia(target.href, { onWait });
+      if (got.status !== "received") {
+        reason = got.reason;
+        throw new Error("The image did not arrive");
       }
-      return convertImageBlobToPng(blob);
+      return convertImageBlobToPng(got.blob);
     })();
     // Prevent unhandled rejection warning if clipboard.write fails before awaiting the promise
     pngBlobPromise.catch(() => {});
@@ -575,35 +731,27 @@ export async function shareMediaAsset(
       const item = new ClipboardItem({ "image/png": pngBlobPromise });
       await navigator.clipboard.write([item]);
       await pngBlobPromise;
-      if (signal?.aborted) return { status: "cancelled" };
       return { status: "copied-image" };
     } catch (err) {
-      if (signal?.aborted || isAbortError(err)) return { status: "cancelled" };
-      return { status: "error" };
+      return isAbortError(err) ? { status: "cancelled" } : failed(reason);
     }
   }
 
   // 2. Web Share API Level 2 (files)
+  const got = await receiveMedia(target.href, { signal, onWait });
+  if (got.status !== "received") return got;
   try {
-    const res = await fetch(target.href, { credentials: "same-origin", cache: "no-store", signal });
-    if (!res.ok) return { status: "error" };
-    const headerName = parseContentDispositionFilename(res.headers?.get("content-disposition"), mime || res.headers?.get("content-type"));
-    const safeName = headerName || target.filename;
-    const blob = await res.blob();
-    if (signal?.aborted) return { status: "cancelled" };
-
-    const effectiveMime = normalizeBaseMime(blob.type) || mime || "application/octet-stream";
-    const ext = mimeToExtension(effectiveMime);
-    const shareFilename = safeDownloadFilename(safeName, effectiveMime || ext);
-    const file = new File([blob], shareFilename, { type: effectiveMime });
-    const shareData = { files: [file], title: shareFilename };
+    const safeName = givenName(target, got.headers, mime);
+    const effectiveMime = normalizeBaseMime(got.blob.type) || mime || "application/octet-stream";
+    const file = new File([got.blob], safeName, { type: effectiveMime });
+    const shareData = { files: [file], title: safeName };
     if (!navigator.canShare?.(shareData)) {
-      return { status: "error" };
+      return failed("unsupported");
     }
     await navigator.share(shareData);
     return { status: "shared" };
   } catch (err) {
-    if (signal?.aborted || isAbortError(err)) return { status: "cancelled" };
-    return { status: "error" };
+    // AbortError here is the user closing the share sheet.
+    return isAbortError(err) ? { status: "cancelled" } : failed("other");
   }
 }

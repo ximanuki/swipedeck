@@ -1,13 +1,26 @@
 // Unified lightweight summary builder for `GET /api/summary`.
 // Consumed by the Android app (notifications / widget) and the Web UI live monitor.
 
-import type { Card, SummaryActiveWork, SummaryCardSource, SummaryResponse, SummaryTopCard } from "../shared/types";
+import type {
+  Card,
+  SummaryActiveWork,
+  SummaryCardSource,
+  SummaryPending,
+  SummaryPendingCard,
+  SummaryResponse,
+  SummaryTopCard,
+} from "../shared/types";
 import { buildSandboxDeck } from "./sandbox-deck";
 
 export const SUMMARY_TOP_CARDS_MAX = 5;
 export const SUMMARY_ACTIVE_WORK_MAX = 8;
 export const SUMMARY_ASK_MAX = 120;
 export const SUMMARY_URGENT_WINDOW_MS = 60_000;
+/**
+ * Size limit of the `pending` list. Android apps, v0.5.0 and v0.6.0 included, read at most 128 KiB of
+ * this response and drop a longer one, notifications with it; half is left for everything else.
+ */
+export const SUMMARY_PENDING_MAX_BYTES = 64 * 1024;
 
 /** Synthetic active-work entries returned in demo mode using existing demo bots. */
 export const DEMO_ACTIVE_WORK: readonly SummaryActiveWork[] = [
@@ -210,12 +223,46 @@ export function toSummaryTopCard(
   };
 }
 
+/**
+ * The ids of all pending cards, each with its text while there is room. Room is given out from the end
+ * of the queue, where new inbox cards arrive, so the oldest cards are the first to go without text.
+ */
+export function buildSummaryPending(cards: readonly Card[], opts: { complete?: boolean; showPreview?: boolean } = {}): SummaryPending {
+  const bytes = (v: unknown) => Buffer.byteLength(JSON.stringify(v), "utf8") + 1;
+  const kept: { card: Card; entry: SummaryPendingCard }[] = [];
+  let room = SUMMARY_PENDING_MAX_BYTES;
+  for (let i = cards.length - 1; i >= 0; i--) {
+    const card = cards[i]!;
+    const entry: SummaryPendingCard = {
+      id: card.id,
+      bot: card.botName,
+      ...(card.risk?.irreversible === true ? { irreversible: true as const } : {}),
+      ...(typeof card.expiresAt === "number" && Number.isFinite(card.expiresAt) ? { expiresAt: card.expiresAt } : {}),
+    };
+    room -= bytes(entry);
+    if (room < 0) break;
+    kept.push({ card, entry });
+  }
+  const complete = opts.complete !== false && kept.length === cards.length;
+  if (opts.showPreview !== false) {
+    for (const { card, entry } of kept) {
+      const { title, ask } = toSummaryTopCard(card, 0);
+      room -= bytes({ title, ask });
+      if (room < 0) break;
+      Object.assign(entry, { title, ask });
+    }
+  }
+  return { cards: kept.map((k) => k.entry).reverse(), complete };
+}
+
 export interface BuildSummaryOptions {
   cards: readonly Card[];
+  /** False when a card source did not answer, so `cards` may lack some that are still pending. */
+  complete?: boolean;
   activeWork?: readonly SummaryActiveWork[];
   serverTime?: number;
   demo?: boolean;
-  /** Q6: when false, mask `topCards[].title` and `topCards[].ask` to empty strings for lock-screen privacy. */
+  /** Q6: when false, mask `topCards[].title` and `topCards[].ask` to empty strings for lock-screen privacy (`pending` leaves them out). */
   showPreview?: boolean;
   /** Optional map of `card.id -> updatedAt` (e.g. from GenericInbox). */
   updatedAtByCardId?: ReadonlyMap<string, number>;
@@ -251,6 +298,7 @@ export function buildSummary(opts: BuildSummaryOptions): SummaryResponse {
     pendingCount: opts.cards.length,
     urgentCount,
     topCards,
+    pending: buildSummaryPending(opts.cards, { complete: opts.complete, showPreview }),
     activeWork,
     serverTime,
   };

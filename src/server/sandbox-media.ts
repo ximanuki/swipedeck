@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
-import { contentDispositionAttachment, isDownloadRequested } from "../shared/media-download";
+import { contentDispositionAttachment, downloadLengthHeader, isDownloadRequested } from "../shared/media-download";
 import { parseRange, SECURITY_HEADERS } from "./security";
 
 interface SandboxMediaSpec {
@@ -540,6 +540,6 @@ export function serveSandboxMedia(id: string, req: Request, publicDir: string): 
   }
   return new Response(isHead ? null : Buffer.from(spec.body), {
     status: 200,
-    headers: { ...headers, "Content-Length": String(size) },
+    headers: { ...headers, "Content-Length": String(size), ...downloadLengthHeader(download, size) },
   });
 }

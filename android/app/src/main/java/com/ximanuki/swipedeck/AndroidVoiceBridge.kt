@@ -9,16 +9,19 @@ import android.speech.RecognizerIntent
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import org.json.JSONObject
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 
 /**
  * Origin-checked `@JavascriptInterface` bridge exposed as `window.SwipedeckAndroid`.
  *
- * Every privileged action (`startVoice`, `stopVoice`, `setThemeMode`) verifies on the main thread
+ * Every action, and `getAppVersion`, verifies on the main thread
  * that the WebView's active document URL strictly matches the configured SWIPEDECK server origin
  * before invoking any Android capability.
  */
 class AndroidVoiceBridge(
     private val context: Context,
+    private val appVersion: String = "",
     private val webViewProvider: () -> WebView?,
     private val configuredServerUrlProvider: () -> String?,
     private val onLaunchVoiceIntent: (lang: String) -> Unit,
@@ -36,6 +39,21 @@ class AndroidVoiceBridge(
             PackageManager.MATCH_DEFAULT_ONLY,
         )
         return resolved.isNotEmpty()
+    }
+
+    /**
+     * This app's version name, or `""` when the calling document is not the configured server.
+     * JavaScript calls arrive on the WebView's bridge thread while `WebView.getUrl()` is main-thread
+     * only, so the check hops there; a busy main thread must not hang the page, hence the timeout.
+     */
+    @JavascriptInterface
+    fun getAppVersion(): String {
+        val read = FutureTask {
+            val url = webViewProvider()?.url
+            if (OriginGuard.isSameOrigin(url, configuredServerUrlProvider())) appVersion else ""
+        }
+        if (Looper.myLooper() == mainHandler.looper) read.run() else mainHandler.post(read)
+        return runCatching { read.get(VERSION_READ_TIMEOUT_MS, TimeUnit.MILLISECONDS) }.getOrDefault("")
     }
 
     @JavascriptInterface
@@ -100,6 +118,7 @@ class AndroidVoiceBridge(
 
     companion object {
         const val JS_INTERFACE_NAME = "SwipedeckAndroid"
+        private const val VERSION_READ_TIMEOUT_MS = 1_000L
         private val langRegex = Regex("^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$")
 
         fun sanitizeLang(raw: String?): String {

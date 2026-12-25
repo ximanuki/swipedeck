@@ -5,10 +5,11 @@
 
 import { resolveDownloadTarget, type ResolvedDownloadTarget } from "../shared/media-download";
 import type { Card, ChoiceOption, Direction, MediaAsset, MediaKind } from "../shared/types";
-import { showCopyToast } from "./clipboard";
+import { fileNameNodes } from "./clipboard";
 import { clampComparePct, comparableImages, createComparePairBar, createCompareSlider, resetCompareDrag, resolveComparePair } from "./compare-slider";
 import { t } from "./i18n";
-import { resolveAssetMime, resolveShareMode, saveMediaAsset, shareMediaAsset } from "./media-actions";
+import { resolveShareMode } from "./media-actions";
+import { isMediaBusy, onMediaJobsChange, saveMedia, shareMedia } from "./media-jobs";
 
 /** Landscape visual media (aspect > 1.25) on a portrait viewport is rotated 90° to fill the screen. */
 export const ROTATE_ASPECT = 1.25;
@@ -691,10 +692,8 @@ export class FullscreenController {
   private ghostClickArmed = false;
   private currentActionTarget: ResolvedDownloadTarget | null = null;
   private currentActionAsset: MediaAsset | null = null;
-  private mediaActionSeq = 0;
-  private mediaActionAbort: AbortController | null = null;
-  private saveBusy = false;
-  private shareBusy = false;
+  /** Gives up browser shares whose sheet has not opened yet (announced as failed); replaced each time the viewer closes. */
+  private untilClosed = new AbortController();
   rotated = false;
   onSlideChange?: () => void;
   onClose?: () => void;
@@ -802,16 +801,17 @@ export class FullscreenController {
       isolateControlEvents(this.els.shareBtn);
       this.els.shareBtn.addEventListener("click", (e) => {
         e.stopPropagation();
-        void this.handleShareClick();
+        this.handleShareClick();
       });
     }
     if (this.els.downloadBtn) {
       isolateControlEvents(this.els.downloadBtn);
       this.els.downloadBtn.addEventListener("click", (e) => {
         e.stopPropagation();
-        void this.handleDownloadClick();
+        this.handleDownloadClick();
       });
     }
+    onMediaJobsChange(() => this.syncMediaBusy());
     this.els.pdfPrevBtn?.addEventListener("click", (e) => {
       e.stopPropagation();
       this.prevPdfPage();
@@ -1423,7 +1423,6 @@ export class FullscreenController {
   private renderSlide(): void {
     const card = this.card;
     if (!card) return;
-    this.cancelPendingMediaActions();
     const media = card.media[this.index];
     const total = card.media.length;
     const cmpImgs = comparableImages(card.media);
@@ -1494,7 +1493,7 @@ export class FullscreenController {
       this.els.counter.hidden = false;
       this.els.kindBadge.textContent = t("fullscreen.compare");
       this.els.kindBadge.hidden = false;
-      this.els.title.textContent = `${before.name} ↔ ${after.name}`;
+      this.showNames(before.name, after.name);
       this.els.rotateBtn.hidden = true;
       this.els.hint.textContent = t("fullscreen.hintCompare");
       this.els.root.dataset.index = String(this.index);
@@ -1519,7 +1518,7 @@ export class FullscreenController {
         this.els.counter.hidden = false;
         this.els.kindBadge.textContent = mediaKindLabel(media.kind);
         this.els.kindBadge.hidden = false;
-        this.els.title.textContent = media.name;
+        this.showNames(media.name);
         this.els.rotateBtn.hidden = false;
         this.els.hint.textContent = t("fullscreen.pdfHint");
         this.openPdfSlide(media);
@@ -1552,7 +1551,7 @@ export class FullscreenController {
         this.els.counter.hidden = false;
         this.els.kindBadge.textContent = mediaKindLabel(media.kind);
         this.els.kindBadge.hidden = false;
-        this.els.title.textContent = media.name;
+        this.showNames(media.name);
         this.els.rotateBtn.hidden = !canRotate;
         this.els.hint.textContent = total > 1 ? t("fullscreen.hintMulti") : canRotate ? t("fullscreen.hintRotate") : t("fullscreen.hintClose");
       }
@@ -1565,6 +1564,7 @@ export class FullscreenController {
       this.els.root.dataset.mediaKind = "text";
       this.els.counter.hidden = true;
       this.els.kindBadge.hidden = true;
+      delete this.els.title.dataset.names;
       this.els.title.textContent = `#${card.itemNumber} ${card.title}`;
       this.els.rotateBtn.hidden = true;
       this.els.hint.textContent = t("fullscreen.hintText");
@@ -1589,6 +1589,19 @@ export class FullscreenController {
     this.scheduleLayoutRefresh();
   }
 
+  /** The file on screen (or the two compared). A long name loses its middle, never its extension. */
+  private showNames(...names: string[]): void {
+    this.els.title.dataset.names = String(names.length);
+    this.els.title.replaceChildren(...names.flatMap((name, i) => {
+      const [between, whole] = [document.createElement("span"), document.createElement("span")];
+      between.className = "ct-keep";
+      between.textContent = " ↔ ";
+      whole.className = "fs-name";
+      whole.append(...fileNameNodes(name));
+      return i ? [between, whole] : [whole];
+    }));
+  }
+
   private activeDownloadAsset(): MediaAsset | null {
     if (!this.card) return null;
     if (this.compareMode) {
@@ -1601,116 +1614,46 @@ export class FullscreenController {
     return this.currentMedia;
   }
 
-  private setMediaActionBusy(kind: "save" | "share", busy: boolean): void {
-    if (kind === "save") this.saveBusy = busy;
-    else this.shareBusy = busy;
-    const btn = kind === "save" ? this.els.downloadBtn : this.els.shareBtn;
-    if (!btn) return;
-    btn.disabled = busy;
-    if (busy) btn.setAttribute("aria-busy", "true");
-    else btn.removeAttribute("aria-busy");
-  }
-
-  private cancelPendingMediaActions(): void {
-    this.mediaActionSeq += 1;
-    if (this.mediaActionAbort) {
-      try {
-        this.mediaActionAbort.abort();
-      } catch {
-        /* ignore */
-      }
-      this.mediaActionAbort = null;
+  /** The buttons follow the file on screen: held while that file is still being saved or shared. */
+  private syncMediaBusy(): void {
+    const href = this.currentActionTarget?.href;
+    for (const [btn, kind] of [[this.els.downloadBtn, "save"], [this.els.shareBtn, "share"]] as const) {
+      if (!btn) continue;
+      const busy = !!href && isMediaBusy(href, kind);
+      btn.disabled = busy;
+      if (busy) btn.setAttribute("aria-busy", "true");
+      else btn.removeAttribute("aria-busy");
+      const label = kind === "save"
+        ? t(busy ? "fullscreen.downloadBusy" : "fullscreen.download")
+        : t(busy ? "fullscreen.shareBusy" : "fullscreen.share");
+      btn.setAttribute("aria-label", label);
+      btn.setAttribute("title", label);
     }
-    this.setMediaActionBusy("save", false);
-    this.setMediaActionBusy("share", false);
   }
 
-  private async handleDownloadClick(): Promise<void> {
-    if (!this.isOpen || this.saveBusy || this.shareBusy) return;
+  private handleDownloadClick(): void {
+    const target = this.currentActionTarget;
+    if (!this.isOpen || !target || isMediaBusy(target.href)) return;
+    void saveMedia(this.currentActionAsset, target);
+    this.updateLayoutMetrics();
+  }
+
+  private handleShareClick(): void {
     const target = this.currentActionTarget;
     const asset = this.currentActionAsset;
-    if (!target) return;
-
-    const seq = ++this.mediaActionSeq;
-    const ac = typeof AbortController === "function" ? new AbortController() : null;
-    this.mediaActionAbort = ac;
-    this.setMediaActionBusy("save", true);
+    if (!this.isOpen || !target || !asset || isMediaBusy(target.href)) return;
+    void shareMedia(asset, target, this.untilClosed.signal);
     this.updateLayoutMetrics();
-
-    try {
-      const result = await saveMediaAsset(target, {
-        mime: resolveAssetMime(asset, target.filename),
-        signal: ac?.signal,
-      });
-      if (seq !== this.mediaActionSeq || !this.isOpen) return;
-      if (result.status === "saved") {
-        showCopyToast(t("fullscreen.saved", { name: result.filename }));
-      } else if (result.status === "saved-fallback") {
-        showCopyToast(t("fullscreen.savedToDownloads", { name: result.filename }));
-      } else if (result.status === "error") {
-        showCopyToast(t("fullscreen.saveFailed"));
-      }
-      // status === "cancelled": silent (no toast, no error)
-    } catch {
-      if (seq !== this.mediaActionSeq || !this.isOpen) return;
-      showCopyToast(t("fullscreen.saveFailed"));
-    } finally {
-      if (this.mediaActionAbort === ac) this.mediaActionAbort = null;
-      if (seq === this.mediaActionSeq) this.setMediaActionBusy("save", false);
-    }
-  }
-
-  private async handleShareClick(): Promise<void> {
-    if (!this.isOpen || this.saveBusy || this.shareBusy) return;
-    const target = this.currentActionTarget;
-    const asset = this.currentActionAsset;
-    if (!target || !asset) return;
-
-    const seq = ++this.mediaActionSeq;
-    const ac = typeof AbortController === "function" ? new AbortController() : null;
-    this.mediaActionAbort = ac;
-    this.setMediaActionBusy("share", true);
-    this.updateLayoutMetrics();
-
-    try {
-      const result = await shareMediaAsset(asset, target, { signal: ac?.signal });
-      if (seq !== this.mediaActionSeq || !this.isOpen) return;
-      if (result.status === "shared") {
-        showCopyToast(t("fullscreen.shared"));
-      } else if (result.status === "share-sheet-opened") {
-        showCopyToast(t("fullscreen.shareSheetOpened"));
-      } else if (result.status === "copied-image") {
-        showCopyToast(t("fullscreen.imageCopied"));
-      } else if (result.status === "error") {
-        showCopyToast(t("fullscreen.shareFailed"));
-      }
-      // status === "cancelled": silent (no toast, no error)
-    } catch {
-      if (seq !== this.mediaActionSeq || !this.isOpen) return;
-      showCopyToast(t("fullscreen.shareFailed"));
-    } finally {
-      if (this.mediaActionAbort === ac) this.mediaActionAbort = null;
-      if (seq === this.mediaActionSeq) this.setMediaActionBusy("share", false);
-    }
   }
 
   private syncDownloadButton(asset: MediaAsset | null): void {
     const dlBtn = this.els.downloadBtn;
     const shareBtn = this.els.shareBtn;
-    const dlLabel = t("fullscreen.download");
-    const shareLabel = t("fullscreen.share");
-    if (dlBtn) {
-      dlBtn.setAttribute("aria-label", dlLabel);
-      dlBtn.setAttribute("title", dlLabel);
-    }
-    if (shareBtn) {
-      shareBtn.setAttribute("aria-label", shareLabel);
-      shareBtn.setAttribute("title", shareLabel);
-    }
     const origin = typeof window !== "undefined" ? window.location?.origin : undefined;
     const target = asset ? resolveDownloadTarget(asset.url, asset.name, asset.mime, origin) : null;
     this.currentActionAsset = target ? asset : null;
     this.currentActionTarget = target;
+    this.syncMediaBusy();
 
     if (!target) {
       if (dlBtn) {
@@ -1805,6 +1748,10 @@ export class FullscreenController {
         e.stopPropagation();
         this.go(i);
       });
+      // The keyboard's focus brings the thumbnail in with its ring. Not a press: the row would move under the finger.
+      btn.addEventListener("focus", () => {
+        if (btn.matches(":focus-visible")) btn.scrollIntoView({ inline: "center", block: "nearest", behavior: "instant" });
+      });
       strip.appendChild(btn);
     });
     strip.hidden = false;
@@ -1822,7 +1769,8 @@ export class FullscreenController {
 
   close(): void {
     ++this.pdfLoadSeq;
-    this.cancelPendingMediaActions();
+    this.untilClosed.abort();
+    this.untilClosed = new AbortController();
     this.detachSessionListeners();
     if (getNativeFullscreenElement()) {
       const doc = document as FullscreenDocument;

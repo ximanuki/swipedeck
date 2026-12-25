@@ -319,14 +319,6 @@ body #ledbar .led[data-temp-visible="true"] {
   flex: none;
 }
 
-.rp-file-input {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  opacity: 0;
-  pointer-events: none;
-}
-
 .rp-edit-field {
   display: flex;
   flex-direction: column;

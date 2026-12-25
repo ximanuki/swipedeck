@@ -1,5 +1,6 @@
 // Browser-level checks of the two different actions on one card.
 // Both sides are local, use the real Inbox HTTP contract, and have no Orca runner.
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";

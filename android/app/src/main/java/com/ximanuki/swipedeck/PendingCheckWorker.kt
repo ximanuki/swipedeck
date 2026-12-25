@@ -26,8 +26,7 @@ class PendingCheckWorker(
         val serverUrl = ServerConfigStore(applicationContext).getEffectiveUrl()
             ?: return Result.success()
 
-        val result = SummaryClient.fetch(serverUrl)
-        SwipedeckNotifications.processSummaryAndNotify(applicationContext, result)
+        SwipedeckNotifications.checkAndNotify(applicationContext, serverUrl)
         return Result.success()
     }
 

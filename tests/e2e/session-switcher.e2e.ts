@@ -1,5 +1,6 @@
 // E2E verification for Option 1 + Destination Bar conversation switcher (Item #446).
 // Strictly synthetic dummy data, zero real Orca calls, zero external paths or names.
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";

@@ -86,14 +86,24 @@ function sliceUtf16Safe(s: string, maxLen: number): string {
   return toWellFormedUtf16(cut);
 }
 
-const VALID_EXT_RE = /(\.[a-z0-9]{1,8})$/i;
+/** What may be an extension by its shape: also the `.24` of a date or the `.5` of "No.5". */
+const EXT_SHAPE_RE = /(\.[a-z0-9]{1,8})$/i;
+
+/** The extensions there are: one for each type above, other spellings of them, and files that often come along. */
+const KNOWN_EXTENSIONS: ReadonlySet<string> = new Set([
+  ...Object.values(MIME_TO_EXTENSION),
+  ...(".jpeg .jpe .jfif .tif .tiff .heic .heif .bmp .ico .eps " +
+    ".m4v .3gp .mkv .avi .mpg .mpeg .aif .aiff .oga .mid " +
+    ".yml .htm .html .markdown .log .xml .srt .vtt .ini .toml .rtf .css .js .ts .py .sh .sql " +
+    ".doc .xls .ppt .odt .ods .odp .key .pages .numbers .epub .zip .gz .7z .tar .tgz .rar .exe .apk .dmg").split(" "),
+]);
 
 /**
  * Produces a safe basename-only download filename:
  * - Strips all directory components (`/` and `\`) so local paths are never exposed
  * - Removes CR/LF/NUL/control chars, bidi overrides, and filesystem-unsafe punctuation
  * - Strips leading dots (no hidden/traversal names)
- * - Appends a MIME-derived extension when the filename lacks a valid extension
+ * - Appends the extension of the MIME type unless the name ends in one there is; a type without one leaves the name
  */
 export function safeDownloadFilename(rawName?: string | null, mime?: string | null): string {
   const mimeExt = mimeToExtension(mime);
@@ -117,8 +127,8 @@ export function safeDownloadFilename(rawName?: string | null, mime?: string | nu
     return mimeExt ? `attachment${mimeExt}` : "attachment";
   }
 
-  const extMatch = VALID_EXT_RE.exec(cleaned);
-  const hasValidExt = Boolean(extMatch && extMatch.index > 0);
+  const extMatch = EXT_SHAPE_RE.exec(cleaned);
+  const hasValidExt = Boolean(extMatch && extMatch.index > 0 && (!mimeExt || KNOWN_EXTENSIONS.has(extMatch[1]!.toLowerCase())));
   let ext = hasValidExt ? extMatch![1]! : "";
   let stem = hasValidExt ? cleaned.slice(0, extMatch!.index) : cleaned;
 
@@ -139,7 +149,7 @@ export function safeDownloadFilename(rawName?: string | null, mime?: string | nu
  */
 export function contentDispositionAttachment(fileName: string, mime?: string | null): string {
   const safe = safeDownloadFilename(fileName, mime);
-  const extMatch = VALID_EXT_RE.exec(safe);
+  const extMatch = EXT_SHAPE_RE.exec(safe);
   const safeExt = extMatch && extMatch.index > 0 ? extMatch[1]! : "";
   const rawAscii = safe
     .replace(/[^\x20-\x7E]/g, "_")
@@ -160,6 +170,20 @@ export function isDownloadRequested(reqOrUrl: Request | URL): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Response header with the whole file's size in bytes. A relay between the server and the device may
+ * drop or change `Content-Length` (chunked, compressed), so a saved file is checked against this one.
+ */
+export const DOWNLOAD_LENGTH_HEADER = "X-SwipeDeck-Length";
+
+/**
+ * `DOWNLOAD_LENGTH_HEADER` for a full (200) `?download=1` response, else nothing. A partial (206)
+ * response goes without it: its body is shorter than the file, and `Content-Range` names the total.
+ */
+export function downloadLengthHeader(download: boolean, size: number): Record<string, string> {
+  return download ? { [DOWNLOAD_LENGTH_HEADER]: String(size) } : {};
 }
 
 /**
@@ -193,8 +217,11 @@ export function parseContentDispositionFilename(
 // Client-side download URL allowlist & ?download=1 builder
 // ---------------------------------------------------------------------------
 
-/** Canonical same-origin SWIPEDECK media route patterns allowed for download links. */
-const ALLOWED_SERVER_MEDIA_PATHS: readonly RegExp[] = [
+/**
+ * Canonical same-origin SWIPEDECK media route patterns allowed for download links.
+ * The Android app keeps the same list (`ALLOWED_MEDIA_PREFIXES` in AndroidMediaBridge.kt).
+ */
+export const ALLOWED_SERVER_MEDIA_PATHS: readonly RegExp[] = [
   /^\/api\/media\/[0-9a-f]{32}$/,
   /^\/api\/history-media\/[0-9a-f]{32}$/,
   /^\/api\/agent\/attachment\/[0-9a-f]{32}$/,
@@ -231,6 +258,8 @@ const CONTROL_CHAR_RE = /[\u0000-\u001F\u007F]/;
 export interface ResolvedDownloadTarget {
   href: string;
   filename: string;
+  /** The file has no name on screen: `filename` only stands in for one. */
+  unnamed?: true;
 }
 
 /**
@@ -314,5 +343,6 @@ export function resolveDownloadTarget(
   return {
     href: `${parsed.pathname}${parsed.search}${parsed.hash}`,
     filename: safeDownloadFilename(name, mime),
+    ...(name?.trim() ? {} : { unnamed: true }),
   };
 }

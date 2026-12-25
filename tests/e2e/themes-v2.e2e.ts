@@ -5,6 +5,7 @@
 // hold-to-confirm + Undo, drawers, Bot pills, signal-red pixel ratio <= 0.50%; captures @2x PNGs into
 // tmp/round11-shots/ and the Round 18 set (14 shots + board-light/board-dark) into tmp/round18-shots/.
 
+import "../isolate-data-dir";
 import { chromium, type Page } from "playwright-core";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -488,6 +489,8 @@ async function run() {
     await sleep(760);
     await page.mouse.up();
     await page.waitForSelector("[data-testid=undo-toast]", { state: "visible", timeout: 3000 });
+    // The bar came up where the finger was: a press there within 0.55 s of it working is taken for a double press.
+    await sleep(950);
     await page.click("[data-testid=undo-btn]");
     await page.waitForSelector("[data-testid=undo-toast]", { state: "hidden", timeout: 3000 });
     await sleep(250);
@@ -526,6 +529,7 @@ async function run() {
       Number(await page.textContent("#qCount")) === touchCount0 - 1,
       `Touch tap on smoke reversible in-card confirm must decrement count by 1 (got ${await page.textContent("#qCount")})`,
     );
+    await sleep(950); // the same spot again: see above
     await page.tap("[data-testid=undo-btn]");
     await page.waitForSelector("[data-testid=undo-toast]", { state: "hidden", timeout: 3000 });
     await sleep(220);
@@ -542,6 +546,7 @@ async function run() {
       Number(await page.textContent("#qCount")) === touchCount0 - 1,
       `Touch tap on smoked-slate reversible in-card confirm must decrement count by 1 (got ${await page.textContent("#qCount")})`,
     );
+    await sleep(950); // the same spot again: see above
     await page.tap("[data-testid=undo-btn]");
     await page.waitForSelector("[data-testid=undo-toast]", { state: "hidden", timeout: 3000 });
     await sleep(220);
@@ -865,6 +870,7 @@ async function run() {
     await page.waitForSelector("[data-testid=undo-toast]", { state: "visible", timeout: 3000 });
     await sleep(260);
     assert((await page.getAttribute("#card", "data-card-id")) === "sandbox:release-93", "Part A: in-card confirm center-text CDP hold committed card #1");
+    await sleep(950); // the same spot again: see above
     await page.click("[data-testid=undo-btn]");
     await page.waitForSelector("[data-testid=undo-toast]", { state: "hidden", timeout: 3000 });
     await sleep(220);
@@ -1197,6 +1203,7 @@ async function run() {
         });
         assert(!toastCheck.overlap, `320x568 smoked-slate #undoToast overlapped .card-bottom-row (${JSON.stringify(toastCheck)})`);
         await sePage.screenshot({ path: join(R12C_SHOTS_DIR, "03-mobile-320-cobalt-toast.png") });
+        await sleep(950); // the same spot again: see above
         await sePage.click("[data-testid=undo-btn]");
         await sePage.waitForSelector("[data-testid=undo-toast]", { state: "hidden", timeout: 3000 });
         await sleep(200);

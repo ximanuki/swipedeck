@@ -15,6 +15,8 @@ data class FileChooserSpec(
     val pickerMimeTypes: List<String>,
     val allowedMimeTypes: Set<String>,
     val allowedExtensions: Set<String>,
+    /** The page asked only for types this app version does not know: offer every file, still block dangerous ones. */
+    val allowUnknownTypes: Boolean = false,
 )
 
 /**
@@ -23,11 +25,17 @@ data class FileChooserSpec(
  *
  * Security invariants:
  * - Only `MODE_OPEN` and `MODE_OPEN_MULTIPLE` are allowed; `isCaptureEnabled` is rejected.
- * - Strict allowlist of safe image, PDF, and plain-text/Markdown/JSON formats.
- * - Dangerous/active types (SVG, HTML, JS, XML, APK, executables, wildcard MIME) are always rejected.
+ * - Strict allowlist matching the web client's attachment list (`CHAT_ATTACH_ACCEPT` in
+ *   `src/shared/agent-chat.ts`): images, PDF, text, Office OpenXML, video, audio, and design files.
+ * - Dangerous/active types (HTML, JS, XML, APK, executables, wildcard MIME) reject the whole request.
+ * - SVG and tokens this app version does not know are left out of the picker. They must not reject the
+ *   request: the web client is updated without the app, and one new extension in its list would otherwise
+ *   make every "attach" button do nothing. When every token is unknown, all files are offered; dangerous
+ *   ones stay blocked here, and the page and the server check type and size as for any attachment.
  * - Result URIs must use `content://` (never `file://`) and match the requested types/extensions.
- * - `application/octet-stream` is included in `EXTRA_MIME_TYPES` only when `.md`/`.json` is
- *   requested (so Android 14 DocumentsUI does not grey them out), and returned URIs with
+ * - `application/octet-stream` is included in `EXTRA_MIME_TYPES` only when a format Android often has no
+ *   type for is requested (`.md`, `.json`, `.yaml`, `.ai`, ...; so Android 14 DocumentsUI does not grey
+ *   them out), and returned URIs with
  *   `application/octet-stream` or null MIME are accepted ONLY if `DISPLAY_NAME` has a safe
  *   extension in `spec.allowedExtensions`.
  */
@@ -76,10 +84,94 @@ object WebFileChooser {
 
     private val IMAGE_WILDCARD_MIMES = listOf("image/png", "image/jpeg", "image/webp")
     private val IMAGE_WILDCARD_EXTENSIONS = listOf(".png", ".jpg", ".jpeg", ".webp")
+    private val SVG_TOKENS = setOf("image/svg+xml", ".svg")
+
+    /** A format whose tokens all mean one file type. [mimes] also lists the names Android providers report. */
+    private class AttachmentFormat(
+        val tokens: Set<String>,
+        val mimes: List<String>,
+        val extensions: List<String>,
+        val oftenUntyped: Boolean = false,
+    )
+
+    private val ATTACHMENT_FORMATS = listOf(
+        AttachmentFormat(
+            tokens = setOf("text/csv", ".csv"),
+            mimes = listOf("text/csv", "text/comma-separated-values", "application/csv"),
+            extensions = listOf(".csv"),
+            oftenUntyped = true,
+        ),
+        AttachmentFormat(
+            tokens = setOf("text/tab-separated-values", ".tsv"),
+            mimes = listOf("text/tab-separated-values", "text/tsv"),
+            extensions = listOf(".tsv"),
+            oftenUntyped = true,
+        ),
+        AttachmentFormat(
+            tokens = setOf("application/yaml", "text/yaml", ".yaml", ".yml"),
+            mimes = listOf("application/yaml", "application/x-yaml", "text/yaml", "text/x-yaml"),
+            extensions = listOf(".yaml", ".yml"),
+            oftenUntyped = true,
+        ),
+        AttachmentFormat(
+            tokens = setOf("application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".docx"),
+            mimes = listOf("application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+            extensions = listOf(".docx"),
+        ),
+        AttachmentFormat(
+            tokens = setOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xlsx"),
+            mimes = listOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+            extensions = listOf(".xlsx"),
+        ),
+        AttachmentFormat(
+            tokens = setOf("application/vnd.openxmlformats-officedocument.presentationml.presentation", ".pptx"),
+            mimes = listOf("application/vnd.openxmlformats-officedocument.presentationml.presentation"),
+            extensions = listOf(".pptx"),
+        ),
+        AttachmentFormat(setOf("video/mp4", ".mp4"), listOf("video/mp4"), listOf(".mp4")),
+        AttachmentFormat(setOf("video/quicktime", ".mov"), listOf("video/quicktime"), listOf(".mov")),
+        AttachmentFormat(setOf("video/webm", ".webm"), listOf("video/webm"), listOf(".webm")),
+        AttachmentFormat(setOf("audio/mpeg", ".mp3"), listOf("audio/mpeg", "audio/mp3"), listOf(".mp3")),
+        AttachmentFormat(
+            tokens = setOf("audio/mp4", ".m4a"),
+            mimes = listOf("audio/mp4", "audio/x-m4a", "audio/m4a"),
+            extensions = listOf(".m4a"),
+        ),
+        AttachmentFormat(
+            tokens = setOf("audio/wav", ".wav"),
+            mimes = listOf("audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave"),
+            extensions = listOf(".wav"),
+        ),
+        AttachmentFormat(
+            tokens = setOf("application/postscript", ".ai"),
+            mimes = listOf(
+                "application/postscript",
+                "application/illustrator",
+                "application/vnd.adobe.illustrator",
+            ),
+            extensions = listOf(".ai"),
+            oftenUntyped = true,
+        ),
+        AttachmentFormat(
+            tokens = setOf("image/vnd.adobe.photoshop", ".psd"),
+            mimes = listOf(
+                "image/vnd.adobe.photoshop",
+                "application/vnd.adobe.photoshop",
+                "application/x-photoshop",
+                "application/photoshop",
+                "image/x-photoshop",
+                "image/psd",
+            ),
+            extensions = listOf(".psd"),
+            oftenUntyped = true,
+        ),
+    )
 
     /**
      * Parses and validates a WebView `FileChooserParams` request into a safe [FileChooserSpec].
-     * Returns `null` if the mode, capture flag, or any requested accept token is unsupported or unsafe.
+     * Returns `null` if the mode or capture flag is unsupported, any requested accept token is unsafe,
+     * or nothing but SVG is requested. SVG and unknown tokens are skipped; unknown ones alone open the
+     * picker for all files.
      */
     fun parseRequest(
         mode: Int,
@@ -104,10 +196,12 @@ object WebFileChooser {
         val allowedMimes = LinkedHashSet<String>()
         val allowedExts = LinkedHashSet<String>()
         var needsOctetStreamForDocuments = false
+        var hasUnknownToken = false
 
         for (rawToken in tokens) {
             val token = rawToken.substringBefore(';').trim()
             if (token.isEmpty()) return null
+            if (token in SVG_TOKENS) continue
             if (token in FORBIDDEN_MIMES || token in FORBIDDEN_EXTENSIONS) return null
 
             when (token) {
@@ -165,11 +259,25 @@ object WebFileChooser {
                     allowedExts.add(".json")
                     needsOctetStreamForDocuments = true
                 }
-                else -> return null
+                else -> {
+                    if ('*' in token) return null
+                    val format = ATTACHMENT_FORMATS.firstOrNull { token in it.tokens }
+                    if (format == null) {
+                        hasUnknownToken = true
+                        continue
+                    }
+                    pickerMimes.addAll(format.mimes)
+                    allowedMimes.addAll(format.mimes)
+                    allowedExts.addAll(format.extensions)
+                    if (format.oftenUntyped) needsOctetStreamForDocuments = true
+                }
             }
         }
 
-        if (pickerMimes.isEmpty() || allowedMimes.isEmpty()) return null
+        if (pickerMimes.isEmpty() || allowedMimes.isEmpty()) {
+            if (!hasUnknownToken) return null
+            return FileChooserSpec(allowMultiple, listOf("*/*"), emptySet(), emptySet(), allowUnknownTypes = true)
+        }
         if (needsOctetStreamForDocuments) {
             pickerMimes.add(MIME_OCTET_STREAM)
         }
@@ -242,11 +350,13 @@ object WebFileChooser {
         val normalizedMime = normalizeMimeType(mimeType)
         if (normalizedMime != null && normalizedMime in FORBIDDEN_MIMES) return false
 
+        if (spec.allowUnknownTypes) return true
+
         if (normalizedMime != null && normalizedMime != MIME_OCTET_STREAM) {
             return normalizedMime in spec.allowedMimeTypes
         }
 
-        // Provider returned null/blank or application/octet-stream (common on Android for .md/.json).
+        // Provider returned null/blank or application/octet-stream (common on Android for .md/.json/.yaml).
         // Permit ONLY when the file's display name carries an explicitly allowed extension.
         return ext != null && ext in spec.allowedExtensions
     }

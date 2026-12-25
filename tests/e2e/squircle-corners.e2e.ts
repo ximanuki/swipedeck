@@ -9,6 +9,7 @@
 //   5. All Standard schemes in Light and Dark, zero horizontal overflow, Signal-Red <= 0.50%, M7 zero overlap
 //   6. Captures 13 @2x PNGs into .jade/squircle-shots/ containing ONLY IHDR/IDAT/IEND chunks and zero PII.
 
+import "../isolate-data-dir";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -667,6 +668,8 @@ export async function runSquircleE2E(): Promise<void> {
       };
     });
     expect(m7.toastAboveDock && m7.allDockUncovered && m7.confirmUncovered, `M7 overlap check failed: ${JSON.stringify(m7)}`);
+    // The bar came up where the finger was: a press there within 0.55 s of it working is taken for a double press.
+    await sleep(950);
     await page.locator("[data-testid=undo-btn]").click();
     await page.waitForSelector("#undoToast", { state: "hidden", timeout: 3000 });
     console.log(`  ✓ Undo toast (.undo-toast=${toastShape}) & M7 zero-overlap verified`);

@@ -2,6 +2,7 @@
 // Captures .png + .elements.json into .swipedeck/screenshots/ (uses SWIPEDECK_ELEMENTS_ADAPTER if set, or built-in capture).
 // LIVE mode is exercised against tests/fixtures/fake-orca.ts only — never the real Orca CLI.
 
+import "../isolate-data-dir";
 import { chromium, type Browser, type BrowserContext, type CDPSession, type Page } from "playwright-core";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";

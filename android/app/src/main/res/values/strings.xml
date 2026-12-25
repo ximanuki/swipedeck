@@ -16,5 +16,15 @@
     <string name="notif_channel_live_name">リアルタイム監視</string>
     <string name="notif_channel_live_desc">即時通知のために SWIPEDECK サーバーへ接続中であることを表示します</string>
     <string name="media_saved_toast">保存しました（%1$s）</string>
-    <string name="media_save_failed_toast">保存できませんでした</string>
+    <string name="media_save_failed_toast">保存できませんでした（%1$s）</string>
+    <string name="media_save_interrupted_ja">保存できませんでした。もう一度保存してください。</string>
+    <string name="media_save_interrupted_en">Save failed. Please save it again.</string>
+    <string name="media_failed_network">通信エラー</string>
+    <string name="media_failed_destination">保存先を使えません</string>
+    <string name="media_failed_no_space">空き容量が足りません</string>
+    <string name="media_failed_restore">元のファイルも戻せませんでした</string>
+    <string name="media_failed_unsupported">対象外のファイル</string>
+    <string name="media_failed_too_large">ファイルが大きすぎます</string>
+    <string name="media_failed_missing">ファイルが見つかりません</string>
+    <string name="media_failed_other">もう一度お試しください</string>
 </resources>

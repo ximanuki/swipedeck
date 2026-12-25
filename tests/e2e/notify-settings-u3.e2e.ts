@@ -8,6 +8,7 @@
 //         strict 0px square corners on `eight` & `terminal`, and WCAG AA contrast (>= 4.5:1 text, >= 3:1 UI)
 //   U3-6  Captures 390x844 @2x screenshots for 5 key themes (default & active states) into .jade/u3-shots/
 
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
@@ -139,7 +140,9 @@ async function openSettingsAt(page: Page, theme: { id: string; mode: string }): 
 async function frameNotifyPanel(page: Page, focusPanel = false): Promise<void> {
   await page.evaluate((centerPanel) => {
     const body = document.querySelector<HTMLElement>("#settingsSheet .st-body")!;
-    const anchor = centerPanel ? document.getElementById("notifyPrefsPanel")! : document.getElementById("settingsNotify")!;
+    // The Android app has no switch row: frame its button instead.
+    const row = document.getElementById("settingsNotify")!;
+    const anchor = centerPanel ? document.getElementById("notifyPrefsPanel")! : row.hidden ? document.getElementById("notifyOpenApp")! : row;
     const top = anchor.getBoundingClientRect().top - body.getBoundingClientRect().top;
     body.scrollTop += top - (centerPanel ? 20 : 16);
   }, focusPanel);

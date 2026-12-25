@@ -33,6 +33,13 @@ class ServerConfigStore(context: Context) {
         prefs.edit().putBoolean("last_dark", dark).putString("last_canvas", color).apply()
     }
 
+    /** The language the deck was last shown in ("ja" / "en"), for a notice given while no page is there to ask. */
+    fun lastLanguage(fallback: String): String = prefs.getString("last_language", null) ?: fallback
+
+    fun saveLanguage(language: String) {
+        if (language in setOf("ja", "en")) prefs.edit().putString("last_language", language).apply()
+    }
+
     fun getEffectiveUrl(): String? = getSavedUrl() ?: getBuildDefaultUrl()
 
     fun saveUrl(rawInput: String): ServerUrlResult {

@@ -16,9 +16,12 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Optional lightweight foreground service (`dataSync`) that holds an SSE connection to
+ * Optional lightweight foreground service (`specialUse`) that holds an SSE connection to
  * `<serverUrl>/api/events` with exponential backoff and syncs `/api/summary` so new decision cards
  * trigger instant Android notifications and home-screen widget updates.
+ *
+ * Should the system refuse to let it run in the foreground, it gives up without a crash: the periodic
+ * check goes on, and one check is made at once.
  */
 class LiveMonitorService : Service() {
 
@@ -34,7 +37,11 @@ class LiveMonitorService : Service() {
             return START_NOT_STICKY
         }
 
-        promoteToForeground("サーバーへ接続中…")
+        if (runCatching { promoteToForeground("サーバーへ接続中…") }.isFailure) {
+            checkOnceInstead(applicationContext)
+            stopSelf()
+            return START_NOT_STICKY
+        }
 
         val prefs = NotificationPrefsStore(applicationContext)
         val serverUrl = ServerConfigStore(applicationContext).getEffectiveUrl()
@@ -52,6 +59,11 @@ class LiveMonitorService : Service() {
         return START_STICKY
     }
 
+    /** The system's time limit for the service is over: unless it stops itself, the app crashes. */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        stopSelf()
+    }
+
     override fun onDestroy() {
         running.set(false)
         activeConnection.getAndSet(null)?.disconnect()
@@ -65,8 +77,8 @@ class LiveMonitorService : Service() {
             applicationContext,
             statusText,
         )
-        val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
         } else {
             0
         }
@@ -114,11 +126,11 @@ class LiveMonitorService : Service() {
             }
 
             val attempt = streamEvents(validated.normalizedUrl) {
-                val now = System.currentTimeMillis()
-                if (now - lastSyncMs >= EVENT_SYNC_DEBOUNCE_MS) {
-                    val syncedAt = syncSummaryThrottled(validated.normalizedUrl, force = false)
-                    if (syncedAt > 0L) lastSyncMs = syncedAt
-                }
+                // Too soon after the last check means later, not never: the event may be a new card.
+                val sinceLast = System.currentTimeMillis() - lastSyncMs
+                if (sinceLast in 0 until EVENT_SYNC_DEBOUNCE_MS) Thread.sleep(EVENT_SYNC_DEBOUNCE_MS - sinceLast)
+                val syncedAt = syncSummaryThrottled(validated.normalizedUrl, force = false)
+                if (syncedAt > 0L) lastSyncMs = syncedAt
             }
 
             if (!running.get()) break
@@ -167,19 +179,23 @@ class LiveMonitorService : Service() {
             updateForegroundStatus("接続中 — 新着カードを即時通知")
 
             var sawDataLine = false
+            var checkDue = false
             BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { reader ->
                 while (running.get()) {
                     val line = reader.readLine() ?: break
                     when {
                         line.isEmpty() -> {
-                            if (sawDataLine) {
-                                sawDataLine = false
-                                onEventReceived()
-                            }
+                            checkDue = checkDue || sawDataLine
+                            sawDataLine = false
                         }
                         line.startsWith("data:") -> {
                             sawDataLine = true
                         }
+                    }
+                    // One check covers every event that has already arrived.
+                    if (checkDue && !reader.ready()) {
+                        checkDue = false
+                        onEventReceived()
                     }
                 }
             }
@@ -200,9 +216,8 @@ class LiveMonitorService : Service() {
 
     private fun syncSummaryThrottled(normalizedUrl: String, force: Boolean): Long {
         if (!running.get() && !force) return 0L
-        val result = SummaryClient.fetch(normalizedUrl)
+        val result = SwipedeckNotifications.checkAndNotify(applicationContext, normalizedUrl)
         val now = System.currentTimeMillis()
-        SwipedeckNotifications.processSummaryAndNotify(applicationContext, result, now)
         if (result is SummaryFetchResult.Success) {
             val count = result.payload.pendingCount
             val label = if (count > 0) "接続中 — 確認待ち $count 件" else "接続中 — 確認待ちなし"
@@ -247,7 +262,12 @@ class LiveMonitorService : Service() {
             val intent = Intent(context, LiveMonitorService::class.java)
             runCatching {
                 ContextCompat.startForegroundService(context, intent)
-            }
+            }.onFailure { checkOnceInstead(context) }
+        }
+
+        /** For a monitor that may not run: what it would have announced now is checked once. */
+        private fun checkOnceInstead(context: Context) {
+            runCatching { PendingCheckWorker.enqueueImmediate(context) }
         }
 
         fun stop(context: Context) {

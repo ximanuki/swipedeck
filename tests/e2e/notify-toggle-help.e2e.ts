@@ -1,7 +1,7 @@
 // #411 owner report: "新着通知のトグルはあるが、オンにできません" (Nothing Phone (2a), Android).
 // When the switch cannot be turned on, tapping it must say why and what to do next, in plain words:
-//   H1  Android app (WebView + SwipedeckAndroid bridge): no Web Push here. A tap points to the app's own
-//       notification setting, and a button opens it through the bridge (`openSettings`).
+//   H1  Android app (WebView + SwipedeckAndroid bridge): no Web Push here, so no switch either (#542). One
+//       button opens the app's own notification setting through the bridge (`openSettings`).
 //   H2  Android Chrome with notifications blocked for the site: the hint names Chrome's steps; a tap
 //       brings the hint forward.
 //   H3  Android Chrome, the permission prompt was dismissed (permission stays "default"): the switch
@@ -12,6 +12,7 @@
 //   H6  PC browser (Mac; Dia is Chromium): the ready hint says a prompt appears only the first time;
 //       a dismissed / auto-blocked prompt explains where to allow it.
 // Screenshots (390 px; standard dark / light, terminal, onair) go to .jade/notify-toggle-fix/.
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -124,18 +125,21 @@ async function openSettingsAt(page: Page, theme: { id: string; mode: string }): 
 }
 
 const pushState = (page: Page) => page.locator("#settingsNotify").evaluate((b) => (b as HTMLElement).dataset.pushState);
+/** The states in which the switch cannot be turned on: it answers a tap with the reason instead. */
+const LOCKED = ["android", "denied"];
 /** Waits for a settled state: the settings sheet checks again when it opens, so the first match may be mid-check. */
 async function waitState(page: Page, want: string): Promise<void> {
-  await page.waitForFunction((s) => {
+  await page.waitForFunction(([s, locked]) => {
     const b = document.getElementById("settingsNotify") as HTMLButtonElement | null;
-    return b?.dataset.pushState === s && !b.disabled && b.getAttribute("aria-busy") !== "true";
-  }, want);
+    return b?.dataset.pushState === s && !b.disabled && b.getAttribute("aria-busy") !== "true" && b.getAttribute("aria-disabled") === locked;
+  }, [want, String(LOCKED.includes(want))] as const);
 }
-/** Brings the switch, its hint and the buttons under it into view for a screenshot. */
+/** Brings the switch (in the app, where it is left out, the button in its place) and what is under it into view for a screenshot. */
 async function frame(page: Page): Promise<void> {
   await page.evaluate(() => {
     const body = document.querySelector<HTMLElement>("#settingsSheet .st-body")!;
-    const row = document.getElementById("settingsNotify")!;
+    const row = ["settingsNotify", "notifyOpenApp"].map((id) => document.getElementById(id)!).find((el) => el.getClientRects().length > 0);
+    if (!row) throw new Error("neither the notification switch nor the app button is on screen");
     body.scrollTop += row.getBoundingClientRect().top - body.getBoundingClientRect().top - 120;
   });
   await page.waitForTimeout(150);
@@ -154,40 +158,29 @@ const themes = [
 ];
 
 try {
-  // H1: the Android app. Before the fix the switch was disabled: a tap did nothing at all.
+  // H1: the Android app. The page cannot switch notifications there: no switch, no text about it.
   {
     const { ctx, page } = await phone({ userAgent: ANDROID_WEBVIEW, bridge: true });
     await openSettingsAt(page, themes[0]!);
     await waitState(page, "android");
-    const hint = page.locator("#phonePushHint");
-    assert.match(await hint.innerText(), /このアプリ/, "the hint says this is about the app");
-    assert.match(await hint.innerText(), /アプリの通知設定を開く/, "the hint names the button to press");
-    assert.match(await hint.innerText(), /通知を有効にする/, "the hint names the setting in the app");
-    assert.match(await hint.innerText(), /Chrome/, "the hint says Chrome can use this switch");
-    // The row answers a tap (not a dead, disabled control) and says it is unavailable to assistive tech.
-    const row = page.locator("#settingsNotify");
-    // Playwright reads aria-disabled as "disabled"; the DOM property is what decides whether a tap fires.
-    assert.equal(await row.evaluate((b) => (b as HTMLButtonElement).disabled), false, "the switch row answers a tap");
-    assert.equal(await row.getAttribute("aria-disabled"), "true");
-    assert.equal(await row.getAttribute("aria-checked"), "false");
-    await row.tap({ force: true });
-    await page.waitForSelector("#phonePushHint[data-nudge]");
-    assert.equal(await page.evaluate(() => (window as unknown as { __opened: number }).__opened), 0, "the switch itself does not leave the page");
+    assert(await page.locator("#settingsNotify").isHidden(), "no switch that cannot be used");
+    assert(await page.locator("#phonePushHint").isHidden(), "nothing to explain");
     const open = page.locator("#notifyOpenApp");
     await open.waitFor();
     assert.equal(await open.innerText(), "アプリの通知設定を開く");
     assert((await open.boundingBox())!.height >= 44, "44 px touch target");
+    assert.equal(await page.evaluate(() => (window as unknown as { __opened: number }).__opened), 0, "nothing leaves the page by itself");
     await open.tap();
     await page.waitForFunction(() => (window as unknown as { __opened: number }).__opened === 1);
     assert.equal(app.webPush!.size, 0, "the app never enrolls for Web Push");
-    // H4: no coloured highlight while tapping the row or the button.
+    // H4: no coloured highlight while tapping the row (browser) or the button (app).
     const highlight = await page.evaluate(() => [
       getComputedStyle(document.getElementById("settingsNotify")!).getPropertyValue("-webkit-tap-highlight-color"),
       getComputedStyle(document.getElementById("notifyOpenApp")!).getPropertyValue("-webkit-tap-highlight-color"),
     ]);
     for (const c of highlight) assert.match(c, /rgba\(0, 0, 0, 0\)|transparent/, "tap highlight: " + c);
     await ctx.close();
-    console.log("PASS H1 Android app: tap explains, button opens the app's notification setting; H4 no tap highlight");
+    console.log("PASS H1 Android app: no dead switch, button opens the app's notification setting; H4 no tap highlight");
   }
 
   // H1b: an older app without openSettings: the hint gives the way by hand.
@@ -196,7 +189,11 @@ try {
     await page.addInitScript(() => { delete (window as unknown as { SwipedeckAndroid: { openSettings?: unknown } }).SwipedeckAndroid.openSettings; });
     await openSettingsAt(page, themes[0]!);
     await waitState(page, "android");
-    assert.match(await page.locator("#phonePushHint").innerText(), /長押し/);
+    const text = await page.locator("#phonePushHint").innerText();
+    assert.match(text, /長押し/);
+    assert.match(text, /通知を有効にする/);
+    assert.doesNotMatch(text, /使えません|スイッチ/);
+    assert(await page.locator("#settingsNotify").isHidden(), "no switch in an older app either");
     assert(await page.locator("#notifyOpenApp").isHidden(), "no button when the app cannot open its settings");
     await ctx.close();
     console.log("PASS H1b older Android app: manual way, no button");
@@ -277,11 +274,12 @@ try {
 
   // H7: square-corner themes (terminal, eight) keep 0px border-radius on notify controls and nudged hint.
   for (const squareTheme of [{ id: "terminal", mode: "" }, { id: "eight", mode: "" }]) {
-    const { ctx, page } = await phone({ userAgent: ANDROID_WEBVIEW, bridge: true });
+    // The nudged hint belongs to a browser that blocks notifications; the app button to the app.
+    const { ctx, page } = await phone({ userAgent: ANDROID_CHROME, permission: "denied" });
     await openSettingsAt(page, squareTheme);
-    await waitState(page, "android");
+    await waitState(page, "denied");
     for (let i = 0; i < 3 && !(await page.locator("#phonePushHint[data-nudge]").count()); i++) {
-      await waitState(page, "android");
+      await waitState(page, "denied");
       await page.locator("#settingsNotify").tap({ force: true });
       await page.waitForTimeout(300);
     }
@@ -300,20 +298,15 @@ try {
     console.log(`PASS H7 ${squareTheme.id}: square 0px corners on notifyOpenApp, nudged hint, forget, test`);
   }
 
-  // Screenshots: the app (after a tap) and blocked Chrome, in four looks.
+  // Screenshots: the app (no switch, its button instead) and blocked Chrome, in four looks.
   if (SHOOT) {
     for (const theme of themes) {
       {
         const { ctx, page } = await phone({ userAgent: ANDROID_WEBVIEW, bridge: true });
         await openSettingsAt(page, theme);
         await waitState(page, "android");
-        // The sheet re-checks right after opening; tap again if the first tap met that check.
-        for (let i = 0; i < 3 && !(await page.locator("#phonePushHint[data-nudge]").count()); i++) {
-          await waitState(page, "android");
-          await page.locator("#settingsNotify").tap({ force: true });
-          await page.waitForTimeout(300);
-        }
-        await page.waitForSelector("#phonePushHint[data-nudge]");
+        assert(await page.locator("#settingsNotify").isHidden(), "no switch in the app");
+        await page.locator("#notifyOpenApp").waitFor();
         await shot(page, `${theme.tag}-1-android-app.png`);
         await ctx.close();
       }

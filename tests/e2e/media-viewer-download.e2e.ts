@@ -11,6 +11,7 @@
 // 7. Layout, Contrast & Retro Matrix: 6 viewports (360x800, 375x812, 390x844, 412x915, 1440x900, 844x390)
 //    x 4 themes (Dark, Light, 8-Bit, Terminal) x JA/EN + Settings->History->#fs stacking + #copyToast collision
 
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -278,7 +279,7 @@ async function run(): Promise<void> {
       });
       await page.click("[data-testid=fs-download-btn]");
       await page.waitForSelector("[data-testid=copy-toast]", { state: "visible", timeout: 3000 });
-      assert.equal(await page.textContent("[data-testid=copy-toast]"), "保存できませんでした");
+      assert.equal(await page.textContent("[data-testid=copy-toast]"), "保存できませんでした（通信エラー）");
       assert.equal(
         await page.evaluate(() => (window as unknown as { __fsaTest: { writableCreated: number } }).__fsaTest.writableCreated),
         0,
@@ -297,7 +298,7 @@ async function run(): Promise<void> {
       });
       await page.click("[data-testid=fs-download-btn]");
       await page.waitForSelector("[data-testid=copy-toast]", { state: "visible", timeout: 3000 });
-      assert.equal(await page.textContent("[data-testid=copy-toast]"), "保存できませんでした");
+      assert.equal(await page.textContent("[data-testid=copy-toast]"), "保存できませんでした（保存先を使えません）");
       await fsaCtx.close();
       console.log("  ✓ Verified showSaveFilePicker ordering (picker->fetch->write->close->toast), SHA-256, AbortError silence, HTTP 500 & write failure");
     }
@@ -379,7 +380,7 @@ async function run(): Promise<void> {
         w.__swipedeckMediaCallback(w.__androidCalls[2]!.requestId, "error", "io-error");
       });
       await page.waitForSelector("[data-testid=copy-toast]", { state: "visible", timeout: 2000 });
-      assert.equal(await page.textContent("[data-testid=copy-toast]"), "保存できませんでした");
+      assert.equal(await page.textContent("[data-testid=copy-toast]"), "保存できませんでした（通信エラー）");
 
       // shareMedia -> shared / cancelled / error
       await page.click("[data-testid=fs-share-btn]");
@@ -423,10 +424,38 @@ async function run(): Promise<void> {
         w.__swipedeckMediaCallback(w.__androidCalls[5]!.requestId, "error", "share-failed");
       });
       await page.waitForSelector("[data-testid=copy-toast]", { state: "visible", timeout: 2000 });
-      assert.equal(await page.textContent("[data-testid=copy-toast]"), "共有できませんでした");
+      assert.equal(await page.textContent("[data-testid=copy-toast]"), "共有できませんでした（もう一度お試しください）");
 
       await andCtx.close();
       console.log("  ✓ Verified Android SwipedeckMedia bridge (saveMedia & shareMedia: saved/shared/cancelled/error)");
+    }
+
+    // 2b. Android app v0.5.0 or earlier (no SwipedeckMedia): says to update, downloads and copies nothing
+    {
+      const oldCtx = await browser.newContext({ viewport: { width: 412, height: 915 }, locale: "ja-JP", hasTouch: true, serviceWorkers: "block" });
+      await oldCtx.addInitScript(() => {
+        const w = window as unknown as Record<string, unknown>;
+        delete w.showSaveFilePicker;
+        w.SwipedeckAndroid = { isVoiceAvailable: () => false, openSettings() {} };
+      });
+      const page = await oldCtx.newPage();
+      attachMonitors(page, "android-legacy");
+      let requested = 0;
+      page.on("download", () => requested++);
+      page.on("request", (r) => { if (r.url().includes("download=1")) requested++; });
+      await page.goto(`${demoBase}/?scheme=ink&mode=dark`, { waitUntil: "networkidle" });
+      await navigateToMediaCard(page);
+      await openViewerAt(page, 0);
+      for (const button of ["fs-download-btn", "fs-share-btn"]) {
+        await page.evaluate(() => { document.getElementById("copyToast")!.hidden = true; });
+        await page.click(`[data-testid=${button}]`);
+        await page.waitForSelector("[data-testid=copy-toast]", { state: "visible", timeout: 2000 });
+        assert.equal(await page.textContent("[data-testid=copy-toast]"), "アプリを更新すると保存・共有できます", button);
+        assert(await page.locator(`[data-testid=${button}]`).isEnabled(), `${button} stays usable`);
+      }
+      assert.equal(requested, 0, "an old app must not start a download that never lands");
+      await oldCtx.close();
+      console.log("  ✓ Verified Android app v0.5.0 or earlier gets the update notice, never a fake save");
     }
 
     // =========================================================================
@@ -472,7 +501,8 @@ async function run(): Promise<void> {
       await wsPage.waitForSelector("[data-testid=copy-toast]", { state: "visible", timeout: 2000 });
       assert.equal(await wsPage.textContent("[data-testid=copy-toast]"), "共有しました");
       const sharedInfo = await wsPage.evaluate(() => (window as unknown as { __sharedFiles: Array<{ name: string; type: string; size: number }> }).__sharedFiles[0]);
-      assert.equal(sharedInfo?.name, "demo-screen-specimen.png");
+      // The name on screen, not the one the server answers with (#542); it ends in no extension, so the type gives one.
+      assert.equal(sharedInfo?.name, "demo-screen-specimen.png（今の画面・UI 標本）.png");
       assert.equal(sharedInfo?.size, jpPngBytes.byteLength);
 
       // Web Share AbortError -> silent
@@ -617,10 +647,10 @@ async function run(): Promise<void> {
 
       // Verify PNG, SVG, MP4, WAV Blob fallback downloads + SHA-256 + real completion toast
       const slideExpects = [
-        { idx: 0, id: "demo-screen-specimen", expectedFile: "demo-screen-specimen.png" },
-        { idx: 1, id: "specimen-grid", expectedFile: "specimen-grid.svg" },
-        { idx: 4, id: "demo-video", expectedFile: "demo-preview.mp4" },
-        { idx: 5, id: "demo-audio", expectedFile: "voice-brief.wav" },
+        { idx: 0, id: "demo-screen-specimen", expectedFile: "demo-screen-specimen.png（今の画面・UI 標本）.png" },
+        { idx: 1, id: "specimen-grid", expectedFile: "specimen-grid.svg（本文揃え比較）.svg" },
+        { idx: 4, id: "demo-video", expectedFile: "demo-preview.mp4（スクロール挙動プレビュー）.mp4" },
+        { idx: 5, id: "demo-audio", expectedFile: "voice-brief.wav（読み上げ・確認メモ音声）.wav" },
       ];
       for (const s of slideExpects) {
         if (s.idx > 0) {
@@ -759,14 +789,14 @@ async function run(): Promise<void> {
         locale: "ja-JP",
         dlLabel: "ファイルを保存",
         shareLabel: "共有",
-        fallbackToast: "ダウンロードフォルダへ保存しました（demo-screen-specimen.png）",
+        fallbackToast: "ダウンロードフォルダへ保存しました（demo-screen-specimen.png（今の画面・UI 標本）.png）",
       },
       {
         code: "en",
         locale: "en-US",
         dlLabel: "Save file",
         shareLabel: "Share",
-        fallbackToast: "Saved to Downloads (demo-screen-specimen.png)",
+        fallbackToast: "Saved to Downloads (demo-screen-specimen.png（今の画面・UI 標本）.png)",
       },
     ];
 
@@ -882,7 +912,8 @@ async function run(): Promise<void> {
                 titleCs.whiteSpace === "nowrap" &&
                 titleCs.overflowX === "hidden" &&
                 titleRect.width >= 20 &&
-                titleRect.right <= shInfo.left + 1 &&
+                // Below 600px the name has the row under the buttons (#542).
+                (window.innerWidth < 600 ? titleRect.top >= sh.getBoundingClientRect().bottom - 1 : titleRect.right <= shInfo.left + 1) &&
                 titleRect.height <= 30,
             };
           }, { sharp: th.sharp, dlLabel: lang.dlLabel, shareLabel: lang.shareLabel });

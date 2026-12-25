@@ -7,6 +7,7 @@
 //     p13-pdf-card-mobile-light.png, p14-pdf-viewer-mobile-dark.png,
 //     p15-pdf-viewer-page2-mobile-dark.png, p16-pdf-viewer-desktop.png.
 
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -565,8 +566,8 @@ async function run(): Promise<void> {
         const cs = getComputedStyle(document.getElementById("fsPdfBar")!);
         return { radius: cs.borderRadius, shape: cs.getPropertyValue("corner-shape").trim() };
       });
-      if (themeId === "eight") assert.equal(themeShape.radius, "2px", `8-Bit fsPdfBar radius: ${JSON.stringify(themeShape)}`);
-      if (themeId === "terminal") assert.equal(themeShape.radius, "4px", `Terminal fsPdfBar radius: ${JSON.stringify(themeShape)}`);
+      // 8-Bit and Terminal have square corners throughout the viewer (62-media-fullscreen.css).
+      if (themeId !== "stack") assert.equal(themeShape.radius, "0px", `${themeId} fsPdfBar radius: ${JSON.stringify(themeShape)}`);
       await page.locator('[data-testid="fs-close-btn"]').click();
       await page.waitForSelector("#fs", { state: "hidden" });
     }

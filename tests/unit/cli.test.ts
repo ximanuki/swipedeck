@@ -91,7 +91,7 @@ describe("swipedeck CLI", () => {
     chmodSync(join(dd, "inbox-token"), 0o644);
     expect(inspectToken(env)).toMatchObject({ exists: true, regular: true, mode: "644", modeOk: false });
     expect(inspectToken(env).problem).toContain("600");
-    expect(inspectToken({ SWIPEDECK_INBOX_TOKEN: "short" })).toMatchObject({ source: "env", problem: expect.stringContaining("32") });
+    expect(inspectToken({ ...env, SWIPEDECK_INBOX_TOKEN: "short" })).toMatchObject({ source: "env", problem: expect.stringContaining("32") });
 
     // Directory path: --print refuses cleanly with exit code 1 and descriptive stderr (no EISDIR crash).
     const tokDir = join(dir, "tok-is-dir");

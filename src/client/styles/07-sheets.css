@@ -372,13 +372,20 @@ html:is([data-design="eight"], [data-design="terminal"]) .hist-handling {
 .askid-copy-ico { flex: none; opacity: 0.85; }
 .askid-copy-text { font-variant-numeric: tabular-nums; }
 
-/* Floating copy toast (sits above sheets at z-index: 80) */
+/* Floating copy toast (sits above sheets at z-index: 80; over a modal dialog it is a popover, whose
+   browser defaults for inset, margin, border and overflow are taken back here) */
 .copy-toast {
   position: fixed;
+  inset: auto;
   left: 50%;
   bottom: calc(20px + var(--sab));
   transform: translateX(-50%);
   z-index: 80;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  margin: 0;
+  border: 0;
+  overflow: hidden;
   padding: 8px 14px;
   border-radius: var(--r-pill);
   corner-shape: var(--corner-curve-pill, round);
@@ -389,7 +396,11 @@ html:is([data-design="eight"], [data-design="terminal"]) .hist-handling {
   letter-spacing: 0.01em;
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
   pointer-events: none;
-  white-space: nowrap;
+  /* A message too long for one line takes two, broken between phrases: its end is never cut off. */
+  line-height: 1.45;
+  text-wrap: balance;
+  word-break: auto-phrase;
+  overflow-wrap: anywhere;
 }
 
 /* Target Identity Pill: the locked destination of the Comment drawer / 分からん sheet (snapshot on open). */

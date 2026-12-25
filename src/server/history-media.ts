@@ -22,7 +22,7 @@ import { chmodSync, constants as fsc, existsSync, lstatSync, mkdirSync, readdirS
 import { open, rename, rm } from "node:fs/promises";
 import { extname, join } from "node:path";
 import type { MediaAsset, MediaKind } from "../shared/types";
-import { contentDispositionAttachment, isDownloadRequested } from "../shared/media-download";
+import { contentDispositionAttachment, downloadLengthHeader, isDownloadRequested } from "../shared/media-download";
 import type { PdfRenderer } from "./pdf-render";
 import { checkStatePath, isInside, MAX_MEDIA_FILE_BYTES, MEDIA_TYPES, parseRange, SECURITY_HEADERS } from "./security";
 
@@ -683,7 +683,7 @@ export async function serveHistoryMedia(rest: string, req: Request, url: URL, st
     const body = entry.realPath ? Bun.file(entry.realPath).slice(range.start, range.end + 1) : (entry.memoryBytes ?? new Uint8Array(0)).slice(range.start, range.end + 1);
     return new Response(body, { status: 206, headers: rangeHeaders });
   }
-  const fullHeaders = { ...headers, "Content-Length": String(entry.size) };
+  const fullHeaders = { ...headers, "Content-Length": String(entry.size), ...downloadLengthHeader(download, entry.size) };
   if (req.method === "HEAD") return new Response(null, { status: 200, headers: fullHeaders });
   if (entry.realPath) return new Response(Bun.file(entry.realPath), { headers: fullHeaders });
   return new Response(new Uint8Array(entry.memoryBytes ?? new Uint8Array(0)), { headers: fullHeaders });

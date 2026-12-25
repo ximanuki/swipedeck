@@ -4,6 +4,7 @@
 // Custom quick-reply chips (Comment drawer + Clarify sheet + XSS textContent guard),
 // Settings QR 1-second connect panel + Claude Code hook guide, and Desktop 1280x800 layout.
 
+import "../isolate-data-dir";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -648,7 +649,7 @@ async function main(): Promise<void> {
     // -----------------------------------------------------------------------
     for (const _ of [compareCardId, buildCardId, designCard2Id]) {
       await page.locator("[data-testid=card-snooze-btn]").click();
-      await sleep(70);
+      await sleep(600); // within 0.55 s the same button of the next card is taken for a double press
     }
     await page.waitForSelector("#queueZero:not([hidden])");
     await sleep(150);

@@ -1,0 +1,49 @@
+/* Settings sheet: focus rings and tap areas (#542). Nothing here changes how the sheet looks at rest.
+   The square corners of 8-Bit and Terminal are in 77-fit-and-reach.css. */
+
+/* The lists clip at their rounded edge, so a ring drawn outside a row lost its sides.
+   Draw it inside the row, with the list's own corners. */
+#settingsSheet :is(.theme-trigger, .theme-edit, .prefs-quick button, .st-item-btn, .mcp-guide-summary, .rp-handle):focus-visible {
+  outline-offset: -2px;
+}
+#settingsSheet :is(.theme-trigger, .prefs-quick button, .st-item-btn, .mcp-guide-summary):focus-visible {
+  border-radius: var(--panel-radius);
+  corner-shape: var(--corner-curve, round);
+}
+
+/* 44px to press, the drawn size as before. */
+#settingsSheet .theme-edit,
+#settingsSheet .color-tools > summary,
+#settingsSheet #modeSeg .st-seg-btn {
+  position: relative;
+  -webkit-tap-highlight-color: transparent;
+}
+#settingsSheet .theme-edit::after,
+#settingsSheet .color-tools > summary::before,
+#settingsSheet #modeSeg .st-seg-btn::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: 50%;
+  height: max(100%, 44px);
+  transform: translateY(-50%);
+}
+
+/* The number of terms goes under "Glossary" where the two do not fit beside each other. */
+#settingsSheet #settingsOpenLexicon .st-item-left {
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  gap: 0 8px;
+}
+#settingsSheet #settingsOpenLexicon .st-item-right { margin-left: 0; }
+
+/* The version line breaks between the app and the page, never inside "Web版 <number>". */
+#settingsSheet .st-version > span {
+  display: inline-block;
+  max-width: 100%;
+}
+
+/* The button under the notification row sits midway between the list above and the list below. */
+#settingsSheet #notifyOpenApp:not([hidden]) ~ #notifyPrefsPanel {
+  margin-top: 0;
+}

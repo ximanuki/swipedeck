@@ -6,6 +6,7 @@ import { bindBackdropDismiss } from "../backdrop";
 import type { AnswerPick, Card, Direction } from "../../shared/types";
 import { choiceForPick, HOLD_MS, isCommentPick, isMultiPick, multiSetOf, needsHold } from "../../shared/answer";
 import { $ } from "../dom";
+import { guardDoublePress } from "../double-press";
 import { avatarImg, resolveAgentDisplayName } from "../avatars";
 import type { Fx } from "../fx";
 import { hideSheet, registerSheet, showSheet } from "./base";
@@ -63,6 +64,7 @@ function startHold(): void {
     $("holdFill").style.transform = `scaleX(${t})`;
     if (t >= 1) {
       const ctx = holdCtx;
+      guardDoublePress(null, holdBtn);
       closeHold();
       d.fx.vibrate([20, 30, 40]);
       d.deliver(ctx.card, ctx.picks, ctx.dir, false, true);

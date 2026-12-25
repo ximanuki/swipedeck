@@ -1,11 +1,13 @@
 // Clipboard utility + Smoked-Slate askId copy pill and floating copy toast (visible above sheets).
 // Strictly textContent / SVG DOM nodes — never innerHTML.
 
+import { modalDialogHost } from "./banner";
 import { t } from "./i18n";
 
 const INBOX_ASK_ID_RE = /^inbox:([0-9a-f]{24})$/;
 const copyBtnTimers = new WeakMap<HTMLButtonElement, number>();
 let copyToastTimer = 0;
+let copyToastFollower: MutationObserver | undefined;
 
 /** Extracts the 24-char hex askId from an inbox cardId (`inbox:<24-hex>`). Returns null for Orca / sandbox cards. */
 export function extractInboxAskId(cardId: string | undefined | null): string | null {
@@ -50,8 +52,84 @@ export async function copyText(text: string): Promise<boolean> {
   }
 }
 
-/** Shows a brief floating Smoked-Slate toast above any open sheet (z-index > sheet backdrop). */
-export function showCopyToast(message: string, durationMs = 2200): void {
+/**
+ * Keeps the visible toast above whatever is open: a modal dialog covers and silences everything outside
+ * itself, and a native-fullscreen viewer covers everything that is not in the top layer.
+ */
+function placeCopyToast(toast: HTMLElement): void {
+  if (typeof document === "undefined") return;
+  const dialog = toast.hidden ? null : modalDialogHost();
+  const parent = dialog ?? document.body;
+  if (toast.parentElement !== parent) parent.appendChild(toast);
+  if (!toast.hidden && (dialog || document.fullscreenElement) && typeof toast.showPopover === "function") {
+    toast.popover = "manual";
+    if (!toast.matches(":popover-open")) toast.showPopover();
+  } else if (toast.hasAttribute("popover")) {
+    toast.removeAttribute("popover");
+  }
+}
+
+const NAME_TAIL = 4;
+
+function part(className: string, text: string): HTMLSpanElement {
+  const el = document.createElement("span");
+  el.className = className;
+  el.textContent = text;
+  return el;
+}
+
+/**
+ * A file name (between `before` and `after`) that is cut in its middle when it is too long (CSS): its end, with the
+ * extension, always stays. The text itself is whole, for screen readers.
+ */
+export function fileNameNodes(name: string, before = "", after = ""): HTMLElement[] {
+  const dot = name.search(/\.\w{1,12}$/);
+  const stem = Array.from(dot > 0 ? name.slice(0, dot) : name);
+  let head = Math.max(0, stem.length - NAME_TAIL);
+  // A letter keeps its marks (a name from a Mac has them apart).
+  while (head > 0 && /^\p{M}/u.test(stem[head] ?? "")) head--;
+  const cut = stem.slice(0, head).join("").length;
+  return [part("ct-keep", before), part("ct-cut", name.slice(0, cut)), part("ct-keep", name.slice(cut) + after)];
+}
+
+/** Puts in a message with a file name: the name, with its bracket, is one piece that may go to a second line. */
+function showNamedMessage(toast: HTMLElement, message: string, name: string): void {
+  const at = message.lastIndexOf(name);
+  const open = message.slice(0, at).search(/[（(]?$/);
+  const [before, cut, end] = fileNameNodes(name, message.slice(open, at), message.slice(at + name.length)) as [HTMLElement, HTMLElement, HTMLElement];
+  const piece = part("ct-name", "");
+  piece.append(before, cut, end);
+  toast.replaceChildren(part("ct-keep", message.slice(0, open)), piece);
+  // It stays on the first line while the name cut down to three letters, "…" and its end fits there.
+  const head = cut.textContent!;
+  cut.textContent = `${Array.from(head).slice(0, 3).join("")}…`;
+  piece.style.flexBasis = `${piece.offsetWidth + 1}px`;
+  cut.textContent = head;
+}
+
+function warningIconSvg(): SVGSVGElement {
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("class", "ct-mark");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(NS, "path");
+  path.setAttribute("d", "M12 3.5 22 20.5H2ZM12 10v4.6M12 17.6v.1");
+  svg.append(path);
+  return svg;
+}
+
+export interface CopyToastOptions {
+  /** A failure or a warning: the product's failure colour and a mark, announced at once. */
+  tone?: "error";
+  /** A file name inside the message: on a line of its own when it needs one, cut in its middle when that is too short. */
+  name?: string;
+  /** At the top of the screen, where the fullscreen viewer shows it too: clear of the buttons below. */
+  top?: boolean;
+}
+
+/** Shows a brief floating Smoked-Slate toast above any open sheet or dialog. */
+export function showCopyToast(message: string, durationMs = 2200, opts: CopyToastOptions = {}): void {
   if (typeof document === "undefined") return;
   let toast = document.getElementById("copyToast");
   if (!toast && document.body) {
@@ -59,7 +137,6 @@ export function showCopyToast(message: string, durationMs = 2200): void {
     toast.id = "copyToast";
     toast.className = "copy-toast";
     toast.setAttribute("data-testid", "copy-toast");
-    toast.setAttribute("role", "status");
     toast.setAttribute("aria-live", "polite");
     document.body.appendChild(toast);
   }
@@ -68,11 +145,29 @@ export function showCopyToast(message: string, durationMs = 2200): void {
     clearTimeout(copyToastTimer);
     copyToastTimer = 0;
   }
-  toast.textContent = message;
+  const failed = opts.tone === "error";
+  toast.setAttribute("role", failed ? "alert" : "status");
+  toast.setAttribute("aria-live", failed ? "assertive" : "polite");
+  toast.toggleAttribute("data-top", opts.top === true);
+  toast.toggleAttribute("data-row", failed || !!opts.name);
+  if (failed) toast.setAttribute("data-tone", "error");
+  else toast.removeAttribute("data-tone");
   toast.hidden = false;
+  placeCopyToast(toast);
+  if (failed) toast.replaceChildren(warningIconSvg(), document.createTextNode(message));
+  else if (opts.name && message.includes(opts.name)) showNamedMessage(toast, message, opts.name);
+  else toast.textContent = message;
+  // A dialog can open or close while the toast is up: follow it.
+  if (!copyToastFollower && typeof MutationObserver === "function") {
+    copyToastFollower = new MutationObserver(() => placeCopyToast(toast));
+    copyToastFollower.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["open"] });
+  }
   copyToastTimer = setTimeout(() => {
     copyToastTimer = 0;
     toast.hidden = true;
+    copyToastFollower?.disconnect();
+    copyToastFollower = undefined;
+    placeCopyToast(toast);
   }, durationMs) as unknown as number;
 }
 

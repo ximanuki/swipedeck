@@ -12,6 +12,7 @@
 //    tap-highlight across Mobile 412px & Desktop 1440px in both Dark and Light modes, capturing
 //    @2x PNGs into `.jade/chat-md-preview-shots/` (unless `SWIPEDECK_SHOTS=0`).
 
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";

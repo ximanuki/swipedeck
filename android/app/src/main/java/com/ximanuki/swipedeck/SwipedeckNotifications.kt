@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Bundle
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -25,6 +26,11 @@ object SwipedeckNotifications {
 
     const val NOTIF_ID_DECISION = 4101
     const val NOTIF_ID_LIVE_FOREGROUND = 4102
+
+    private const val EXTRA_LEAD_ID = "swipedeck.leadId"
+
+    /** The live monitor and the periodic check run on their own threads; see [checkAndNotify]. */
+    private val checkLock = Any()
 
     private const val COLOR_SMOKED_SLATE = 0xFF14161B.toInt()
     private const val COLOR_SIGNAL_RED = 0xFFD63626.toInt()
@@ -86,7 +92,8 @@ object SwipedeckNotifications {
         )
     }
 
-    fun postDecisionAlert(context: Context, alert: NotificationAlert) {
+    /** `silent` changes the text of the notification that is showing without sound or vibration. */
+    fun postDecisionAlert(context: Context, alert: NotificationAlert, silent: Boolean = false) {
         if (!hasNotificationPermission(context)) return
         ensureChannels(context)
 
@@ -103,7 +110,9 @@ object SwipedeckNotifications {
             )
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setAutoCancel(true)
-            .setOnlyAlertOnce(false)
+            .setOnlyAlertOnce(silent)
+            .setSilent(silent)
+            .addExtras(Bundle().apply { putString(EXTRA_LEAD_ID, alert.leadId) })
             .setNumber(alert.pendingCount)
             .setContentIntent(createLaunchPendingIntent(context, requestCode = 101))
             .build()
@@ -111,6 +120,22 @@ object SwipedeckNotifications {
         runCatching {
             NotificationManagerCompat.from(context).notify(NOTIF_ID_DECISION, notification)
         }
+    }
+
+    /**
+     * Answered cards leave the notification that is still showing with an old count and perhaps an
+     * answered card. One the user has swiped away, or opened, does not come back for that.
+     */
+    private fun refreshShownAlert(context: Context, payload: SummaryPayload, nowMs: Long) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        val shown = runCatching { manager.activeNotifications.firstOrNull { it.id == NOTIF_ID_DECISION } }
+            .getOrNull()?.notification ?: return
+        val channel = if (shown.channelId == CHANNEL_URGENT) NotificationChannelKind.URGENT else NotificationChannelKind.PENDING
+        val alert = NotificationDeduper.refresh(payload, shown.extras.getString(EXTRA_LEAD_ID), channel, nowMs) ?: return
+        val unchanged = alert.channel == channel &&
+            alert.title == shown.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() &&
+            alert.body == shown.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+        if (!unchanged) postDecisionAlert(context, alert, silent = true)
     }
 
     fun cancelDecisionAlert(context: Context) {
@@ -134,6 +159,15 @@ object SwipedeckNotifications {
             .build()
     }
 
+    /**
+     * The one check behind the live monitor, the periodic worker and the widget's refresh button. One at
+     * a time, request included: two at once would announce a card twice, and an older answer handled
+     * last would make a card that was already announced look new at the next check.
+     */
+    fun checkAndNotify(context: Context, serverUrl: String): SummaryFetchResult = synchronized(checkLock) {
+        SummaryClient.fetch(serverUrl).also { processSummaryAndNotify(context, it) }
+    }
+
     fun processSummaryAndNotify(
         context: Context,
         result: SummaryFetchResult,
@@ -141,21 +175,29 @@ object SwipedeckNotifications {
     ) {
         if (result !is SummaryFetchResult.Success) return
         val prefs = NotificationPrefsStore(context)
+        // Read before it is written over: after an update it names the cards the old app did not keep.
+        val lastList = prefs.getLastSummaryPayload()?.pending
         prefs.saveLastSummary(result.rawJson, nowMs)
         SwipedeckWidgetProvider.updateAllWidgets(context)
 
         if (!prefs.isNotificationsEnabled()) return
 
+        val notifiedIds = prefs.getNotifiedCardIds()
+        val coverAll = prefs.notifiedIdsCoverAll()
+        val withLastList = NotificationDeduper.idsFromLastList(notifiedIds, coverAll, lastList)
         val outcome = NotificationDeduper.evaluate(
             payload = result.payload,
-            previouslyNotifiedIds = prefs.getNotifiedCardIds(),
+            previouslyNotifiedIds = withLastList ?: notifiedIds,
             nowMs = nowMs,
+            previousIdsCoverAll = coverAll || withLastList != null,
         )
-        prefs.saveNotifiedCardIds(outcome.updatedNotifiedIds)
+        prefs.saveNotifiedCardIds(outcome.updatedNotifiedIds, outcome.idsCoverAll)
         if (outcome.shouldCancelNotifications) {
             cancelDecisionAlert(context)
         } else if (outcome.alert != null) {
             postDecisionAlert(context, outcome.alert)
+        } else {
+            refreshShownAlert(context, result.payload, nowMs)
         }
     }
 

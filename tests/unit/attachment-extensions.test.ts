@@ -633,6 +633,54 @@ describe("Expanded attachment matrix: validation, magic bytes, security headers,
     }
   });
 
+  test("the Android app's file picker knows every type the page asks for (#567)", () => {
+    // The app ignores a type it does not know, so a format added only here could not be picked on the phone.
+    const kotlin = readFileSync(
+      join(import.meta.dir, "../../android/app/src/main/java/com/ximanuki/swipedeck/WebFileChooser.kt"),
+      "utf8",
+    );
+    const literals = (code: string) => [...code.matchAll(/"([^"]+)"/g)].map((m) => m[1]!);
+    const isExt = (token: string) => token.startsWith(".");
+    const between = (from: string, to: string) => {
+      const start = kotlin.indexOf(from);
+      expect(start).toBeGreaterThan(-1);
+      return kotlin.slice(start, kotlin.indexOf(to, start));
+    };
+
+    // Each format says three things: what the page may call it, and what a picked file may be (type, ending).
+    interface Format { tokens: string[]; mimes: string[]; extensions: string[] }
+    const listed: Format[] = between("private val ATTACHMENT_FORMATS", "\n    )\n")
+      .split("AttachmentFormat(")
+      .slice(1)
+      .map((code) => {
+        const [tokens, mimes, extensions, ...rest] = [...code.matchAll(/(?:setOf|listOf)\(([^)]*)\)/g)].map((m) => literals(m[1]!));
+        expect(rest).toEqual([]);
+        return { tokens: tokens!, mimes: mimes!, extensions: extensions! };
+      });
+    const inline: Format[] = [...between("when (token) {", "else -> {").matchAll(/^ {16}("[^\n]*") -> \{\n([\s\S]*?)^ {16}\}/gm)]
+      .filter((m) => m[1] !== '"image/*"')
+      .map((m) => ({
+        tokens: literals(m[1]!),
+        mimes: [...m[2]!.matchAll(/allowedMimes\.add\("([^"]+)"\)/g)].map((x) => x[1]!),
+        extensions: [...m[2]!.matchAll(/allowedExts\.add\("([^"]+)"\)/g)].map((x) => x[1]!),
+      }));
+    expect([listed.length, inline.length]).toEqual([14, 8]);
+
+    // What the page may ask for is what a picked file may be, format by format.
+    for (const { tokens, mimes, extensions } of [...listed, ...inline]) {
+      expect(extensions.toSorted()).toEqual(tokens.filter(isExt).toSorted());
+      const alias = "image/jpg"; // not a real type: files never carry it
+      expect(tokens.filter((token) => !isExt(token) && token !== alias && !mimes.includes(token))).toEqual([]);
+    }
+
+    const app = [...listed, ...inline].flatMap(({ tokens }) => tokens);
+    const svg = new Set(["image/svg+xml", ".svg"]); // left out of the app's picker on purpose
+    const page = CHAT_ATTACH_ACCEPT.split(",").filter((token) => !svg.has(token));
+    const onlyInApp = [".avif"]; // the background picture's picker asks for it
+    expect(page.filter(isExt).concat(onlyInApp).toSorted()).toEqual(app.filter(isExt).toSorted());
+    expect(page.filter((token) => !isExt(token) && !app.includes(token))).toEqual([]);
+  });
+
   test("client rendering NEVER renders uploaded .svg in <img>/<iframe>/<object>/<embed> and uses unified CHAT_ATTACH_ACCEPT", async () => {
     const dom = installMiniDom({ language: "ja-JP" });
     try {

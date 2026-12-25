@@ -9,6 +9,8 @@ data class NotificationAlert(
     val channel: NotificationChannelKind,
     val title: String,
     val body: String,
+    /** The card the text is about. */
+    val leadId: String,
     val newCards: List<SummaryCard>,
     val pendingCount: Int,
     val urgentCount: Int,
@@ -17,14 +19,22 @@ data class NotificationAlert(
 data class DedupeOutcome(
     val alert: NotificationAlert?,
     val updatedNotifiedIds: Set<String>,
+    /** Whether [updatedNotifiedIds] was made from a list of every pending card. Stored with the ids. */
+    val idsCoverAll: Boolean,
     val shouldCancelNotifications: Boolean,
 )
 
 /**
  * Pure deduplication & channel-routing logic for SWIPEDECK decision card notifications.
  *
+ * - Judges by [SummaryPayload.pending], which lists every pending card. A server without it sends only
+ *   the first few as `topCards`, and a card behind those stays unnoticed until it moves up.
+ * - Remembered ids that do not cover every pending card (v0.6.0 kept the first five, and so does this
+ *   app with a server that sends no `pending`) say nothing about the cards behind them. Until a complete
+ *   list has been remembered, only a new card among `topCards` is announced and the rest is remembered.
  * - Never notifies the same card ID twice while it remains pending.
- * - Automatically prunes resolved cards when `pendingCount == 0` or a card leaves `topCards`.
+ * - Automatically prunes resolved cards when `pendingCount == 0` or a card leaves the list. An
+ *   incomplete list (a card source did not answer) proves nothing resolved, so nothing is pruned.
  * - Routes cards marked `irreversible == true` or expiring within 60 seconds to [NotificationChannelKind.URGENT].
  */
 object NotificationDeduper {
@@ -39,47 +49,62 @@ object NotificationDeduper {
         return (expiresAt - nowMs) <= URGENT_EXPIRY_WINDOW_MS
     }
 
+    /**
+     * v0.6.0 kept only the first five ids it announced, but also the last list it received. When that list
+     * names every pending card, the user was told of all of them: the ids to compare with are then the
+     * kept ones and the list's, and they cover everything. `null` when the list adds nothing to go by: ids
+     * that are whole already, no ids at all (nothing was ever announced), or no complete list.
+     */
+    fun idsFromLastList(notifiedIds: Set<String>, coverAll: Boolean, lastList: PendingCards?): Set<String>? {
+        if (notifiedIds.isEmpty() || coverAll || lastList == null || !lastList.complete) return null
+        return notifiedIds + lastList.cards.map { it.id }.filter { it.isNotBlank() }
+    }
+
     fun evaluate(
         payload: SummaryPayload,
         previouslyNotifiedIds: Set<String>,
         nowMs: Long = System.currentTimeMillis(),
+        /** [DedupeOutcome.idsCoverAll] of the check that left `previouslyNotifiedIds`. */
+        previousIdsCoverAll: Boolean = true,
     ): DedupeOutcome {
+        val incomplete = payload.pending?.complete == false
+        val idsCoverAll = if (incomplete) previousIdsCoverAll else payload.pending != null
         if (payload.pendingCount <= 0) {
             return DedupeOutcome(
                 alert = null,
-                updatedNotifiedIds = emptySet(),
+                updatedNotifiedIds = if (incomplete) previouslyNotifiedIds else emptySet(),
+                idsCoverAll = idsCoverAll,
                 shouldCancelNotifications = true,
             )
         }
 
-        val currentCardIds = payload.topCards
+        val cards = payload.pending?.cards ?: payload.topCards
+        val currentCardIds = cards
             .asSequence()
             .map { it.id }
             .filter { it.isNotBlank() }
             .toSet()
 
         // Retain only still-active card IDs so resolved cards are forgotten.
-        val retainedIds = previouslyNotifiedIds
-            .asSequence()
-            .filter { it in currentCardIds }
-            .toCollection(LinkedHashSet())
+        val (retainedIds, absentIds) = previouslyNotifiedIds.partition { it in currentCardIds }
+        val judged = if (previousIdsCoverAll || previouslyNotifiedIds.isEmpty()) cards else payload.topCards
+        val newCards = judged.filter { it.id.isNotBlank() && it.id !in previouslyNotifiedIds }
 
-        val newCards = payload.topCards.filter { it.id.isNotBlank() && it.id !in retainedIds }
-
-        val mergedIds = LinkedHashSet<String>(retainedIds.size + newCards.size).apply {
-            addAll(retainedIds)
-            newCards.forEach { add(it.id) }
-        }
-        val boundedIds = if (mergedIds.size <= MAX_TRACKED_IDS) {
-            mergedIds
+        // The bound drops what is no longer listed first. A listed card must stay however many there
+        // are (the server limits the list): forgetting one would announce it again at every check.
+        val current = retainedIds + (currentCardIds - previouslyNotifiedIds)
+        val boundedIds = if (payload.pending == null) {
+            current.takeLast(MAX_TRACKED_IDS)
         } else {
-            LinkedHashSet(mergedIds.toList().takeLast(MAX_TRACKED_IDS))
-        }
+            val keep = if (incomplete) (MAX_TRACKED_IDS - current.size).coerceAtLeast(0) else 0
+            absentIds.takeLast(keep) + current
+        }.toCollection(LinkedHashSet())
 
         if (newCards.isEmpty()) {
             return DedupeOutcome(
                 alert = null,
                 updatedNotifiedIds = boundedIds,
+                idsCoverAll = idsCoverAll,
                 shouldCancelNotifications = false,
             )
         }
@@ -91,24 +116,49 @@ object NotificationDeduper {
             NotificationChannelKind.PENDING
         }
 
-        val (title, body) = formatMessage(
-            payload = payload,
-            newCards = newCards,
-            urgentNewCard = urgentNewCard,
-            channel = channel,
-        )
-
         return DedupeOutcome(
-            alert = NotificationAlert(
-                channel = channel,
-                title = title,
-                body = body,
-                newCards = newCards,
-                pendingCount = payload.pendingCount,
-                urgentCount = payload.urgentCount,
-            ),
+            alert = alertFor(payload, newCards, urgentNewCard, channel),
             updatedNotifiedIds = boundedIds,
+            idsCoverAll = idsCoverAll,
             shouldCancelNotifications = false,
+        )
+    }
+
+    /**
+     * What a notification that is still showing should say now that cards were answered: the same card
+     * while it waits, else another one. `null` when no pending card is known.
+     */
+    fun refresh(
+        payload: SummaryPayload,
+        shownLeadId: String?,
+        shownChannel: NotificationChannelKind,
+        nowMs: Long = System.currentTimeMillis(),
+    ): NotificationAlert? {
+        val cards = (payload.pending?.cards ?: payload.topCards).filter { it.id.isNotBlank() }
+        val lead = cards.firstOrNull { it.id == shownLeadId }
+            ?: cards.firstOrNull { isCardUrgent(it, nowMs) }
+            ?: cards.lastOrNull()
+            ?: return null
+        val urgent = shownChannel == NotificationChannelKind.URGENT && isCardUrgent(lead, nowMs)
+        val channel = if (urgent) NotificationChannelKind.URGENT else NotificationChannelKind.PENDING
+        return alertFor(payload, listOf(lead), lead.takeIf { urgent }, channel)
+    }
+
+    private fun alertFor(
+        payload: SummaryPayload,
+        cards: List<SummaryCard>,
+        urgentCard: SummaryCard?,
+        channel: NotificationChannelKind,
+    ): NotificationAlert {
+        val (title, body) = formatMessage(payload, cards, urgentCard, channel)
+        return NotificationAlert(
+            channel = channel,
+            title = title,
+            body = body,
+            leadId = (urgentCard ?: cards.first()).id,
+            newCards = cards,
+            pendingCount = payload.pendingCount,
+            urgentCount = payload.urgentCount,
         )
     }
 

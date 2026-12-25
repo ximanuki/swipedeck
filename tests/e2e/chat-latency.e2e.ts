@@ -17,6 +17,7 @@
 //       cl03-swr-instant-reopen-light.png
 //       cl04-send-uncertain-and-desktop-light.png
 
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";

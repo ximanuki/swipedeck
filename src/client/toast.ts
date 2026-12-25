@@ -4,6 +4,7 @@ import type { ClarifyPayload, CommentPayload, DecisionPayload } from "../shared/
 import type { ActionPath } from "./api";
 import { avatarImg } from "./avatars";
 import { $ } from "./dom";
+import { undoBarOpened, undoBarReady } from "./double-press";
 import type { HistoryEntry } from "./state";
 import type { TargetSnapshot } from "./target";
 import type { PendingState, UndoQueue } from "./undo";
@@ -39,6 +40,7 @@ let guardedUpTo = 0;
 function armTouchGuard(toast: HTMLElement, id: number): void {
   if (id <= guardedUpTo) return;
   guardedUpTo = id;
+  undoBarOpened();
   toast.dataset.guard = "1";
   // The outbox shares the same 350ms accidental re-tap guard. A second
   // answer can appear before the outgoing card finishes its animation.
@@ -48,6 +50,7 @@ function armTouchGuard(toast: HTMLElement, id: number): void {
   guardTimer = window.setTimeout(() => {
     delete toast.dataset.guard;
     more.disabled = false;
+    undoBarReady();
   }, TOAST_TOUCH_GUARD_MS);
 }
 

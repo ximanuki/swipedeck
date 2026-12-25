@@ -1,4 +1,5 @@
 // Exercise all themes against the real synthetic-only server.
+import "../isolate-data-dir";
 import { chromium, type Page } from "playwright-core";
 import { strict as assert } from "node:assert";
 import { existsSync } from "node:fs";

@@ -211,8 +211,8 @@ export class WebPushClient {
   hintKey(): string {
     const revoked = typeof Notification !== "undefined" && Notification.permission === "denied";
     let state: string = this.state === "stopping" && revoked ? "stoppingDenied" : this.state;
-    // An app without `openSettings` cannot open its settings from here: say how to reach them by hand.
-    if (state === "android" && !androidCanOpenSettings(typeof window !== "undefined" ? window : undefined)) state = "androidManual";
+    // The app has no switch here. Settings shows a button, or this way by hand in an app too old for it.
+    if (state === "android") state = "androidManual";
     if (!this.apple && isAndroid() && hasKey(`androidWeb.${state}`)) return `androidWeb.${state}`;
     const desktop = `webPush.${state}`;
     return !this.apple && hasKey(desktop) ? desktop : `phonePush.${state}`;

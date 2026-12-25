@@ -11,6 +11,7 @@
 //   0px horizontal overflow, >= 44px tap targets, sharp 0px corners on 8-Bit & Terminal (including custom avatars)
 // - 5 @2x PNG screenshots in .jade/rail-prefs-shots/ with strictly IHDR/IDAT/IEND chunks and zero PII.
 
+import "../isolate-data-dir";
 import { chromium, type Page } from "playwright-core";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -636,7 +637,9 @@ try {
 
   await page.locator('[data-testid="rail-pref-edit-BotA"]').tap();
   await page.waitForSelector('[data-testid="rail-pref-editor-BotA"]');
-  await page.locator('[data-testid="rail-pref-avatar-input-BotA"]').setInputFiles(customAvatarFileA);
+  // By the button, as a person does it: the field itself is out of sight and out of the Tab order.
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.locator('[data-testid="rail-pref-avatar-pick-BotA"]').tap()]);
+  await chooser.setFiles(customAvatarFileA);
   await page.waitForFunction(
     () => document.querySelector<HTMLImageElement>('[data-testid="rail-pref-avatar-preview-BotA"]')?.dataset.kind === "custom",
   );

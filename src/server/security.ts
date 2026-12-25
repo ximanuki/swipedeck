@@ -269,10 +269,18 @@ export function checkStatePath(p: string, what: string, home = homedir()): strin
   return p;
 }
 
-/** SWIPEDECK's own state directory: SWIPEDECK_DATA_DIR, else ~/.swipedeck. */
+/**
+ * SWIPEDECK's own state directory: SWIPEDECK_DATA_DIR, else ~/.swipedeck. A script anywhere under this
+ * repository's tests/ that would end up in the owner's real directory fails here instead of reading or
+ * writing it. Only that folder counts, so an install below some other "tests" folder still starts.
+ */
 export function resolveDataDir(env: NodeJS.ProcessEnv = process.env, home = homedir()): string {
   const raw = env.SWIPEDECK_DATA_DIR?.trim();
-  return raw ? raw : join(home, ".swipedeck");
+  if (raw) return raw;
+  if (home === homedir() && Bun.main.startsWith(normalize(join(import.meta.dir, "../../tests/")))) {
+    throw new Error("a test must not use the real ~/.swipedeck: import tests/isolate-data-dir.ts first");
+  }
+  return join(home, ".swipedeck");
 }
 
 /** Inbox tokens are minted with 32 random bytes (256 bits), like the session token. */
