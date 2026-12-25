@@ -4,6 +4,8 @@ import android.Manifest
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
+import android.content.Context
+import android.content.SharedPreferences
 import androidx.test.core.app.ApplicationProvider
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
@@ -157,17 +159,110 @@ class NotificationFlowTest {
         assertNull(shown())
     }
 
+    private val stored get() = app.getSharedPreferences("swipedeck_notification_prefs", Context.MODE_PRIVATE)
+
     @Test
-    fun theFirstCheckAfterAnUpdateShowsOneNotification() {
-        // v0.6.0 left the first five ids.
-        NotificationPrefsStore(app).saveNotifiedCardIds(waiting(5).toSet())
+    fun theFirstCheckAfterAnUpdateShowsNoNotification() {
+        // v0.6.0 left the first five ids and nothing about what they cover.
+        stored.edit().putStringSet("notified_card_ids", waiting(5).toSet()).commit()
         cards = waiting(30)
-        check()
-        assertEquals(1, manager.activeNotifications.size)
-        assertEquals("確認待ち 30 件", shown()!!.title())
-        manager.cancelAll()
-        check()
+        repeat(2) { check() }
         assertNull(shown())
+        assertEquals(waiting(30).toSet(), NotificationPrefsStore(app).getNotifiedCardIds())
+
+        cards = waiting(31)
+        check()
+        assertEquals("確認待ち 31 件", shown()!!.title())
+        assertTrue(shown()!!.text(), "Card c31" in shown()!!.text())
+    }
+
+    /** What v0.6.0 leaves behind: the first five ids, nothing about what they cover, and the last list. */
+    private fun leftByTheOldApp(waitingThen: Int, ids: Set<String> = waiting(5).toSet(), list: (JSONObject) -> Unit = {}) {
+        val now = cards
+        cards = waiting(waitingThen)
+        val last = JSONObject(summary()).also(list).toString()
+        cards = now
+        stored.edit().putStringSet("notified_card_ids", ids).putString("last_summary_json", last).commit()
+    }
+
+    @Test
+    fun aCardThatCameDuringAnUpdateIsAnnouncedOnce() {
+        leftByTheOldApp(waitingThen = 7)
+        cards = waiting(8)
+        check()
+        assertEquals("確認待ち 8 件", shown()!!.title())
+        assertTrue("about the new one", "Card c8" in shown()!!.text())
+        assertTrue("with sound", shown()!!.isLoud())
+
+        manager.cancelAll()
+        repeat(2) { check() }
+        assertNull(shown())
+        assertEquals(waiting(8).toSet(), NotificationPrefsStore(app).getNotifiedCardIds())
+    }
+
+    @Test
+    fun nothingThatWaitedBeforeAnUpdateIsAnnouncedAgain() {
+        leftByTheOldApp(waitingThen = 7)
+        cards = waiting(7)
+        repeat(2) { check() }
+        assertNull(shown())
+    }
+
+    @Test
+    fun aLastListThatProvesNothingChangesNothing() {
+        val proveNothing = mapOf<String, (JSONObject) -> Unit>(
+            "no pending" to { it.remove("pending") },
+            "incomplete" to { it.getJSONObject("pending").put("complete", false) },
+        )
+        for ((what, spoil) in proveNothing) {
+            leftByTheOldApp(waitingThen = 7, list = spoil)
+            cards = waiting(8)
+            check()
+            // As without it: what the five ids say nothing about is only remembered.
+            assertNull(what, shown())
+            assertEquals(what, waiting(8).toSet(), NotificationPrefsStore(app).getNotifiedCardIds())
+            stored.edit().remove("notified_card_ids").remove("notified_ids_cover_all").commit()
+        }
+
+        // No ids at all: nothing was ever announced, so the list is not taken as told.
+        leftByTheOldApp(waitingThen = 7, ids = emptySet())
+        cards = waiting(7)
+        check()
+        assertEquals("確認待ち 7 件", shown()!!.title())
+    }
+
+    @Test
+    fun whatTheLastListAdds() {
+        val pending = { complete: Boolean, ids: List<String> ->
+            PendingCards(ids.map { SummaryCard(it, "", "", "", "", false, null, 0L) }, complete)
+        }
+        fun add(ids: Set<String>, coverAll: Boolean, list: PendingCards?) =
+            NotificationDeduper.idsFromLastList(ids, coverAll, list)
+
+        assertEquals(setOf("a", "b", "c"), add(setOf("a"), false, pending(true, listOf("b", "c", " "))))
+        assertNull(add(setOf("a"), false, null))
+        assertNull(add(setOf("a"), false, pending(false, listOf("b"))))
+        assertNull(add(emptySet(), false, pending(true, listOf("b"))))
+        assertNull(add(setOf("a"), true, pending(true, listOf("b"))))
+    }
+
+    @Test
+    fun whatTheIdsCoverIsStoredWithThemEvenWhenOnlyThatChanged() {
+        val prefs = NotificationPrefsStore(app)
+        var writes = 0
+        val counter = SharedPreferences.OnSharedPreferenceChangeListener { _, key -> if (key == "notified_ids_cover_all") writes++ }
+        stored.registerOnSharedPreferenceChangeListener(counter)
+
+        prefs.saveNotifiedCardIds(setOf("a"), coverAll = false)
+        prefs.saveNotifiedCardIds(setOf("a"), coverAll = true)
+        assertTrue(NotificationPrefsStore(app).notifiedIdsCoverAll())
+        val afterChange = writes
+        prefs.saveNotifiedCardIds(setOf("a"), coverAll = true)
+        assertEquals("the same again is not written", afterChange, writes)
+
+        prefs.clearNotifiedCardIds()
+        assertEquals(emptySet<String>(), prefs.getNotifiedCardIds())
+        assertEquals(false, prefs.notifiedIdsCoverAll())
     }
 
     @Test

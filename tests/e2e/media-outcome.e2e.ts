@@ -8,6 +8,17 @@
 //   O5  a failed write: no close() without abort(), only the new empty file is removed
 //   O6  a long file name keeps one line and its extension; a failure looks like one
 //   O7  the notice is not hidden behind a dialog that was opened meanwhile
+//   O8  no result for minutes: the button stays busy and asks for nothing more, also when the file is
+//       opened again; it comes back after ten minutes
+//   O9  every notice fits in two lines at 360 and 412 px, in Japanese and English
+//   O10 a file in the chat that only downloads, and the link in a text preview: the app v0.5.0 says to
+//       update and starts nothing; newer apps and browsers download as before
+//   O11 a browser share: the viewer closed before the share sheet opens gives one failure notice and no
+//       sheet; left open it says "shared" once; closing the sheet itself stays silent
+//   O12 the server answers with another card's name for the same content: a browser without a picker saves,
+//       and shares, under the name on screen, and says that name
+//   O13 a result that comes while the page is hidden is put up once it is shown, for its whole time, one
+//       after another; "the share sheet is open" is not kept
 // Every context runs against its own page; nothing here waits on a real picker.
 // SWIPEDECK_REPORT=1 lists every case instead of stopping at the first one (used on the old build).
 
@@ -36,7 +47,8 @@ const executablePath = [
 ].find((c): c is string => !!c && existsSync(c));
 if (!executablePath) throw new Error("Set SWIPEDECK_CHROME to your Chrome/Chromium executable.");
 
-type Host = "android" | "browser";
+/** "android-old" is the app v0.5.0 or earlier: no way to save or share. */
+type Host = "android" | "android-old" | "browser";
 interface Harness {
   notices: Array<{ text: string; tone: string; visible: boolean }>;
   calls: Array<{ kind: string; requestId: string }>;
@@ -67,13 +79,14 @@ const { server } = startServer({
 const base = `http://127.0.0.1:${server.port}`;
 
 /** A page with the media card open. The app bridge / file picker are stand-ins that record what is asked. */
-async function open(browser: Browser, host: Host, look = "scheme=ink&mode=dark"): Promise<{ ctx: BrowserContext; page: Page; errors: string[] }> {
+async function open(browser: Browser, host: Host, look = "scheme=ink&mode=dark", lang = "ja"): Promise<{ ctx: BrowserContext; page: Page; errors: string[] }> {
   const ctx = await browser.newContext({
     viewport: { width: 412, height: 915 },
     locale: "ja-JP",
     hasTouch: true,
     serviceWorkers: "block",
   });
+  await ctx.addInitScript((code) => localStorage.setItem("swipedeck.lang", code), lang);
   await ctx.addInitScript((h) => {
     const m: Harness = {
       notices: [], calls: [], picks: 0, opened: 0, closed: 0, aborted: 0, removed: 0,
@@ -84,6 +97,8 @@ async function open(browser: Browser, host: Host, look = "scheme=ink&mode=dark")
     if (h === "android") {
       const record = (kind: string) => (requestId: string) => void m.calls.push({ kind, requestId });
       w.SwipedeckMedia = { saveMedia: record("save"), shareMedia: record("share") };
+    } else if (h === "android-old") {
+      w.SwipedeckAndroid = { isVoiceAvailable: () => false, openSettings() {} };
     } else {
       w.showSaveFilePicker = async () => {
         m.picks += 1;
@@ -178,6 +193,22 @@ const noticeOnTop = (page: Page) =>
     return !!hit && (el === hit || el.contains(hit)) && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight;
   });
 
+/** Whether the notice is at most two lines, none of it cut off. */
+const noticeFit = (page: Page) =>
+  page.evaluate(() => {
+    const el = document.getElementById("copyToast")!;
+    const range = document.createRange();
+    const text = [...el.childNodes].find((n) => n.nodeType === Node.TEXT_NODE)!;
+    range.selectNodeContents(text);
+    const rects = [...range.getClientRects()];
+    const box = el.getBoundingClientRect();
+    const lines = new Set(rects.map((r) => Math.round(r.top))).size;
+    const inside = rects.every((r) => r.left >= box.left && r.right <= box.right && r.top >= box.top && r.bottom <= box.bottom)
+      && el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight;
+    const onScreen = box.left >= 8 && box.right <= innerWidth - 8;
+    return { text: el.textContent, lines, inside, onScreen, fits: lines <= 2 && inside && onScreen };
+  });
+
 type Reply = (page: Page, status: string, detail?: string) => Promise<void>;
 const reply: Reply = (page, status, detail = "") =>
   page.evaluate(([s, d]) => {
@@ -244,7 +275,10 @@ const CODES: Array<["save" | "share", string, string, string | null]> = [
   ["save", "error", "restore-failed", "保存に失敗し、上書き先も元に戻せませんでした"],
   ["save", "error", "picker-busy", "開いている保存先の画面を先に終えてください"],
   ["save", "error", "destination-error", "保存できませんでした（保存先を使えません）"],
-  ["share", "error", "destination-error", "共有できませんでした（共有先を開けません）"],
+  // The app's codes about the place to save: a share says nothing of them.
+  ...["destination-error", "picker-unavailable", "invalid-target-uri", "restore-failed", "picker-busy", "picker-interrupted"].map(
+    (code) => ["share", "error", code, "共有できませんでした"] as ["share", string, string, string]),
+  ["share", "error", "share-launch-failed", "共有できませんでした（もう一度お試しください）"],
   ["share", "error", "io-error", "共有できませんでした（通信エラー）"],
 ];
 for (const [kind, status, code, text] of CODES)
@@ -266,16 +300,17 @@ for (const [kind, status, code, text] of CODES)
 
 // ---- O3 / O4 / O5 -----------------------------------------------------------------------------
 const BODY = "x".repeat(2000);
-const LENGTHS: Array<[string, Record<string, string>, boolean]> = [
+const LENGTHS: Array<[string, Record<string, string>, boolean, number?]> = [
   ["O3 短い", { "x-swipedeck-length": "4000" }, false],
   ["O3 長い", { "x-swipedeck-length": "1000" }, false],
+  ["O3 一部だけ（206）", { "content-range": "bytes 0-1999/4000" }, false, 206],
   ["O4 一致", { "x-swipedeck-length": "2000" }, true],
 ];
-for (const [name, headers, saved] of LENGTHS)
+for (const [name, headers, saved, status = 200] of LENGTHS)
   add(name, async (browser) => {
     const { ctx, page } = await open(browser, "browser");
     try {
-      await page.route("**/*download=1*", (route) => route.fulfill({ status: 200, contentType: "image/png", headers, body: BODY }));
+      await page.route("**/*download=1*", (route) => route.fulfill({ status, contentType: "image/png", headers, body: BODY }));
       await openViewer(page);
       await page.click(SAVE);
       await page.waitForFunction(() => window.__m.notices.length > 0);
@@ -376,10 +411,271 @@ add("O7 開いたダイアログの上に出る", async (browser) => {
   }
 });
 
+// ---- O8 ---------------------------------------------------------------------------------------
+for (const [host, kind] of [["android", "save"], ["android", "share"], ["browser", "save"]] as const)
+  add(`O8 ${host} ${kind} 結果が来ないあいだは処理中のまま`, async (browser) => {
+    const { ctx, page, errors } = await open(browser, host);
+    try {
+      if (host === "browser") await holdDownload(page);
+      const button = page.locator(kind === "save" ? SAVE : SHARE);
+      const asked = () => page.evaluate(() => window.__m.calls.length + window.__m.picks);
+      const tapAgain = async (when: string) => {
+        assert.equal(await button.getAttribute("aria-busy"), "true", `busy ${when}`);
+        // Both ways round the disabled button: a scripted click, and a real finger on the spot.
+        await button.evaluate((b) => (b as HTMLButtonElement).click());
+        const box = (await button.boundingBox())!;
+        await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+        assert.equal(await asked(), 1, `one request ${when}`);
+      };
+      await openViewer(page);
+      await page.clock.install();
+      await button.click();
+      await page.waitForFunction(() => window.__m.calls.length + window.__m.picks === 1);
+      await page.clock.fastForward(16_000);
+      await tapAgain("after 16 s");
+      await closeViewer(page);
+      await page.clock.fastForward(60_000);
+      await openViewer(page);
+      await tapAgain("when opened again");
+      await page.clock.fastForward(8 * 60_000);
+      await tapAgain("after 9 min");
+      await page.clock.fastForward(60_000);
+      assert.equal(await button.getAttribute("aria-busy"), null, "free after 10 min");
+      assert.equal(await page.evaluate(() => window.__m.notices.length), 0, "that is no result");
+      if (host === "android") {
+        await reply(page, kind === "save" ? "saved" : "shared", kind === "save" ? "保存先.png" : "");
+        await page.waitForFunction(() => window.__m.notices.length === 1);
+      }
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+// ---- O9 ---------------------------------------------------------------------------------------
+/** Every kind of failure the page can tell apart, by a code of the app that gives it. */
+const KINDS = ["io-error", "destination-error", "invalid-url", "no-space", "too-large", "http-404", "restore-failed", "picker-busy", "write-failed"];
+for (const lang of ["ja", "en"] as const)
+  for (const width of [360, 412])
+    add(`O9 ${lang} ${width}幅 知らせは2行以内で切れない`, async (browser) => {
+      const { ctx, page } = await open(browser, "android", undefined, lang);
+      try {
+        await page.setViewportSize({ width, height: 800 });
+        assert.equal(await page.evaluate(() => document.documentElement.lang), lang);
+        await openViewer(page);
+        const wrong: string[] = [];
+        for (const [button, done, codes] of [[SAVE, "saved", KINDS], [SHARE, "shared", KINDS]] as const)
+          for (const code of [...codes, ...(done === "shared" ? [""] : [])]) {
+            const calls = await page.evaluate(() => { document.getElementById("copyToast")!.hidden = true; return window.__m.calls.length; });
+            await page.click(button);
+            await page.waitForFunction((n) => window.__m.calls.length === n + 1, calls);
+            await reply(page, code ? "error" : done, code);
+            await page.waitForSelector("#copyToast", { state: "visible" });
+            const seen = await noticeFit(page);
+            if (!seen.fits) wrong.push(JSON.stringify(seen));
+          }
+        assert(!wrong.length, wrong.join(" ").slice(0, 200));
+      } finally {
+        await ctx.close();
+      }
+    });
+
+// ---- O10 --------------------------------------------------------------------------------------
+for (const host of ["android-old", "android", "browser"] as const)
+  add(`O10 ${host} チャットの札とプレビューのダウンロード`, async (browser) => {
+    const { ctx, page, errors } = await open(browser, host);
+    try {
+      let downloads = 0;
+      page.on("download", () => downloads++);
+      const press = async (what: string, run: () => Promise<void>) => {
+        await page.evaluate(() => { document.getElementById("copyToast")!.hidden = true; });
+        const [started, notices] = [downloads, await page.evaluate(() => window.__m.notices.length)];
+        await run();
+        await sleep(400);
+        const said = await page.evaluate((n) => window.__m.notices.slice(n).map((x) => [x.text, x.tone]), notices);
+        assert.deepEqual(said, host === "android-old" ? [["アプリを更新すると保存・共有できます", "error"]] : [], what);
+        assert.equal(downloads - started, host === "android-old" ? 0 : 1, `downloads: ${what}`);
+        if (host === "android-old") assert(await noticeOnTop(page), `the notice is above the open dialog: ${what}`);
+      };
+      await page.click("[data-testid=card-agent-chat]");
+      await page.waitForSelector("#agentDialog[open]");
+      const files = [["集計.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"], ["動き.mp4", "video/mp4"], ["印.svg", "image/svg+xml"]] as const;
+      await page.setInputFiles("#agentAttachInput", files.map(([name, mimeType]) => ({ name, mimeType, buffer: Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'/>") })));
+      await page.waitForFunction(() => document.querySelectorAll("#agentStaging .staged-item:not([data-uploading])").length === 3);
+      await page.click("#agentSend");
+      const chips = page.locator("#agentFeed [data-testid=chat-att-file]");
+      await chips.nth(2).waitFor();
+      for (const [i, [name]] of files.entries()) await press(name, () => chips.nth(i).click());
+      await press("キーボード", async () => {
+        await chips.first().focus();
+        await page.keyboard.press("Enter");
+      });
+      await page.locator("#agentFeed [data-testid=chat-att-text]").first().click();
+      await page.waitForSelector("#chatTextPreview", { state: "visible" });
+      await press("テキストのプレビュー", () => page.click("#chatTextDownload"));
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+// ---- O11 --------------------------------------------------------------------------------------
+const SHARE_ENDS = {
+  "受け取り中に閉じる": { sheets: 0, ja: ["共有できませんでした（画面が先に閉じました）", "error"], en: ["Share failed (the viewer closed first)", "error"] },
+  "開いたまま共有": { sheets: 1, ja: ["共有しました", ""], en: ["Shared", ""] },
+  "共有の画面を本人が閉じる": { sheets: 1, ja: null, en: null },
+} as const;
+for (const lang of ["ja", "en"] as const)
+  for (const width of [360, 1440])
+    for (const [how, end] of Object.entries(SHARE_ENDS))
+      add(`O11 ${lang} ${width}幅 ブラウザの共有 ${how}`, async (browser) => {
+        const { ctx, page, errors } = await open(browser, "browser", undefined, lang);
+        try {
+          await page.setViewportSize({ width, height: 800 });
+          await page.evaluate((dismiss) => {
+            Object.assign(navigator, {
+              canShare: () => true,
+              share: async () => {
+                window.__m.calls.push({ kind: "sheet", requestId: "" });
+                if (dismiss) throw new DOMException("dismissed", "AbortError");
+              },
+            });
+          }, how === "共有の画面を本人が閉じる");
+          const release = await holdDownload(page);
+          await openViewer(page);
+          await Promise.all([page.waitForRequest(/download=1/), page.click(SHARE)]);
+          assert.equal(await page.evaluate(() => window.__m.notices.length), 0, "silent until it ends");
+          if (how === "受け取り中に閉じる") await closeViewer(page);
+          release("ok");
+          if (end[lang]) {
+            await page.waitForFunction(() => window.__m.notices.length > 0, null, { timeout: 3000 });
+            await sleep(60);
+            assert(await noticeOnTop(page), "the notice is on top of the open screen");
+            const seen = await noticeFit(page);
+            assert(seen.fits, JSON.stringify(seen));
+          }
+          await sleep(500);
+          const m = await page.evaluate(() => window.__m);
+          assert.deepEqual(m.notices.map((n) => [n.text, n.tone]), end[lang] ? [end[lang]] : []);
+          assert.equal(m.calls.length, end.sheets, "share sheets opened");
+          if (how === "受け取り中に閉じる") {
+            await openViewer(page);
+            assert.equal(await page.getAttribute(SHARE, "aria-busy"), null, "the file can be shared again");
+          }
+          assert.deepEqual(errors, []);
+        } finally {
+          await ctx.close();
+        }
+      });
+
+// ---- O12 --------------------------------------------------------------------------------------
+add("O12 応答の名前が違っても、画面の名前で保存・共有する", async (browser) => {
+  const { ctx, page, errors } = await open(browser, "browser");
+  try {
+    await page.evaluate(() => {
+      delete (window as unknown as Record<string, unknown>).showSaveFilePicker;
+      Object.assign(navigator, {
+        canShare: () => true,
+        share: async (data: { files: File[] }) => void window.__m.calls.push({ kind: data.files[0]!.name, requestId: "" }),
+      });
+    });
+    await page.route("**/*download=1*", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, headers: { ...response.headers(), "content-disposition": "attachment; filename=\"other.png\"; filename*=UTF-8''%E5%88%A5%E3%81%AE%E3%82%AB%E3%83%BC%E3%83%89.png" } });
+    });
+    await openViewer(page);
+    const name = `${await page.textContent("[data-testid=fs-title]")}.png`;
+    assert.equal(name, "demo-screen-specimen.png（今の画面・UI 標本）.png"); // on screen without an extension at its end
+    const [file] = await Promise.all([page.waitForEvent("download"), page.click(SAVE)]);
+    assert.equal(file.suggestedFilename(), name);
+    await page.waitForFunction(() => window.__m.notices.length === 1);
+    assert.equal(await page.evaluate(() => window.__m.notices[0]!.text), `ダウンロードフォルダへ保存しました（${name}）`);
+    await page.click(SHARE);
+    await page.waitForFunction(() => window.__m.notices.length === 2);
+    assert.deepEqual(await page.evaluate(() => window.__m.calls.map((c) => c.kind)), [name]);
+    assert.deepEqual(errors, []);
+  } finally {
+    await ctx.close();
+  }
+});
+
+// ---- O13 --------------------------------------------------------------------------------------
+/** As when another app or another tab comes to the front, and back. */
+const setShown = (page: Page, shown: boolean) =>
+  page.evaluate((state) => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, shown ? "visible" : "hidden");
+const noticeTexts = (page: Page) => page.evaluate(() => window.__m.notices.map((n) => n.text));
+
+for (const host of ["android", "browser"] as const)
+  for (const how of ["ok", "fail"] as const)
+    add(`O13 ${host} ${how === "ok" ? "成功" : "失敗"} 隠れている間`, async (browser) => {
+      const { ctx, page, errors } = await open(browser, host);
+      try {
+        const release = host === "browser" ? await holdDownload(page) : null;
+        await openViewer(page);
+        await page.click(SAVE);
+        await page.waitForFunction(() => window.__m.calls.length + window.__m.picks === 1);
+        await setShown(page, false);
+        if (release) release(how);
+        else await reply(page, how === "ok" ? "saved" : "error", how === "ok" ? "保存先.png" : "write-failed");
+        await sleep(how === "ok" ? 2600 : 3900); // longer than the notice would have stayed
+        assert.deepEqual(await noticeTexts(page), [], "nothing is put up on a hidden page");
+        await setShown(page, true);
+        await sleep(how === "ok" ? 1700 : 3000);
+        assert(await noticeOnTop(page), "still up, counted from when the page was shown");
+        await sleep(1000);
+        const texts = await noticeTexts(page);
+        assert.equal(texts.length, 1, `one notice, got ${JSON.stringify(texts)}`);
+        assert.match(texts[0]!, how === "ok" ? /^保存しました（保存先\.png）$/ : /^保存できませんでした（.+）$/);
+        assert.equal(await page.isVisible("#copyToast"), false);
+        assert.deepEqual(errors, []);
+      } finally {
+        await ctx.close();
+      }
+    });
+add("O13 android 隠れている間の 2 つと共有の画面", async (browser) => {
+  const { ctx, page, errors } = await open(browser, "android");
+  try {
+    await openViewer(page);
+    // One request for each of three files: a file that is being saved takes no second request.
+    for (const [i, button] of [SAVE, SHARE, SAVE].entries()) {
+      if (i) {
+        await page.click(`[data-testid=fs-thumb-${i}]`);
+        await sleep(150);
+      }
+      await page.click(button);
+      await page.waitForFunction((n) => window.__m.calls.length === n, i + 1);
+    }
+    await setShown(page, false);
+    const answer = (i: number, status: string, detail: string) =>
+      page.evaluate(([n, s, d]) => {
+        const w = window as unknown as { __swipedeckMediaCallback: (id: string, status: string, detail?: string) => void };
+        w.__swipedeckMediaCallback(window.__m.calls[n as number]!.requestId, s as string, d as string);
+      }, [i, status, detail] as const);
+    await answer(2, "saved", "二枚目.png");
+    await answer(1, "shared", "一枚目.png");
+    await answer(0, "error", "io-error");
+    await sleep(200);
+    assert.deepEqual(await noticeTexts(page), []);
+    await setShown(page, true);
+    await page.waitForFunction(() => window.__m.notices.length === 2, null, { timeout: 5000 });
+    await sleep(4000);
+    assert.deepEqual(await noticeTexts(page), ["保存しました（二枚目.png）", "保存できませんでした（通信エラー）"]);
+    assert.equal(await page.isVisible("#copyToast"), false);
+    assert.deepEqual(errors, []);
+  } finally {
+    await ctx.close();
+  }
+});
+
+const only = new RegExp(process.env.SWIPEDECK_ONLY || ".");
+const chosen = cases.filter(([name]) => only.test(name));
 const browser = await chromium.launch({ executablePath, headless: true, args: ["--no-sandbox"] });
 const failed: string[] = [];
 try {
-  const queue = [...cases];
+  const queue = [...chosen];
   await Promise.all(Array.from({ length: 5 }, async () => {
     for (let next = queue.shift(); next; next = queue.shift()) {
       const [name, run] = next;
@@ -397,5 +693,5 @@ try {
   void server.stop(true);
   rmSync(tmp, { recursive: true, force: true });
 }
-console.log(`media-outcome: ${cases.length - failed.length} / ${cases.length} passed`);
+console.log(`media-outcome: ${chosen.length - failed.length} / ${chosen.length} passed`);
 process.exit(failed.length && !REPORT ? 1 : 0);

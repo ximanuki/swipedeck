@@ -16,6 +16,7 @@ import android.system.Os
 import android.system.OsConstants
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.MimeTypeMap
 import android.webkit.WebView
 import androidx.annotation.StringRes
 import androidx.core.content.FileProvider
@@ -95,10 +96,31 @@ class AndroidMediaBridge(
     private val mainHandler: Handler = Handler(Looper.getMainLooper()),
     /** Bytes that fit where the picked document lives, or `null` when that cannot be known. */
     private val roomFor: (Uri) -> Long? = { uri -> localRoomFor(context, uri) },
+    /** Whether the app's screen is in front (resumed). Asked on the main thread. */
+    private val isInFront: () -> Boolean = { true },
 ) {
 
     private val destroyed = AtomicBoolean(false)
     private var pendingSave: PendingSaveRequest? = null
+
+    /** A share whose file is here and whose sheet has not been opened. */
+    private class ReadyShare(
+        val requestId: String,
+        val owner: WebView,
+        val configuredServerUrl: String,
+        val dir: File,
+        val chooser: Intent,
+        val name: String,
+    )
+
+    // The three below belong to the main thread.
+
+    /** Requests taken and not answered yet, a save that waits for its folder picker included. */
+    private val unanswered = mutableMapOf<String, WebView>()
+    private var answeredOutOfSight = false
+
+    /** Shares that wait for the app to be in front again. */
+    private val waitingShares = ArrayDeque<ReadyShare>()
 
     /**
      * When the open folder picker was launched. The activity keeps it across a restart: a picked
@@ -122,6 +144,7 @@ class AndroidMediaBridge(
             }
             val safeMime = sanitizeMimeType(mime, suggestedName)
             val safeName = sanitizeFileName(suggestedName, safeMime)
+            unanswered[safeReqId] = webView
             beginCreateDocumentSave(
                 PendingSaveRequest(
                     requestId = safeReqId,
@@ -147,6 +170,7 @@ class AndroidMediaBridge(
             }
             val safeMime = sanitizeMimeType(mime, suggestedName)
             val safeName = sanitizeFileName(suggestedName, safeMime)
+            unanswered[safeReqId] = webView
             executeShare(safeReqId, webView, validatedUrl, configured, safeName, safeMime)
         }
     }
@@ -232,7 +256,7 @@ class AndroidMediaBridge(
                 reportFailure(request, CODE_ORIGIN_MISMATCH)
             } else if (openedAt != null) {
                 // The page that asked is gone (the app was restarted under the picker).
-                postMain { if (!destroyed.get()) onDownloadListenerFeedback(null, "picker-interrupted") }
+                postMain { if (!destroyed.get()) onDownloadListenerFeedback(null, CODE_PICKER_INTERRUPTED) }
             }
             return
         }
@@ -482,30 +506,60 @@ class AndroidMediaBridge(
             }
 
             val chooser = buildShareChooserIntent(contentUri, safeName, effectiveMime)
-            postMain {
-                val currentWebView = webViewProvider()
-                if (destroyed.get() || currentWebView !== owner ||
-                    !OriginGuard.isSameOrigin(currentWebView.url, configuredServerUrl)
-                ) {
-                    reqDir.deleteRecursively()
-                    deliverCallback(requestId, STATUS_ERROR, CODE_ORIGIN_MISMATCH)
-                    return@postMain
-                }
-                val launched = runCatching { onLaunchShareChooser(chooser) }.getOrDefault(false)
-                if (launched) {
-                    deliverCallback(requestId, STATUS_SHARED, safeName)
-                } else {
-                    reqDir.deleteRecursively()
-                    deliverCallback(requestId, STATUS_ERROR, "share-launch-failed")
-                }
-            }
+            val share = ReadyShare(requestId, owner, configuredServerUrl, reqDir, chooser, safeName)
+            // Android drops, without a word, a screen that an app behind another one tries to open.
+            postMain { if (destroyed.get() || isInFront()) openShareSheet(share) else waitingShares.addLast(share) }
         }
     }
+
+    /** Opens the share sheet and tells the page; `false` when no sheet was opened. Main thread. */
+    private fun openShareSheet(share: ReadyShare): Boolean {
+        val currentWebView = webViewProvider()
+        if (destroyed.get() || currentWebView !== share.owner ||
+            !OriginGuard.isSameOrigin(currentWebView.url, share.configuredServerUrl)
+        ) {
+            share.dir.deleteRecursively()
+            deliverCallback(share.requestId, STATUS_ERROR, CODE_ORIGIN_MISMATCH)
+            return false
+        }
+        val launched = runCatching { onLaunchShareChooser(share.chooser) }.getOrDefault(false)
+        if (launched) {
+            deliverCallback(share.requestId, STATUS_SHARED, share.name)
+        } else {
+            share.dir.deleteRecursively()
+            deliverCallback(share.requestId, STATUS_ERROR, "share-launch-failed")
+        }
+        return launched
+    }
+
+    /**
+     * The app is in front again: what was answered meanwhile is on screen now, and a share that waited
+     * opens its sheet. One at a time: the next one waits until this sheet is closed.
+     */
+    fun onInFront() {
+        answeredOutOfSight = false
+        while (true) {
+            val share = waitingShares.removeFirstOrNull() ?: return
+            if (openShareSheet(share)) return
+        }
+    }
+
+    /**
+     * Whether loading the page again would lose something: the mark of a save or a share that is still
+     * running, or a result that came while the app was not in front and has not been seen.
+     */
+    fun pageAwaitsResult(): Boolean = unanswered.isNotEmpty() || answeredOutOfSight
 
     fun cancelPendingForWebView(owner: WebView) {
         val current = pendingSave
         if (current != null && current.owner === owner) {
             pendingSave = null
+        }
+        // Its page is gone: nothing is left to wait for there.
+        unanswered.values.removeAll { it === owner }
+        waitingShares.filter { it.owner === owner }.forEach {
+            it.dir.deleteRecursively()
+            waitingShares.remove(it)
         }
     }
 
@@ -520,8 +574,13 @@ class AndroidMediaBridge(
 
     fun deliverCallback(requestId: String, status: String, detail: String = "") {
         if (destroyed.get() || !isValidRequestId(requestId)) return
-        runIfSameOrigin(onRefused = { answerRefused(it, requestId) }) { webView, _ ->
-            evaluateCallback(webView, requestId, status, detail)
+        postMain {
+            unanswered.remove(requestId)
+            // A cancellation says nothing, so there is nothing to see.
+            if (status != STATUS_CANCELLED && !isInFront()) answeredOutOfSight = true
+            runIfSameOrigin(onRefused = { answerRefused(it, requestId) }) { webView, _ ->
+                evaluateCallback(webView, requestId, status, detail)
+            }
         }
     }
 
@@ -595,6 +654,9 @@ class AndroidMediaBridge(
 
         /** Another save has its folder picker open. */
         const val CODE_PICKER_BUSY = "picker-busy"
+
+        /** The screen was restarted under the open folder picker, so the page that asked is gone. */
+        const val CODE_PICKER_INTERRUPTED = "picker-interrupted"
         private const val CODE_DESTINATION = "destination-error"
         private const val CODE_NO_SPACE = "no-space"
         private const val CODE_CACHE = "cache-dir-failed"
@@ -920,12 +982,24 @@ class AndroidMediaBridge(
             return path.substringAfterLast('/').ifBlank { "attachment" }
         }
 
-        fun buildCreateDocumentIntent(suggestedName: String, mime: String): Intent {
+        /**
+         * The picker compares the type it is given with the device's own type for the name's extension
+         * (`typeOfExtension`), and adds an extension of the given type to the name when they differ:
+         * `visitors.csv` as `text/plain` became `visitors.csv.txt`. So it gets the device's own type, or
+         * for an extension the device does not know `application/octet-stream`, which adds nothing.
+         */
+        fun buildCreateDocumentIntent(
+            suggestedName: String,
+            mime: String,
+            typeOfExtension: (String) -> String? = { MimeTypeMap.getSingleton().getMimeTypeFromExtension(it) },
+        ): Intent {
             val safeMime = sanitizeMimeType(mime, suggestedName)
             val safeName = sanitizeFileName(suggestedName, safeMime)
+            val dot = safeName.lastIndexOf('.')
             return Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
-                type = safeMime
+                type = if (dot < 0) safeMime
+                    else typeOfExtension(safeName.substring(dot + 1).lowercase(Locale.ROOT)) ?: "application/octet-stream"
                 putExtra(Intent.EXTRA_TITLE, safeName)
             }
         }
@@ -1095,7 +1169,8 @@ class AndroidMediaBridge(
                         continue
                     }
 
-                    if (status !in 200..299) {
+                    // Only 200 carries the whole file. A 206 is a part of it, and its Content-Length is that of the part.
+                    if (status != HttpURLConnection.HTTP_OK) {
                         return FetchMediaResult.Error("http-$status")
                     }
 

@@ -134,11 +134,12 @@ async function waitState(page: Page, want: string): Promise<void> {
     return b?.dataset.pushState === s && !b.disabled && b.getAttribute("aria-busy") !== "true" && b.getAttribute("aria-disabled") === locked;
   }, [want, String(LOCKED.includes(want))] as const);
 }
-/** Brings the switch, its hint and the buttons under it into view for a screenshot. */
+/** Brings the switch (in the app, where it is left out, the button in its place) and what is under it into view for a screenshot. */
 async function frame(page: Page): Promise<void> {
   await page.evaluate(() => {
     const body = document.querySelector<HTMLElement>("#settingsSheet .st-body")!;
-    const row = document.getElementById("settingsNotify")!;
+    const row = ["settingsNotify", "notifyOpenApp"].map((id) => document.getElementById(id)!).find((el) => el.getClientRects().length > 0);
+    if (!row) throw new Error("neither the notification switch nor the app button is on screen");
     body.scrollTop += row.getBoundingClientRect().top - body.getBoundingClientRect().top - 120;
   });
   await page.waitForTimeout(150);
@@ -297,20 +298,15 @@ try {
     console.log(`PASS H7 ${squareTheme.id}: square 0px corners on notifyOpenApp, nudged hint, forget, test`);
   }
 
-  // Screenshots: the app (after a tap) and blocked Chrome, in four looks.
+  // Screenshots: the app (no switch, its button instead) and blocked Chrome, in four looks.
   if (SHOOT) {
     for (const theme of themes) {
       {
         const { ctx, page } = await phone({ userAgent: ANDROID_WEBVIEW, bridge: true });
         await openSettingsAt(page, theme);
         await waitState(page, "android");
-        // The sheet re-checks right after opening; tap again if the first tap met that check.
-        for (let i = 0; i < 3 && !(await page.locator("#phonePushHint[data-nudge]").count()); i++) {
-          await waitState(page, "android");
-          await page.locator("#settingsNotify").tap({ force: true });
-          await page.waitForTimeout(300);
-        }
-        await page.waitForSelector("#phonePushHint[data-nudge]");
+        assert(await page.locator("#settingsNotify").isHidden(), "no switch in the app");
+        await page.locator("#notifyOpenApp").waitFor();
         await shot(page, `${theme.tag}-1-android-app.png`);
         await ctx.close();
       }

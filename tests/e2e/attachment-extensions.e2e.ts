@@ -518,6 +518,7 @@ async function run(): Promise<void> {
     // Complete Q2 and flush decision to Orca
     await page.locator('[data-testid="card-confirm-btn"]').click();
     await page.waitForFunction(() => (document.querySelector('[data-testid="seq-step"]')?.textContent ?? "").includes("2 / 2"));
+    await sleep(600); // a second press within 0.55 s on a question nobody has answered yet is taken for a double press
     await page.locator('[data-testid="card-confirm-btn"]').click();
     await page.waitForSelector('[data-testid="undo-toast"]:not([hidden])');
     await sleep(380);
@@ -647,6 +648,21 @@ async function run(): Promise<void> {
     assert.equal(cueCheck.dlCues, 5, "all 5 download chips should render download cue icon");
     assert.equal(cueCheck.pvCues, 1, "text chip should render preview cue icon");
     assert(!cueCheck.svgSize.includes("SVG"), `size line must not duplicate SVG badge prefix: ${cueCheck.svgSize}`);
+
+    // An Android app v0.5.0 or earlier cannot save: the same chips say to update the app, and nothing starts.
+    let downloads = 0;
+    page.on("download", () => downloads++);
+    const historyChips = page.locator('#historyDetailBody [data-testid="chat-att-file"]');
+    await page.evaluate(() => { (window as unknown as Record<string, unknown>).SwipedeckAndroid = {}; });
+    for (let i = 0; i < 5; i++) {
+      await page.evaluate(() => { document.getElementById("copyToast")!.hidden = true; });
+      await historyChips.nth(i).click();
+      await page.waitForSelector("#copyToast", { state: "visible" });
+      assert.equal(await page.textContent("#copyToast"), "アプリを更新すると保存・共有できます");
+    }
+    assert.equal(downloads, 0, "an old app starts no download");
+    await page.evaluate(() => { delete (window as unknown as Record<string, unknown>).SwipedeckAndroid; });
+    await Promise.all([page.waitForEvent("download"), historyChips.first().click()]);
 
     // Verify CSV preview opens XSS-safe plain-text modal
     await page.locator('#historyDetailBody [data-testid="chat-att-text"]').first().click();

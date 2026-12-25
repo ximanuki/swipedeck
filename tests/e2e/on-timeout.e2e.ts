@@ -913,6 +913,7 @@ try {
   await Bun.sleep(1_200);
   await page.locator('#card [data-testid="card-snooze-btn"]').click();
   await page.locator('#card [data-testid="card-title"]', { hasText: "続けて戻るカード B" }).waitFor({ timeout: 5_000 });
+  await Bun.sleep(600); // within 0.55 s the same button of the next card is taken for a double press
   await page.locator('#card [data-testid="card-snooze-btn"]').click();
   await page.locator('#card [data-testid="card-title"]', { hasText: "手前のカード 3" }).waitFor({ timeout: 5_000 });
   const pairNotice = page.locator('[data-testid="arena-message"]', { hasText: "ほか 1 件が戻りました。" });
@@ -924,7 +925,7 @@ try {
   // dated card's 後で runs out (the page was busy, so its timer had not run yet). The tapped card opens,
   // and the other card is still announced as back.
   await cancelAll(page).catch(() => {});
-  const tapDeadline = Date.now() + 66_000;
+  const tapDeadline = Date.now() + 68_000;
   expect((await postAsk({ ...weekly, title: "タップの間に戻るカード", expiresAt: tapDeadline, onTimeout: "recommended" })).status === 201, "T16: A");
   await waitCard(page, "タップの間に戻るカード");
   const tapped = await postAsk({ ...weekly, title: "通知で開くカード" });
@@ -933,6 +934,7 @@ try {
   await Bun.sleep(1_200);
   await page.locator('#card [data-testid="card-snooze-btn"]').click();
   await page.locator('#card [data-testid="card-title"]', { hasText: "通知で開くカード" }).waitFor({ timeout: 5_000 });
+  await Bun.sleep(600); // within 0.55 s the same button of the next card is taken for a double press
   await page.locator('#card [data-testid="card-snooze-btn"]').click();
   await page.locator('#card [data-testid="card-title"]', { hasText: "手前のカード 4" }).waitFor({ timeout: 5_000 });
   await page.locator('[data-testid="arena-message"]').waitFor({ state: "hidden", timeout: 5_000 });

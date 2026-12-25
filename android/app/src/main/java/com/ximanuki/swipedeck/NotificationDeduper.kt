@@ -19,6 +19,8 @@ data class NotificationAlert(
 data class DedupeOutcome(
     val alert: NotificationAlert?,
     val updatedNotifiedIds: Set<String>,
+    /** Whether [updatedNotifiedIds] was made from a list of every pending card. Stored with the ids. */
+    val idsCoverAll: Boolean,
     val shouldCancelNotifications: Boolean,
 )
 
@@ -27,6 +29,9 @@ data class DedupeOutcome(
  *
  * - Judges by [SummaryPayload.pending], which lists every pending card. A server without it sends only
  *   the first few as `topCards`, and a card behind those stays unnoticed until it moves up.
+ * - Remembered ids that do not cover every pending card (v0.6.0 kept the first five, and so does this
+ *   app with a server that sends no `pending`) say nothing about the cards behind them. Until a complete
+ *   list has been remembered, only a new card among `topCards` is announced and the rest is remembered.
  * - Never notifies the same card ID twice while it remains pending.
  * - Automatically prunes resolved cards when `pendingCount == 0` or a card leaves the list. An
  *   incomplete list (a card source did not answer) proves nothing resolved, so nothing is pruned.
@@ -44,16 +49,31 @@ object NotificationDeduper {
         return (expiresAt - nowMs) <= URGENT_EXPIRY_WINDOW_MS
     }
 
+    /**
+     * v0.6.0 kept only the first five ids it announced, but also the last list it received. When that list
+     * names every pending card, the user was told of all of them: the ids to compare with are then the
+     * kept ones and the list's, and they cover everything. `null` when the list adds nothing to go by: ids
+     * that are whole already, no ids at all (nothing was ever announced), or no complete list.
+     */
+    fun idsFromLastList(notifiedIds: Set<String>, coverAll: Boolean, lastList: PendingCards?): Set<String>? {
+        if (notifiedIds.isEmpty() || coverAll || lastList == null || !lastList.complete) return null
+        return notifiedIds + lastList.cards.map { it.id }.filter { it.isNotBlank() }
+    }
+
     fun evaluate(
         payload: SummaryPayload,
         previouslyNotifiedIds: Set<String>,
         nowMs: Long = System.currentTimeMillis(),
+        /** [DedupeOutcome.idsCoverAll] of the check that left `previouslyNotifiedIds`. */
+        previousIdsCoverAll: Boolean = true,
     ): DedupeOutcome {
         val incomplete = payload.pending?.complete == false
+        val idsCoverAll = if (incomplete) previousIdsCoverAll else payload.pending != null
         if (payload.pendingCount <= 0) {
             return DedupeOutcome(
                 alert = null,
                 updatedNotifiedIds = if (incomplete) previouslyNotifiedIds else emptySet(),
+                idsCoverAll = idsCoverAll,
                 shouldCancelNotifications = true,
             )
         }
@@ -67,11 +87,12 @@ object NotificationDeduper {
 
         // Retain only still-active card IDs so resolved cards are forgotten.
         val (retainedIds, absentIds) = previouslyNotifiedIds.partition { it in currentCardIds }
-        val newCards = cards.filter { it.id.isNotBlank() && it.id !in previouslyNotifiedIds }
+        val judged = if (previousIdsCoverAll || previouslyNotifiedIds.isEmpty()) cards else payload.topCards
+        val newCards = judged.filter { it.id.isNotBlank() && it.id !in previouslyNotifiedIds }
 
         // The bound drops what is no longer listed first. A listed card must stay however many there
         // are (the server limits the list): forgetting one would announce it again at every check.
-        val current = retainedIds + newCards.map { it.id }
+        val current = retainedIds + (currentCardIds - previouslyNotifiedIds)
         val boundedIds = if (payload.pending == null) {
             current.takeLast(MAX_TRACKED_IDS)
         } else {
@@ -83,6 +104,7 @@ object NotificationDeduper {
             return DedupeOutcome(
                 alert = null,
                 updatedNotifiedIds = boundedIds,
+                idsCoverAll = idsCoverAll,
                 shouldCancelNotifications = false,
             )
         }
@@ -97,6 +119,7 @@ object NotificationDeduper {
         return DedupeOutcome(
             alert = alertFor(payload, newCards, urgentNewCard, channel),
             updatedNotifiedIds = boundedIds,
+            idsCoverAll = idsCoverAll,
             shouldCancelNotifications = false,
         )
     }

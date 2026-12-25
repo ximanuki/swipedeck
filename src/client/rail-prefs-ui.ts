@@ -924,7 +924,7 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
         const fileInput = document.createElement("input");
         fileInput.type = "file";
         fileInput.accept = pickerAccept("image/png,image/jpeg,image/webp");
-        fileInput.className = "rp-file-input";
+        fileInput.hidden = true; // the button beside it is the one to reach
         fileInput.setAttribute("data-testid", `rail-pref-avatar-input-${bot.name}`);
         fileInput.addEventListener("change", () => {
           const picked = fileInput.files?.[0];

@@ -30,6 +30,7 @@ import { activeRegistration } from "./web-push-client";
 import { AssetVersionGuard } from "./asset-guard";
 import { ASSET_VERSION } from "./build-meta";
 import { $ } from "./dom";
+import { endDoublePress, guardDoublePress } from "./double-press";
 import { bindGuide } from "./guide";
 import { CardHandoff } from "./handoff";
 import { DragUi } from "./drag-ui";
@@ -40,6 +41,7 @@ import { GestureTracker, type EdgeAvailability } from "./gestures";
 import { applyI18n, getLocale, t } from "./i18n";
 import { bindCardDelegates, bindDeckButtons, bindLifecycle, bindSfxWarmup, bindViewportSync, celebrateClear, createCountdownTicker, createLiveSync, stampForChoice, updateAppBadge } from "./live-runtime";
 import { stopInlineAudio as stopInlineAudioIn, toggleInlineAudio } from "./media-card";
+import { bindDownloadLinks } from "./media-jobs";
 import { attachDragScroll, bindPointer, SCROLL_EDGE_EPS, type PointerInfo } from "./pointer";
 import { initSheets, hideSheet, onSheetHidden, sheetOpen } from "./sheets/base";
 import { clarifyTarget, closeClarifySheet, initClarifySheet, openClarifyRecovered, refreshClarifyTarget } from "./sheets/clarify";
@@ -440,8 +442,9 @@ function syncReturnNotice(): void {
   showReturnNotice(live);
 }
 
-function snoozeCurrentCard(card: Card): void {
-  if (busy) return;
+/** Returns false when the card stays. */
+function snoozeCurrentCard(card: Card): boolean {
+  if (busy) return false;
   cancelActiveHold();
   stopInlineAudio();
   // A card with a deadline default comes back a minute before its deadline when that is sooner than 30 minutes.
@@ -449,7 +452,7 @@ function snoozeCurrentCard(card: Card): void {
   const ms = snoozeDurationFor(card, now);
   if (ms <= 0) {
     showMessage(t("snooze.tooClose"), "info", 2800);
-    return;
+    return false;
   }
   const until = snoozeStore.snooze(snoozeKey(card), now, ms);
   const returned = applySnoozes();
@@ -459,6 +462,7 @@ function snoozeCurrentCard(card: Card): void {
   showMessage(ms < SNOOZE_DURATION_MS ? t("snooze.hiddenUntilDeadline", { time }) : t("snooze.hidden"), "ok", 2800);
   render();
   noticeReturnedCards(returned);
+  return true;
 }
 
 function restoreAllSnoozed(): void {
@@ -1662,7 +1666,9 @@ function cardAction(btn: HTMLElement): void {
       else openOriginal(card);
       break;
     case "snooze":
-      snoozeCurrentCard(card);
+      // The card's gesture tracker hands over the button that was tapped, not the event.
+      guardDoublePress(window.event, btn);
+      if (!snoozeCurrentCard(card)) endDoublePress();
       break;
     case "note":
       openDrawer();
@@ -1868,6 +1874,7 @@ fs.onClose = () => {
 // ---------------------------------------------------------------------------
 // Controls, keyboard, lifecycle
 // ---------------------------------------------------------------------------
+bindDownloadLinks();
 bindDeckButtons({
   onFsComment: openDrawer,
   onDockChat: () => {

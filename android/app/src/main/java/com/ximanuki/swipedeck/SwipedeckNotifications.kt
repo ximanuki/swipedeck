@@ -175,17 +175,23 @@ object SwipedeckNotifications {
     ) {
         if (result !is SummaryFetchResult.Success) return
         val prefs = NotificationPrefsStore(context)
+        // Read before it is written over: after an update it names the cards the old app did not keep.
+        val lastList = prefs.getLastSummaryPayload()?.pending
         prefs.saveLastSummary(result.rawJson, nowMs)
         SwipedeckWidgetProvider.updateAllWidgets(context)
 
         if (!prefs.isNotificationsEnabled()) return
 
+        val notifiedIds = prefs.getNotifiedCardIds()
+        val coverAll = prefs.notifiedIdsCoverAll()
+        val withLastList = NotificationDeduper.idsFromLastList(notifiedIds, coverAll, lastList)
         val outcome = NotificationDeduper.evaluate(
             payload = result.payload,
-            previouslyNotifiedIds = prefs.getNotifiedCardIds(),
+            previouslyNotifiedIds = withLastList ?: notifiedIds,
             nowMs = nowMs,
+            previousIdsCoverAll = coverAll || withLastList != null,
         )
-        prefs.saveNotifiedCardIds(outcome.updatedNotifiedIds)
+        prefs.saveNotifiedCardIds(outcome.updatedNotifiedIds, outcome.idsCoverAll)
         if (outcome.shouldCancelNotifications) {
             cancelDecisionAlert(context)
         } else if (outcome.alert != null) {

@@ -22,7 +22,7 @@ import {
 } from "../../src/shared/media-download";
 import type { Card, MediaAsset } from "../../src/shared/types";
 import { startServer } from "../../src/server/index";
-import { buildAllowedHosts, buildMediaPolicy, MediaRegistry, SESSION_COOKIE_NAME } from "../../src/server/security";
+import { buildAllowedHosts, buildMediaPolicy, MEDIA_TYPES, MediaRegistry, SESSION_COOKIE_NAME } from "../../src/server/security";
 import { HistoryMediaStore, serveHistoryMedia } from "../../src/server/history-media";
 import { ChatAttachmentStore, serveChatAttachment } from "../../src/server/chat-attachments";
 import { PdfRenderer } from "../../src/server/pdf-render";
@@ -39,6 +39,42 @@ const TINY_PNG = Buffer.from(
   "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082",
   "hex",
 );
+
+/** Every shape of a file name (#542): what is on screen, the file's type, and the name the file gets everywhere. */
+const LONG = "あ".repeat(200);
+const same = (names: string[], mime: string | null) => names.map((name): [string, string | null, string] => [name, mime, name]);
+const NAMES: Array<[screen: string, mime: string | null, given: string]> = [
+  // Ends in an extension there is, whatever the type says.
+  ...same(["photo.jpg", "PHOTO.JPG", "図.jpeg", "図.Tif", "写真.HEIC", "名刺.eps", "動き.3gp", "控え.7z", "data.yml", "README.markdown", "運転.log", "🎉.png", "v1.2.webp"], "image/png"),
+  // The end after the last dot is a number, or no extension there is.
+  ["現場 2026.12.24", "image/png", "現場 2026.12.24.png"],
+  ["契約書 No.5", "application/pdf", "契約書 No.5.pdf"],
+  ["配置図 v1.2", "image/svg+xml", "配置図 v1.2.svg"],
+  ["見積 Ver.B", "application/pdf", "見積 Ver.B.pdf"],
+  ["議事録.final2", "text/plain", "議事録.final2.txt"],
+  ["🎉 完成 v2.0", "video/mp4", "🎉 完成 v2.0.mp4"],
+  // No dot, or one in the middle.
+  ["報告書の画像", "image/png", "報告書の画像.png"],
+  ["録音 Ver.2 最終", "audio/wav", "録音 Ver.2 最終.wav"],
+  ["demo.png（今の画面）", "image/png", "demo.png（今の画面）.png"],
+  // Dots at the end, or nothing else.
+  ["報告書.", "image/png", "報告書.png"],
+  ["現場 2026.12.24.", "image/png", "現場 2026.12.24.png"],
+  ["...", "application/pdf", "attachment.pdf"],
+  // A type that names no extension.
+  ...same(["data.xyz", "archive.tar.gz", "現場 2026.12.24", "報告書"], "application/octet-stream"),
+  // Too long: the end is cut, the extension stays.
+  [LONG, "image/png", `${LONG.slice(0, 116)}.png`],
+  [`${LONG}.jpeg`, "image/jpeg", `${LONG.slice(0, 115)}.jpeg`],
+  [`${LONG} v1.25`, "image/png", `${LONG.slice(0, 116)}.png`],
+  [`${LONG}.xyz`, "application/octet-stream", `${LONG.slice(0, 116)}.xyz`],
+  ["🎉".repeat(100), "image/png", `${"🎉".repeat(58)}.png`],
+  // A path, and letters that turn the direction of the text.
+  ["/Users/alice/秘密/現場 2026.12.24", "image/png", "現場 2026.12.24.png"],
+  ["C:\\Users\\bob\\契約書 No.5", "application/pdf", "契約書 No.5.pdf"],
+  ["配置図\u202e v1.2", "image/svg+xml", "配置図 v1.2.svg"],
+  ["../図\u2066.png", "image/png", "図.png"],
+];
 
 // ---------------------------------------------------------------------------
 // 1. Shared helpers: filename, RFC 5987 Content-Disposition, URL allowlist
@@ -60,6 +96,15 @@ describe("media-download shared helpers", () => {
     expect(mimeToExtension("image/png; charset=binary")).toBe(".png");
     expect(mimeToExtension("application/pdf")).toBe(".pdf");
     expect(mimeToExtension("unknown/type")).toBe("");
+  });
+
+  test("a name gets the type's extension unless it ends in one there is", () => {
+    const rows: typeof NAMES = [...NAMES, ...same(["data.xyz", "archive.tar.gz", "現場 2026.12.24"], null), ["", "video/mp4", "attachment.mp4"], [" \u3000", null, "attachment"]];
+    const given = rows.map((row) => row[2]);
+    expect(rows.map(([name, mime]) => safeDownloadFilename(name, mime))).toEqual(given);
+    // The name it gave is one it leaves alone, and the one the download header carries.
+    expect(rows.map(([, mime, name]) => safeDownloadFilename(name, mime))).toEqual(given);
+    expect(rows.map(([name, mime]) => parseContentDispositionFilename(contentDispositionAttachment(name, mime)))).toEqual(given);
   });
 
   test("contentDispositionAttachment emits RFC 5987 header with zero CRLF injection and Japanese support", () => {
@@ -400,6 +445,31 @@ describe("server ?download=1 endpoints", () => {
     }
   });
 
+  test("?download=1 completes a name that ends in no extension there is", async () => {
+    const { server, app } = startServer({
+      host: "127.0.0.1", port: 0, demoMode: true, mediaPolicy: buildMediaPolicy({ roots: [workDir] }),
+      publicDir: join(ROOT, "public"), allowedHosts: buildAllowedHosts("127.0.0.1,localhost"), log: () => {},
+    });
+    const got: string[][] = [], due: string[][] = [];
+    try {
+      const base = `http://127.0.0.1:${server.port}`;
+      const cookie = (await fetch(`${base}/`)).headers.get("set-cookie")!.split(";")[0]!;
+      for (const [i, [name, mime, given]] of NAMES.entries()) {
+        const ext = Object.keys(MEDIA_TYPES).find((e) => MEDIA_TYPES[e] === mime);
+        if (!ext) continue;
+        const path = join(workDir, `row-${i}${ext}`);
+        writeFileSync(path, TINY_PNG);
+        const res = await fetch(`${base}/api/media/${app.registry.register(path, name)!.id}?download=1`, { headers: { cookie } });
+        got.push([name, parseContentDispositionFilename(res.headers.get("content-disposition")) ?? `${res.status}`]);
+        due.push([name, given]);
+      }
+    } finally {
+      await server.stop(true);
+    }
+    expect(due.length).toBeGreaterThan(25);
+    expect(got).toEqual(due);
+  });
+
   test("/api/history-media/:id?download=1 returns RFC 5987 attachment, ignores query overrides, preserves HEAD/Range & headers", async () => {
     const store = new HistoryMediaStore({ dir: join(workDir, "history-media") });
     const pdfRenderer = new PdfRenderer();
@@ -697,6 +767,17 @@ describe("FullscreenController save & share actions", () => {
     for (let i = 0; i < 30; i++) await Promise.resolve();
   };
 
+  test("a file name keeps its last letters and its extension apart from the part that may be cut", async () => {
+    const { fileNameNodes } = await import("../../src/client/clipboard");
+    const parts = (name: string) => fileNameNodes(name).map((n) => n.textContent);
+    expect(parts("before-after.png")).toEqual(["", "before-a", "fter.png"]);
+    expect(parts("photo.jpg")).toEqual(["", "p", "hoto.jpg"]);
+    // A dot that begins no extension.
+    expect(parts("2. 撮り直した写真（確認済み）")).toEqual(["", "2. 撮り直した写真（確", "認済み）"]);
+    // A letter and its marks, apart as a Mac writes them, stay together.
+    expect(parts("研修ビデオ.png".normalize("NFD"))).toEqual(["", "研修", "ビデオ.png".normalize("NFD")]);
+  });
+
   test("buildSaveFilePickerOptions safely builds types for known MIMEs and omits types for unknown ones", () => {
     const png = mediaActions.buildSaveFilePickerOptions("設計図.png", "image/png; charset=binary");
     expect(png.suggestedName).toBe("設計図.png");
@@ -983,15 +1064,187 @@ describe("FullscreenController save & share actions", () => {
     cb(calls[3]!.requestId, "error", "destination-error");
     await flushMicrotasks();
     expect(copyToast.hidden).toBe(false);
-    expect(copyToast.textContent).toBe("共有できませんでした（共有先を開けません）");
+    expect(copyToast.textContent).toBe("共有できませんでした");
     copyToast.hidden = true;
     cb(calls[3]!.requestId, "error", "destination-error");
     await flushMicrotasks();
     expect(copyToast.hidden).toBe(true);
   });
 
+  /**
+   * Saves and shares through the app's bridge on a page that can be hidden, with a clock of its own.
+   * `answer(i, …)` is the app's reply to the i-th request; `told` is what was put up, in order.
+   */
+  async function offScreen(run: (io: {
+    save: (name: string) => Promise<void>;
+    share: (name: string) => Promise<void>;
+    answer: (i: number, status: string, detail?: string) => Promise<void>;
+    hide: () => void;
+    show: () => void;
+    tick: (ms: number) => void;
+    up: () => string;
+  }) => Promise<void>) {
+    const jobs = await import("../../src/client/media-jobs");
+    makeViewer();
+    const toast = document.getElementById("copyToast") as unknown as MiniElement;
+    const ids: string[] = [];
+    (window as unknown as Record<string, unknown>).SwipedeckMedia = {
+      saveMedia: (id: string) => ids.push(id),
+      shareMedia: (id: string) => ids.push(id),
+    };
+    const doc = document as unknown as Record<string, unknown>;
+    const realSetTimeout = globalThis.setTimeout;
+    const realClearTimeout = globalThis.clearTimeout;
+    let now = 0;
+    let next = 0;
+    const timers = new Map<number, { at: number; fn: () => void }>();
+    globalThis.setTimeout = ((fn: () => void, ms = 0) => {
+      timers.set(++next, { at: now + ms, fn });
+      return next;
+    }) as unknown as typeof setTimeout;
+    globalThis.clearTimeout = ((id: number) => void timers.delete(id)) as unknown as typeof clearTimeout;
+    const tick = (ms: number) => {
+      const end = now + ms;
+      for (;;) {
+        const due = [...timers].filter(([, t]) => t.at <= end).sort((a, b) => a[1].at - b[1].at || a[0] - b[0])[0];
+        if (!due) break;
+        timers.delete(due[0]);
+        now = due[1].at;
+        due[1].fn();
+      }
+      now = end;
+    };
+    const visibility = (state: string) => {
+      doc.visibilityState = state;
+      document.dispatchEvent(new MiniEvent("visibilitychange") as unknown as Event);
+    };
+    const target = (name: string) => ({ href: `/api/media/${idOf("e")}?download=1&n=${name}`, filename: name });
+    const asset = (name: string) => png("e", name);
+    try {
+      i18n.setLocale("ja", { persist: false });
+      await run({
+        save: async (name) => {
+          void jobs.saveMedia(asset(name), target(name));
+          await flushMicrotasks();
+        },
+        share: async (name) => {
+          void jobs.shareMedia(asset(name), target(name), new AbortController().signal);
+          await flushMicrotasks();
+        },
+        answer: async (i, status, detail = "") => {
+          const w = window as unknown as { __swipedeckMediaCallback: (id: string, status: string, detail?: string) => void };
+          w.__swipedeckMediaCallback(ids[i]!, status, detail);
+          await flushMicrotasks();
+        },
+        hide: () => visibility("hidden"),
+        show: () => visibility("visible"),
+        tick,
+        up: () => (toast.hidden ? "" : toast.textContent ?? ""),
+      });
+      // Nothing is left to say, and no notice comes up again.
+      tick(60_000);
+      visibility("hidden");
+      visibility("visible");
+      expect(toast.hidden).toBe(true);
+    } finally {
+      tick(60_000);
+      globalThis.setTimeout = realSetTimeout;
+      globalThis.clearTimeout = realClearTimeout;
+      delete doc.visibilityState;
+    }
+  }
+
+  const SAVED = (name: string) => `保存しました（${name}）`;
+  const FAILED = "保存できませんでした（通信エラー）";
+
+  for (const [what, status, detail, words] of [
+    ["success", "saved", "a.png", SAVED("a.png")],
+    ["failure", "error", "io-error", FAILED],
+  ] as const)
+    test(`a ${what} that comes while the page is hidden is told once it is shown, for its whole time`, async () => {
+      await offScreen(async (io) => {
+        await io.save("a.png");
+        io.hide();
+        await io.answer(0, status, detail);
+        io.tick(60_000);
+        expect(io.up()).toBe("");
+        io.show();
+        expect(io.up()).toBe(words);
+        io.tick(2_000);
+        expect(io.up()).toBe(words);
+        io.tick(2_000);
+        expect(io.up()).toBe("");
+      });
+    });
+
+  test("two results from off screen come one by one in their order, and a third lines up behind them", async () => {
+    await offScreen(async (io) => {
+      await io.save("a.png");
+      await io.save("b.png");
+      await io.save("c.png");
+      io.hide();
+      await io.answer(1, "saved", "b.png");
+      await io.answer(0, "error", "io-error");
+      io.show();
+      expect(io.up()).toBe(SAVED("b.png"));
+      io.tick(100);
+      await io.answer(2, "saved", "c.png");
+      expect(io.up()).toBe(SAVED("b.png"));
+      io.tick(2_100);
+      expect(io.up()).toBe(FAILED);
+      // Away again in the middle of one: it is shown again, for its whole time.
+      io.tick(1_000);
+      io.hide();
+      io.tick(60_000);
+      io.show();
+      expect(io.up()).toBe(FAILED);
+      io.tick(3_400);
+      expect(io.up()).toBe(FAILED);
+      io.tick(100);
+      expect(io.up()).toBe(SAVED("c.png"));
+      io.tick(2_200);
+      expect(io.up()).toBe("");
+    });
+  });
+
+  test("with nothing waiting a new result replaces the notice that is up, as before", async () => {
+    await offScreen(async (io) => {
+      await io.save("a.png");
+      await io.save("b.png");
+      await io.answer(0, "saved", "a.png");
+      await io.answer(1, "saved", "b.png");
+      expect(io.up()).toBe(SAVED("b.png"));
+      io.tick(2_200);
+      expect(io.up()).toBe("");
+    });
+  });
+
+  test("\"the share sheet is open\" is told on screen only: it neither waits nor cuts in", async () => {
+    await offScreen(async (io) => {
+      await io.share("a.png");
+      io.hide();
+      await io.answer(0, "shared", "a.png");
+      io.show();
+      expect(io.up()).toBe("");
+
+      await io.share("b.png");
+      await io.answer(1, "shared", "b.png");
+      expect(io.up()).toBe("共有シートを開きました");
+
+      await io.save("c.png");
+      await io.share("d.png");
+      io.hide();
+      await io.answer(2, "saved", "c.png");
+      io.show();
+      await io.answer(3, "shared", "d.png");
+      expect(io.up()).toBe(SAVED("c.png"));
+      io.tick(2_200);
+      expect(io.up()).toBe("");
+    });
+  });
+
   const idOf = (c: string) => c.repeat(32);
-  const png = (c: string, name = `${c}.png`): MediaAsset => ({ id: c, kind: "image", name, aspect: 1, mime: "image/png", url: `/api/media/${idOf(c)}` });
+  const png =(c: string, name = `${c}.png`): MediaAsset => ({ id: c, kind: "image", name, aspect: 1, mime: "image/png", url: `/api/media/${idOf(c)}` });
   const press = async (btn: MiniElement) => {
     btn.dispatchEvent(new MiniEvent("click", { bubbles: true }));
     await flushMicrotasks();
@@ -1133,6 +1386,160 @@ describe("FullscreenController save & share actions", () => {
     expect(sheets).toBe(0);
   });
 
+  test("only a 200 is the whole file: any other answer is saved, shared, copied and downloaded nowhere", async () => {
+    const failed = { status: "error", reason: "network" };
+    const nav = navigator as unknown as Record<string, unknown>;
+    const g = globalThis as Record<string, unknown>;
+    const createObjectURL = URL.createObjectURL;
+    let handedOver: string[] = [];
+    URL.createObjectURL = () => { handedOver.push("download"); return "blob:x"; };
+    g.ClipboardItem = class { constructor(readonly data: Record<string, Promise<Blob>>) {} };
+    nav.clipboard = {
+      write: async ([item]: { data: Record<string, Promise<Blob>> }[]) => { await item!.data["image/png"]; handedOver.push("copy"); },
+    };
+    const share = () => mediaActions.shareMediaAsset(png("a"), target);
+    const ways: Record<string, () => Promise<unknown>> = {
+      "picked file": async () => {
+        const { file } = pickedFile({ content: "THE OLD FILE" });
+        const result = await mediaActions.saveMediaAsset(target);
+        handedOver.push(...file.log);
+        if (file.removed) handedOver.push("removed");
+        return result;
+      },
+      "download": () => {
+        delete (window as unknown as Record<string, unknown>).showSaveFilePicker;
+        return mediaActions.saveMediaAsset(target);
+      },
+      "copy": share,
+      "share sheet": () => {
+        nav.canShare = () => true;
+        nav.share = async () => { handedOver.push("sheet"); };
+        return share();
+      },
+    };
+    const wrong: unknown[] = [];
+    try {
+      for (const [way, run] of Object.entries(ways)) {
+        for (const status of [200, 206, 203, 204]) {
+          handedOver = [];
+          // Its own Content-Length fits: the status alone tells that this is a part.
+          globalThis.fetch = (async () => new Response(status === 204 ? null : new Blob(["PART"], { type: "image/png" }), {
+            status,
+            headers: status === 206 ? { "Content-Length": "4", "Content-Range": "bytes 0-3/4000" } : {},
+          })) as unknown as typeof fetch;
+          const result = await run();
+          const refused = Bun.deepEquals(result, failed) && handedOver.length === 0;
+          if (refused !== (status !== 200)) wrong.push([way, status, result, handedOver]);
+        }
+      }
+    } finally {
+      URL.createObjectURL = createObjectURL;
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  test("the name on screen is the one saved and shared: the server's is only for a file without a name", async () => {
+    // The server keeps one copy of the same content, under the name it came with first.
+    const answer = { "Content-Type": "image/png", "Content-Disposition": contentDispositionAttachment("別のカードの写真.png", "image/png") };
+    const cases: Array<[screen: string, mime: string | undefined, headers: Record<string, string>, given: string]> = [
+      ["photo.jpg", "image/jpeg", answer, "photo.jpg"],
+      ["現場の写真.png", "image/png", answer, "現場の写真.png"],
+      ["../秘密/写真\u202e.png", "image/png", answer, "写真.png"],
+      ["現場の写真", "image/png", answer, "現場の写真.png"],
+      ["現場の写真", undefined, answer, "現場の写真.png"],
+      ["", "image/png", answer, "別のカードの写真.png"],
+      [" \u3000", "image/png", answer, "別のカードの写真.png"],
+      ["", "image/png", { "Content-Type": "image/png" }, "attachment.png"],
+    ];
+    const nav = navigator as unknown as Record<string, unknown>;
+    nav.canShare = () => true;
+    let shared: { files: File[]; title: string } | undefined;
+    nav.share = async (data: typeof shared) => { shared = data; };
+    const append = document.body.appendChild;
+    let link: { download?: string } | undefined;
+    document.body.appendChild = ((el: Node) => {
+      if ((el as HTMLElement).tagName?.toLowerCase() === "a") link = el as unknown as typeof link;
+      return append.call(document.body, el);
+    }) as typeof append;
+    const createObjectURL = URL.createObjectURL;
+    URL.createObjectURL = () => "blob:x";
+    i18n.setLocale("ja", { persist: false });
+    try {
+      for (const [screen, mime, headers, given] of cases) {
+        globalThis.fetch = (async () => new Response(TINY_PNG, { status: 200, headers })) as unknown as typeof fetch;
+        const { ctrl, downloadBtn, shareBtn, copyToast } = makeViewer();
+        ctrl.open(makeCard([{ id: "1", kind: "image", name: screen, aspect: 1, mime, url: `/api/media/${idOf("a")}` }]), 0);
+        await press(downloadBtn);
+        await settle();
+        expect([screen, link?.download, copyToast.textContent]).toEqual([screen, given, `ダウンロードフォルダへ保存しました（${given}）`]);
+        await press(shareBtn);
+        await settle();
+        expect([screen, shared?.files[0]?.name, shared?.title]).toEqual([screen, given, given]);
+        ctrl.close();
+      }
+    } finally {
+      document.body.appendChild = append;
+      URL.createObjectURL = createObjectURL;
+    }
+  });
+
+  test("every shape of a name: saved, shared and handed to the app under the same one, and told so", async () => {
+    const nav = navigator as unknown as Record<string, unknown>;
+    const w = window as unknown as Record<string, unknown>;
+    const got: string[][] = [], due: string[][] = [];
+    const append = document.body.appendChild;
+    const createObjectURL = URL.createObjectURL;
+    let name = "";
+    document.body.appendChild = ((el: Node) => {
+      if ((el as HTMLElement).tagName?.toLowerCase() === "a") name = (el as HTMLAnchorElement).download;
+      return append.call(document.body, el);
+    }) as typeof append;
+    URL.createObjectURL = () => "blob:x";
+    nav.canShare = () => true;
+    nav.share = async (data: { files: File[] }) => { name = data.files[0]!.name; };
+    i18n.setLocale("ja", { persist: false });
+    try {
+      for (const [screen, mime, given] of NAMES) {
+        const type = mime!;
+        globalThis.fetch = (async () => new Response(TINY_PNG, { status: 200, headers: { "Content-Type": type } })) as unknown as typeof fetch;
+        const { ctrl, downloadBtn, shareBtn, copyToast } = makeViewer();
+        const names = [screen];
+        const run = async (btn: MiniElement) => {
+          name = "";
+          await press(btn);
+          await settle();
+          names.push(name);
+        };
+        ctrl.open(makeCard([{ id: "1", kind: "image", name: screen, aspect: 1, mime: type, url: `/api/media/${idOf("a")}` }]), 0);
+        await run(downloadBtn);
+        names.push(copyToast.textContent!);
+        await run(shareBtn);
+        w.showSaveFilePicker = async (opts: { suggestedName: string }) => {
+          name = opts.suggestedName;
+          throw new DOMException("", "AbortError");
+        };
+        await run(downloadBtn);
+        // The app uses the name as it is, once it has an extension.
+        const ask = (id: string, _url: string, suggested: string) => {
+          name = suggested;
+          queueMicrotask(() => (w.__swipedeckMediaCallback as (id: string, status: string) => void)(id, "cancelled"));
+        };
+        w.SwipedeckMedia = { saveMedia: ask, shareMedia: ask };
+        await run(downloadBtn);
+        await run(shareBtn);
+        delete w.SwipedeckMedia;
+        delete w.showSaveFilePicker;
+        ctrl.close();
+        got.push(names);
+        due.push([screen, given, `ダウンロードフォルダへ保存しました（${given}）`, given, given, given, given]);
+      }
+    } finally {
+      document.body.appendChild = append;
+      URL.createObjectURL = createObjectURL;
+    }
+    expect(got).toEqual(due);
+  });
+
   test("a failed write never commits its half: abort() where there is one, and no close() where there is none", async () => {
     for (const abort of [true, false]) {
       const { file } = pickedFile({ content: "THE OLD FILE", abort, writeFails: true });
@@ -1201,7 +1608,7 @@ describe("FullscreenController save & share actions", () => {
     }
   });
 
-  test("a browser share: closing before the sheet opens ends it silently, a failure after that is announced", async () => {
+  test("a browser share: closing before the sheet opens says so once, closing the sheet stays silent, a failure after that is announced", async () => {
     const { ctrl, shareBtn, copyToast } = makeViewer();
     i18n.setLocale("ja", { persist: false });
     const nav = navigator as unknown as Record<string, unknown>;
@@ -1218,12 +1625,29 @@ describe("FullscreenController save & share actions", () => {
       await press(shareBtn);
     };
 
-    await start();
-    ctrl.close();
-    arrive();
-    await settle();
-    expect([sheets, copyToast.hidden]).toEqual([0, true]);
+    for (const [lang, text] of [["ja", "共有できませんでした（画面が先に閉じました）"], ["en", "Share failed (the viewer closed first)"]] as const) {
+      i18n.setLocale(lang, { persist: false });
+      await start();
+      ctrl.close();
+      arrive();
+      await settle();
+      expect([sheets, copyToast.hidden, copyToast.textContent, copyToast.getAttribute("data-tone")]).toEqual([0, false, text, "error"]);
+    }
+    i18n.setLocale("ja", { persist: false });
 
+    // The user closes the share sheet, with the viewer still open or closed meanwhile.
+    for (const leave of [() => {}, () => ctrl.close()]) {
+      sheets = 0;
+      await start();
+      arrive();
+      await settle();
+      leave();
+      failSheet(Object.assign(new Error("dismissed"), { name: "AbortError" }));
+      await settle();
+      expect([sheets, copyToast.hidden]).toEqual([1, true]);
+    }
+
+    sheets = 0;
     await start();
     arrive();
     await settle();
