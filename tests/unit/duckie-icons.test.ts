@@ -324,7 +324,7 @@ describe("Kid Duckie 01 Android adaptive & mipmap launcher icons", () => {
       expect([sq.width, sq.height], `${dir}/ic_launcher.png`).toEqual([size, size]);
       expect([rd.width, rd.height], `${dir}/ic_launcher_round.png`).toEqual([size, size]);
 
-      // Square mipmap corner is #FAF7F0 paper; round mipmap corner is transparent
+      // Square mipmap corner is #F4F1EA warm paper; round mipmap corner is transparent
       expect(hexAt(sq.rgba, size, 0, 0), `${dir} square corner`).toBe(PAPER_HEX);
       expect(rd.rgba[3], `${dir} round corner alpha`).toBe(0);
 

@@ -6,6 +6,7 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
+import { decodePngRgba } from "./build";
 import { startPreview } from "./demo";
 
 const overwriteLegacyBanners = Bun.argv.includes("--legacy");
@@ -20,15 +21,39 @@ const browser = await chromium.launch({ executablePath, headless: true });
 const { server } = startPreview(0);
 const origin = "http://127.0.0.1:" + server.port;
 const font = (name: string) => "data:font/woff2;base64," + readFileSync(resolve(root, "public/brand", name + ".woff2")).toString("base64");
-const symbol = readFileSync(resolve(root, "public/favicon.svg"), "utf8")
-  .replace(/\s*<style>[\s\S]*?<\/style>/, "").replace('width="32" height="32"', 'width="128" height="128"');
+
+/** Convert a crisp Kid Duckie 01 pixel-art PNG into a self-contained crispEdges SVG. */
+function pixelPngToSvg(pngPath: string, size = 128): string {
+  const { width, height, rgba } = decodePngRgba(readFileSync(pngPath));
+  const rects: string[] = [];
+  for (let y = 0; y < height; y++) {
+    let x = 0;
+    while (x < width) {
+      const o = (y * width + x) * 4;
+      const a = rgba[o + 3]!;
+      if (a === 0) { x++; continue; }
+      const r = rgba[o]!, g = rgba[o + 1]!, b = rgba[o + 2]!;
+      let run = 1;
+      while (x + run < width) {
+        const no = (y * width + x + run) * 4;
+        if (rgba[no] === r && rgba[no + 1] === g && rgba[no + 2] === b && rgba[no + 3] === a) run++;
+        else break;
+      }
+      const hex = `#${[r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("").toUpperCase()}`;
+      rects.push(`<rect x="${x}" y="${y}" width="${run}" height="1" fill="${hex}"/>`);
+      x += run;
+    }
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${width} ${height}" shape-rendering="crispEdges">${rects.join("")}</svg>\n`;
+}
+
 const styles = `
   @font-face{font-family:Deck;src:url("${font("mist")}") format("woff2");font-weight:530}
   @font-face{font-family:Copy;src:url("${font("zen")}") format("woff2");font-weight:400}
   *{box-sizing:border-box}
   html,body{margin:0;overflow:hidden}
   .logo{color:var(--ink);display:inline-flex;align-items:center;gap:24px;font:530 120px/1 Deck,sans-serif;letter-spacing:-.065em;padding-right:12px}
-  .logo svg{width:112px;height:112px;margin-top:4px}
+  .logo svg{width:112px;height:112px;margin-top:4px;shape-rendering:crispEdges}
   .logo span{padding-bottom:5px}
 `;
 
@@ -36,8 +61,7 @@ try {
   for (const tone of ["dark", "light"] as const) {
     const dark = tone === "dark";
     const ink = dark ? "#F7F8FE" : "#15171C";
-    const dot = dark ? "#FF685B" : "#D93626";
-    const mark = symbol.replaceAll('class="bar"', `fill="${ink}"`).replace('class="dot"', `fill="${dot}"`);
+    const mark = pixelPngToSvg(resolve(root, `public/icons/01-yellow-duckie-header-18-${tone}.png`), 128);
     const use = dark ? "on-dark" : "on-light";
     await Bun.write(resolve(brand, "mark-" + use + ".svg"), mark);
     const p = await browser.newPage({ viewport: { width: 393, height: 852 }, hasTouch: true,
