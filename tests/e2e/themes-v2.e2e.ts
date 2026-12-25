@@ -395,6 +395,7 @@ async function run() {
     // Real click submits reversible answer -> Undo restores
     await page.click("[data-testid=card-confirm-btn]");
     await page.waitForSelector("[data-testid=undo-toast]", { state: "visible", timeout: 3000 });
+    await sleep(950); // double-press guard on same spot (350ms toast guard + 550ms window)
     await page.click("[data-testid=undo-btn]");
     await page.waitForSelector("[data-testid=undo-toast]", { state: "hidden", timeout: 3000 });
     await sleep(220);
