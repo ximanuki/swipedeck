@@ -641,10 +641,10 @@ try {
     const { ctx, page } = await newPhoneContext();
     await openAgentTokensPanel(page, ALL_THEMES[0]!);
 
-    // Defaults: no expiry selected, legacy shared ON, badge = まだなし
+    // Defaults: no expiry selected, legacy shared ON, badge = 有効なし
     assert.equal(await page.locator('#agentTokensExpirySeg [data-expiry-days=""]').getAttribute("aria-checked"), "true");
     assert.equal(await page.locator("#agentTokensLegacyToggle").getAttribute("aria-checked"), "true");
-    assert.equal(await page.locator("#agentTokensCountBadge").innerText(), "まだなし");
+    assert.equal(await page.locator("#agentTokensCountBadge").innerText(), "有効なし");
 
     // Zero internal key names in JA UI
     const jaText = await page.locator("#settingsAgentTokens").innerText();

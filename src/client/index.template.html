@@ -980,7 +980,7 @@
           <span class="mcp-guide-badge" id="agentTokensCountBadge" data-testid="agent-tokens-count-badge" data-i18n="agentTokens.countLoading">確認中</span>
         </summary>
         <div class="mcp-guide-body at-body" id="agentTokensBody" data-testid="agent-tokens-body">
-          <p class="mcp-guide-intro at-intro" data-i18n="agentTokens.intro">エージェントごとに個別の鍵を作ると、そのエージェントからは自分の回答やチャットしか見えなくなります。</p>
+          <p class="mcp-guide-intro at-intro" data-i18n="agentTokens.intro">個別の鍵でつないだエージェントが受け取れるのは、自分の回答やチャットと、共通の用語辞書だけです。共通の鍵のままのエージェントは、これまでどおり全員分を受け取れます。</p>
 
           <div class="at-alert" id="agentTokensAlert" data-testid="agent-tokens-alert" role="alert" hidden>
             <p class="at-alert-text" id="agentTokensAlertText"></p>
@@ -1033,7 +1033,7 @@
                 <button type="button" class="at-chip" data-at-scope="health" aria-pressed="true" data-i18n="agentTokens.scope.health">接続確認</button>
                 <button type="button" class="at-chip" data-at-scope="clarify" aria-pressed="false" data-i18n="agentTokens.scope.clarify">わからん対応</button>
               </div>
-              <p class="at-hint" id="agentTokensScopesHint" data-i18n="agentTokens.scopesHint">この鍵で見られるのは、このエージェント自身のやり取りだけです（用語辞書だけは全員で共通です）。接続確認は動作のチェック、わからん対応は言い直し依頼の確認に使います。</p>
+              <p class="at-hint" id="agentTokensScopesHint" data-i18n="agentTokens.scopesHint">この鍵で見られるのは、このエージェント自身のやり取りだけです（用語辞書だけは全員で共通です）。接続確認は動作のチェック、わからん対応は言い直し依頼の確認と状態の更新に使います。</p>
             </div>
 
             <div class="at-field">
@@ -1061,7 +1061,7 @@
               <span class="at-legacy-text">
                 <span class="st-item-title" data-i18n="agentTokens.legacyTitle">いままでの共通の鍵も使う</span>
                 <span class="at-legacy-hint">
-                  <span class="at-hint" data-i18n="agentTokens.legacyHint">まだ個別の鍵にしていないツール向けです。すべて個別の鍵に切り替え終わったらオフにできます。</span>
+                  <span class="at-hint" data-i18n="agentTokens.legacyHint">まだ個別の鍵にしていないエージェント向けです。すべて個別の鍵に切り替え終わったらオフにできます。</span>
                   <span class="at-hint at-legacy-wait" id="agentTokensLegacyWait" data-i18n="agentTokens.legacyChanging" hidden>変更しています…</span>
                 </span>
               </span>
