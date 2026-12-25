@@ -207,7 +207,7 @@ export function hasHistoryDetail(record: HistoryRecord): boolean {
 /** Lightweight projection for `GET /api/history`: drops heavy `snapshot` body, keeps `hasDetail`. */
 export function stripHistorySnapshot(record: HistoryRecord): HistoryRecord {
   const detail = hasHistoryDetail(record);
-  const { snapshot: _omit, actionEventId: _event, ...rest } = record;
+  const { snapshot: _omit, actionEventId: _event, sentEventId: _sentEvent, ...rest } = record;
   return { ...rest, hasDetail: detail };
 }
 

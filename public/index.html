@@ -9,12 +9,12 @@
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <title>SWIPEDECK</title>
-<link rel="manifest" href="/manifest.webmanifest?v=204d41d739" />
-<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=204d41d739" />
-<link rel="apple-touch-icon" href="/icons/icon-maskable-192.png?v=204d41d739" />
-<script src="/skin-init.js?v=204d41d739"></script>
-<link rel="stylesheet" href="/styles.css?v=204d41d739" />
-<script type="module" src="/dist/app.js?v=204d41d739"></script>
+<link rel="manifest" href="/manifest.webmanifest?v=c370aa6c39" />
+<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=c370aa6c39" />
+<link rel="apple-touch-icon" href="/icons/icon-maskable-192.png?v=c370aa6c39" />
+<script src="/skin-init.js?v=c370aa6c39"></script>
+<link rel="stylesheet" href="/styles.css?v=c370aa6c39" />
+<script type="module" src="/dist/app.js?v=c370aa6c39"></script>
 </head>
 <body>
 <div id="app" class="app" data-mode="live">
@@ -33,6 +33,7 @@
       </button>
       <button type="button" id="sampleTag" class="sample-tag" hidden aria-haspopup="dialog" aria-controls="guideDialog"><span class="sample-name">DEMO</span><span class="air-sign" aria-hidden="true">ON AIR</span></button>
       <button type="button" class="snooze-pill" id="headerSnoozePill" data-testid="header-snooze-pill" hidden></button>
+      <button type="button" class="recovery-pill" id="headerRecoveryPill" data-testid="header-recovery-pill" aria-haspopup="dialog" aria-controls="recoveryDialog" hidden></button>
     </div>
     <button class="q-count" type="button" id="openQueue" data-testid="queue-count" aria-haspopup="dialog" aria-controls="queueDialog">
       <span data-icon="list"></span><span id="qCount" hidden aria-hidden="true">0</span>
@@ -457,6 +458,20 @@
     </header>
     <p class="pending-caption" data-i18n="nav.autoSend">残り時間がなくなると送信されます。</p>
     <div class="nav-items" id="pendingItems"></div>
+  </section>
+</dialog>
+<dialog id="recoveryDialog" class="desk-dialog" data-testid="recovery-dialog" aria-labelledby="recoveryTitle">
+  <section class="navigator">
+    <header class="nav-heading">
+      <h2 id="recoveryTitle" data-i18n="recovery.title">未確認の回答</h2>
+      <button type="button" id="recoveryClose" class="icon-btn" data-testid="recovery-close" data-i18n-aria="nav.close" aria-label="一覧を閉じる"><span data-icon="close"></span></button>
+    </header>
+    <p class="recovery-caption" id="recoveryCaption" data-i18n="recovery.caption">前回の終了時に送信を確認できなかった回答です。自動では再送していません。</p>
+    <div class="nav-items" id="recoveryItems" data-testid="recovery-items"></div>
+    <footer class="recovery-foot" id="recoveryFoot" hidden>
+      <button type="button" class="recovery-foot-btn" id="recoveryRecheckAll" data-testid="recovery-recheck-all" data-i18n="recovery.recheckAll">もう一度確認</button>
+      <button type="button" class="recovery-foot-btn is-quiet" id="recoveryDismissAll" data-testid="recovery-dismiss-all" data-i18n="recovery.dismissAll">すべて消す</button>
+    </footer>
   </section>
 </dialog>
 

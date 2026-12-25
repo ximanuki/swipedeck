@@ -263,6 +263,9 @@ export class ProviderRegistry {
       ...(result.actionOutcome ? { actionOutcome: result.actionOutcome } : {}),
       ...(result.wakeTriggered !== undefined ? { wakeTriggered: result.wakeTriggered } : {}),
       ...(result.actionOutcome?.status === "executed" && card?.eventId && /^[A-Za-z0-9_-]+$/.test(card.eventId) ? { actionEventId: card.eventId } : {}),
+      ...(p.historySource === "orca" && result.sent && !result.sandbox && card?.eventId && /^[A-Za-z0-9_-]+$/.test(card.eventId) && result.actionOutcome?.status !== "executed"
+        ? { sentEventId: card.eventId }
+        : {}),
       ...(result.onSelect ? { onSelect: result.onSelect } : {}),
       ...(requestId ? { requestId } : {}),
       ...(snapshot ? { snapshot } : {}),

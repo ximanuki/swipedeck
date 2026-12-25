@@ -706,6 +706,8 @@ export function createApp(opts: AppOptions = {}): App {
   for (const row of history.list(Number.MAX_SAFE_INTEGER).reverse()) {
     if (row.source === "orca" && row.actionEventId && row.actionOutcome?.status === "executed")
       adapter.restoreAction(row.cardId, row.actionEventId);
+    if (row.source === "orca" && row.sentEventId)
+      adapter.restoreSent(row.cardId, row.sentEventId, row.answeredAt);
   }
   const railPrefsPath = opts.railPrefsPath !== undefined ? opts.railPrefsPath : demoMode || opts.inboxStorePath === null ? null : undefined;
   let railPrefs: RailPrefsStore;

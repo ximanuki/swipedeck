@@ -165,6 +165,7 @@ export class HistoryStore {
           rec.wakeTriggered = true;
         }
         if (typeof rec.actionEventId !== "string" || !/^[a-zA-Z0-9_-]+$/.test(rec.actionEventId)) delete rec.actionEventId;
+        if (typeof rec.sentEventId !== "string" || !/^[a-zA-Z0-9_-]+$/.test(rec.sentEventId)) delete rec.sentEventId;
         if (rec.handling !== undefined && !(RESOLUTION_HANDLINGS as readonly string[]).includes(rec.handling)) delete rec.handling;
         if (rec.onSelect !== undefined && !(OPTION_ON_SELECT_VALUES as readonly string[]).includes(rec.onSelect)) delete rec.onSelect;
         if (rec.readBackAt !== undefined && rec.readBackAt !== null && (typeof rec.readBackAt !== "number" || !Number.isFinite(rec.readBackAt))) delete rec.readBackAt;
@@ -196,6 +197,7 @@ export class HistoryStore {
   add(r: Omit<HistoryRecord, "id" | "answeredAt" | "summary"> & { summary: string; answeredAt?: number }): HistoryRecord {
     const rec: HistoryRecord = { ...r, id: `${r.source}:${randomBytes(8).toString("hex")}`, summary: clipSummary(r.summary), answeredAt: r.answeredAt ?? this.now() };
     if (rec.requestId === undefined || !REQUEST_ID_RE.test(rec.requestId)) delete rec.requestId;
+    if (typeof rec.sentEventId !== "string" || !/^[a-zA-Z0-9_-]+$/.test(rec.sentEventId)) delete rec.sentEventId;
     const snap = sanitizeSnapshot(rec.snapshot);
     if (snap) rec.snapshot = snap;
     else delete rec.snapshot;
