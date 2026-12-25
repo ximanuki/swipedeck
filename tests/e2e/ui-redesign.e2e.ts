@@ -730,7 +730,8 @@ async function run(): Promise<void> {
       const cardRect = document.getElementById("card")!.getBoundingClientRect();
       const decideRect = document.querySelector<HTMLElement>('[data-testid="card-decide"]')!.getBoundingClientRect();
       const optRect = document.querySelector<HTMLElement>("#card .opt")!.getBoundingClientRect();
-      const barRect = document.querySelector<SVGRectElement>(".hdr-mark rect")!.getBoundingClientRect();
+      const duckImgs = [...document.querySelectorAll<HTMLImageElement>(".hdr-mark .hdr-duck-img")];
+      const barRect = (duckImgs.find((img) => getComputedStyle(img).display !== "none") ?? document.querySelector<HTMLElement>(".hdr-mark")!).getBoundingClientRect();
       const origRect = document.querySelector<HTMLElement>('[data-testid="card-original-btn"]')!.getBoundingClientRect();
       const multiRect = document.querySelector<HTMLElement>('[data-testid="opts-multi-toggle"]')!.getBoundingClientRect();
       const linkRects = [...document.querySelectorAll<HTMLElement>('[data-testid="card-link-pill"]')].map((el) => el.getBoundingClientRect());

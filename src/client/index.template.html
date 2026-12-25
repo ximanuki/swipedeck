@@ -10,8 +10,11 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <title>SWIPEDECK</title>
 <link rel="manifest" href="/manifest.webmanifest?v=__ASSET_VER__" />
-<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=__ASSET_VER__" />
-<link rel="apple-touch-icon" href="/icons/icon-maskable-192.png?v=__ASSET_VER__" />
+<link rel="icon" type="image/png" sizes="16x16" media="(prefers-color-scheme: light)" data-favicon="light" href="/icons/01-yellow-duckie-favicon-16-light.png?v=__ASSET_VER__" />
+<link rel="icon" type="image/png" sizes="16x16" media="(prefers-color-scheme: dark)" data-favicon="dark" href="/icons/01-yellow-duckie-favicon-16-dark.png?v=__ASSET_VER__" />
+<link rel="icon" type="image/png" sizes="32x32" media="(prefers-color-scheme: light)" data-favicon="light" href="/icons/01-yellow-duckie-favicon-32-light.png?v=__ASSET_VER__" />
+<link rel="icon" type="image/png" sizes="32x32" media="(prefers-color-scheme: dark)" data-favicon="dark" href="/icons/01-yellow-duckie-favicon-32-dark.png?v=__ASSET_VER__" />
+<link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png?v=__ASSET_VER__" />
 <script src="/skin-init.js?v=__ASSET_VER__"></script>
 <link rel="stylesheet" href="/styles.css?v=__ASSET_VER__" />
 <script type="module" src="/dist/app.js?v=__ASSET_VER__"></script>
@@ -21,13 +24,9 @@
   <header class="top" data-testid="app-header">
     <div class="top-left">
       <button class="brand-trigger" id="showDesign" type="button" aria-haspopup="dialog" aria-controls="designMenu" aria-label="SwipeDeck · テーマを変更" data-i18n-aria="brand.change">
-        <span class="hdr-mark" data-testid="brand-mark-c1" aria-hidden="true">
-          <svg class="c1-mark-svg" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-            <rect x="4" y="5.5" width="18.5" height="5.2" rx="2.6" fill="currentColor" opacity="0.34"/>
-            <rect x="10" y="13.4" width="18" height="5.2" rx="2.6" fill="currentColor"/>
-            <circle cx="6.2" cy="16" r="2.5" fill="var(--brand-point, var(--signal-red))"/>
-            <rect x="4" y="21.3" width="18.5" height="5.2" rx="2.6" fill="currentColor" opacity="0.34"/>
-          </svg>
+        <span class="hdr-mark hdr-mark-duck" data-testid="brand-mark-c1" data-brand-duck="01-yellow-duckie" aria-hidden="true">
+          <img class="hdr-duck-img hdr-duck-light" src="/icons/01-yellow-duckie-header-18-light.png?v=__ASSET_VER__" width="18" height="18" alt="" decoding="sync" />
+          <img class="hdr-duck-img hdr-duck-dark" src="/icons/01-yellow-duckie-header-18-dark.png?v=__ASSET_VER__" width="18" height="18" alt="" decoding="sync" />
         </span>
         <span class="wordmark" id="headerWordmark" aria-hidden="true">SwipeDeck</span>
       </button>
