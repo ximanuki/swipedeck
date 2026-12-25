@@ -24,7 +24,7 @@ import {
 } from "../shared/notify";
 import { closeResolvedNotifications, createArrivalAnnouncer, createChatArrivalTracker, createWaitingConfirmer, resolvedNotifications, trackVisibleTab, withoutViewedChannel, type ArrivalItem, type ResolvedScope } from "./arrival";
 import { attachDirectConfirm, cancelActiveHold, confirmSettling, holdInProgress, initConfirm, noteActiveAsk } from "./confirm";
-import { consumeTapMarker, createDeepLinkRouter } from "./deep-link";
+import { consumeTapMarker, createDeepLinkRouter, type OpenTarget } from "./deep-link";
 import { getNotificationPreference } from "./feature-utils";
 import { activeRegistration } from "./web-push-client";
 import { AssetVersionGuard } from "./asset-guard";
@@ -2083,8 +2083,9 @@ function deepLinkHardBlocked(): boolean {
   return false;
 }
 
-function deepLinkBlocked(): boolean {
+function deepLinkBlocked(target?: OpenTarget): boolean {
   if (deepLinkHardBlocked()) return true;
+  if (target?.kind === "chat" && conversations.viewingChannel() === target.channel) return false;
   if (conversations.isBusy()) return true;
   const card = state.current();
   const ui = card ? uiByCard.get(card.id) : undefined;
@@ -2122,11 +2123,14 @@ const deepLinks = createDeepLinkRouter({
     return true;
   },
   async openChat(agent, channel, trusted, forced) {
+    if (conversations.viewingChannel() === channel) {
+      return deepLinkHardBlocked() ? "busy" : true;
+    }
     const listed = () => state.bots.some((bot) => bot.name === agent) ||
       dockChatCandidates().some((bot) => bot.name === agent);
     if (!listed() && !Object.hasOwn((await chatUnread.refresh()).byAgent, agent)) return false;
     // The owner may have started typing while the unread request was in flight.
-    if (forced ? deepLinkHardBlocked() : deepLinkBlocked()) return "busy";
+    if (forced ? deepLinkHardBlocked() : deepLinkBlocked({ kind: "chat", agent, channel })) return "busy";
     // A link shows the conversation without marking it read until the owner interacts with it.
     conversations.open(agent, undefined, channel, { peek: !trusted });
     return true;

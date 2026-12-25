@@ -25,6 +25,8 @@ import { writeFileAtomic } from "../inbox";
 import { checkStatePath, resolveDataDir } from "../security";
 
 export const NOTIFY_SETTINGS_FILE = "notify-settings.json";
+/** Ignore small sub-second monotonic timestamp leads; shrink on real clock rollbacks (> 1 s). */
+const CLOCK_ROLLBACK_TOLERANCE_MS = 1_000;
 
 export function resolveNotifySettingsPath(
   opt: string | null | undefined,
@@ -112,6 +114,7 @@ export class NotifySettingsStore {
       if (!clean.ok) throw new Error(clean.reason);
       this.settings = clean.settings;
       this.unmutedAt = sanitizeUnmutedAt((parsed as Record<string, unknown>).unmutedAt);
+      this.clampFutureUnmutedAt();
     } catch (e) {
       this.settings = defaultNotifySettings();
       try {
@@ -131,7 +134,43 @@ export class NotifySettingsStore {
   /** Replies at or before this timestamp arrived while `agent` was muted (0 when never unmuted). */
   unmutedAtFor(agent: string): number {
     const key = normalizeNotifyAgentKey(agent);
-    return key ? (this.unmutedAt[key] ?? 0) : 0;
+    if (!key) return 0;
+    const stored = this.unmutedAt[key] ?? 0;
+    if (stored > 0) {
+      const now = this.now();
+      if (stored > now + CLOCK_ROLLBACK_TOLERANCE_MS) {
+        this.clampFutureUnmutedAt(key, now);
+        return this.unmutedAt[key] ?? 0;
+      }
+    }
+    return stored;
+  }
+
+  /** Shrinks future-dated `unmutedAt` watermarks after a clock rollback and persists best-effort. */
+  private clampFutureUnmutedAt(onlyKey?: string, now = this.now()): void {
+    const clampedNow = Math.max(0, Math.floor(now));
+    let changed = false;
+    const copy: Record<string, number> = { ...this.unmutedAt };
+    const keys = onlyKey !== undefined ? [onlyKey] : Object.keys(copy);
+    for (const k of keys) {
+      const v = copy[k];
+      if (v !== undefined && v > clampedNow + CLOCK_ROLLBACK_TOLERANCE_MS) {
+        if (clampedNow > 0) copy[k] = clampedNow;
+        else delete copy[k];
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    this.unmutedAt = sanitizeUnmutedAt(copy);
+    if (!this.path || this.readOnly) return;
+    const payload = Object.keys(this.unmutedAt).length ? { ...this.settings, unmutedAt: this.unmutedAt } : this.settings;
+    const serialized = JSON.stringify(payload, null, 2) + "\n";
+    if (Buffer.byteLength(serialized, "utf8") > NOTIFY_SETTINGS_MAX_BYTES) return;
+    try {
+      this.persist(serialized);
+    } catch {
+      // Best-effort: never fail read paths like /api/summary if disk write fails.
+    }
   }
 
   private nextTimestamp(): number {

@@ -82,7 +82,7 @@ export async function consumeTapMarker(
 
 export interface DeepLinkDeps {
   /** True while navigating away would interrupt the owner (draft, sheet, press in progress…). */
-  isBlocked(): boolean;
+  isBlocked(target?: OpenTarget): boolean;
   /** Optional stricter guard used when the owner explicitly taps a deferred-open action button. */
   isHardBlocked?(): boolean;
   /** Asks for a new queue load; `loadStarted` / `loadSucceeded` report it back. */
@@ -130,7 +130,7 @@ export function createDeepLinkRouter(deps: DeepLinkDeps): DeepLinkRouter {
   function run(finishedLoad: number | null): void {
     const req = pending;
     if (!req || req.deciding) return;
-    const blocked = req.forced ? (deps.isHardBlocked ? deps.isHardBlocked() : deps.isBlocked()) : deps.isBlocked();
+    const blocked = req.forced ? (deps.isHardBlocked ? deps.isHardBlocked() : deps.isBlocked(req.target)) : deps.isBlocked(req.target);
     if (blocked) {
       pending = null;
       deps.notice("deeplink.busy", defer(req.target, req.trusted));

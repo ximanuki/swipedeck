@@ -44,6 +44,10 @@ data class SummaryChat(
     val channels: List<SummaryChatReply>? = null,
     /** False when the server truncated [channels] due to size/count limits (or omitted [channels]). */
     val complete: Boolean = false,
+    /** Eligible unread channel count (distinct from [totalUnread] message count); null on older servers. */
+    val totalChannels: Int? = null,
+    /** Newest reply timestamp among channels omitted when [complete] is false; null when complete or older server. */
+    val overflowLatestAt: Long? = null,
 )
 
 data class SummaryPayload(
@@ -174,7 +178,17 @@ object SummaryClient {
             list
         }
         val complete = if (channels != null) obj.optBoolean("complete", false) else false
-        return SummaryChat(totalUnread = totalUnread, latest = latest, channels = channels, complete = complete)
+        val totalChannels = parseNonNegativeInt(obj, "totalChannels")
+        val rawOverflowAt = obj.opt("overflowLatestAt")
+        val overflowLatestAt = ((rawOverflowAt as? Long) ?: (rawOverflowAt as? Int)?.toLong())?.takeIf { it > 0L }
+        return SummaryChat(
+            totalUnread = totalUnread,
+            latest = latest,
+            channels = channels,
+            complete = complete,
+            totalChannels = totalChannels,
+            overflowLatestAt = overflowLatestAt,
+        )
     }
 
     private fun parseChatReply(item: JSONObject?): SummaryChatReply? {

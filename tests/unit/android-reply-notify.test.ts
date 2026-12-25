@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createDeepLinkRouter, parseOpenPath } from "../../src/client/deep-link";
 import { createApp } from "../../src/server/index";
+import { NotifySettingsStore } from "../../src/server/notify/settings";
+import { buildSummaryChat, SUMMARY_CHAT_MAX_BYTES } from "../../src/server/summary";
 import { NOTIFY_TITLE_MAX, sanitizeNotifySettings } from "../../src/shared/notify";
 import type { SummaryResponse } from "../../src/shared/types";
 
@@ -344,11 +346,108 @@ describe("GET /api/summary chat reply preview & redaction", () => {
 
     const summary = await getSummary(app);
     expect(summary.chat?.totalUnread).toBe(35);
+    expect(summary.chat?.totalChannels).toBe(35);
     expect(summary.chat?.complete).toBe(false);
     expect(summary.chat?.channels?.length).toBe(32);
+    expect(typeof summary.chat?.overflowLatestAt).toBe("number");
+    expect(summary.chat!.overflowLatestAt!).toBeGreaterThan(0);
     // Newest channel is first and matches latest
     expect(summary.chat?.channels?.[0]?.channelKey).toBe(summary.chat?.latest?.channelKey);
-    expect(Buffer.byteLength(JSON.stringify(summary.chat), "utf8")).toBeLessThanOrEqual(20 * 1024);
+    expect(Buffer.byteLength(JSON.stringify(summary.chat?.channels), "utf8")).toBeLessThanOrEqual(SUMMARY_CHAT_MAX_BYTES);
+  });
+
+  test("P2-3 & P3-4: 32 Japanese preview channels exceeding 16 KiB shed text before channelLabel and keep all 32 channels complete", async () => {
+    const app = makeApp();
+    app.notifySettings.update({ showPreview: true });
+    const longLabel = "相".repeat(80);
+    const longText = "返".repeat(80);
+    for (let i = 0; i < 32; i++) {
+      await createReply(app, app.token, {
+        agent: `Bot${String(i).padStart(2, "0")}`,
+        channelId: `ch-jp-${String(i).padStart(3, "0")}`,
+        session: `${i}${longLabel}`,
+        reqId: `req-jp-${String(i).padStart(3, "0")}`,
+        repId: `rep-jp-${String(i).padStart(3, "0")}`,
+        text: `${i}${longText}`,
+      });
+    }
+
+    const summary = await getSummary(app);
+    const channels = summary.chat?.channels ?? [];
+    expect(channels).toHaveLength(32);
+    expect(summary.chat?.totalChannels).toBe(32);
+    expect(summary.chat?.complete).toBe(true);
+    expect(summary.chat?.overflowLatestAt).toBeUndefined();
+    // Raw 32 x (~586 B) would be ~18.7 KiB; 16 KiB budget must actively cap the payload.
+    expect(Buffer.byteLength(JSON.stringify(channels), "utf8")).toBeLessThanOrEqual(SUMMARY_CHAT_MAX_BYTES);
+    expect(channels[0]?.text).toBeDefined();
+    expect(channels[0]?.channelLabel).toBeDefined();
+    // Oldest channels shed `text` first while keeping `channelLabel`.
+    expect(channels[31]?.text).toBeUndefined();
+    expect(channels[31]?.channelLabel).toBeDefined();
+  });
+
+  test("P2-3: buildSummaryChat separates totalChannels from totalUnread and sheds text -> channelLabel -> tail channels", () => {
+    const cands = Array.from({ length: 34 }, (_, i) => ({
+      agent: `Bot${i}`,
+      channelKey: i.toString(16).padStart(32, "0"),
+      at: 10_000 - i * 10,
+      unreadCount: i === 0 ? 5 : 1,
+      channelLabel: "名".repeat(60),
+      text: "文".repeat(60),
+    }));
+    const chat = buildSummaryChat(cands, { showPreview: true });
+    expect(chat.totalUnread).toBe(38);
+    expect(chat.totalChannels).toBe(34);
+    expect(chat.channels).toHaveLength(32);
+    expect(chat.complete).toBe(false);
+    expect(chat.overflowLatestAt).toBe(cands[32]!.at);
+    expect(Buffer.byteLength(JSON.stringify(chat.channels), "utf8")).toBeLessThanOrEqual(SUMMARY_CHAT_MAX_BYTES);
+
+    // Extremely tight byte cap sheds ALL text before shedding channelLabel, while keeping skeletons.
+    const tight = buildSummaryChat(cands.slice(0, 4), { showPreview: true, maxBytes: 700 });
+    expect(tight.channels).toHaveLength(4);
+    expect(tight.complete).toBe(true);
+    expect(tight.channels?.every((c) => c.text === undefined)).toBe(true);
+    expect(tight.channels?.[0]?.channelLabel).toBeDefined();
+    expect(tight.channels?.[3]?.channelLabel).toBeUndefined();
+    expect(Buffer.byteLength(JSON.stringify(tight.channels), "utf8")).toBeLessThanOrEqual(700);
+
+    // showPreview=false never emits channelLabel or text.
+    const hidden = buildSummaryChat(cands.slice(0, 4), { showPreview: false });
+    expect(hidden.channels?.every((c) => c.text === undefined && c.channelLabel === undefined)).toBe(true);
+  });
+
+  test("P3-2: NotifySettingsStore shrinks future unmutedAt on clock rollback, persists safely, and unblocks new replies", () => {
+    const dir = makeTempDir();
+    try {
+      const path = join(dir, "notify-settings.json");
+      let clock = 500_000;
+      const store1 = new NotifySettingsStore({ path, now: () => clock });
+      store1.update({ mutedAgents: ["ClockBot"] });
+      // Unmute while clock is erroneously in the future.
+      store1.update({ mutedAgents: [] });
+      expect(store1.unmutedAtFor("ClockBot")).toBe(500_000);
+
+      // Clock rolls back to 10_000: unmutedAtFor shrinks to 10_000 and persists without breaking sanitizeNotifySettings.
+      clock = 10_000;
+      expect(store1.unmutedAtFor("ClockBot")).toBe(10_000);
+      const rawDisk = JSON.parse(readFileSync(path, "utf8")) as { unmutedAt?: Record<string, number> };
+      expect(rawDisk.unmutedAt?.clockbot).toBe(10_000);
+      expect(sanitizeNotifySettings(rawDisk).ok).toBe(true);
+
+      // Next reply at 10_500 is NOT suppressed even as clock advances to 11_000.
+      clock = 11_000;
+      expect(store1.unmutedAtFor("ClockBot")).toBe(10_000);
+      expect(10_500 > store1.unmutedAtFor("ClockBot")).toBe(true);
+
+      // Reload after restart with future value on disk also clamps on load().
+      clock = 5_000;
+      const store2 = new NotifySettingsStore({ path, now: () => clock });
+      expect(store2.unmutedAtFor("ClockBot")).toBe(5_000);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("P3-6: toggling showPreview=false while /api/summary awaits async unread sync masks the response", async () => {
@@ -474,6 +573,33 @@ describe("deep-link router with spaces in bot names and missing cards", () => {
       { id: "inbox:abc", trusted: false },
       { id: "inbox:abc", trusted: true },
     ]);
+  });
+
+  test("P3-5: createDeepLinkRouter passes target to isBlocked so same-chat draft tap succeeds while other-chat stays blocked", () => {
+    const otherKey = "fedcba9876543210fedcba9876543210";
+    const notices: string[] = [];
+    const opened: string[] = [];
+    const router = createDeepLinkRouter({
+      isBlocked: (target) => !(target?.kind === "chat" && target.channel === key),
+      refresh: () => {},
+      showCard: () => true,
+      openChat: async (agent, channel) => {
+        opened.push(`${agent}:${channel}`);
+        return true;
+      },
+      notice: (k) => notices.push(k),
+    });
+    router.loadSucceeded(router.loadStarted());
+
+    // Tapping the currently viewed chat (even with draft) is NOT blocked and emits no busy notice.
+    expect(router.open(`/?open=chat&agent=My%20Bot&channel=${key}`)).toBe(true);
+    expect(opened).toEqual([`My Bot:${key}`]);
+    expect(notices).toEqual([]);
+
+    // Tapping a different chat or a card stays blocked and emits deeplink.busy.
+    expect(router.open(`/?open=chat&agent=Other&channel=${otherKey}`)).toBe(true);
+    expect(router.open("/?open=card&id=inbox%3Aabc")).toBe(true);
+    expect(notices).toEqual(["deeplink.busy", "deeplink.busy"]);
   });
 
   test("src/client/main.ts wires window.__swipedeckOpen to deepLinks.open with trusted flag", async () => {

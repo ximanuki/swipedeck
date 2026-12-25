@@ -1,6 +1,7 @@
 package com.ximanuki.swipedeck
 
 import android.content.Context
+import android.content.SharedPreferences
 import org.json.JSONObject
 import java.security.SecureRandom
 
@@ -12,15 +13,27 @@ class NotificationPrefsStore(context: Context) {
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    private fun SharedPreferences.Editor.persist(sync: Boolean) {
+        if (sync) commit() else apply()
+    }
+
     fun isNotificationsEnabled(): Boolean = prefs.getBoolean(KEY_NOTIFICATIONS_ENABLED, false)
 
-    fun setNotificationsEnabled(enabled: Boolean) {
+    fun setNotificationsEnabled(enabled: Boolean, sync: Boolean = false) {
+        val wasEnabled = isNotificationsEnabled()
         prefs.edit().apply {
             putBoolean(KEY_NOTIFICATIONS_ENABLED, enabled)
             if (!enabled) {
                 putBoolean(KEY_LIVE_MONITOR_ENABLED, false)
+            } else if (!wasEnabled) {
+                // Re-enabling after OFF must re-baseline on the next check without bursting offline replies.
+                remove(KEY_CHAT_NOTIFIED_AT)
+                remove(KEY_CHAT_BASELINE_AT)
+                remove(KEY_CHAT_POSTED_MAP)
+                remove(KEY_CHAT_POSTED_CHANNEL)
+                remove(KEY_CHAT_POSTED_AT)
             }
-        }.apply()
+        }.persist(sync)
     }
 
     fun isLiveMonitorEnabled(): Boolean =
@@ -51,8 +64,8 @@ class NotificationPrefsStore(context: Context) {
             .commit()
     }
 
-    fun clearNotifiedCardIds() {
-        prefs.edit().remove(KEY_NOTIFIED_CARD_IDS).remove(KEY_NOTIFIED_IDS_COVER_ALL).commit()
+    fun clearNotifiedCardIds(sync: Boolean = true) {
+        prefs.edit().remove(KEY_NOTIFIED_CARD_IDS).remove(KEY_NOTIFIED_IDS_COVER_ALL).persist(sync)
     }
 
     /** Per-device 256-bit random hex token minted once and attached only to our notification PendingIntents. */
@@ -68,9 +81,9 @@ class NotificationPrefsStore(context: Context) {
 
     fun getLastServerUrl(): String? = prefs.getString(KEY_LAST_SERVER_URL, null)
 
-    fun saveLastServerUrl(url: String) {
+    fun saveLastServerUrl(url: String, sync: Boolean = true) {
         if (url == getLastServerUrl()) return
-        prefs.edit().putString(KEY_LAST_SERVER_URL, url).commit()
+        prefs.edit().putString(KEY_LAST_SERVER_URL, url).persist(sync)
     }
 
     fun getChatDedupState(): ChatDedupState {
@@ -105,35 +118,36 @@ class NotificationPrefsStore(context: Context) {
         return ChatDedupState(notifiedAt = notifiedAt, posted = posted, baselineAt = baselineAt)
     }
 
-    /** Committed synchronously so a process kill before/after posting cannot notify twice. */
-    fun saveChatDedupState(state: ChatDedupState) {
+    /** Persists chat dedup state. Uses synchronous `commit()` on background checks (`sync = true`). */
+    fun saveChatDedupState(state: ChatDedupState, sync: Boolean = true) {
         // No baseline yet: writing anything would make the next check look like a later one.
         val baselineAt = state.baselineAt ?: return
+        val protectedKeys = state.posted.keys + ChatNotificationDeduper.OVERFLOW_CHANNEL_KEY
         val notifiedJson = JSONObject()
-        for ((key, at) in ChatNotificationDeduper.boundChannels(state.notifiedAt)) notifiedJson.put(key, at)
+        for ((key, at) in ChatNotificationDeduper.boundChannels(state.notifiedAt, protectedKeys)) notifiedJson.put(key, at)
         val postedJson = JSONObject()
-        for ((key, at) in ChatNotificationDeduper.boundChannels(state.posted)) postedJson.put(key, at)
+        for ((key, at) in ChatNotificationDeduper.boundChannels(state.posted, protectedKeys)) postedJson.put(key, at)
         prefs.edit().apply {
             putString(KEY_CHAT_NOTIFIED_AT, notifiedJson.toString())
             putLong(KEY_CHAT_BASELINE_AT, baselineAt)
             putString(KEY_CHAT_POSTED_MAP, postedJson.toString())
             remove(KEY_CHAT_POSTED_CHANNEL)
             remove(KEY_CHAT_POSTED_AT)
-        }.commit()
+        }.persist(sync)
     }
 
-    fun clearChatDedupState() {
+    fun clearChatDedupState(sync: Boolean = true) {
         prefs.edit()
             .remove(KEY_CHAT_NOTIFIED_AT)
             .remove(KEY_CHAT_BASELINE_AT)
             .remove(KEY_CHAT_POSTED_MAP)
             .remove(KEY_CHAT_POSTED_CHANNEL)
             .remove(KEY_CHAT_POSTED_AT)
-            .commit()
+            .persist(sync)
     }
 
-    fun clearLastSummary() {
-        prefs.edit().remove(KEY_LAST_SUMMARY_JSON).remove(KEY_LAST_UPDATED_AT).commit()
+    fun clearLastSummary(sync: Boolean = true) {
+        prefs.edit().remove(KEY_LAST_SUMMARY_JSON).remove(KEY_LAST_UPDATED_AT).persist(sync)
     }
 
     fun getLastSummaryJson(): String? = prefs.getString(KEY_LAST_SUMMARY_JSON, null)

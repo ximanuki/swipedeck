@@ -33,7 +33,7 @@ import { ASSET_VERSION } from "../client/build-meta";
 import { homedir } from "node:os";
 import { dirname, extname, join, normalize, resolve, sep } from "node:path";
 import { contentDispositionAttachment, downloadLengthHeader, isDownloadRequested } from "../shared/media-download";
-import type { BotStatus, CodexReceipt, DispatchResult, HistoryRecord, MediaAsset, SummaryChatItem, SummaryResponse, ClarifyPayload, CommentPayload, ConnectQrReachability, ConnectQrResponse, DecisionPayload, HistoryResponse, LexiconOpPayload, LexiconResponse, QueueResponse, RunMode, SummaryActiveWork } from "../shared/types";
+import type { BotStatus, CodexReceipt, DispatchResult, HistoryRecord, MediaAsset, SummaryResponse, ClarifyPayload, CommentPayload, ConnectQrReachability, ConnectQrResponse, DecisionPayload, HistoryResponse, LexiconOpPayload, LexiconResponse, QueueResponse, RunMode, SummaryActiveWork } from "../shared/types";
 import { CLARIFY_REASONS } from "../shared/types";
 import { ClarifyCaptureStore, isCaptureStatus, loadClarifyCaptureConfig, validRecordPath } from "./clarify-capture";
 import { LexiconSyncScheduler, loadLexiconSyncConfig } from "./wiki-sync";
@@ -63,7 +63,7 @@ import { ProviderRegistry } from "./providers/registry";
 import { SandboxProvider } from "./providers/sandbox-provider";
 import { SANDBOX_BOTS } from "./sandbox-deck";
 import { serveSandboxMedia } from "./sandbox-media";
-import { buildDemoSummary, buildSummary, isCardUrgent, notifyPlainText, SUMMARY_CHAT_CHANNELS_MAX, SUMMARY_CHAT_MAX_BYTES } from "./summary";
+import { buildDemoSummary, buildSummary, buildSummaryChat, isCardUrgent, notifyPlainText, SUMMARY_CHAT_CHANNELS_MAX, type SummaryChatCandidate } from "./summary";
 import { NotificationHub, type ChatSource, type NotifySink } from "./notify/hub";
 import { NotifySettingsStore } from "./notify/settings";
 import {
@@ -2177,8 +2177,7 @@ export function createApp(opts: AppOptions = {}): App {
         });
         // Chat replies for the Android app. Exclude mutedAgents, keep replies from before an unmute
         // suppressed, and omit channelLabel/text on every row when showPreview is off.
-        let totalUnread = 0;
-        const eligibleChannels: Array<{ agent: string; channelKey: string; at: number }> = [];
+        const eligibleChannels: SummaryChatCandidate[] = [];
         for (const [agent, entry] of Object.entries(unread.byAgent)) {
           if (isAgentMuted(agent, settings.mutedAgents)) continue;
           const floor = notifySettings.unmutedAtFor(agent);
@@ -2195,18 +2194,13 @@ export function createApp(opts: AppOptions = {}): App {
               if (postFloor <= 0) continue;
               count = Math.min(ch.unreadCount, postFloor);
             }
-            totalUnread += count;
-            eligibleChannels.push({ agent, channelKey: chKey, at: ch.latestAt });
+            eligibleChannels.push({ agent, channelKey: chKey, at: ch.latestAt, unreadCount: count });
           }
         }
         eligibleChannels.sort((a, b) => (b.at - a.at) || a.channelKey.localeCompare(b.channelKey, "en"));
-        const chatChannels: SummaryChatItem[] = [];
-        let chatBytes = 0;
-        for (const item of eligibleChannels) {
-          if (chatChannels.length >= SUMMARY_CHAT_CHANNELS_MAX) break;
-          let channelLabel: string | undefined;
-          let text: string | undefined;
-          if (settings.showPreview) {
+        if (settings.showPreview) {
+          for (let idx = 0; idx < Math.min(eligibleChannels.length, SUMMARY_CHAT_CHANNELS_MAX); idx++) {
+            const item = eligibleChannels[idx]!;
             const rows = messageLog.forChannel(item.channelKey);
             let rawLabel = unread.latest && unread.latest.channelKey === item.channelKey ? unread.latest.channelLabel : undefined;
             let newestRow: { text: string; at: number } | null = null;
@@ -2221,29 +2215,11 @@ export function createApp(opts: AppOptions = {}): App {
                 if (!newestRow || at > newestRow.at) newestRow = { text: row.text, at };
               }
             }
-            channelLabel = clipNotifyText(rawLabel, NOTIFY_TITLE_MAX) || undefined;
-            text = newestRow ? clipNotifyText(notifyPlainText(newestRow.text), NOTIFY_TITLE_MAX) || undefined : undefined;
+            item.channelLabel = clipNotifyText(rawLabel, NOTIFY_TITLE_MAX) || undefined;
+            item.text = newestRow ? clipNotifyText(notifyPlainText(newestRow.text), NOTIFY_TITLE_MAX) || undefined : undefined;
           }
-          const entryObj: SummaryChatItem = {
-            agent: item.agent,
-            channelKey: item.channelKey,
-            ...(channelLabel ? { channelLabel } : {}),
-            ...(text ? { text } : {}),
-            at: item.at,
-          };
-          const size = Buffer.byteLength(JSON.stringify(entryObj), "utf8") + 1;
-          if (chatChannels.length > 0 && chatBytes + size > SUMMARY_CHAT_MAX_BYTES) break;
-          chatBytes += size;
-          chatChannels.push(entryObj);
         }
-        summary.chat = chatChannels.length
-          ? {
-              totalUnread,
-              latest: chatChannels[0]!,
-              channels: chatChannels,
-              complete: chatChannels.length === eligibleChannels.length,
-            }
-          : { totalUnread: 0, latest: null };
+        summary.chat = buildSummaryChat(eligibleChannels, { showPreview: settings.showPreview });
         // Web UI Queue Zero receipt (never rendered by Android notifications/widgets).
         if (opts.codexReceipt) {
           const latest = providerRegistry.historyItems(1)[0];

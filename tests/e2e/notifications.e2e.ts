@@ -469,10 +469,29 @@ try {
   await page.locator("#agentFeed").filter({ hasText: "RelayBot の返信です" }).waitFor();
   console.log("PASS open chat (no draft) -> another chat tap switches in place");
 
-  // 3) Chat open WITH draft -> notification tap does NOT lose draft and shows actionable deferred button.
-  await page.locator("#agentDraft").fill("書きかけの返信");
-  await tapNotification(worker, `/?open=chat&agent=${BOT}&channel=${channel}`);
+  // 3) Chat open WITH draft:
+  //    3a) Tapping the SAME chat's own notification keeps draft and shows NO "couldn't open" banner (P3-5).
+  //    Clear any earlier persistent banner from AC-C4 first so we strictly observe step 3a's behavior.
+  await page.evaluate(() => {
+    const msg = document.getElementById("arenaMsg");
+    if (msg && !msg.hidden) msg.click();
+  });
   const deferredBtn = page.locator('[data-testid="arena-message-action"]');
+  assert.equal(await deferredBtn.count(), 0);
+  await page.locator("#agentDraft").fill("書きかけの返信");
+  const sameChatHandled = await page.evaluate(
+    (p) => (window as unknown as { __swipedeckOpen?: (x: string, trusted?: boolean) => boolean }).__swipedeckOpen?.(p, true),
+    `/?open=chat&agent=${secondBot}&channel=${relayChannel}`,
+  );
+  assert.equal(sameChatHandled, true);
+  await page.waitForTimeout(200);
+  assert.equal(await deferredBtn.count(), 0);
+  assert.equal(await page.locator("#agentName").textContent(), secondBot);
+  assert.equal(await page.locator("#agentDraft").inputValue(), "書きかけの返信");
+  console.log("PASS open chat (with draft) -> same chat tap keeps draft without busy banner");
+
+  //    3b) Tapping a DIFFERENT chat's notification keeps draft and shows actionable deferred button.
+  await tapNotification(worker, `/?open=chat&agent=${BOT}&channel=${channel}`);
   await deferredBtn.waitFor({ state: "visible" });
   assert.equal(await page.locator("#agentName").textContent(), secondBot);
   assert.equal(await page.locator("#agentDraft").inputValue(), "書きかけの返信");

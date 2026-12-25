@@ -2,6 +2,7 @@ package com.ximanuki.swipedeck
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color as AndroidColor
@@ -450,64 +451,7 @@ class MainActivity : ComponentActivity() {
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets.ime)),
-                                factory = { ctx ->
-                                    var createdRef: WebView? = null
-                                    SwipedeckWebView.create(
-                                        context = ctx,
-                                        voiceBridge = voiceBridge,
-                                        configuredServerUrlProvider = { activeServerUrl },
-                                        mediaBridge = mediaBridge,
-                                        callbacks = WebViewCallbacks(
-                                            onShowFileChooser = ::launchFileChooser,
-                                            onShowCustomView = { customView, customCallback ->
-                                                if (createdRef != null && webView === createdRef && !isFinishing && !isDestroyed) {
-                                                    fullscreenController.onShowCustomView(customView, customCallback)
-                                                } else {
-                                                    customCallback?.onCustomViewHidden()
-                                                }
-                                            },
-                                            onHideCustomView = {
-                                                if (::fullscreenController.isInitialized) {
-                                                    fullscreenController.onHideCustomView()
-                                                }
-                                            },
-                                            onOpenExternalUrl = { uri ->
-                                                if (createdRef != null && webView === createdRef) {
-                                                    SwipedeckWebView.openExternally(this@MainActivity, uri)
-                                                }
-                                            },
-                                            onMainFrameError = { detail ->
-                                                if (createdRef != null && webView === createdRef) {
-                                                    offlineError = detail
-                                                }
-                                            },
-                                            onMainFrameReady = {
-                                                if (createdRef != null && webView === createdRef) {
-                                                    waitingForFrame = false
-                                                }
-                                            },
-                                            onMainFramePageFinished = { view, url, succeeded ->
-                                                if (createdRef != null && webView === createdRef) {
-                                                    onMainFramePageFinished(view, url, succeeded)
-                                                }
-                                            },
-                                            onThemeDetected = { isDark, hex ->
-                                                if (createdRef != null && webView === createdRef) {
-                                                    useDeckColor(isDark, hex)
-                                                }
-                                            },
-                                        ),
-                                    ).also { created ->
-                                        createdRef = created
-                                        webView = created
-                                        lastLoadedUrl = targetUrl
-                                        offlineError = null
-                                        waitingForFrame = true
-                                        // Load the base deck URL; pendingOpenTarget is delivered via __swipedeckOpen
-                                        // once onMainFramePageFinished succeeds (retaining it across offline Retry).
-                                        created.loadUrl(targetUrl)
-                                    }
-                                },
+                                factory = { ctx -> createDeckWebView(ctx, targetUrl) },
                                 update = { view ->
                                     if (lastLoadedUrl != targetUrl) {
                                         lastLoadedUrl = targetUrl
@@ -638,6 +582,71 @@ class MainActivity : ComponentActivity() {
         return true
     }
 
+    /** Builds and wires the production deck WebView (shared with Compose `AndroidView` and unit tests). */
+    internal fun createDeckWebView(
+        context: Context,
+        targetUrl: String,
+        webViewFactory: (Context) -> WebView = ::WebView,
+    ): WebView {
+        var createdRef: WebView? = null
+        return SwipedeckWebView.create(
+            context = context,
+            voiceBridge = voiceBridge,
+            configuredServerUrlProvider = { activeServerUrl },
+            mediaBridge = mediaBridge,
+            webViewFactory = webViewFactory,
+            callbacks = WebViewCallbacks(
+                onShowFileChooser = ::launchFileChooser,
+                onShowCustomView = { customView, customCallback ->
+                    if (createdRef != null && webView === createdRef && !isFinishing && !isDestroyed) {
+                        fullscreenController.onShowCustomView(customView, customCallback)
+                    } else {
+                        customCallback?.onCustomViewHidden()
+                    }
+                },
+                onHideCustomView = {
+                    if (::fullscreenController.isInitialized) {
+                        fullscreenController.onHideCustomView()
+                    }
+                },
+                onOpenExternalUrl = { uri ->
+                    if (createdRef != null && webView === createdRef) {
+                        SwipedeckWebView.openExternally(this@MainActivity, uri)
+                    }
+                },
+                onMainFrameError = { detail ->
+                    if (createdRef != null && webView === createdRef) {
+                        offlineError = detail
+                    }
+                },
+                onMainFrameReady = {
+                    if (createdRef != null && webView === createdRef) {
+                        waitingForFrame = false
+                    }
+                },
+                onMainFramePageFinished = { view, url, succeeded ->
+                    if (createdRef != null && webView === createdRef) {
+                        onMainFramePageFinished(view, url, succeeded)
+                    }
+                },
+                onThemeDetected = { isDark, hex ->
+                    if (createdRef != null && webView === createdRef) {
+                        useDeckColor(isDark, hex)
+                    }
+                },
+            ),
+        ).also { created ->
+            createdRef = created
+            webView = created
+            lastLoadedUrl = targetUrl
+            offlineError = null
+            waitingForFrame = true
+            // Load the base deck URL; pendingOpenTarget is delivered via __swipedeckOpen
+            // once onMainFramePageFinished succeeds (retaining it across offline Retry).
+            created.loadUrl(targetUrl)
+        }
+    }
+
     /** Delivers a queued cold-start/retry target once the main frame has loaded cleanly on the configured origin. */
     internal fun onMainFramePageFinished(view: WebView, url: String?, succeeded: Boolean) {
         if (!succeeded || webView !== view || isFinishing || isDestroyed) return
@@ -722,13 +731,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun applyNotificationsEnabled(enabled: Boolean) {
-        notificationPrefs.setNotificationsEnabled(enabled)
+        SwipedeckNotifications.applyNotificationsEnabled(applicationContext, enabled)
         notificationsEnabled = notificationPrefs.isNotificationsEnabled()
         liveMonitorEnabled = notificationPrefs.isLiveMonitorEnabled()
-        SwipedeckNotifications.syncBackgroundMonitoring(
-            applicationContext,
-            triggerImmediateCheck = enabled,
-        )
     }
 
     private fun handleLiveMonitorToggle(enabled: Boolean) {

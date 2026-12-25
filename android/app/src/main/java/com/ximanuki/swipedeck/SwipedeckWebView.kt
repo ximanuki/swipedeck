@@ -51,8 +51,9 @@ object SwipedeckWebView {
         configuredServerUrlProvider: () -> String?,
         callbacks: WebViewCallbacks,
         mediaBridge: AndroidMediaBridge? = null,
+        webViewFactory: (Context) -> WebView = ::WebView,
     ): WebView {
-        return WebView(context).apply {
+        return webViewFactory(context).apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,

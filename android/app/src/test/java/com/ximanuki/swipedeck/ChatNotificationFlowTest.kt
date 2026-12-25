@@ -6,7 +6,10 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Looper
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
@@ -28,6 +31,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.net.InetSocketAddress
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /** Android reply notifications, deep-link tap targets, retry/trust, upgrade/restart/server-switch baseline, and compatibility. */
 @RunWith(RobolectricTestRunner::class)
@@ -45,6 +51,12 @@ class ChatNotificationFlowTest {
     @Volatile
     private var summaryBody: String = """{"ok":true,"pendingCount":0,"urgentCount":0,"topCards":[],"pending":{"cards":[],"complete":true},"chat":{"totalUnread":0,"latest":null,"channels":[],"complete":true},"serverTime":1000}"""
 
+    @Volatile
+    private var summaryDelayMs: Long = 0L
+
+    @Volatile
+    private var fetchStartedLatch: CountDownLatch? = null
+
     @Before
     fun setUp() {
         app = ApplicationProvider.getApplicationContext()
@@ -54,8 +66,13 @@ class ChatNotificationFlowTest {
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         NotificationPrefsStore(app).setNotificationsEnabled(true)
         SwipedeckNotifications.resetTestHooks()
+        summaryDelayMs = 0L
+        fetchStartedLatch = null
         server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/api/summary") { ex ->
+            fetchStartedLatch?.countDown()
+            val delay = summaryDelayMs
+            if (delay > 0L) Thread.sleep(delay)
             val bytes = summaryBody.toByteArray(Charsets.UTF_8)
             ex.sendResponseHeaders(200, bytes.size.toLong())
             ex.responseBody.use { it.write(bytes) }
@@ -222,9 +239,9 @@ class ChatNotificationFlowTest {
 
     @Test
     fun changingServerUrlRebaselinesChatAndDoesNotBurstNewServersOldUnread() {
-        // P3-4: first server starts with empty baseline (baselineAt = 0).
+        // First server starts with empty unread -> baselineAt anchored to serverTime (1000L).
         check()
-        assertEquals(0L, NotificationPrefsStore(app).getChatDedupState().baselineAt)
+        assertEquals(1_000L, NotificationPrefsStore(app).getChatDedupState().baselineAt)
 
         // Start a second server with an old unread reply from before the user switched.
         val server2 = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
@@ -289,7 +306,7 @@ class ChatNotificationFlowTest {
         check()
         summaryBody = summaryJson(
             cards = listOf(card),
-            chat = chatBlock(listOf(replyObj("Forge", chA, at = 3_000L, label = "相談部屋", text = null)), includeChannels = false),
+            chat = chatBlock(listOf(replyObj("Forge", chA, at = 11_000L, label = "相談部屋", text = null)), includeChannels = false),
         )
         check()
         val notif = shownChat(chA)
@@ -318,7 +335,270 @@ class ChatNotificationFlowTest {
         assertTrue(shownChats().isEmpty())
     }
 
-    private class TrackingWebView(app: Application) : WebView(app) {
+    @Test
+    fun readingAllRepliesCancelsEveryShownChatNotification() {
+        // P1-1: unread 0 -> 1 reply notified -> unread 0 must cancel the OS notification.
+        check()
+        summaryBody = summaryJson(chat = chatBlock(listOf(replyObj("Forge", chA, at = 2_000L, text = "返信です"))))
+        check()
+        assertNotNull(shownChat(chA))
+
+        summaryBody = summaryJson(chat = chatBlock(emptyList(), unread = 0, complete = true))
+        check()
+        assertTrue("All chat notifications must be cancelled when unread reaches 0", shownChats().isEmpty())
+        assertTrue(NotificationPrefsStore(app).getChatDedupState().posted.isEmpty())
+    }
+
+    @Test
+    fun mutingOnlyUnreadBotCancelsShownChatNotification() {
+        // P1-1: when the only unread bot is muted, /api/summary returns totalUnread=0, latest=null (no channels).
+        check()
+        summaryBody = summaryJson(chat = chatBlock(listOf(replyObj("MutedBot", chA, at = 2_000L, text = "返信"))))
+        check()
+        assertNotNull(shownChat(chA))
+
+        summaryBody = summaryJson(chat = JSONObject().put("totalUnread", 0).put("latest", JSONObject.NULL))
+        check()
+        assertTrue("Muting the only unread bot must cancel its shown notification", shownChats().isEmpty())
+    }
+
+    @Test
+    fun orphanShownNotificationWithoutPostedPrefsIsStillCancelled() {
+        // Simulates a crash after OS notify before `posted` was persisted: activeNotifications sweep still cancels it.
+        check()
+        summaryBody = summaryJson(chat = chatBlock(listOf(replyObj("Forge", chA, at = 2_000L, text = "返信"))))
+        check()
+        assertNotNull(shownChat(chA))
+        val prefs = NotificationPrefsStore(app)
+        prefs.saveChatDedupState(prefs.getChatDedupState().copy(posted = emptyMap()), sync = true)
+
+        summaryBody = summaryJson(chat = chatBlock(emptyList(), unread = 0, complete = true))
+        check()
+        assertTrue("Orphan OS notification must still be cancelled", shownChats().isEmpty())
+    }
+
+    @Test
+    fun disableDuringSlowFetchReturnsFastAndDiscardsResult() {
+        // P2-1: disabling notifications while /api/summary is slow must return <200ms and discard the late response.
+        check()
+        val initialSummary = NotificationPrefsStore(app).getLastSummaryJson()
+        summaryBody = summaryJson(chat = chatBlock(listOf(replyObj("Forge", chA, at = 2_000L, text = "先着"))))
+        check()
+        assertNotNull(shownChat(chA))
+        val summaryBeforeSlow = NotificationPrefsStore(app).getLastSummaryJson()
+
+        val started = CountDownLatch(1)
+        fetchStartedLatch = started
+        summaryDelayMs = 2_500L
+        summaryBody = summaryJson(chat = chatBlock(listOf(replyObj("SlowBot", chB, at = 3_000L, text = "遅延返信"))))
+
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val future = executor.submit<SummaryFetchResult> { check() }
+            assertTrue("Background fetch should reach server", started.await(5, TimeUnit.SECONDS))
+
+            val t0 = System.nanoTime()
+            NotificationPrefsStore(app).setNotificationsEnabled(false)
+            SwipedeckNotifications.syncBackgroundMonitoring(app, triggerImmediateCheck = false)
+            val elapsedMs = (System.nanoTime() - t0) / 1_000_000L
+
+            assertTrue("UI disable took ${elapsedMs}ms (must be < 200ms)", elapsedMs < 200L)
+            assertTrue("Shown chat notification must cancel immediately", shownChats().isEmpty())
+
+            future.get(10, TimeUnit.SECONDS)
+            assertTrue("Late response must NOT post notifications", shownChats().isEmpty())
+            assertEquals("Late response must NOT overwrite lastSummary", summaryBeforeSlow, NotificationPrefsStore(app).getLastSummaryJson())
+            assertNull("Late response must NOT advance dedup for SlowBot", NotificationPrefsStore(app).getChatDedupState().notifiedAt[chB])
+            assertTrue(initialSummary != summaryBeforeSlow)
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun switchUrlDuringSlowFetchReturnsFastAndDiscardsOldServer() {
+        // P2-1: switching server URL while /api/summary is slow must return <200ms and discard the old server's answer.
+        check()
+        summaryBody = summaryJson(chat = chatBlock(listOf(replyObj("OldBot", chA, at = 2_000L, text = "旧サーバー"))))
+        check()
+        assertNotNull(shownChat(chA))
+
+        val started = CountDownLatch(1)
+        fetchStartedLatch = started
+        summaryDelayMs = 2_500L
+        summaryBody = summaryJson(chat = chatBlock(listOf(replyObj("OldBot", chB, at = 3_000L, text = "旧遅延"))))
+
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val future = executor.submit<SummaryFetchResult> { check() }
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+
+            val t0 = System.nanoTime()
+            SwipedeckNotifications.onServerUrlChanged(app)
+            val elapsedMs = (System.nanoTime() - t0) / 1_000_000L
+
+            assertTrue("onServerUrlChanged took ${elapsedMs}ms (must be < 200ms)", elapsedMs < 200L)
+            assertTrue(shownChats().isEmpty())
+
+            future.get(10, TimeUnit.SECONDS)
+            assertTrue("Old server late response must NOT post", shownChats().isEmpty())
+            assertNull("Old server late response must NOT write lastSummary", NotificationPrefsStore(app).getLastSummaryJson())
+            assertNull("Old server late response must NOT re-populate baselineAt", NotificationPrefsStore(app).getChatDedupState().baselineAt)
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun reenablingNotificationsRebaselinesWithoutBurstingOfflineReplies() {
+        // P2-2: replies arriving while notifications are OFF must be baselined on re-enable, never burst.
+        check()
+        SwipedeckNotifications.applyNotificationsEnabled(app, false)
+
+        val offlineReplies = (1..10).map { i ->
+            replyObj("Bot $i", i.toString(16).padStart(32, '0'), at = 2_000L + i * 100L, text = "オフ中の返信$i")
+        }
+        summaryBody = summaryJson(chat = chatBlock(offlineReplies))
+
+        SwipedeckNotifications.applyNotificationsEnabled(app, true)
+        check()
+        assertTrue("Re-enabling must baseline offline replies without bursting", shownChats().isEmpty())
+
+        // A genuinely new reply arriving AFTER re-enable notifies once.
+        val freshKey = "f".repeat(32)
+        summaryBody = summaryJson(chat = chatBlock(offlineReplies + replyObj("FreshBot", freshKey, at = 5_000L, text = "復帰後の返信")))
+        check()
+        assertEquals(setOf("chat:$freshKey"), shownChats().keys)
+    }
+
+    @Test
+    fun syncingAlreadyEnabledNotificationsPreservesExistingChatDedupState() {
+        // Re-syncing while already enabled (restart / BootReceiver) must NOT wipe dedup state.
+        ServerConfigStore(app).saveUrl(url)
+        check()
+        summaryBody = summaryJson(chat = chatBlock(listOf(replyObj("Forge", chA, at = 2_000L, text = "既知"))))
+        check()
+        assertNotNull(shownChat(chA))
+        val before = NotificationPrefsStore(app).getChatDedupState()
+
+        SwipedeckNotifications.applyNotificationsEnabled(app, true)
+        SwipedeckNotifications.syncBackgroundMonitoring(app, triggerImmediateCheck = true)
+        assertEquals(before, NotificationPrefsStore(app).getChatDedupState())
+    }
+
+    @Test
+    fun togglingOffThenOnDuringInFlightFetchDiscardsStaleResponse() {
+        check()
+        val started = CountDownLatch(1)
+        fetchStartedLatch = started
+        summaryDelayMs = 2_000L
+        summaryBody = summaryJson(chat = chatBlock(listOf(replyObj("StaleBot", chA, at = 2_000L, text = "古い応答"))))
+
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val future = executor.submit<SummaryFetchResult> { check() }
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            SwipedeckNotifications.applyNotificationsEnabled(app, false)
+            SwipedeckNotifications.applyNotificationsEnabled(app, true)
+            future.get(10, TimeUnit.SECONDS)
+            assertTrue("Stale pre-toggle response must not post", shownChats().isEmpty())
+            assertNull("Baseline must stay unset until post-toggle fetch runs", NotificationPrefsStore(app).getChatDedupState().baselineAt)
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun overflowPostsOnceClearsOnCompleteAndCancelsOnDisable() {
+        // Overflow aggregate notification copy, privacy, tap target, dedup, and cancellation.
+        check()
+        val listed = replyObj("SecretBot", chA, at = 6_000L, label = "秘密部屋", text = "秘密本文")
+        val overflowBlock = JSONObject()
+            .put("totalUnread", 40)
+            .put("totalChannels", 35)
+            .put("latest", listed)
+            .put("channels", JSONArray(listOf(listed)))
+            .put("complete", false)
+            .put("overflowLatestAt", 5_003L)
+        summaryBody = summaryJson(chat = overflowBlock)
+        check()
+
+        val ovTag = "chat:${ChatNotificationDeduper.OVERFLOW_CHANNEL_KEY}"
+        val ovNotif = shownChats()[ovTag]
+        assertNotNull("Overflow aggregate notification must be posted", ovNotif)
+        assertEquals("ほか 34 件の返信", ovNotif!!.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+        assertEquals("SWIPEDECK で確認してください", ovNotif.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertNotNull(ovNotif.publicVersion)
+        assertEquals("ほか 34 件の返信", ovNotif.publicVersion.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+        assertTrue(ovNotif.flags and Notification.FLAG_AUTO_CANCEL != 0)
+        // Must not leak bot/channel/text and tap opens safe base deck (no EXTRA_OPEN_TARGET).
+        val ovIntent = shadowOf(ovNotif.contentIntent).savedIntent
+        assertTrue(ovIntent.getBooleanExtra(MainActivity.EXTRA_REFRESH_WEBVIEW, false))
+        assertNull(ovIntent.getStringExtra(OpenTarget.EXTRA_OPEN_TARGET))
+        assertFalse(ovNotif.extras.getCharSequence(Notification.EXTRA_TITLE).toString().contains("Secret"))
+        assertFalse(ovNotif.extras.getCharSequence(Notification.EXTRA_TEXT).toString().contains("秘密"))
+
+        // Repeating same response does not re-post overflow.
+        manager.cancel(ovTag, SwipedeckNotifications.NOTIF_ID_CHAT)
+        check()
+        assertNull("Duplicate overflow must not re-alert", shownChats()[ovTag])
+
+        // Newer overflow timestamp alerts again, then disabling notifications cancels it.
+        summaryBody = summaryJson(chat = JSONObject(overflowBlock.toString()).put("overflowLatestAt", 5_500L))
+        check()
+        assertNotNull(shownChats()[ovTag])
+        SwipedeckNotifications.applyNotificationsEnabled(app, false)
+        assertTrue("Disabling notifications must cancel overflow tag too", shownChats().isEmpty())
+
+        // Re-enable, baseline, trigger overflow, then resolve (complete=true) -> overflow tag cancelled while listed stays.
+        SwipedeckNotifications.applyNotificationsEnabled(app, true)
+        summaryBody = summaryJson(chat = chatBlock(emptyList(), unread = 0, complete = true))
+        check()
+        summaryBody = summaryJson(chat = JSONObject(overflowBlock.toString()).put("overflowLatestAt", 15_000L))
+        check()
+        assertNotNull(shownChats()[ovTag])
+        summaryBody = summaryJson(chat = chatBlock(listOf(replyObj("SecretBot", chA, at = 16_000L)), unread = 1, complete = true))
+        check()
+        assertNull("Overflow tag must be cancelled when list becomes complete", shownChats()[ovTag])
+        assertNotNull(shownChat(chA))
+    }
+
+    @Test
+    fun zeroUnreadBaselineUsesServerTimeAndSuppressesCorruptedReadStateReplay() {
+        // P3-3: starting with 0 unread at serverTime=10_000 suppresses older replayed replies (at=5_000).
+        summaryBody = summaryJson(chat = chatBlock(emptyList(), unread = 0, complete = true))
+        check()
+        assertEquals(10_000L, NotificationPrefsStore(app).getChatDedupState().baselineAt)
+
+        summaryBody = summaryJson(chat = chatBlock(listOf(replyObj("OldBot", chA, at = 5_000L, text = "過去の再浮上"))))
+        check()
+        assertTrue("Replies older than initial serverTime baseline must not burst", shownChats().isEmpty())
+
+        summaryBody = summaryJson(chat = chatBlock(listOf(replyObj("NewBot", chB, at = 11_000L, text = "新着"))))
+        check()
+        assertNotNull(shownChat(chB))
+    }
+
+    @Test
+    fun withoutNotificationPermissionAdvancesDedupWithoutPostingOrBurstingLater() {
+        check()
+        shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        summaryBody = summaryJson(chat = chatBlock(listOf(replyObj("Forge", chA, at = 2_000L, text = "権限なし中"))))
+        check()
+        assertTrue(shownChats().isEmpty())
+        assertEquals(2_000L, NotificationPrefsStore(app).getChatDedupState().notifiedAt[chA])
+        assertTrue(NotificationPrefsStore(app).getChatDedupState().posted.isEmpty())
+
+        // Granting permission later does NOT burst the older reply, but announces a newer one.
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        check()
+        assertTrue(shownChats().isEmpty())
+        summaryBody = summaryJson(chat = chatBlock(listOf(replyObj("Forge", chA, at = 3_000L, text = "許可後の返信"))))
+        check()
+        assertNotNull(shownChat(chA))
+    }
+
+    private class TrackingWebView(ctx: Context) : WebView(ctx) {
         var currentUrl: String? = null
         val loadedUrls = mutableListOf<String>()
         val evaluatedScripts = mutableListOf<String>()
@@ -346,6 +626,73 @@ class ChatNotificationFlowTest {
                 putExtra(OpenTarget.EXTRA_TAP_TOKEN, NotificationPrefsStore(app).getOrCreateTapToken())
             }
         }
+
+    private fun mainFrameRequest(targetUrl: String): WebResourceRequest = object : WebResourceRequest {
+        override fun getUrl(): Uri = Uri.parse(targetUrl)
+        override fun isForMainFrame(): Boolean = true
+        override fun isRedirect(): Boolean = false
+        override fun hasGesture(): Boolean = false
+        override fun getMethod(): String = "GET"
+        override fun getRequestHeaders(): MutableMap<String, String> = mutableMapOf()
+    }
+
+    @Test
+    fun coldStartWebViewClientWiringSurvivesNetworkAndHttpErrorsThenDeliversOnce() {
+        // P2-4: exercises real SwipedeckWebView.create -> webViewClient -> MainActivity.onMainFramePageFinished wiring.
+        val serverOrigin = "https://deck.example.com:7443"
+        ServerConfigStore(app).saveUrl(serverOrigin)
+        val token = NotificationPrefsStore(app).getOrCreateTapToken()
+
+        val controller = Robolectric.buildActivity(
+            MainActivity::class.java,
+            tapIntent("chat:My Bot:$chA", withValidToken = true),
+        ).create()
+        val activity = controller.get()
+        lateinit var deck: TrackingWebView
+        activity.createDeckWebView(app, serverOrigin) { ctx ->
+            TrackingWebView(ctx).also { deck = it }
+        }
+        val client = deck.webViewClient
+        assertNotNull(client)
+
+        fun openCalls(): List<String> = deck.evaluatedScripts.filter { it.contains("__swipedeckOpen") }
+
+        // 1) Network error on main frame -> onPageFinished must NOT consume or deliver target.
+        client.onPageStarted(deck, "$serverOrigin/", null)
+        client.onReceivedError(deck, mainFrameRequest("$serverOrigin/"), null)
+        client.onPageFinished(deck, "$serverOrigin/")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNotNull("target must survive onReceivedError", activity.pendingOpenTarget)
+        assertTrue("must not deliver on network error", openCalls().isEmpty())
+
+        // 2) HTTP 502 error on main frame -> onPageFinished must NOT consume or deliver target.
+        client.onPageStarted(deck, "$serverOrigin/", null)
+        client.onReceivedHttpError(
+            deck,
+            mainFrameRequest("$serverOrigin/"),
+            WebResourceResponse("text/plain", "utf-8", 502, "Bad Gateway", emptyMap(), null),
+        )
+        client.onPageFinished(deck, "$serverOrigin/")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNotNull("target must survive HTTP 5xx error", activity.pendingOpenTarget)
+        assertTrue("must not deliver on HTTP 5xx error", openCalls().isEmpty())
+
+        // 3) Retry succeeds -> delivers via __swipedeckOpen ONCE with trusted=true and never leaks tapToken.
+        client.onPageStarted(deck, "$serverOrigin/", null)
+        client.onPageFinished(deck, "$serverOrigin/")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNull("target must be cleared after delivery", activity.pendingOpenTarget)
+        assertEquals(1, openCalls().size)
+        val call = openCalls().single()
+        assertTrue(call, call.contains("/?open=chat&agent=My%20Bot&channel=$chA"))
+        assertTrue(call, call.contains(",true)"))
+        assertFalse("tapToken must never enter script", call.contains(token))
+
+        // 4) Later onPageFinished must NOT double-deliver.
+        client.onPageFinished(deck, "$serverOrigin/")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("must not double-deliver on subsequent page finish", 1, openCalls().size)
+    }
 
     @Test
     fun coldStartFailureRetainsTargetAcrossRetryDeliversOnceWithTrustAndNeverLeaksTokenToUrl() {

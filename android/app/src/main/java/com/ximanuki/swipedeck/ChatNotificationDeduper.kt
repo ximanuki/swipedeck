@@ -46,16 +46,21 @@ data class ChatDedupOutcome(
 object ChatNotificationDeduper {
 
     const val MAX_TRACKED_CHANNELS = NotificationPrefsStore.MAX_NOTIFIED_IDS
+    /** Synthetic channel key for the aggregate overflow notification (never matches a 32-hex channel key). */
+    const val OVERFLOW_CHANNEL_KEY = "__overflow__"
     private const val TEXT_MAX_CODE_POINTS = 80
 
-    fun evaluate(chat: SummaryChat?, state: ChatDedupState): ChatDedupOutcome {
+    fun evaluate(chat: SummaryChat?, state: ChatDedupState, serverTime: Long = 0L): ChatDedupOutcome {
         if (chat == null) return ChatDedupOutcome(emptyList(), state)
 
         if (chat.totalUnread <= 0) {
+            val nextBaseline = state.baselineAt?.let { prev ->
+                if (serverTime > 0L) minOf(prev, serverTime) else prev
+            } ?: serverTime.coerceAtLeast(0L)
             return ChatDedupOutcome(
                 alerts = emptyList(),
-                state = state.copy(posted = emptyMap(), baselineAt = state.baselineAt ?: 0L),
-                cancelChannelKeys = state.posted.keys,
+                state = state.copy(posted = emptyMap(), baselineAt = nextBaseline),
+                cancelChannelKeys = state.posted.keys + OVERFLOW_CHANNEL_KEY,
                 cancelAll = true,
             )
         }
@@ -69,17 +74,48 @@ object ChatNotificationDeduper {
         }
         if (validItems.isEmpty()) return ChatDedupOutcome(emptyList(), state)
 
-        // First check (fresh install, update, or server switch): baseline covers all unread channels.
-        val baselineAt = state.baselineAt
-            ?: return ChatDedupOutcome(
+        val overflowCount = if (chat.channels != null && !chat.complete) {
+            ((chat.totalChannels ?: chat.totalUnread) - validItems.size).coerceAtLeast(0)
+        } else {
+            0
+        }
+        val overflowAt = if (overflowCount > 0) {
+            chat.overflowLatestAt ?: validItems.values.minOfOrNull { it.at } ?: 0L
+        } else {
+            0L
+        }
+
+        // First check (fresh install, update, re-enable, or server switch): baseline covers every unread channel
+        // and any already-overflowed channels without bursting. If serverTime lags behind message timestamps
+        // (clock skew), also record per-item / overflow watermarks so check #2 does not false-alert.
+        val storedBaseline = state.baselineAt
+        if (storedBaseline == null) {
+            val rawMax = maxOf(validItems.values.maxOf { it.at }, overflowAt)
+            val baseline = if (serverTime > 0L) minOf(rawMax, serverTime) else rawMax
+            val initialNotified = LinkedHashMap(state.notifiedAt)
+            for (item in validItems.values) {
+                if (item.at > baseline) {
+                    initialNotified[item.channelKey] = maxOf(initialNotified[item.channelKey] ?: 0L, item.at)
+                }
+            }
+            if (overflowCount > 0 && overflowAt > baseline) {
+                initialNotified[OVERFLOW_CHANNEL_KEY] = maxOf(initialNotified[OVERFLOW_CHANNEL_KEY] ?: 0L, overflowAt)
+            }
+            val bounded = boundChannels(initialNotified, validItems.keys + OVERFLOW_CHANNEL_KEY)
+            return ChatDedupOutcome(
                 alerts = emptyList(),
-                state = state.copy(baselineAt = validItems.values.maxOf { it.at }),
+                state = state.copy(notifiedAt = bounded, baselineAt = baseline),
             )
+        }
+
+        // Clock rollback recovery: shrink a future baselineAt to serverTime without shrinking
+        // per-channel notifiedAt entries (so already-notified items with at > serverTime never re-alert).
+        val effectiveBaseline = if (serverTime > 0L && storedBaseline > serverTime) serverTime else storedBaseline
 
         val mergedNotified = LinkedHashMap(state.notifiedAt)
         val alerts = ArrayList<ChatAlert>()
         for (item in validItems.values) {
-            val seenAt = maxOf(state.notifiedAt[item.channelKey] ?: 0L, baselineAt)
+            val seenAt = maxOf(state.notifiedAt[item.channelKey] ?: 0L, effectiveBaseline)
             if (item.at <= seenAt) continue
             mergedNotified[item.channelKey] = item.at
             val body = clip(item.text.orEmpty())
@@ -95,10 +131,29 @@ object ChatNotificationDeduper {
             )
         }
 
+        if (overflowCount > 0 && overflowAt > 0L) {
+            val overflowSeenAt = maxOf(state.notifiedAt[OVERFLOW_CHANNEL_KEY] ?: 0L, effectiveBaseline)
+            if (overflowAt > overflowSeenAt) {
+                mergedNotified[OVERFLOW_CHANNEL_KEY] = overflowAt
+                alerts += ChatAlert(
+                    channelKey = OVERFLOW_CHANNEL_KEY,
+                    target = null,
+                    at = overflowAt,
+                    title = "ほか $overflowCount 件の返信",
+                    body = "SWIPEDECK で確認してください",
+                )
+            }
+        }
+
         val cancelKeys = LinkedHashSet<String>()
         val remainingPosted = LinkedHashMap(state.posted)
+        if (OVERFLOW_CHANNEL_KEY in state.posted && overflowCount <= 0) {
+            cancelKeys += OVERFLOW_CHANNEL_KEY
+            remainingPosted.remove(OVERFLOW_CHANNEL_KEY)
+        }
         if (chat.channels != null) {
             for ((channelKey, postedAt) in state.posted) {
+                if (channelKey == OVERFLOW_CHANNEL_KEY) continue
                 val current = validItems[channelKey]
                 val gone = if (chat.complete) current == null || current.at < postedAt else current != null && current.at < postedAt
                 if (gone) {
@@ -110,6 +165,7 @@ object ChatNotificationDeduper {
             // Older server sending only `latest`: cancel a posted channel once latest moves past it.
             val latest = validItems.values.first()
             for ((channelKey, postedAt) in state.posted) {
+                if (channelKey == OVERFLOW_CHANNEL_KEY) continue
                 if (postedAt > latest.at || (postedAt == latest.at && channelKey != latest.channelKey)) {
                     cancelKeys += channelKey
                     remainingPosted.remove(channelKey)
@@ -117,24 +173,47 @@ object ChatNotificationDeduper {
             }
         }
 
-        val boundedNotified = if (alerts.isNotEmpty()) boundChannels(mergedNotified) else state.notifiedAt
+        val protectedKeys = validItems.keys + remainingPosted.keys + OVERFLOW_CHANNEL_KEY
+        val boundedNotified = if (alerts.isNotEmpty() || mergedNotified.size > MAX_TRACKED_CHANNELS) {
+            boundChannels(mergedNotified, protectedKeys)
+        } else {
+            state.notifiedAt
+        }
         return ChatDedupOutcome(
             alerts = alerts,
-            state = state.copy(notifiedAt = boundedNotified, posted = remainingPosted),
+            state = state.copy(
+                notifiedAt = boundedNotified,
+                posted = remainingPosted,
+                baselineAt = effectiveBaseline,
+            ),
             cancelChannelKeys = cancelKeys,
             cancelAll = false,
         )
     }
 
-    /** At most [MAX_TRACKED_CHANNELS] entries, keeping the channels with the newest times. */
-    internal fun boundChannels(times: Map<String, Long>): Map<String, Long> =
-        if (times.size <= MAX_TRACKED_CHANNELS) {
-            times
-        } else {
-            times.entries.sortedByDescending { it.value }
-                .take(MAX_TRACKED_CHANNELS)
-                .associate { it.key to it.value }
+    /**
+     * At most [MAX_TRACKED_CHANNELS] entries (unless [protectedKeys] itself exceeds the cap).
+     * Active/protected keys are always retained first so currently unread or posted channels are
+     * never evicted and re-announced on the next poll.
+     */
+    internal fun boundChannels(
+        times: Map<String, Long>,
+        protectedKeys: Set<String> = emptySet(),
+    ): Map<String, Long> {
+        if (times.size <= MAX_TRACKED_CHANNELS) return times
+        val active = LinkedHashMap<String, Long>()
+        val inactive = ArrayList<Map.Entry<String, Long>>()
+        for (entry in times.entries) {
+            if (entry.key in protectedKeys) active[entry.key] = entry.value
+            else inactive += entry
         }
+        val remaining = (MAX_TRACKED_CHANNELS - active.size).coerceAtLeast(0)
+        val keptInactive = inactive.sortedByDescending { it.value }.take(remaining)
+        val out = LinkedHashMap<String, Long>(active.size + keptInactive.size)
+        out.putAll(active)
+        for (entry in keptInactive) out[entry.key] = entry.value
+        return out
+    }
 
     /** Single-line display text, at most 80 code points (matching server-side `clipNotifyText`). */
     internal fun clip(raw: String): String {
