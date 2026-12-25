@@ -12,6 +12,7 @@ export const CHAT_READ_STATE_MAX_BYTES = 256 * 1024;
 export interface ChatReadState {
   v: 1;
   readAt: Record<string, number>;
+  readSeq?: Record<string, number>;
 }
 
 export interface ChatUnreadRow {
@@ -24,11 +25,32 @@ export interface ChatUnreadRow {
   status: ChatStatus;
   /** When a reply dated back reached the ledger (server-only); unread uses the later time. */
   placedAt?: number;
+  /** Server-only monotonic sequence number assigned to new agent replies. */
+  seq?: number;
 }
 
 /** When a row became new to the owner: its time, or when it was placed if that is later. */
 export function arrivedAt(row: Pick<ChatUnreadRow, "at" | "placedAt">): number {
   return typeof row.placedAt === "number" && Number.isFinite(row.placedAt) && row.placedAt > row.at ? row.placedAt : row.at;
+}
+
+/**
+ * True when an agent reply is unread relative to the channel's read watermarks.
+ * When `readSeq` is recorded for the channel, monotonic `row.seq > readSeq` decides (immune to
+ * server wall-clock rollbacks); legacy v0.6.1 rows lacking `seq` (0) are treated as read.
+ * Falls back to `arrivedAt(row) > readAt` only when `readSeq` has not been recorded yet.
+ */
+export function isReplyUnread(
+  row: Pick<ChatUnreadRow, "at" | "placedAt" | "seq">,
+  readAt: number,
+  readSeq?: number,
+): boolean {
+  if (readSeq !== undefined && Number.isSafeInteger(readSeq) && readSeq >= 0) {
+    const seq = typeof row.seq === "number" && Number.isSafeInteger(row.seq) && row.seq >= 1 ? row.seq : 0;
+    return seq > readSeq;
+  }
+  const lastRead = typeof readAt === "number" && Number.isFinite(readAt) && readAt > 0 ? readAt : 0;
+  return arrivedAt(row) > lastRead;
 }
 
 export interface AgentUnreadEntry {
@@ -132,6 +154,7 @@ export function computeAgentLastAt(rows: readonly ChatUnreadRow[]): Record<strin
 export function computeChatUnread(
   rows: readonly ChatUnreadRow[],
   readAtMap: Readonly<Record<string, number>>,
+  readSeqMap?: Readonly<Record<string, number>>,
 ): ChatUnreadSummary {
   const lastAtByAgent = computeAgentLastAt(rows);
   const ownerChannels = new Set<string>();
@@ -163,10 +186,8 @@ export function computeChatUnread(
   for (const row of rows) {
     if (row.role !== "agent") continue;
     if (!ownerChannels.has(row.channel) || !Number.isFinite(row.at)) continue;
-    const rawRead = readAtMap[row.channel];
-    const lastRead = typeof rawRead === "number" && Number.isFinite(rawRead) && rawRead > 0 ? rawRead : 0;
+    if (!isReplyUnread(row, readAtMap[row.channel] ?? 0, readSeqMap?.[row.channel])) continue;
     const at = arrivedAt(row);
-    if (at <= lastRead) continue;
 
     const existing = byChannel[row.channel];
     if (existing) {

@@ -755,13 +755,37 @@ export interface SummaryActiveWork {
   detail?: string;
 }
 
-/** Unified lightweight snapshot for Android widgets/notifications and Web UI status views (`GET /api/summary`). */
+/** One unread chat channel entry in `GET /api/summary`. `channelLabel` / `text` are omitted when previews are off. */
+export interface SummaryChatItem {
+  agent: string;
+  channelKey: string;
+  channelLabel?: string;
+  /** Opening of that channel's newest agent reply, plain text, at most 80 characters. */
+  text?: string;
+  at: number;
+  /** Monotonic server-assigned sequence number of this channel's newest eligible unread reply (0 for legacy rows). */
+  seq?: number;
+}
+
 /** `GET /api/summary` chat block (#411, for the Android app). Older servers omit it. */
 export interface SummaryChat {
   totalUnread: number;
-  latest: { agent: string; channelKey: string; channelLabel?: string; at: number } | null;
+  /** Eligible unread channel count (distinct from `totalUnread`, which counts messages). Older servers omit it. */
+  totalChannels?: number;
+  latest: SummaryChatItem | null;
+  /** Unread channels (newest first), bounded so `pending` keeps its 64 KiB budget. Older servers omit it. */
+  channels?: SummaryChatItem[];
+  /** True when every eligible unread channel is included in `channels` (false if truncated). */
+  complete?: boolean;
+  /** Newest reply timestamp among channels omitted when `complete` is false. Older servers omit it. */
+  overflowLatestAt?: number;
+  /** Current monotonic server reply sequence counter (`>= 0`, included even when `totalUnread === 0`). Older servers omit it. */
+  serverSeq?: number;
+  /** Highest `seq` among eligible unread channels omitted when `complete` is false. Older servers omit it. */
+  overflowLatestSeq?: number;
 }
 
+/** Unified lightweight snapshot for Android widgets/notifications and Web UI status views (`GET /api/summary`). */
 export interface SummaryResponse {
   latestCodex?: { itemNumber: number; title: string; receipt: CodexReceipt };
   chat?: SummaryChat;

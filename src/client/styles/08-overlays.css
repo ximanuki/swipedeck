@@ -140,31 +140,18 @@ html:is([data-surface="light"], [data-mode="light"]:not([data-surface])) #arena 
   outline: 1px solid color-mix(in srgb, var(--border-strong) 62%, var(--border));
   outline-offset: -1px;
 }
-/* Banners with an action button arrange text + button in a wrapping flex row so short labels sit cleanly
-   side by side at >= 44px touch height while long bot names wrap onto a second row with zero overflow. */
-.arena-msg:is([data-tone="error"], [data-tone="ok"]):not([hidden]):not([data-receipt]):has(> .arena-msg-action) {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 12px;
-}
-.arena-msg:is([data-tone="error"], [data-tone="ok"]):not([hidden]):not([data-receipt]):has(> .arena-msg-action) > .msg-text {
-  flex: 1 1 12em;
-  min-width: 0;
-  text-align: left;
-  text-wrap: pretty;
-}
-.arena-msg-action {
+/* Action button inside #arenaMsg: ID + class specificity preserves button surface, padding, and
+   motion even when banner.ts reparents #arenaMsg inside #agentDialog (which resets dialog buttons). */
+#arenaMsg .arena-msg-action {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: 0 1 auto;
   box-sizing: border-box;
-  min-width: 72px;
-  min-height: 44px;
+  width: fit-content;
   max-width: 100%;
-  margin-top: 0;
+  min-height: 44px;
+  margin: 0;
   padding: 8px 14px;
   font: inherit;
   font-weight: 700;
@@ -173,39 +160,45 @@ html:is([data-surface="light"], [data-mode="light"]:not([data-surface])) #arena 
   white-space: normal;
   overflow-wrap: anywhere;
   color: var(--ink-primary);
-  background: color-mix(in srgb, var(--ink-primary) 6%, var(--card));
+  background: var(--dock-btn-bg, var(--sheet-well-bg, var(--well)));
   border: 1px solid var(--border-strong);
   border-radius: min(var(--r-btn, 999px), 22px);
-  corner-shape: var(--corner-curve-pill, superellipse(1.25));
+  corner-shape: var(--corner-curve-pill, round);
   cursor: pointer;
+  touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
-  transition: transform 90ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms cubic-bezier(0.22, 1, 0.36, 1), border-color 140ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.arena-msg-action:active:not(:disabled):not([aria-disabled="true"]):not([data-disabled]) {
+#arenaMsg .arena-msg-action:active:not(:disabled):not([aria-disabled="true"]):not([data-disabled]) {
   transform: scale(0.97);
-  background: var(--option-selected-bg, var(--active-surface));
+  background: color-mix(in srgb, var(--ink-primary) 12%, var(--dock-btn-bg, var(--well)));
 }
-.arena-msg-action:focus-visible {
-  outline: 2px solid var(--focus-ring, var(--selected-accent-bar));
+#arenaMsg .arena-msg-action:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--selected-accent-bar, var(--ink-primary)));
   outline-offset: 2px;
   transition-duration: 0ms;
 }
 @media (hover: hover) and (pointer: fine) {
-  .arena-msg-action:hover {
-    background: var(--active-surface, var(--option-selected-bg));
+  #arenaMsg .arena-msg-action:hover:not(:disabled):not([aria-disabled="true"]):not([data-disabled]) {
+    background: color-mix(in srgb, var(--ink-primary) 10%, var(--dock-btn-bg, var(--well)));
+    border-color: color-mix(in srgb, var(--ink-primary) 34%, var(--border-strong));
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .arena-msg-action {
-    transition-duration: 0.01ms;
+  #arenaMsg .arena-msg-action {
+    transition: none;
+  }
+  #arenaMsg .arena-msg-action:active:not(:disabled):not([aria-disabled="true"]):not([data-disabled]) {
+    transform: none;
   }
 }
-body[data-user-motion="off"] .arena-msg-action {
+body[data-user-motion="off"] #arenaMsg .arena-msg-action {
   transition: none;
 }
-html:is([data-design="eight"], [data-design="terminal"]) .arena-msg-action {
-  border-radius: 0;
-  corner-shape: round;
+body[data-user-motion="off"] #arenaMsg .arena-msg-action:active:not(:disabled):not([aria-disabled="true"]):not([data-disabled]) {
+  transform: none;
 }
 
 /* Non-layout-shifting floating completion receipt: reparented to document.body above header.top
@@ -282,8 +275,29 @@ html:is([data-design="eight"], [data-design="terminal"]) .arena-msg-action {
 .arena-msg[data-over][hidden] {
   display: none;
 }
+.arena-msg:not([hidden]):has(.arena-msg-action) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  text-align: left;
+}
+.arena-msg:not([hidden]):has(.arena-msg-action) .msg-text {
+  flex: 1 1 12em;
+  min-width: 0;
+  line-height: 1.4;
+  text-align: left;
+  text-wrap: pretty;
+}
+.arena-msg[data-over]:not([hidden]):has(.arena-msg-action) {
+  max-width: 520px;
+  padding: 8px 10px 8px 14px;
+}
 html[data-design="eight"] .arena-msg:is([data-tone="error"], [data-tone="ok"], [data-receipt], [data-over]),
-html[data-design="terminal"] .arena-msg:is([data-tone="error"], [data-tone="ok"], [data-receipt], [data-over]) {
+html[data-design="terminal"] .arena-msg:is([data-tone="error"], [data-tone="ok"], [data-receipt], [data-over]),
+html[data-design="eight"] #arenaMsg .arena-msg-action,
+html[data-design="terminal"] #arenaMsg .arena-msg-action {
   border-radius: 0;
   corner-shape: round;
 }
