@@ -3516,41 +3516,53 @@ html:lang(ja) .arena-msg:is([data-tone="error"], [data-tone="ok"]) { word-break:
 /* The text and its bracket spans are not targets of their own: a tap (and hit testing) lands on the
    notice itself, which closes it; only the action button is a separate target. */
 .arena-msg .msg-text, .arena-msg .msg-text * { pointer-events: none; }
-/* The action sits on its own row under the sentence, so no row of the sentence grows to the button's height. */
-.arena-msg-action {
-  display: block;
+/* Action button inside #arenaMsg: ID + class specificity preserves button surface, padding, and
+   motion even when banner.ts reparents #arenaMsg inside #agentDialog (which resets dialog buttons). */
+#arenaMsg .arena-msg-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
   width: fit-content;
-  margin-top: 6px;
-  padding: 4px 10px;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 14px;
   font: inherit;
   font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
   color: var(--ink-primary);
-  background: transparent;
+  background: var(--dock-btn-bg, var(--sheet-well-bg, var(--well)));
   border: 1px solid var(--border-strong);
-  border-radius: calc(var(--r-well, 10px) * var(--corner-k, 1));
-  corner-shape: var(--corner-curve, round);
+  border-radius: var(--r-btn, 999px);
+  corner-shape: var(--corner-curve-pill, round);
   cursor: pointer;
+  touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
-  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.arena-msg-action:active:not(:disabled):not([aria-disabled="true"]):not([data-disabled]) {
+#arenaMsg .arena-msg-action:active:not(:disabled):not([aria-disabled="true"]):not([data-disabled]) {
   transform: scale(0.97);
+  background: color-mix(in srgb, var(--ink-primary) 12%, var(--dock-btn-bg, var(--well)));
 }
-.arena-msg-action:focus-visible {
-  outline: 2px solid var(--accent, var(--ink-primary));
+#arenaMsg .arena-msg-action:focus-visible {
+  outline: 2px solid var(--selected-accent-bar, var(--ink-primary));
   outline-offset: 2px;
   transition-duration: 0ms;
 }
 @media (hover: hover) and (pointer: fine) {
-  .arena-msg-action:hover:not(:disabled):not([aria-disabled="true"]):not([data-disabled]) {
-    background: var(--surface-hover, color-mix(in srgb, var(--ink-primary) 8%, transparent));
+  #arenaMsg .arena-msg-action:hover:not(:disabled):not([aria-disabled="true"]):not([data-disabled]) {
+    background: color-mix(in srgb, var(--ink-primary) 10%, var(--dock-btn-bg, var(--well)));
+    border-color: color-mix(in srgb, var(--ink-primary) 34%, var(--border-strong));
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .arena-msg-action {
+  #arenaMsg .arena-msg-action {
     transition: none;
   }
-  .arena-msg-action:active:not(:disabled):not([aria-disabled="true"]):not([data-disabled]) {
+  #arenaMsg .arena-msg-action:active:not(:disabled):not([aria-disabled="true"]):not([data-disabled]) {
     transform: none;
   }
 }
@@ -3629,8 +3641,27 @@ html:lang(ja) .arena-msg:is([data-tone="error"], [data-tone="ok"]) { word-break:
 .arena-msg[data-over][hidden] {
   display: none;
 }
+.arena-msg:not([hidden]):has(.arena-msg-action) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  text-align: left;
+}
+.arena-msg:not([hidden]):has(.arena-msg-action) .msg-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  line-height: 1.4;
+  text-wrap: pretty;
+}
+.arena-msg[data-over]:not([hidden]):has(.arena-msg-action) {
+  max-width: 520px;
+  padding: 8px 10px 8px 14px;
+}
 html[data-design="eight"] .arena-msg:is([data-tone="error"], [data-tone="ok"], [data-receipt], [data-over]),
-html[data-design="terminal"] .arena-msg:is([data-tone="error"], [data-tone="ok"], [data-receipt], [data-over]) {
+html[data-design="terminal"] .arena-msg:is([data-tone="error"], [data-tone="ok"], [data-receipt], [data-over]),
+html[data-design="eight"] #arenaMsg .arena-msg-action,
+html[data-design="terminal"] #arenaMsg .arena-msg-action {
   border-radius: 0;
   corner-shape: round;
 }
