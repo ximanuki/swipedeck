@@ -42,6 +42,8 @@ export interface NotifySettingsStoreOptions {
   now?: () => number;
   /** Current monotonic chat reply sequence number so unmuting suppresses replies sent while muted. */
   currentChatSeq?: () => number;
+  /** True when the chat ledger is corrupt/unwritable; skips shrinking `unmutedSeq` on startup. */
+  isChatLogCorrupt?: () => boolean;
 }
 
 function sanitizeUnmutedSeq(raw: unknown): Record<string, number> {
@@ -71,12 +73,14 @@ export class NotifySettingsStore {
   private readonly log: (msg: string) => void;
   private readonly now: () => number;
   private readonly currentChatSeq?: () => number;
+  private readonly isChatLogCorrupt?: () => boolean;
 
   constructor(opts: NotifySettingsStoreOptions = {}) {
     this.path = resolveNotifySettingsPath(opts.path);
     this.log = opts.log ?? (() => {});
     this.now = opts.now ?? (() => Date.now());
     this.currentChatSeq = opts.currentChatSeq;
+    this.isChatLogCorrupt = opts.isChatLogCorrupt;
     this.load();
   }
 
@@ -103,6 +107,7 @@ export class NotifySettingsStore {
       );
       return;
     }
+    let loaded = false;
     try {
       if (st.size > NOTIFY_SETTINGS_MAX_BYTES) {
         throw new Error(`notify settings file exceeds ${NOTIFY_SETTINGS_MAX_BYTES} bytes`);
@@ -112,6 +117,7 @@ export class NotifySettingsStore {
       if (!clean.ok) throw new Error(clean.reason);
       this.settings = clean.settings;
       this.unmutedSeq = sanitizeUnmutedSeq((parsed as Record<string, unknown>).unmutedSeq);
+      loaded = true;
     } catch (e) {
       this.settings = defaultNotifySettings();
       try {
@@ -122,6 +128,34 @@ export class NotifySettingsStore {
         this.log("[notify-settings] store unreadable and could not be moved aside; staying in memory");
       }
     }
+    if (loaded) this.reconcileUnmutedSeq();
+  }
+
+  /**
+   * Shrinks any persisted `unmutedSeq` higher than a healthy ledger's `currentChatSeq` (e.g. after
+   * ledger deletion or v0.6.1 rotation) and persists atomically so new replies are never silenced.
+   */
+  private reconcileUnmutedSeq(): void {
+    if (!this.currentChatSeq || this.isChatLogCorrupt?.()) return;
+    const currentSeq = Math.max(0, Math.floor(this.currentChatSeq()));
+    let changed = false;
+    const next: Record<string, number> = { ...this.unmutedSeq };
+    for (const [key, val] of Object.entries(next)) {
+      if (val > currentSeq) {
+        next[key] = currentSeq;
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    const serialized = JSON.stringify(this.buildPayload(this.settings, next), null, 2) + "\n";
+    if (Buffer.byteLength(serialized, "utf8") <= NOTIFY_SETTINGS_MAX_BYTES) {
+      try {
+        this.persist(serialized);
+      } catch {
+        this.log("[notify-settings] could not persist reconciled unmutedSeq; using clamped values in memory");
+      }
+    }
+    this.unmutedSeq = next;
   }
 
   get(): NotifySettings {

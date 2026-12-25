@@ -154,6 +154,9 @@ export class ChatLog {
   /** Highest monotonic reply sequence number ever assigned (never decreases across rotation or restart). */
   currentSeq(): number { return this.lastSeq; }
 
+  /** True when the on-disk ledger could not be loaded (corrupt, symlink, or unreadable) and writes are blocked. */
+  isCorrupt(): boolean { return this.blocked; }
+
   all(): readonly ChatRow[] { return this.rows.slice(); }
   find(id: string) { return this.rows.find(r => r.id === id); }
   forAgent(agent: string) { return this.rows.filter(r => r.agent === agent); }

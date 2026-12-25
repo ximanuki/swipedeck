@@ -27,13 +27,7 @@ class NotificationPrefsStore(context: Context) {
                 putBoolean(KEY_LIVE_MONITOR_ENABLED, false)
             } else if (!wasEnabled) {
                 // Re-enabling after OFF must re-baseline on the next check without bursting offline replies.
-                remove(KEY_CHAT_NOTIFIED_AT)
-                remove(KEY_CHAT_BASELINE_AT)
-                remove(KEY_CHAT_NOTIFIED_SEQ)
-                remove(KEY_CHAT_BASELINE_SEQ)
-                remove(KEY_CHAT_POSTED_MAP)
-                remove(KEY_CHAT_POSTED_CHANNEL)
-                remove(KEY_CHAT_POSTED_AT)
+                clearChatDedupKeys()
             }
         }.persist(sync)
     }
@@ -165,16 +159,17 @@ class NotificationPrefsStore(context: Context) {
         }.persist(sync)
     }
 
+    private fun SharedPreferences.Editor.clearChatDedupKeys(): SharedPreferences.Editor = this
+        .remove(KEY_CHAT_NOTIFIED_AT)
+        .remove(KEY_CHAT_BASELINE_AT)
+        .remove(KEY_CHAT_NOTIFIED_SEQ)
+        .remove(KEY_CHAT_BASELINE_SEQ)
+        .remove(KEY_CHAT_POSTED_MAP)
+        .remove(KEY_CHAT_POSTED_CHANNEL)
+        .remove(KEY_CHAT_POSTED_AT)
+
     fun clearChatDedupState(sync: Boolean = true) {
-        prefs.edit()
-            .remove(KEY_CHAT_NOTIFIED_AT)
-            .remove(KEY_CHAT_BASELINE_AT)
-            .remove(KEY_CHAT_NOTIFIED_SEQ)
-            .remove(KEY_CHAT_BASELINE_SEQ)
-            .remove(KEY_CHAT_POSTED_MAP)
-            .remove(KEY_CHAT_POSTED_CHANNEL)
-            .remove(KEY_CHAT_POSTED_AT)
-            .persist(sync)
+        prefs.edit().clearChatDedupKeys().persist(sync)
     }
 
     fun clearLastSummary(sync: Boolean = true) {

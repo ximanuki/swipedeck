@@ -471,6 +471,67 @@ class ChatNotificationDeduperTest {
     }
 
     @Test
+    fun p3_1ServerDataWipeAfterNotifyingFromBaselineZeroResetsNotifiedSeqAndAlertsNewReplies() {
+        // Start with baselineSeq=0 and notify 20 replies on keyA without ever seeing totalUnread=0.
+        var state = ChatNotificationDeduper.evaluate(
+            SummaryChat(totalUnread = 0, latest = null, serverSeq = 0L),
+            ChatDedupState(baselineAt = null, baselineSeq = null),
+            serverTime = 1_000L,
+        ).state
+        assertEquals(0L, state.baselineSeq)
+
+        for (s in 1L..20L) {
+            val out = ChatNotificationDeduper.evaluate(
+                seqSnapshot(listOf(reply(key = keyA, at = 1_000L + s * 100L, seq = s)), serverSeq = s),
+                state,
+                serverTime = 1_000L + s * 100L,
+            )
+            assertEquals(listOf(keyA), out.alerts.map { it.channelKey })
+            state = out.state.copy(posted = out.state.posted + out.alerts.associate { it.channelKey to it.at })
+        }
+        assertEquals(0L, state.baselineSeq)
+        assertEquals(20L, state.notifiedSeq[keyA])
+
+        // Path A: server ledger wiped and first poll sees totalUnread=1, serverSeq=1 (< prevNotifiedMax=20).
+        val wipedNonEmpty = ChatNotificationDeduper.evaluate(
+            seqSnapshot(listOf(reply(key = keyA, at = 5_000L, seq = 1L)), serverSeq = 1L),
+            state,
+            serverTime = 5_000L,
+        )
+        assertTrue("Wipe with unread=1 must re-baseline silently", wipedNonEmpty.alerts.isEmpty())
+        assertEquals(1L, wipedNonEmpty.state.baselineSeq)
+        assertTrue("Stale notifiedSeq must be cleared on wipe even when baselineSeq was 0", wipedNonEmpty.state.notifiedSeq.isEmpty())
+        assertTrue(wipedNonEmpty.cancelAll)
+        val afterWipeNonEmpty = ChatNotificationDeduper.evaluate(
+            seqSnapshot(listOf(reply(key = keyA, at = 5_100L, seq = 2L)), serverSeq = 2L),
+            wipedNonEmpty.state,
+            serverTime = 5_100L,
+        )
+        assertEquals("2nd reply on same channel after wipe must alert immediately", listOf(keyA), afterWipeNonEmpty.alerts.map { it.channelKey })
+
+        // Path B: server ledger wiped and first poll sees totalUnread=0, serverSeq=0 (< prevNotifiedMax=20).
+        val wipedEmpty = ChatNotificationDeduper.evaluate(
+            SummaryChat(totalUnread = 0, latest = null, serverSeq = 0L),
+            state,
+            serverTime = 6_000L,
+        )
+        assertEquals(0L, wipedEmpty.state.baselineSeq)
+        assertTrue("totalUnread=0 wipe must also clear stale notifiedSeq when baselineSeq was 0", wipedEmpty.state.notifiedSeq.isEmpty())
+        val firstAfterEmptyWipe = ChatNotificationDeduper.evaluate(
+            seqSnapshot(listOf(reply(key = keyA, at = 6_100L, seq = 1L)), serverSeq = 1L),
+            wipedEmpty.state,
+            serverTime = 6_100L,
+        )
+        assertEquals("1st reply on same channel after empty wipe must alert immediately", listOf(keyA), firstAfterEmptyWipe.alerts.map { it.channelKey })
+        val secondAfterEmptyWipe = ChatNotificationDeduper.evaluate(
+            seqSnapshot(listOf(reply(key = keyA, at = 6_200L, seq = 2L)), serverSeq = 2L),
+            firstAfterEmptyWipe.state,
+            serverTime = 6_200L,
+        )
+        assertEquals("2nd reply on same channel after empty wipe must alert immediately", listOf(keyA), secondAfterEmptyWipe.alerts.map { it.channelKey })
+    }
+
+    @Test
     fun r5Blocking3Notified45ChannelsThenRollbackAnd5NewRepliesNeverFiresOverflow() {
         val ov = ChatNotificationDeduper.OVERFLOW_CHANNEL_KEY
         var state = ChatDedupState(baselineAt = null, baselineSeq = 0L)

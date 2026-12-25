@@ -1308,6 +1308,114 @@ class ChatNotificationFlowTest {
     }
 
     @Test
+    fun r6P2_1ReadThenClockRollbackReply2NotifiesOnceAndClearsOnRead() {
+        // Reply 1 (seq=1) -> read (totalUnread=0, serverSeq=1) -> clock -60m -> Reply 2 (seq=2) notifies once -> read clears it.
+        processRawJson(buildSeqSummary(emptyList(), serverSeq = 0L, serverTime = 3_600_000L))
+        val reply1 = replyObj("InboxBot", chA, at = 3_600_100L, text = "返信1").put("seq", 1L)
+        processRawJson(buildSeqSummary(listOf(reply1), serverSeq = 1L, serverTime = 3_600_100L))
+        assertEquals(setOf("chat:$chA"), shownChats().keys)
+
+        // Read 5m later -> clears notification.
+        processRawJson(buildSeqSummary(emptyList(), serverSeq = 1L, serverTime = 3_900_000L))
+        assertTrue(shownChats().isEmpty())
+
+        // Clock rolls back 60m; server reports Reply 2 (seq=2, at earlier than readAt).
+        val reply2 = replyObj("InboxBot", chA, at = 3_600_101L, text = "戻し後の返信2").put("seq", 2L)
+        processRawJson(buildSeqSummary(listOf(reply2), serverSeq = 2L, serverTime = 300_000L))
+        val notif = shownChat(chA)
+        assertNotNull("Reply 2 after read + clock rollback must notify", notif)
+        assertEquals("戻し後の返信2", notif!!.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+
+        // Re-reading clears notification.
+        processRawJson(buildSeqSummary(emptyList(), serverSeq = 2L, serverTime = 301_000L))
+        assertTrue("Re-reading Reply 2 must cancel notification", shownChats().isEmpty())
+    }
+
+    @Test
+    fun r6P3_1BaselineZeroNotified20ThenServerWipeRecoversOnNewReplies() {
+        processRawJson(buildSeqSummary(emptyList(), serverSeq = 0L, serverTime = 1_000L))
+        assertEquals(0L, NotificationPrefsStore(app).getChatDedupState().baselineSeq)
+
+        for (s in 1L..20L) {
+            val r = replyObj("Forge", chA, at = 1_000L + s * 100L, text = "返信$s").put("seq", s)
+            processRawJson(buildSeqSummary(listOf(r), serverSeq = s, serverTime = 1_000L + s * 100L))
+        }
+        assertNotNull(shownChat(chA))
+        assertEquals(0L, NotificationPrefsStore(app).getChatDedupState().baselineSeq)
+        assertEquals(20L, NotificationPrefsStore(app).getChatDedupState().notifiedSeq[chA])
+
+        // Server ledger wiped -> serverSeq=1 (< prevNotifiedMax=20): cancels stale alert, re-baselines at 1.
+        val wipe1 = replyObj("Forge", chA, at = 5_000L, text = "初期化後1").put("seq", 1L)
+        processRawJson(buildSeqSummary(listOf(wipe1), serverSeq = 1L, serverTime = 5_000L))
+        assertTrue(shownChats().isEmpty())
+        assertEquals(1L, NotificationPrefsStore(app).getChatDedupState().baselineSeq)
+        assertTrue(NotificationPrefsStore(app).getChatDedupState().notifiedSeq.isEmpty())
+
+        // 2nd reply (seq=2) on the SAME channel notifies immediately!
+        val wipe2 = replyObj("Forge", chA, at = 5_100L, text = "初期化後2").put("seq", 2L)
+        processRawJson(buildSeqSummary(listOf(wipe2), serverSeq = 2L, serverTime = 5_100L))
+        val notif = shownChat(chA)
+        assertNotNull("Reply 2 after baseline=0 server wipe must notify", notif)
+        assertEquals("初期化後2", notif!!.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+    }
+
+    @Test
+    fun r6P3_2CorruptLedgerOmittingServerSeqPreservesBaselineSeqAcrossBackupRestore() {
+        val existing = (1..20).map { i ->
+            replyObj("Bot$i", i.toString(16).padStart(32, '0'), at = 1_000L + i * 100L, text = "既存$i").put("seq", i.toLong())
+        }
+        // Baseline at serverSeq=20.
+        processRawJson(buildSeqSummary(existing, serverSeq = 20L, serverTime = 5_000L))
+        assertEquals(20L, NotificationPrefsStore(app).getChatDedupState().baselineSeq)
+        assertTrue(shownChats().isEmpty())
+
+        // While server ledger is corrupt, /api/summary omits serverSeq.
+        val corruptJson = summaryJson(chat = JSONObject().put("totalUnread", 0).put("latest", JSONObject.NULL))
+        processRawJson(corruptJson, nowMs = 6_000L)
+        assertEquals("Omitting serverSeq during corruption must preserve baselineSeq=20", 20L, NotificationPrefsStore(app).getChatDedupState().baselineSeq)
+
+        // Backup restored with the same 20 unread replies (serverSeq=20) -> 0 burst!
+        processRawJson(buildSeqSummary(existing, serverSeq = 20L, serverTime = 7_000L))
+        assertTrue("Restoring backup after corruption must NOT burst 20 old unread replies", shownChats().isEmpty())
+
+        // Next genuinely new reply (seq=21) alerts immediately.
+        val freshKey = "f".repeat(32)
+        val fresh = replyObj("FreshBot", freshKey, at = 7_100L, text = "復旧後新着").put("seq", 21L)
+        processRawJson(buildSeqSummary(existing + fresh, serverSeq = 21L, serverTime = 7_100L))
+        assertEquals(setOf("chat:$freshKey"), shownChats().keys)
+    }
+
+    @Test
+    fun r6P3_5SeqModeReenablingNotificationsRebaselinesWithoutBurstingOfflineReplies() {
+        // Initial seq-mode baseline at serverSeq=1.
+        processRawJson(buildSeqSummary(emptyList(), serverSeq = 1L, serverTime = 1_000L))
+        assertEquals(1L, NotificationPrefsStore(app).getChatDedupState().baselineSeq)
+
+        // Turn notifications OFF.
+        SwipedeckNotifications.applyNotificationsEnabled(app, false)
+
+        // 8 new replies arrive while OFF (seq 2..9).
+        val offlineReplies = (1..8).map { i ->
+            replyObj("OfflineBot$i", i.toString(16).padStart(32, '0'), at = 2_000L + i * 100L, text = "オフ中$i").put("seq", 1L + i)
+        }
+        processRawJson(buildSeqSummary(offlineReplies, serverSeq = 9L, serverTime = 3_000L))
+        assertTrue(shownChats().isEmpty())
+
+        // Turn notifications ON -> first check must silently re-baseline at seq=9 with 0 notifications!
+        SwipedeckNotifications.applyNotificationsEnabled(app, true)
+        assertNull("Re-enabling must clear baselineSeq before next check", NotificationPrefsStore(app).getChatDedupState().baselineSeq)
+        processRawJson(buildSeqSummary(offlineReplies, serverSeq = 9L, serverTime = 3_100L))
+        assertTrue("Seq mode OFF->ON must NOT burst 8 offline replies", shownChats().isEmpty())
+        assertEquals(9L, NotificationPrefsStore(app).getChatDedupState().baselineSeq)
+
+        // Next single new reply (seq=10) notifies once.
+        val freshKey = "f".repeat(32)
+        val fresh = replyObj("FreshBot", freshKey, at = 3_200L, text = "復帰後1件目").put("seq", 10L)
+        processRawJson(buildSeqSummary(offlineReplies + fresh, serverSeq = 10L, serverTime = 3_200L))
+        assertEquals(setOf("chat:$freshKey"), shownChats().keys)
+    }
+
+    @Test
     fun coldStartFailureRetainsTargetAcrossRetryDeliversOnceWithTrustAndNeverLeaksTokenToUrl() {
         // P2-1, P2-2 #1, P3-2, P3-3
         val serverOrigin = "https://deck.example.com:7443"

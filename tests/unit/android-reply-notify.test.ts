@@ -1,17 +1,19 @@
 // Unit tests for Android reply notifications (/api/summary chat preview, redaction,
 // mutedAgents unmute floor across restarts) and deep-link opening (including spaces in bot names).
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createDeepLinkRouter, parseOpenPath } from "../../src/client/deep-link";
 import { OrcaChats } from "../../src/server/agent-channels";
 import { ChatLog, messageView, type ChatRow } from "../../src/server/chat-log";
 import { repairReplyTimes } from "../../src/server/chat-reply-repair";
+import { ChatReadStore, ChatUnreadService } from "../../src/server/chat-unread";
 import { createApp } from "../../src/server/index";
 import { NotifySettingsStore } from "../../src/server/notify/settings";
 import { OrcaAdapter } from "../../src/server/orca-adapter";
 import { buildSummaryChat, SUMMARY_CHAT_MAX_BYTES } from "../../src/server/summary";
+import { CHAT_READ_STATE_MAX_BYTES, CHAT_READ_STATE_MAX_ENTRIES, CHAT_READ_STATE_VERSION, computeChatUnread, isValidChannelKey } from "../../src/shared/chat-unread";
 import { NOTIFY_SETTINGS_MAX_BYTES, NOTIFY_TITLE_MAX, sanitizeNotifySettings } from "../../src/shared/notify";
 import type { SummaryResponse } from "../../src/shared/types";
 
@@ -970,6 +972,529 @@ describe("GET /api/summary chat reply preview & redaction", () => {
     expect(summary.chat?.latest?.channelLabel).toBeUndefined();
     expect(summary.chat?.latest?.text).toBeUndefined();
     expect(JSON.stringify(summary)).not.toContain("RACE_SECRET_");
+  });
+
+  test("R6 P2-1 Inbox real createApp: read after 5m -> -60m clock rollback -> reply 2 (seq=2) stays unread 1 across +70m and clears on re-read", async () => {
+    const dir = makeTempDir();
+    const realNow = Date.now;
+    let clock = realNow() + 3_600_000;
+    Date.now = () => clock;
+    try {
+      const app = makeApp({
+        inboxStorePath: join(dir, "inbox.json"),
+        historyStorePath: join(dir, "history.json"),
+        chatReadStatePath: join(dir, "chat-read-state.json"),
+        inboxChannelsPath: join(dir, "inbox-channels.json"),
+        notifySettingsPath: join(dir, "notify-settings.json"),
+      });
+      app.notifySettings.update({ showPreview: true });
+      const browserHeaders = { host: HOST, origin: ORIGIN, "x-swipedeck-token": app.token, "content-type": "application/json" };
+
+      // Reply 1 (seq=1) at T
+      const ch = await createReply(app, app.token, {
+        agent: "InboxBot",
+        channelId: "ch-p2-1-inbox",
+        session: "確認スレ",
+        reqId: "req-p2-1-a",
+        repId: "rep-p2-1-a",
+        text: "返信1",
+      });
+      expect((await getSummary(app)).chat?.totalUnread).toBe(1);
+
+      // Read 5 minutes later -> readAt = T + 5m, readSeq = 1
+      clock += 5 * 60_000;
+      const read1 = await app.fetch(
+        new Request(`${ORIGIN}/api/agent/read`, {
+          method: "POST",
+          headers: browserHeaders,
+          body: JSON.stringify({ channelKey: ch }),
+        }),
+      );
+      expect(read1.status).toBe(200);
+      expect((await getSummary(app)).chat).toEqual({ totalUnread: 0, latest: null, serverSeq: 1 });
+
+      // Server clock rolls back 60 minutes -> reply 2 arrives in the SAME channel (seq=2, at < readAt)
+      clock -= 60 * 60_000;
+      await createReply(app, app.token, {
+        agent: "InboxBot",
+        channelId: "ch-p2-1-inbox",
+        session: "確認スレ",
+        reqId: "req-p2-1-b",
+        repId: "rep-p2-1-b",
+        text: "戻し後の返信2",
+        channelKey: ch,
+      });
+
+      const afterRollback = await getSummary(app);
+      expect(afterRollback.chat?.totalUnread).toBe(1);
+      expect(afterRollback.chat?.serverSeq).toBe(2);
+      expect(afterRollback.chat?.latest).toMatchObject({
+        agent: "InboxBot",
+        channelKey: ch,
+        seq: 2,
+        text: "戻し後の返信2",
+      });
+      expect(app.chatUnread.summary().totalUnread).toBe(1);
+
+      // +70 minutes later (clock catches up past readAt): still 1 unread with seq=2
+      clock += 70 * 60_000;
+      const afterCatchup = await getSummary(app);
+      expect(afterCatchup.chat?.totalUnread).toBe(1);
+      expect(afterCatchup.chat?.latest?.seq).toBe(2);
+
+      // Re-reading clears to 0
+      const read2 = await app.fetch(
+        new Request(`${ORIGIN}/api/agent/read`, {
+          method: "POST",
+          headers: browserHeaders,
+          body: JSON.stringify({ channelKey: ch }),
+        }),
+      );
+      expect(read2.status).toBe(200);
+      expect((await getSummary(app)).chat).toEqual({ totalUnread: 0, latest: null, serverSeq: 2 });
+    } finally {
+      Date.now = realNow;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("R6 P2-1 Orca real OrcaChats.sync + ChatUnreadService: read -> -60m clock rollback -> send & reply (seq=2) is unread 1", async () => {
+    const dir = makeTempDir();
+    try {
+      let clock = 1_760_000_000_000;
+      const ch = "d".repeat(32);
+      const log = new ChatLog(join(dir, "history.json.messages"));
+      const readStore = new ChatReadStore(join(dir, "chat-read-state.json"));
+      const noopRun = async () => ({ ok: true, code: 0, stdout: "", stderr: "" });
+      const orca = new OrcaChats(new OrcaAdapter(noopRun, () => null), noopRun, null, { now: () => clock });
+      const service = new ChatUnreadService({ log, readStore, orca, now: () => clock });
+      const route = {
+        channel: { key: ch, title: "Home", home: true, source: "orca" as const, state: "open" as const },
+        chatId: "chat-home",
+        botId: "bot-orca",
+      };
+
+      // Turn 1: send & sync reply 1 (seq=1)
+      log.save({
+        id: "req-orca-r6-1", agent: "OrcaBot", channel: ch, title: "Home", source: "orca",
+        role: "owner", transport: "agent", status: "accepted", text: "first prompt", at: clock,
+      });
+      clock += 1_000;
+      await orca.sync("OrcaBot", route, log, {
+        journal: {
+          state: "done",
+          entries: [
+            { kind: "message", role: "user", text: "first prompt" },
+            { kind: "message", role: "assistant", text: "first reply" },
+          ],
+        },
+      });
+      expect(service.summary().totalUnread).toBe(1);
+      expect(log.currentSeq()).toBe(1);
+
+      // Mark read at clock + 5m
+      clock += 5 * 60_000;
+      service.markRead({ channelKey: ch });
+      expect(service.summary().totalUnread).toBe(0);
+
+      // Roll clock back 60m -> send & sync reply 2 (seq=2, at ~60m earlier than readAt!)
+      clock -= 60 * 60_000;
+      log.save({
+        id: "req-orca-r6-2", agent: "OrcaBot", channel: ch, title: "Home", source: "orca",
+        role: "owner", transport: "agent", status: "accepted", text: "second prompt", at: clock,
+      });
+      clock += 1_000;
+      await orca.sync("OrcaBot", route, log, {
+        journal: {
+          state: "done",
+          entries: [
+            { kind: "message", role: "user", text: "first prompt" },
+            { kind: "message", role: "assistant", text: "first reply" },
+            { kind: "message", role: "user", text: "second prompt" },
+            { kind: "message", role: "assistant", text: "second reply" },
+          ],
+        },
+      });
+      const reply2 = log.forChannel(ch).find((r) => r.role === "agent" && r.text === "second reply");
+      expect(reply2?.seq).toBe(2);
+      expect(reply2!.at).toBeLessThan(readStore.get(ch));
+      expect(service.summary().totalUnread).toBe(1);
+
+      // Re-reading while clock is still rolled back clears unread to 0
+      service.markRead({ channelKey: ch });
+      expect(service.summary().totalUnread).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("R6 P2-1 explicit past readAt covers only older replies and preserves concurrently arrived newer reply as unread", () => {
+    const ch = "e".repeat(32);
+    const log = new ChatLog(null);
+    const readStore = new ChatReadStore(null);
+    const service = new ChatUnreadService({ log, readStore, orca: null, now: () => 5_000 });
+    log.save(
+      { id: "req-past-1", agent: "BotA", channel: ch, title: "T", source: "inbox", role: "owner", status: "received", text: "q1", at: 1_000 },
+      { id: "rep-past-1", agent: "BotA", channel: ch, title: "T", source: "inbox", role: "agent", status: "received", text: "a1", at: 1_500 },
+      { id: "rep-past-2", agent: "BotA", channel: ch, title: "T", source: "inbox", role: "agent", status: "received", text: "a2", at: 3_000 },
+    );
+    expect(service.summary().totalUnread).toBe(2);
+
+    // Explicit readAt=1_500 covers rep-past-1 (seq=1) but MUST NOT mark rep-past-2 (seq=2) read.
+    const res = service.markRead({ channelKey: ch, readAt: 1_500 });
+    expect(readStore.getSeq(ch)).toBe(1);
+    expect(res.unread.totalUnread).toBe(1);
+  });
+
+  test("R6 P2-1 ledger deletion shrinks persisted readSeq so 1st new reply (seq=1) is unread immediately", async () => {
+    const dir = makeTempDir();
+    const realNow = Date.now;
+    let clock = realNow() + 3_600_000;
+    Date.now = () => clock;
+    try {
+      const historyPath = join(dir, "history.json");
+      const msgPath = `${historyPath}.messages`;
+      const readPath = join(dir, "chat-read-state.json");
+      const common = {
+        inboxStorePath: join(dir, "inbox.json"),
+        historyStorePath: historyPath,
+        chatReadStatePath: readPath,
+        inboxChannelsPath: join(dir, "inbox-channels.json"),
+        notifySettingsPath: join(dir, "notify-settings.json"),
+      };
+      const app1 = makeApp(common);
+      const browserHeaders = { host: HOST, origin: ORIGIN, "x-swipedeck-token": app1.token, "content-type": "application/json" };
+
+      // Send 30 replies on the same channel so seq reaches 30, then mark read (readSeq=30).
+      let ch: string | undefined;
+      for (let i = 1; i <= 30; i++) {
+        clock += 100;
+        ch = await createReply(app1, app1.token, {
+          agent: "ResetBot",
+          channelId: "ch-p2-1-reset",
+          session: "初期化確認",
+          reqId: `req-rst-${String(i).padStart(2, "0")}`,
+          repId: `rep-rst-${String(i).padStart(2, "0")}`,
+          text: `msg-${i}`,
+          channelKey: ch,
+        });
+      }
+      const markRes = await app1.fetch(
+        new Request(`${ORIGIN}/api/agent/read`, {
+          method: "POST",
+          headers: browserHeaders,
+          body: JSON.stringify({ channelKey: ch }),
+        }),
+      );
+      expect(markRes.status).toBe(200);
+      expect(app1.chatUnread.readStore.getSeq(ch!)).toBe(30);
+
+      // Delete ONLY history.json.messages (simulating ledger reset), roll clock back 60m, and restart.
+      unlinkSync(msgPath);
+      clock -= 60 * 60_000;
+      const app2 = makeApp(common);
+      expect(app2.chatUnread.readStore.getSeq(ch!)).toBe(0);
+      const persistedAfterReset = JSON.parse(readFileSync(readPath, "utf8")) as { readSeq?: Record<string, number> };
+      expect(persistedAfterReset.readSeq?.[ch!]).toBe(0);
+
+      // 1st new reply (seq=1) must immediately be unread=1 in both ChatUnreadService and /api/summary!
+      await createReply(app2, app2.token, {
+        agent: "ResetBot",
+        channelId: "ch-p2-1-reset",
+        session: "初期化確認",
+        reqId: "req-rst-after-1",
+        repId: "rep-rst-after-1",
+        text: "初期化後1件目",
+        channelKey: ch,
+      });
+      const summary = await getSummary(app2);
+      expect(summary.chat?.totalUnread).toBe(1);
+      expect(summary.chat?.latest?.seq).toBe(1);
+      expect(app2.chatUnread.summary().totalUnread).toBe(1);
+    } finally {
+      Date.now = realNow;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("R6 P2-1 v0.6.1 compatibility: loads legacy file without readSeq and legacy v0.6.1 parser reads new file with readSeq", () => {
+    const dir = makeTempDir();
+    try {
+      const chA = "a".repeat(32);
+      const chB = "b".repeat(32);
+      const path = join(dir, "chat-read-state.json");
+
+      // 1) Legacy v0.6.1 file (no readSeq) loads cleanly and falls back to timestamp comparison.
+      writeFileSync(path, JSON.stringify({ v: 1, readAt: { [chA]: 5_000 } }) + "\n", { mode: 0o600 });
+      const legacyLoaded = new ChatReadStore(path);
+      expect(legacyLoaded.get(chA)).toBe(5_000);
+      expect(legacyLoaded.getSeq(chA)).toBeUndefined();
+      const legacySummary = computeChatUnread(
+        [
+          { id: "o1", agent: "Bot", channel: chA, title: "T", role: "owner", at: 1_000, status: "received" },
+          { id: "a1", agent: "Bot", channel: chA, title: "T", role: "agent", at: 5_000, status: "received" },
+          { id: "a2", agent: "Bot", channel: chA, title: "T", role: "agent", at: 6_000, status: "received" },
+        ],
+        legacyLoaded.snapshot(),
+        legacyLoaded.seqSnapshot(),
+      );
+      expect(legacySummary.totalUnread).toBe(1);
+
+      // 2) New file containing readSeq is accepted cleanly by the exact v0.6.1 parseReadState parser.
+      legacyLoaded.markRead(chB, 9_000, 12);
+      const rawNew = readFileSync(path, "utf8");
+      expect(Buffer.byteLength(rawNew, "utf8")).toBeLessThan(CHAT_READ_STATE_MAX_BYTES);
+      expect((JSON.parse(rawNew) as { readSeq?: Record<string, number> }).readSeq).toEqual({ [chB]: 12 });
+
+      // Exact v0.6.1 parser logic (verifies forward-compatibility if user downgrades to v0.6.1)
+      const parseV061ReadState = (raw: string): Record<string, number> | null => {
+        const parsed: unknown = JSON.parse(raw);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+        const obj = parsed as Record<string, unknown>;
+        if (obj.v !== CHAT_READ_STATE_VERSION) return null;
+        const map = obj.readAt;
+        if (!map || typeof map !== "object" || Array.isArray(map)) return null;
+        const entries = Object.entries(map as Record<string, unknown>);
+        if (entries.length > CHAT_READ_STATE_MAX_ENTRIES * 2) return null;
+        const clean: Record<string, number> = {};
+        for (const [k, v] of entries) {
+          if (!isValidChannelKey(k) || typeof v !== "number" || !Number.isFinite(v) || v < 0) return null;
+          clean[k] = Math.floor(v);
+        }
+        return clean;
+      };
+      expect(parseV061ReadState(rawNew)).toEqual({ [chA]: 5_000, [chB]: 9_000 });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("R6 P2-2 ledger deletion after unmuting 30 replies shrinks persisted unmutedSeq so 1st and 30th new replies alert immediately", async () => {
+    const dir = makeTempDir();
+    try {
+      const historyPath = join(dir, "history.json");
+      const msgPath = `${historyPath}.messages`;
+      const notifyPath = join(dir, "notify-settings.json");
+      const common = {
+        inboxStorePath: join(dir, "inbox.json"),
+        historyStorePath: historyPath,
+        chatReadStatePath: join(dir, "chat-read-state.json"),
+        inboxChannelsPath: join(dir, "inbox-channels.json"),
+        notifySettingsPath: notifyPath,
+      };
+      const app1 = makeApp(common);
+      app1.notifySettings.update({ showPreview: true, mutedAgents: ["MutedResetBot"] });
+
+      // Accumulate 30 replies while muted, then unmute -> unmutedSeq["mutedresetbot"] === 30.
+      let ch: string | undefined;
+      for (let i = 1; i <= 30; i++) {
+        ch = await createReply(app1, app1.token, {
+          agent: "MutedResetBot",
+          channelId: "ch-p2-2-reset",
+          session: "ミュート復旧",
+          reqId: `req-mr-${String(i).padStart(2, "0")}`,
+          repId: `rep-mr-${String(i).padStart(2, "0")}`,
+          text: `muted-${i}`,
+          channelKey: ch,
+        });
+      }
+      app1.notifySettings.update({ mutedAgents: [] });
+      expect(app1.notifySettings.unmutedSeqFor("MutedResetBot")).toBe(30);
+      expect((await getSummary(app1)).chat).toEqual({ totalUnread: 0, latest: null, serverSeq: 30 });
+
+      // Delete ONLY history.json.messages and restart createApp with the same notify-settings.json.
+      unlinkSync(msgPath);
+      const app2 = makeApp(common);
+      expect(app2.notifySettings.unmutedSeqFor("MutedResetBot")).toBe(0);
+      const persisted = JSON.parse(readFileSync(notifyPath, "utf8")) as { unmutedSeq?: Record<string, number> };
+      expect(persisted.unmutedSeq?.mutedresetbot).toBe(0);
+
+      // 1st new reply (seq=1) MUST alert immediately (totalUnread=1), and replies up to 30th MUST NEVER vanish!
+      let ch2: string | undefined;
+      for (let i = 1; i <= 30; i++) {
+        ch2 = await createReply(app2, app2.token, {
+          agent: "MutedResetBot",
+          channelId: "ch-p2-2-after",
+          session: "復旧後",
+          reqId: `req-mr-new-${String(i).padStart(2, "0")}`,
+          repId: `rep-mr-new-${String(i).padStart(2, "0")}`,
+          text: `fresh-${i}`,
+          channelKey: ch2,
+        });
+        if (i === 1 || i === 30) {
+          const s = await getSummary(app2);
+          expect(s.chat?.totalUnread).toBe(i);
+          expect(s.chat?.serverSeq).toBe(i);
+          expect(s.chat?.latest?.seq).toBe(i);
+          expect(s.chat?.latest?.text).toBe(`fresh-${i}`);
+        }
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("R6 P2-2 v0.6.1 round-trip rotation (500 seq-less rows) suppresses legacy seq=0 rows and notifies 1st new reply (seq=1)", async () => {
+    const dir = makeTempDir();
+    try {
+      const historyPath = join(dir, "history.json");
+      const msgPath = `${historyPath}.messages`;
+      const notifyPath = join(dir, "notify-settings.json");
+      const ch = "f".repeat(32);
+      const common = {
+        inboxStorePath: join(dir, "inbox.json"),
+        historyStorePath: historyPath,
+        chatReadStatePath: join(dir, "chat-read-state.json"),
+        inboxChannelsPath: join(dir, "inbox-channels.json"),
+        notifySettingsPath: notifyPath,
+      };
+      // Persisted unmutedSeq=30 from new version before user temporarily rolled back to v0.6.1.
+      writeFileSync(
+        notifyPath,
+        JSON.stringify({
+          v: 1,
+          showPreview: true,
+          batchThreshold: 1,
+          batchMaxWaitMin: 30,
+          mutedAgents: [],
+          updatedAt: 5_000,
+          unmutedSeq: { roundtripbot: 30 },
+        }) + "\n",
+      );
+      // v0.6.1 rotated ledger to 500 seq-less rows (so currentSeq() === 0).
+      const legacyRows: ChatRow[] = [
+        { id: "req-rt-owner-000", agent: "RoundTripBot", channel: ch, title: "旧スレ", source: "inbox", role: "owner", status: "received", text: "hi", at: 1_000 },
+        ...Array.from({ length: 499 }, (_, i) => ({
+          id: `rep-rt-old-${String(i).padStart(3, "0")}`,
+          agent: "RoundTripBot",
+          channel: ch,
+          title: "旧スレ",
+          source: "inbox" as const,
+          role: "agent" as const,
+          status: "received" as const,
+          text: `old-${i}`,
+          at: 2_000 + i,
+        })),
+      ];
+      writeFileSync(msgPath, JSON.stringify({ v: 1, rows: legacyRows }) + "\n");
+
+      const app = makeApp(common);
+      expect(app.notifySettings.unmutedSeqFor("RoundTripBot")).toBe(0);
+      // All 499 legacy seq=0 rows stay suppressed (0 burst!).
+      expect((await getSummary(app)).chat).toEqual({ totalUnread: 0, latest: null, serverSeq: 0 });
+
+      // 1st new reply (seq=1) alerts immediately!
+      await createReply(app, app.token, {
+        agent: "RoundTripBot",
+        channelId: "ch-p2-2-rt",
+        session: "新スレ",
+        reqId: "req-rt-new-1",
+        repId: "rep-rt-new-1",
+        text: "新着1件目",
+      });
+      const afterNew = await getSummary(app);
+      expect(afterNew.chat?.totalUnread).toBe(1);
+      expect(afterNew.chat?.serverSeq).toBe(1);
+      expect(afterNew.chat?.latest?.seq).toBe(1);
+      expect(afterNew.chat?.latest?.text).toBe("新着1件目");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("R6 P3-2 corrupt ledger omits serverSeq and preserves unmutedSeq & readSeq until backup is restored", async () => {
+    const dir = makeTempDir();
+    try {
+      const historyPath = join(dir, "history.json");
+      const msgPath = `${historyPath}.messages`;
+      const readPath = join(dir, "chat-read-state.json");
+      const notifyPath = join(dir, "notify-settings.json");
+      const common = {
+        inboxStorePath: join(dir, "inbox.json"),
+        historyStorePath: historyPath,
+        chatReadStatePath: readPath,
+        inboxChannelsPath: join(dir, "inbox-channels.json"),
+        notifySettingsPath: notifyPath,
+      };
+      const app1 = makeApp(common);
+      app1.notifySettings.update({ showPreview: true, mutedAgents: ["MutedCorruptBot"] });
+      const browserHeaders = { host: HOST, origin: ORIGIN, "x-swipedeck-token": app1.token, "content-type": "application/json" };
+
+      // 10 muted replies on MutedCorruptBot (seq 1..10), then unmute -> unmutedSeq=10
+      let mutedCh: string | undefined;
+      for (let i = 1; i <= 10; i++) {
+        mutedCh = await createReply(app1, app1.token, {
+          agent: "MutedCorruptBot",
+          channelId: "ch-p3-2-muted",
+          session: "ミュート保護",
+          reqId: `req-c-m-${i}`,
+          repId: `rep-c-m-${i}`,
+          text: `muted-${i}`,
+          channelKey: mutedCh,
+        });
+      }
+      app1.notifySettings.update({ mutedAgents: [] });
+      expect(app1.notifySettings.unmutedSeqFor("MutedCorruptBot")).toBe(10);
+
+      // 10 normal replies on ReadCorruptBot (seq 11..20), then mark read -> readSeq=20
+      let readCh: string | undefined;
+      for (let i = 1; i <= 10; i++) {
+        readCh = await createReply(app1, app1.token, {
+          agent: "ReadCorruptBot",
+          channelId: "ch-p3-2-read",
+          session: "既読保護",
+          reqId: `req-c-r-${i}`,
+          repId: `rep-c-r-${i}`,
+          text: `read-${i}`,
+          channelKey: readCh,
+        });
+      }
+      const markRes = await app1.fetch(
+        new Request(`${ORIGIN}/api/agent/read`, {
+          method: "POST",
+          headers: browserHeaders,
+          body: JSON.stringify({ channelKey: readCh }),
+        }),
+      );
+      expect(markRes.status).toBe(200);
+      expect((await getSummary(app1)).chat).toEqual({ totalUnread: 0, latest: null, serverSeq: 20 });
+
+      // Back up valid ledger, then corrupt history.json.messages and restart.
+      const backup = readFileSync(msgPath, "utf8");
+      writeFileSync(msgPath, "{not-valid-json");
+
+      const corruptApp = makeApp(common);
+      const whileCorrupt = await getSummary(corruptApp);
+      // P3-2: serverSeq MUST be omitted while ledger is corrupt so Android keeps its baselineSeq intact.
+      expect(whileCorrupt.chat).toEqual({ totalUnread: 0, latest: null });
+      expect("serverSeq" in (whileCorrupt.chat ?? {})).toBe(false);
+      // P3-2: unmutedSeq and readSeq MUST NOT be shrunk/destroyed while ledger is corrupt.
+      expect(corruptApp.notifySettings.unmutedSeqFor("MutedCorruptBot")).toBe(10);
+      expect(corruptApp.chatUnread.readStore.getSeq(readCh!)).toBe(20);
+      expect((JSON.parse(readFileSync(notifyPath, "utf8")) as { unmutedSeq?: Record<string, number> }).unmutedSeq?.mutedcorruptbot).toBe(10);
+      expect((JSON.parse(readFileSync(readPath, "utf8")) as { readSeq?: Record<string, number> }).readSeq?.[readCh!]).toBe(20);
+
+      // Restore valid backup and restart: 0 burst of existing read/muted replies, and seq=21 alerts immediately!
+      writeFileSync(msgPath, backup);
+      const restoredApp = makeApp(common);
+      expect((await getSummary(restoredApp)).chat).toEqual({ totalUnread: 0, latest: null, serverSeq: 20 });
+
+      await createReply(restoredApp, restoredApp.token, {
+        agent: "ReadCorruptBot",
+        channelId: "ch-p3-2-read",
+        session: "既読保護",
+        reqId: "req-c-after",
+        repId: "rep-c-after",
+        text: "復旧後新着",
+        channelKey: readCh,
+      });
+      const afterRestoreNew = await getSummary(restoredApp);
+      expect(afterRestoreNew.chat?.totalUnread).toBe(1);
+      expect(afterRestoreNew.chat?.serverSeq).toBe(21);
+      expect(afterRestoreNew.chat?.latest?.seq).toBe(21);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

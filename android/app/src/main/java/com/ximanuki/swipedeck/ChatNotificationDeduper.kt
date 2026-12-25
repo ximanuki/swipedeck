@@ -68,10 +68,11 @@ object ChatNotificationDeduper {
 
     private fun evaluateSeq(chat: SummaryChat, state: ChatDedupState): ChatDedupOutcome {
         val serverSeq = chat.serverSeq!!
+        val prevNotifiedAllMax = state.notifiedSeq.values.maxOrNull() ?: 0L
 
         if (chat.totalUnread <= 0) {
             val prevBaseline = state.baselineSeq
-            val isReset = prevBaseline == null || serverSeq < prevBaseline
+            val isReset = prevBaseline == null || serverSeq < maxOf(prevBaseline, prevNotifiedAllMax)
             val nextBaseline = if (isReset) serverSeq else maxOf(prevBaseline, serverSeq)
             val nextNotifiedSeq = if (isReset) emptyMap() else state.notifiedSeq
             return ChatDedupOutcome(
@@ -134,7 +135,7 @@ object ChatNotificationDeduper {
         }
 
         // Exceptional server data reset (e.g. ledger deleted on server): re-baseline silently instead of staying mute.
-        if (effectiveServerSeq < storedBaseline) {
+        if (effectiveServerSeq < maxOf(storedBaseline, prevNotifiedAllMax)) {
             val hadPosted = state.posted.isNotEmpty()
             return ChatDedupOutcome(
                 alerts = emptyList(),

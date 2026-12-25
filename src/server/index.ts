@@ -97,7 +97,7 @@ import {
   type MediaPolicy,
 } from "./security";
 
-import { arrivedAt, EMPTY_CHAT_UNREAD } from "../shared/chat-unread";
+import { arrivedAt, EMPTY_CHAT_UNREAD, isReplyUnread } from "../shared/chat-unread";
 import { isValidBotName } from "../shared/bot-name";
 import { latestActivityAt, type InboxHealthResponse } from "../shared/agent-liveness";
 import { isExternalBot, normalizeAgentKey as normalizeRailAgentKey } from "../shared/rail-prefs";
@@ -1114,12 +1114,13 @@ export function createApp(opts: AppOptions = {}): App {
     }
   }
   const currentChatSeq = (): number => messageLog.currentSeq();
+  const isChatLogCorrupt = (): boolean => messageLog.isCorrupt();
   let notifySettings: NotifySettingsStore;
   try {
-    notifySettings = new NotifySettingsStore({ path: demoMode ? null : opts.notifySettingsPath, log, currentChatSeq });
+    notifySettings = new NotifySettingsStore({ path: demoMode ? null : opts.notifySettingsPath, log, currentChatSeq, isChatLogCorrupt });
   } catch (e) {
     log(`[notify-settings] ${(e as Error).message}; using in-memory defaults`);
-    notifySettings = new NotifySettingsStore({ path: null, log, currentChatSeq });
+    notifySettings = new NotifySettingsStore({ path: null, log, currentChatSeq, isChatLogCorrupt });
   }
   const notifySink: NotifySink | null = opts.notifySink ?? webPush;
   // Notifications (#411 / #421 U3): only for a LIVE, non-demo server with a sender and a card source.
@@ -2185,6 +2186,7 @@ export function createApp(opts: AppOptions = {}): App {
             const ch = unread.byChannel[chKey];
             if (!ch) continue;
             const readAt = chatUnread.readStore.get(chKey);
+            const readSeq = chatUnread.readStore.getSeq(chKey);
             const rows = rowsByChannel.get(chKey) ?? [];
             let eligibleCount = 0;
             let bestSeq = -1;
@@ -2192,8 +2194,8 @@ export function createApp(opts: AppOptions = {}): App {
             let bestText: string | undefined;
             for (const row of rows) {
               if (row.role !== "agent") continue;
+              if (!isReplyUnread(row, readAt, readSeq)) continue;
               const at = arrivedAt(row);
-              if (at <= readAt) continue;
               const seq = row.seq ?? 0;
               if (notifySettings.isSuppressedByUnmute(agent, seq)) continue;
               eligibleCount++;
@@ -2228,7 +2230,10 @@ export function createApp(opts: AppOptions = {}): App {
             item.text = item.bestText ? clipNotifyText(notifyPlainText(item.bestText), NOTIFY_TITLE_MAX) || undefined : undefined;
           }
         }
-        summary.chat = buildSummaryChat(eligibleChannels, { showPreview: settings.showPreview, serverSeq: messageLog.currentSeq() });
+        summary.chat = buildSummaryChat(eligibleChannels, {
+          showPreview: settings.showPreview,
+          ...(messageLog.isCorrupt() ? {} : { serverSeq: messageLog.currentSeq() }),
+        });
         // Web UI Queue Zero receipt (never rendered by Android notifications/widgets).
         if (opts.codexReceipt) {
           const latest = providerRegistry.historyItems(1)[0];
