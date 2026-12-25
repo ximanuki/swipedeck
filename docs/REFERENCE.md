@@ -24,7 +24,7 @@ With **Standard** selected, pick **Custom** in Settings to paint the deck with e
 - **Copy from preset & 1-tap reset:** start from any of the six schemes or restore defaults in one tap.
 - **No flash on reload:** persisted and painted before first render by `public/skin-init.js`. Shareable via strict URL parameters (`?scheme=custom&mode=dark&canvas=000000&card=121216&text=F5F5F7&accent=FF8A00&guard=0`); malformed values are ignored.
 
-Color scheme, light/dark tone, **JA / EN language**, text density, sound/haptics, arrival notifications, live connection status, test card dispatch, answer history, and the owner lexicon all live in the real-time **Settings Sheet** and switch instantly without a reload. The app mark is the monochrome **C1 Stacked Aperture**.
+Color scheme, light/dark tone, **JA / EN language**, text density, sound/haptics, arrival notifications, live connection status, test card dispatch, answer history, and the owner lexicon all live in the real-time **Settings Sheet** and switch instantly without a reload. The app mark is the left-facing **Kid Duckie 01** pixel-art duckie (18 px Light/Dark header mark, OS/app dark-synced PNG + `.ico` favicons, and opaque `#F4F1EA` warm-paper home screen icons).
 
 ---
 
@@ -355,7 +355,7 @@ While any device is subscribed, new Inbox/MCP asks and agent chat replies trigge
 
 ## Standalone Android App (`android/`)
 
-If you prefer a dedicated launcher icon, full-screen edge-to-edge display, and native Android voice recognition over installing a browser PWA, build the standalone Android wrapper APK under `android/` (minSdk 26 / targetSdk 36, Jetpack Compose Smoked Slate setup & offline screens, C1 Stacked Aperture adaptive & monochrome themed icon):
+If you prefer a dedicated launcher icon, full-screen edge-to-edge display, and native Android voice recognition over installing a browser PWA, build the standalone Android wrapper APK under `android/` (minSdk 26 / targetSdk 36, Jetpack Compose Smoked Slate setup & offline screens, Kid Duckie 01 adaptive & monochrome themed launcher icon):
 
 ```bash
 cd android
@@ -439,7 +439,7 @@ SWIPEDECK applies defense in depth across every API and filesystem boundary (see
 ## Repository Structure
 
 ```text
-android/   standalone Android WebView + Compose wrapper (Smoked Slate setup/offline UI, C1 adaptive icon,
+android/   standalone Android WebView + Compose wrapper (Smoked Slate setup/offline UI, Kid Duckie 01 adaptive icon,
            origin-checked native voice/theme bridge, build-apk.sh, unit & Robolectric UI tests)
 assets/    Product screenshots, diagrams and light/dark brand marks
 docs/      THEMES.md — keyboard, appearance, sound, motion and local storage

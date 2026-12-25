@@ -2,27 +2,11 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <!-- Monochrome C1 Stacked Aperture for Nothing OS / Android 13+ themed icons -->
-    <group
-        android:translateX="24"
-        android:translateY="24"
-        android:scaleX="1.875"
-        android:scaleY="1.875">
-        <path
-            android:fillColor="#FFFFFF"
-            android:fillAlpha="0.40"
-            android:pathData="M6.6,5.5H19.9A2.6,2.6 0 0,1 19.9,10.7H6.6A2.6,2.6 0 0,1 6.6,5.5Z" />
-        <path
-            android:fillColor="#FFFFFF"
-            android:pathData="M12.6,13.4H25.4A2.6,2.6 0 0,1 25.4,18.6H12.6A2.6,2.6 0 0,1 12.6,13.4Z" />
-        <path
-            android:fillColor="#FFFFFF"
-            android:pathData="M6.2,13.5A2.5,2.5 0 1,0 6.2,18.5A2.5,2.5 0 1,0 6.2,13.5Z" />
-        <path
-            android:fillColor="#FFFFFF"
-            android:fillAlpha="0.40"
-            android:pathData="M6.6,21.3H19.9A2.6,2.6 0 0,1 19.9,26.5H6.6A2.6,2.6 0 0,1 6.6,21.3Z" />
-    </group>
+    android:viewportWidth="288"
+    android:viewportHeight="288">
+    <!-- Monochrome Kid Duckie 01 silhouette with eye cutout for Android 13+ / Nothing OS themed icons -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M124,82H132V90H124ZM132,90H148V98H156V106H164V114H172V154H164V162H172V154H180V146H188V138H204V178H196V194H188V202H180V210H164V218H148V210H132V218H116V210H108V202H100V194H92V186H84V170H92V162H100V154H84V146H76V130H84V122H92V114H100V106H108V98H132ZM148,82H164V90H148ZM124,122H116V138H124Z" />
 </vector>

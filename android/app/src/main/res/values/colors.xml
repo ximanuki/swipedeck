@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="smoked_slate_bg">#141416</color>
-    <color name="launcher_bg">#17171A</color>
+    <color name="launcher_bg">#F4F1EA</color>
     <color name="widget_canvas">#0D0E11</color>
     <color name="widget_card">#14161B</color>
     <color name="widget_border">#282B33</color>
