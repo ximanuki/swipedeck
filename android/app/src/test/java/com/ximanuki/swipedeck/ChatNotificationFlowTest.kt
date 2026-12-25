@@ -1125,6 +1125,80 @@ class ChatNotificationFlowTest {
     }
 
     @Test
+    fun unmutedBotClockRollbackFlowNotifiesOnlyPostRollbackReply() {
+        // Simulates /api/summary sequence across mute -> unmute -> clock rollback (0 unread) -> post-rollback new reply (1).
+        summaryBody = JSONObject(summaryJson(chat = chatBlock(emptyList(), unread = 0))).put("serverTime", 3_600_000L).toString()
+        check()
+        assertTrue(shownChats().isEmpty())
+
+        // Server clock rolls back to 10_000 with muted replies kept suppressed by unmutedFutureCap (totalUnread=0).
+        summaryBody = JSONObject(summaryJson(chat = chatBlock(emptyList(), unread = 0))).put("serverTime", 10_000L).toString()
+        check()
+        assertTrue(shownChats().isEmpty())
+
+        // Brand-new post-rollback reply arrives at 12_000 -> ONLY that 1 reply notifies.
+        summaryBody = JSONObject(
+            summaryJson(chat = chatBlock(listOf(replyObj("ClockBot", chA, at = 12_000L, text = "戻し後の新着")))),
+        ).put("serverTime", 12_000L).toString()
+        check()
+        assertEquals(setOf("chat:$chA"), shownChats().keys)
+    }
+
+    @Test
+    fun clockRollbackWith35FutureUnreadFlowNotifiesAll10PostRollbackRepliesWithoutFalseOverflow() {
+        fun keyFor(index: Int): String = index.toString(16).padStart(32, '0')
+        fun buildNonFutureFirstSummary(replies: List<JSONObject>, serverTime: Long): String {
+            val sorted = replies.sortedWith(
+                Comparator { a, b ->
+                    val aAt = a.getLong("at")
+                    val bAt = b.getLong("at")
+                    val aFut = aAt > serverTime
+                    val bFut = bAt > serverTime
+                    when {
+                        aFut != bFut -> if (aFut) 1 else -1
+                        else -> bAt.compareTo(aAt)
+                    }
+                },
+            )
+            val top = sorted.take(32)
+            val overflow = sorted.drop(32)
+            val chatObj = JSONObject()
+                .put("totalUnread", sorted.size)
+                .put("totalChannels", sorted.size)
+                .put("latest", top.firstOrNull() ?: JSONObject.NULL)
+                .put("channels", JSONArray(top))
+                .put("complete", overflow.isEmpty())
+                .apply { if (overflow.isNotEmpty()) put("overflowLatestAt", overflow.first().getLong("at")) }
+            return JSONObject(summaryJson(chat = chatObj)).put("serverTime", serverTime).toString()
+        }
+
+        val allReplies = (1..35).map { i ->
+            replyObj("FutureBot$i", keyFor(i), at = 5_000L + i * 10L, text = "未来返信$i")
+        }.toMutableList()
+        summaryBody = buildNonFutureFirstSummary(allReplies, serverTime = 6_000L)
+        check()
+        assertTrue("Initial baseline with 35 unread must not alert", shownChats().isEmpty())
+
+        // Clock rolls back to 1_000 -> 0 alerts.
+        summaryBody = buildNonFutureFirstSummary(allReplies, serverTime = 1_000L)
+        check()
+        assertTrue("Clock rollback must not alert future unread", shownChats().isEmpty())
+
+        // 10 post-rollback replies arrive -> ALL 10 notify and NO overflow alert fires.
+        val expectedTags = LinkedHashSet<String>()
+        for (i in 1..10) {
+            val k = keyFor(100 + i)
+            val at = 1_000L + i * 10L
+            allReplies += replyObj("FreshBot$i", k, at = at, text = "戻し後返信$i")
+            expectedTags += "chat:$k"
+            summaryBody = buildNonFutureFirstSummary(allReplies, serverTime = at)
+            check()
+        }
+        assertEquals(expectedTags, shownChats().keys)
+        assertFalse("Must not post false overflow alert for pushed-out future chats", "chat:${ChatNotificationDeduper.OVERFLOW_CHANNEL_KEY}" in shownChats())
+    }
+
+    @Test
     fun coldStartFailureRetainsTargetAcrossRetryDeliversOnceWithTrustAndNeverLeaksTokenToUrl() {
         // P2-1, P2-2 #1, P3-2, P3-3
         val serverOrigin = "https://deck.example.com:7443"

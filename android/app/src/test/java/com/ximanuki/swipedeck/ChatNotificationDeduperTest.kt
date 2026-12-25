@@ -268,7 +268,7 @@ class ChatNotificationDeduperTest {
         assertTrue(base.alerts.isEmpty())
         assertEquals(5_000L, base.state.baselineAt)
         assertEquals(9_000L, base.state.notifiedAt[keyA])
-        assertEquals(8_000L, base.state.notifiedAt[ChatNotificationDeduper.OVERFLOW_CHANNEL_KEY])
+        assertEquals(8_000L, base.state.notifiedAt[ChatNotificationDeduper.ROLLBACK_CAP_KEY])
 
         // Check #2 with the same payload must NOT false-alert.
         assertTrue(ChatNotificationDeduper.evaluate(skewedChat, base.state, serverTime = 5_100L).alerts.isEmpty())
@@ -309,8 +309,17 @@ class ChatNotificationDeduperTest {
 
     private fun hexKey(index: Int): String = index.toString(16).padStart(32, '0')
 
-    private fun serverSnapshot(allUnread: List<SummaryChatReply>, limit: Int = 32): SummaryChat {
-        val sorted = allUnread.sortedByDescending { it.at }
+    private fun serverSnapshot(allUnread: List<SummaryChatReply>, limit: Int = 32, serverTime: Long = 0L): SummaryChat {
+        val sorted = allUnread.sortedWith(
+            Comparator { a, b ->
+                val aFuture = serverTime > 0L && a.at > serverTime
+                val bFuture = serverTime > 0L && b.at > serverTime
+                when {
+                    aFuture != bFuture -> if (aFuture) 1 else -1
+                    else -> b.at.compareTo(a.at)
+                }
+            },
+        )
         val top = sorted.take(limit)
         val overflow = sorted.drop(limit)
         return SummaryChat(
@@ -459,8 +468,168 @@ class ChatNotificationDeduperTest {
         for (i in 35 downTo 31) unread.removeAll { it.channelKey == hexKey(i) }
         val bot36Key = hexKey(36)
         unread += reply(key = bot36Key, at = 905L, agent = "Bot36", text = "後戻り後の新着")
-        val after = ChatNotificationDeduper.evaluate(serverSnapshot(unread), rolledBack.state, serverTime = 905L)
+        val after = ChatNotificationDeduper.evaluate(serverSnapshot(unread, serverTime = 905L), rolledBack.state, serverTime = 905L)
         assertEquals("Only post-rollback Bot36 should alert", listOf(bot36Key), after.alerts.map { it.channelKey })
+    }
+
+    @Test
+    fun clockRollbackWith35FutureUnreadAlertsAll10NewRepliesAndSubsequent35NewOverflow() {
+        val ov = ChatNotificationDeduper.OVERFLOW_CHANNEL_KEY
+        val unread = (1..35).map { i ->
+            reply(key = hexKey(i), at = 5_000L + i * 10L, agent = "FutureBot$i")
+        }.toMutableList()
+        val baseline = ChatNotificationDeduper.evaluate(
+            serverSnapshot(unread, serverTime = 6_000L),
+            ChatDedupState(baselineAt = null),
+            serverTime = 6_000L,
+        )
+        assertTrue(baseline.alerts.isEmpty())
+
+        // Clock rolls back to 1_000: 0 alerts, future watermark stored in ROLLBACK_CAP_KEY.
+        var state = ChatNotificationDeduper.evaluate(
+            serverSnapshot(unread, serverTime = 1_000L),
+            baseline.state,
+            serverTime = 1_000L,
+        ).also { assertTrue(it.alerts.isEmpty()) }.state
+
+        // 10 post-rollback replies arrive 1 by 1 while all 35 future unread remain:
+        // server prioritizes non-future replies at the front -> ALL 10 alert with 0 bogus overflow alerts.
+        for (i in 1..10) {
+            val freshKey = hexKey(100 + i)
+            val at = 1_000L + i * 10L
+            unread += reply(key = freshKey, at = at, agent = "FreshBot$i")
+            val outcome = ChatNotificationDeduper.evaluate(serverSnapshot(unread, serverTime = at), state, serverTime = at)
+            assertEquals("FreshBot$i must alert without false overflow", listOf(freshKey), outcome.alerts.map { it.channelKey })
+            state = outcome.state.copy(posted = outcome.state.posted + outcome.alerts.associate { it.channelKey to it.at })
+        }
+
+        // Next, 35 brand-new post-rollback replies arrive simultaneously -> 32 individual + 1 overflow alert.
+        for (i in 1..35) {
+            unread += reply(key = hexKey(200 + i), at = 1_500L + i * 10L, agent = "BurstBot$i")
+        }
+        val burst = ChatNotificationDeduper.evaluate(serverSnapshot(unread, serverTime = 2_000L), state, serverTime = 2_000L)
+        assertEquals(33, burst.alerts.size)
+        assertEquals(1, burst.alerts.count { it.channelKey == ov })
+        assertEquals(1_530L, burst.alerts.single { it.channelKey == ov }.at)
+    }
+
+    @Test
+    fun clockRollbackSuppressedOverflowItemsRecordedIndividuallyNeverRealertAfterNewOverflowAndClockCatchup() {
+        val unread = (1..35).map { i ->
+            reply(key = hexKey(i), at = 1_000L + i * 100L, agent = "Bot$i")
+        }.toMutableList()
+        val baseline = ChatNotificationDeduper.evaluate(
+            serverSnapshot(unread, serverTime = 5_000L),
+            ChatDedupState(baselineAt = null),
+            serverTime = 5_000L,
+        )
+        assertTrue(baseline.alerts.isEmpty())
+
+        // Rollback to 900 -> 0 alerts.
+        val rolledBack = ChatNotificationDeduper.evaluate(
+            serverSnapshot(unread, serverTime = 900L),
+            baseline.state,
+            serverTime = 900L,
+        )
+        assertTrue(rolledBack.alerts.isEmpty())
+
+        // Read top 5 (Bot35..Bot31) so Bot3..Bot1 surface into top 32: 0 alerts AND recorded individually in notifiedAt.
+        for (i in 35 downTo 31) unread.removeAll { it.channelKey == hexKey(i) }
+        val surfaced = ChatNotificationDeduper.evaluate(
+            serverSnapshot(unread, serverTime = 905L),
+            rolledBack.state,
+            serverTime = 905L,
+        )
+        assertTrue("Surfaced Bot3..Bot1 must not alert", surfaced.alerts.isEmpty())
+        assertEquals(1_300L, surfaced.state.notifiedAt[hexKey(3)])
+        assertEquals(1_200L, surfaced.state.notifiedAt[hexKey(2)])
+        assertEquals(1_100L, surfaced.state.notifiedAt[hexKey(1)])
+
+        // 5 new replies arrive at 910..914 -> overflow again, only the 5 new replies alert.
+        val newKeys = (36..40).map { hexKey(it) }
+        for (i in 36..40) {
+            unread += reply(key = hexKey(i), at = 900L + (i - 26), agent = "NewBot$i")
+        }
+        val withNew5 = ChatNotificationDeduper.evaluate(
+            serverSnapshot(unread, serverTime = 915L),
+            surfaced.state,
+            serverTime = 915L,
+        )
+        assertEquals(newKeys.toSet(), withNew5.alerts.map { it.channelKey }.toSet())
+
+        // Next check with no new replies -> 0 alerts (Bot3..Bot1 do not re-alert).
+        val quietNext = ChatNotificationDeduper.evaluate(
+            serverSnapshot(unread, serverTime = 920L),
+            withNew5.state,
+            serverTime = 920L,
+        )
+        assertTrue("No re-alerts on subsequent poll", quietNext.alerts.isEmpty())
+
+        // Even after reading the 5 new replies and clock catching up past rollbackCap (5000), Bot3..Bot1 NEVER re-alert.
+        for (k in newKeys) unread.removeAll { it.channelKey == k }
+        val afterCatchup = ChatNotificationDeduper.evaluate(
+            serverSnapshot(unread, serverTime = 5_000L),
+            quietNext.state,
+            serverTime = 5_000L,
+        )
+        assertTrue("Previously suppressed Bot3..Bot1 must never re-alert after clock catch-up", afterCatchup.alerts.isEmpty())
+    }
+
+    @Test
+    fun clockRollbackPersistsRollbackCapFor35UnreadOverflow() {
+        val unread = (1..35).map { i ->
+            reply(key = hexKey(i), at = 1_000L + i * 100L, agent = "Bot$i")
+        }.toMutableList()
+        val baseline = ChatNotificationDeduper.evaluate(
+            serverSnapshot(unread, serverTime = 5_000L),
+            ChatDedupState(baselineAt = null),
+            serverTime = 5_000L,
+        )
+        val rolledBack = ChatNotificationDeduper.evaluate(
+            serverSnapshot(unread, serverTime = 900L),
+            baseline.state,
+            serverTime = 900L,
+        )
+        assertEquals(4_500L, rolledBack.state.notifiedAt[ChatNotificationDeduper.ROLLBACK_CAP_KEY])
+        assertFalse(ChatNotificationDeduper.OVERFLOW_CHANNEL_KEY in rolledBack.state.notifiedAt)
+
+        // When top 5 are read so Bot3..Bot1 surface, ROLLBACK_CAP_KEY suppresses them (fails if ROLLBACK_CAP_KEY is not saved).
+        for (i in 35 downTo 31) unread.removeAll { it.channelKey == hexKey(i) }
+        val surfaced = ChatNotificationDeduper.evaluate(
+            serverSnapshot(unread, serverTime = 905L),
+            rolledBack.state,
+            serverTime = 905L,
+        )
+        assertTrue("ROLLBACK_CAP_KEY must suppress resurfaced pre-rollback overflow items", surfaced.alerts.isEmpty())
+    }
+
+    @Test
+    fun replyJustBeforeClockCatchesUpToRollbackCapIsNotSwallowed() {
+        // P3-2: rollbackCap=5000, new reply arrives at 4995 just before clock crosses 5000, check runs at serverTime=5005.
+        val unread = (1..35).map { i ->
+            reply(key = hexKey(i), at = 1_500L + i * 100L, agent = "Bot$i")
+        }.toMutableList()
+        val baseline = ChatNotificationDeduper.evaluate(
+            serverSnapshot(unread, serverTime = 5_000L),
+            ChatDedupState(baselineAt = null),
+            serverTime = 5_000L,
+        )
+        val rolledBack = ChatNotificationDeduper.evaluate(
+            serverSnapshot(unread, serverTime = 900L),
+            baseline.state,
+            serverTime = 900L,
+        )
+        assertEquals(5_000L, rolledBack.state.notifiedAt[ChatNotificationDeduper.ROLLBACK_CAP_KEY])
+
+        // Clock catches up to 5_005; Bot40 replied at 4_995 just before catch-up.
+        val bot40Key = hexKey(40)
+        val freshList = listOf(reply(key = bot40Key, at = 4_995L, agent = "Bot40", text = "追いつき直前の返信"))
+        val outcome = ChatNotificationDeduper.evaluate(
+            serverSnapshot(freshList, serverTime = 5_005L),
+            rolledBack.state,
+            serverTime = 5_005L,
+        )
+        assertEquals("Reply just before clock catch-up must NOT be swallowed by rollbackCap", listOf(bot40Key), outcome.alerts.map { it.channelKey })
     }
 
     @Test

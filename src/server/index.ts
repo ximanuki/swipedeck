@@ -63,7 +63,7 @@ import { ProviderRegistry } from "./providers/registry";
 import { SandboxProvider } from "./providers/sandbox-provider";
 import { SANDBOX_BOTS } from "./sandbox-deck";
 import { serveSandboxMedia } from "./sandbox-media";
-import { buildDemoSummary, buildSummary, buildSummaryChat, isCardUrgent, notifyPlainText, SUMMARY_CHAT_CHANNELS_MAX, type SummaryChatCandidate } from "./summary";
+import { buildDemoSummary, buildSummary, buildSummaryChat, compareSummaryChatAt, isCardUrgent, notifyPlainText, SUMMARY_CHAT_CHANNELS_MAX, type SummaryChatCandidate } from "./summary";
 import { NotificationHub, type ChatSource, type NotifySink } from "./notify/hub";
 import { NotifySettingsStore } from "./notify/settings";
 import {
@@ -2167,37 +2167,44 @@ export function createApp(opts: AppOptions = {}): App {
         // U3 Q6/Q8/Q9: Android notifications & widget consume /api/summary, so exclude priority:"low"
         // and mutedAgents from pendingCount/urgentCount/topCards/pending, and hide title/ask when showPreview=false.
         const audibleCards = cards.filter((c) => c.priority !== "low" && !isAgentMuted(c.botName, settings.mutedAgents));
+        const serverTime = Date.now();
         const summary: SummaryResponse = buildSummary({
           cards: audibleCards,
           complete,
           activeWork,
           updatedAtByCardId,
-          serverTime: Date.now(),
+          serverTime,
           showPreview: settings.showPreview,
         });
         // Chat replies for the Android app. Exclude mutedAgents, keep replies from before an unmute
-        // suppressed, and omit channelLabel/text on every row when showPreview is off.
+        // suppressed (including pre-rollback future replies), and omit channelLabel/text when showPreview is off.
         const eligibleChannels: SummaryChatCandidate[] = [];
         for (const [agent, entry] of Object.entries(unread.byAgent)) {
           if (isAgentMuted(agent, settings.mutedAgents)) continue;
-          const floor = notifySettings.unmutedAtFor(agent);
+          const hasWatermark = notifySettings.hasUnmuteWatermark(agent, serverTime);
           for (const chKey of entry.unreadChannels) {
             const ch = unread.byChannel[chKey];
             if (!ch) continue;
             let count = ch.unreadCount;
-            if (floor > 0) {
-              if (ch.latestAt <= floor) continue;
-              let postFloor = 0;
+            let effectiveAt = ch.latestAt;
+            if (hasWatermark) {
+              let eligibleCount = 0;
+              let bestAt = 0;
               for (const row of messageLog.forChannel(chKey)) {
-                if (row.role === "agent" && arrivedAt(row) > floor) postFloor++;
+                if (row.role !== "agent") continue;
+                const at = arrivedAt(row);
+                if (notifySettings.isSuppressedByUnmute(agent, at, serverTime)) continue;
+                eligibleCount++;
+                if (bestAt === 0 || compareSummaryChatAt(at, bestAt, serverTime) < 0) bestAt = at;
               }
-              if (postFloor <= 0) continue;
-              count = Math.min(ch.unreadCount, postFloor);
+              if (eligibleCount <= 0) continue;
+              count = Math.min(ch.unreadCount, eligibleCount);
+              effectiveAt = bestAt;
             }
-            eligibleChannels.push({ agent, channelKey: chKey, at: ch.latestAt, unreadCount: count });
+            eligibleChannels.push({ agent, channelKey: chKey, at: effectiveAt, unreadCount: count });
           }
         }
-        eligibleChannels.sort((a, b) => (b.at - a.at) || a.channelKey.localeCompare(b.channelKey, "en"));
+        eligibleChannels.sort((a, b) => compareSummaryChatAt(a.at, b.at, serverTime) || a.channelKey.localeCompare(b.channelKey, "en"));
         if (settings.showPreview) {
           for (let idx = 0; idx < Math.min(eligibleChannels.length, SUMMARY_CHAT_CHANNELS_MAX); idx++) {
             const item = eligibleChannels[idx]!;
@@ -2212,7 +2219,8 @@ export function createApp(opts: AppOptions = {}): App {
               }
               if (row.role === "agent") {
                 const at = arrivedAt(row);
-                if (!newestRow || at > newestRow.at) newestRow = { text: row.text, at };
+                if (notifySettings.isSuppressedByUnmute(item.agent, at, serverTime)) continue;
+                if (!newestRow || compareSummaryChatAt(at, newestRow.at, serverTime) < 0) newestRow = { text: row.text, at };
               }
             }
             item.channelLabel = clipNotifyText(rawLabel, NOTIFY_TITLE_MAX) || undefined;

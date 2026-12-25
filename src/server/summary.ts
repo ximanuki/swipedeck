@@ -272,6 +272,23 @@ export interface SummaryChatCandidate {
   text?: string;
 }
 
+/** Tolerance for same-millisecond monotonic `+1 ms` chat timestamps before treating a reply as future-dated. */
+export const SUMMARY_CHAT_FUTURE_TOLERANCE_MS = 1_000;
+
+/**
+ * Orders summary chat timestamps so non-future replies (`at <= serverTime + tolerance`) precede
+ * future-dated replies (`at > serverTime + tolerance`) left over from a clock rollback, newest-first
+ * within each group. Under normal monotonic clocks every reply stays within tolerance, leaving the
+ * ordering unchanged.
+ */
+export function compareSummaryChatAt(aAt: number, bAt: number, serverTime: number): number {
+  const cutoff = serverTime > 0 ? serverTime + SUMMARY_CHAT_FUTURE_TOLERANCE_MS : 0;
+  const aFuture = cutoff > 0 && aAt > cutoff;
+  const bFuture = cutoff > 0 && bAt > cutoff;
+  if (aFuture !== bFuture) return aFuture ? 1 : -1;
+  return bAt - aAt;
+}
+
 /**
  * Builds the `GET /api/summary` `chat` block within `maxChannels` and `maxBytes`.
  * Keeps skeletons (`agent`, `channelKey`, `at`) for up to `maxChannels` newest channels first,

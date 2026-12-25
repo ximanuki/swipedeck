@@ -122,7 +122,9 @@ class NotificationPrefsStore(context: Context) {
     fun saveChatDedupState(state: ChatDedupState, sync: Boolean = true) {
         // No baseline yet: writing anything would make the next check look like a later one.
         val baselineAt = state.baselineAt ?: return
-        val protectedKeys = state.posted.keys + ChatNotificationDeduper.OVERFLOW_CHANNEL_KEY
+        val protectedKeys = state.posted.keys +
+            ChatNotificationDeduper.OVERFLOW_CHANNEL_KEY +
+            ChatNotificationDeduper.ROLLBACK_CAP_KEY
         val notifiedJson = JSONObject()
         for ((key, at) in ChatNotificationDeduper.boundChannels(state.notifiedAt, protectedKeys)) notifiedJson.put(key, at)
         val postedJson = JSONObject()

@@ -68,6 +68,8 @@ export class NotifySettingsStore {
   private settings: NotifySettings = defaultNotifySettings();
   /** Internal watermark per normalized agent key: replies at or before this timestamp arrived while muted. */
   private unmutedAt: Record<string, number> = {};
+  /** Pre-rollback unmute watermark per normalized agent key, suppressing future replies sent while muted. */
+  private unmutedFutureCap: Record<string, number> = {};
   /** True when the on-disk target was a symlink or an unreadable file that could not be moved aside. */
   readOnly = false;
   private readonly log: (msg: string) => void;
@@ -77,7 +79,7 @@ export class NotifySettingsStore {
   constructor(opts: NotifySettingsStoreOptions = {}) {
     this.path = resolveNotifySettingsPath(opts.path);
     this.log = opts.log ?? (() => {});
-    this.now = opts.now ?? Date.now;
+    this.now = opts.now ?? (() => Date.now());
     this.latestChatAt = opts.latestChatAt;
     this.load();
   }
@@ -114,6 +116,7 @@ export class NotifySettingsStore {
       if (!clean.ok) throw new Error(clean.reason);
       this.settings = clean.settings;
       this.unmutedAt = sanitizeUnmutedAt((parsed as Record<string, unknown>).unmutedAt);
+      this.unmutedFutureCap = sanitizeUnmutedAt((parsed as Record<string, unknown>).unmutedFutureCap);
       this.clampFutureUnmutedAt();
     } catch (e) {
       this.settings = defaultNotifySettings();
@@ -132,29 +135,59 @@ export class NotifySettingsStore {
   }
 
   /** Replies at or before this timestamp arrived while `agent` was muted (0 when never unmuted). */
-  unmutedAtFor(agent: string): number {
+  unmutedAtFor(agent: string, now = this.now()): number {
     const key = normalizeNotifyAgentKey(agent);
     if (!key) return 0;
     const stored = this.unmutedAt[key] ?? 0;
-    if (stored > 0) {
-      const now = this.now();
-      if (stored > now + CLOCK_ROLLBACK_TOLERANCE_MS) {
-        this.clampFutureUnmutedAt(key, now);
-        return this.unmutedAt[key] ?? 0;
-      }
+    if (stored > 0 && stored > now + CLOCK_ROLLBACK_TOLERANCE_MS) {
+      this.clampFutureUnmutedAt(key, now);
+      return this.unmutedAt[key] ?? 0;
     }
     return stored;
   }
 
-  /** Shrinks future-dated `unmutedAt` watermarks after a clock rollback and persists best-effort. */
+  /** True when `agent` has any active unmute watermark (normal or pre-rollback future cap). */
+  hasUnmuteWatermark(agent: string, now = this.now()): boolean {
+    const key = normalizeNotifyAgentKey(agent);
+    if (!key) return false;
+    if (this.unmutedAtFor(agent, now) > 0) return true;
+    return (this.unmutedFutureCap[key] ?? 0) > now;
+  }
+
+  /** Returns true when a reply at `messageAt` arrived while `agent` was muted (including pre-rollback future replies). */
+  isSuppressedByUnmute(agent: string, messageAt: number, now = this.now()): boolean {
+    const key = normalizeNotifyAgentKey(agent);
+    if (!key) return false;
+    const floor = this.unmutedAtFor(agent, now);
+    if (floor > 0 && messageAt <= floor) return true;
+    const futureCap = this.unmutedFutureCap[key] ?? 0;
+    if (futureCap > now && messageAt > now && messageAt <= futureCap) return true;
+    return false;
+  }
+
+  private buildPayload(
+    settings: NotifySettings,
+    unmutedAt: Record<string, number>,
+    unmutedFutureCap: Record<string, number>,
+  ): Record<string, unknown> {
+    return {
+      ...settings,
+      ...(Object.keys(unmutedAt).length ? { unmutedAt } : {}),
+      ...(Object.keys(unmutedFutureCap).length ? { unmutedFutureCap } : {}),
+    };
+  }
+
+  /** Shrinks future-dated `unmutedAt` watermarks after a clock rollback, preserving pre-rollback caps best-effort. */
   private clampFutureUnmutedAt(onlyKey?: string, now = this.now()): void {
     const clampedNow = Math.max(0, Math.floor(now));
     let changed = false;
     const copy: Record<string, number> = { ...this.unmutedAt };
+    const capCopy: Record<string, number> = { ...this.unmutedFutureCap };
     const keys = onlyKey !== undefined ? [onlyKey] : Object.keys(copy);
     for (const k of keys) {
       const v = copy[k];
       if (v !== undefined && v > clampedNow + CLOCK_ROLLBACK_TOLERANCE_MS) {
+        capCopy[k] = Math.max(capCopy[k] ?? 0, v);
         if (clampedNow > 0) copy[k] = clampedNow;
         else delete copy[k];
         changed = true;
@@ -162,9 +195,9 @@ export class NotifySettingsStore {
     }
     if (!changed) return;
     this.unmutedAt = sanitizeUnmutedAt(copy);
+    this.unmutedFutureCap = sanitizeUnmutedAt(capCopy);
     if (!this.path || this.readOnly) return;
-    const payload = Object.keys(this.unmutedAt).length ? { ...this.settings, unmutedAt: this.unmutedAt } : this.settings;
-    const serialized = JSON.stringify(payload, null, 2) + "\n";
+    const serialized = JSON.stringify(this.buildPayload(this.settings, this.unmutedAt, this.unmutedFutureCap), null, 2) + "\n";
     if (Buffer.byteLength(serialized, "utf8") > NOTIFY_SETTINGS_MAX_BYTES) return;
     try {
       this.persist(serialized);
@@ -194,10 +227,13 @@ export class NotifySettingsStore {
       updatedAt: this.nextTimestamp(),
     };
     let nextUnmutedAt = this.unmutedAt;
+    let nextFutureCap = this.unmutedFutureCap;
     if (patch.mutedAgents !== undefined) {
       const nextMutedKeys = new Set(nextMutedList.map(normalizeNotifyAgentKey));
       let changed = false;
+      let capChanged = false;
       const copy: Record<string, number> = { ...this.unmutedAt };
+      const capCopy: Record<string, number> = { ...this.unmutedFutureCap };
       for (const prevAgent of this.settings.mutedAgents) {
         const key = normalizeNotifyAgentKey(prevAgent);
         if (!key || nextMutedKeys.has(key)) continue;
@@ -206,17 +242,22 @@ export class NotifySettingsStore {
           copy[key] = floor;
           changed = true;
         }
+        if (capCopy[key] !== undefined) {
+          delete capCopy[key];
+          capChanged = true;
+        }
       }
       if (changed) nextUnmutedAt = sanitizeUnmutedAt(copy);
+      if (capChanged) nextFutureCap = sanitizeUnmutedAt(capCopy);
     }
-    const payload = Object.keys(nextUnmutedAt).length ? { ...next, unmutedAt: nextUnmutedAt } : next;
-    const serialized = JSON.stringify(payload, null, 2) + "\n";
+    const serialized = JSON.stringify(this.buildPayload(next, nextUnmutedAt, nextFutureCap), null, 2) + "\n";
     if (Buffer.byteLength(serialized, "utf8") > NOTIFY_SETTINGS_MAX_BYTES) {
       throw new DispatchError("too_large", "notify settings payload is too large", 413);
     }
     this.persist(serialized);
     this.settings = next;
     this.unmutedAt = nextUnmutedAt;
+    this.unmutedFutureCap = nextFutureCap;
     return this.get();
   }
 

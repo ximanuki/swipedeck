@@ -450,6 +450,170 @@ describe("GET /api/summary chat reply preview & redaction", () => {
     }
   });
 
+  test("unmuting then rolling server clock back keeps accumulated muted replies suppressed across restarts and lets new replies through", async () => {
+    const dir = makeTempDir();
+    const realNow = Date.now;
+    let clock = realNow() + 3_600_000;
+    Date.now = () => clock;
+    try {
+      const common = {
+        inboxStorePath: join(dir, "inbox.json"),
+        historyStorePath: join(dir, "history.json"),
+        chatReadStatePath: join(dir, "chat-read-state.json"),
+        inboxChannelsPath: join(dir, "inbox-channels.json"),
+        notifySettingsPath: join(dir, "notify-settings.json"),
+      };
+      const app1 = makeApp(common);
+      app1.notifySettings.update({ showPreview: true, mutedAgents: ["ClockBot"] });
+
+      // Accumulate 5 unread replies while muted at +1h future clock.
+      let sharedChannel: string | undefined;
+      for (let i = 1; i <= 5; i++) {
+        clock += 1_000;
+        sharedChannel = await createReply(app1, app1.token, {
+          agent: "ClockBot",
+          channelId: "ch-rollback-mute",
+          session: "ミュート中チャット",
+          reqId: `req-rb-m-${i}`,
+          repId: `rep-rb-m-${i}`,
+          text: `ミュート中の過去返信${i}`,
+          channelKey: sharedChannel,
+        });
+      }
+      expect((await getSummary(app1)).chat).toEqual({ totalUnread: 0, latest: null });
+
+      // Unmute at +1h clock: still 0 unread in /api/summary.
+      clock += 1_000;
+      app1.notifySettings.update({ mutedAgents: [] });
+      expect((await getSummary(app1)).chat).toEqual({ totalUnread: 0, latest: null });
+
+      // Roll server clock back by 1 hour: accumulated muted replies must STILL stay suppressed (0 unread).
+      clock -= 3_600_000;
+      const afterRollback = await getSummary(app1);
+      expect(afterRollback.chat).toEqual({ totalUnread: 0, latest: null });
+
+      // Older sanitizeNotifySettings reads notify-settings.json containing unmutedFutureCap cleanly.
+      const rawDisk = JSON.parse(readFileSync(join(dir, "notify-settings.json"), "utf8")) as Record<string, unknown>;
+      expect(rawDisk.unmutedFutureCap).toBeDefined();
+      expect(sanitizeNotifySettings(rawDisk).ok).toBe(true);
+
+      // Server restart reloads unmutedAt + unmutedFutureCap and still suppresses the 5 muted replies.
+      const app2 = makeApp(common);
+      expect((await getSummary(app2)).chat).toEqual({ totalUnread: 0, latest: null });
+
+      // A brand-new reply arriving at the post-rollback clock appears as totalUnread=1 with its own text.
+      clock += 2_000;
+      const freshChannel = await createReply(app2, app2.token, {
+        agent: "ClockBot",
+        channelId: "ch-rollback-fresh",
+        session: "戻し後チャット",
+        reqId: "req-rb-fresh-1",
+        repId: "rep-rb-fresh-1",
+        text: "戻し後の新着返信",
+      });
+      clock += 10;
+      const afterFresh = await getSummary(app2);
+      expect(afterFresh.chat?.totalUnread).toBe(1);
+      expect(afterFresh.chat?.channels).toHaveLength(1);
+      expect(afterFresh.chat?.latest).toMatchObject({
+        agent: "ClockBot",
+        channelKey: freshChannel,
+        text: "戻し後の新着返信",
+      });
+      expect(JSON.stringify(afterFresh.chat)).not.toContain("ミュート中の過去返信");
+
+      // Re-muting and unmuting after clock catches up clears stale unmutedFutureCap for that agent.
+      clock += 3_700_000;
+      app2.notifySettings.update({ mutedAgents: ["ClockBot"] });
+      clock += 1_000;
+      app2.notifySettings.update({ mutedAgents: [] });
+      const rawAfterReUnmute = JSON.parse(readFileSync(join(dir, "notify-settings.json"), "utf8")) as Record<string, unknown>;
+      expect(rawAfterReUnmute.unmutedFutureCap).toBeUndefined();
+    } finally {
+      Date.now = realNow;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("with 35 future unread channels after clock rollback, /api/summary prioritizes non-future new replies at the front", async () => {
+    const realNow = Date.now;
+    let clock = realNow() + 3_600_000;
+    Date.now = () => clock;
+    try {
+      const app = makeApp();
+      app.notifySettings.update({ showPreview: true });
+
+      // Create 35 unread channels while clock is +1h ahead.
+      for (let i = 0; i < 35; i++) {
+        clock += 100;
+        await createReply(app, app.token, {
+          agent: `FutureBot${i}`,
+          channelId: `ch-fut-${i}`,
+          session: `future-${i}`,
+          reqId: `req-fut-${String(i).padStart(3, "0")}`,
+          repId: `rep-fut-${String(i).padStart(3, "0")}`,
+          text: `future-${i}`,
+        });
+      }
+      const beforeRollback = await getSummary(app);
+      expect(beforeRollback.chat?.totalChannels).toBe(35);
+      expect(beforeRollback.chat?.channels).toHaveLength(32);
+      expect(beforeRollback.chat?.complete).toBe(false);
+
+      // Roll clock back 1 hour and send 10 new replies.
+      clock -= 3_600_000;
+      const freshKeys: string[] = [];
+      for (let i = 0; i < 10; i++) {
+        clock += 100;
+        freshKeys.push(
+          await createReply(app, app.token, {
+            agent: `FreshBot${i}`,
+            channelId: `ch-fresh-${i}`,
+            session: `fresh-${i}`,
+            reqId: `req-fresh-${String(i).padStart(3, "0")}`,
+            repId: `rep-fresh-${String(i).padStart(3, "0")}`,
+            text: `fresh-${i}`,
+          }),
+        );
+      }
+
+      const after10 = await getSummary(app);
+      expect(after10.chat?.totalChannels).toBe(45);
+      expect(after10.chat?.channels).toHaveLength(32);
+      expect(after10.chat?.complete).toBe(false);
+      // All 10 post-rollback replies must lead channels (newest-first) ahead of future-dated ones.
+      expect(after10.chat?.channels?.slice(0, 10).map((c) => c.channelKey)).toEqual(freshKeys.slice().reverse());
+      expect(after10.chat?.latest?.channelKey).toBe(freshKeys[9]);
+
+      // Send 25 more post-rollback replies (35 total post-rollback): all 32 listed + overflowLatestAt are non-future.
+      for (let i = 10; i < 35; i++) {
+        clock += 100;
+        freshKeys.push(
+          await createReply(app, app.token, {
+            agent: `FreshBot${i}`,
+            channelId: `ch-fresh-${i}`,
+            session: `fresh-${i}`,
+            reqId: `req-fresh-${String(i).padStart(3, "0")}`,
+            repId: `rep-fresh-${String(i).padStart(3, "0")}`,
+            text: `fresh-${i}`,
+          }),
+        );
+      }
+      clock += 10;
+      const after35 = await getSummary(app);
+      expect(after35.chat?.channels).toHaveLength(32);
+      expect(after35.chat?.complete).toBe(false);
+      for (const ch of after35.chat?.channels ?? []) {
+        expect(ch.agent.startsWith("FreshBot")).toBe(true);
+        expect(ch.at).toBeLessThanOrEqual(after35.serverTime);
+      }
+      expect(after35.chat?.overflowLatestAt).toBeDefined();
+      expect(after35.chat!.overflowLatestAt!).toBeLessThanOrEqual(after35.serverTime);
+    } finally {
+      Date.now = realNow;
+    }
+  });
+
   test("P3-6: toggling showPreview=false while /api/summary awaits async unread sync masks the response", async () => {
     const app = makeApp();
     app.notifySettings.update({ showPreview: true });
