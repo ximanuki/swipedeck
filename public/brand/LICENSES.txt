@@ -244,9 +244,24 @@ Visual & Brand Artwork
 
 - `public/brand/clear.webp`, `public/brand/sky.webp`, `public/brand/stock.webp`
 - `assets/hero-banner-light.png`, `assets/hero-banner-dark.png` (SwipeDuck hero banners)
-- `assets/theme-gallery.png`, `assets/architecture-anatomy-light.png`, `assets/architecture-anatomy-dark.png`
+- `assets/hero-banner-light-ja.png`, `assets/hero-banner-dark-ja.png` (Japanese SwipeDuck hero banners)
+- `assets/theme-gallery.png`, `assets/theme-gallery-ja.png` (English and Japanese theme galleries)
+- `public/brand/feature-tour-en.webp`, `public/brand/feature-tour-ja.webp`
+- `public/brand/feature-card-workflow-en.png`, `public/brand/feature-card-workflow-ja.png`
+- `public/brand/feature-card-media-en.png`, `public/brand/feature-card-media-ja.png`
+- `assets/architecture-anatomy-light.png`, `assets/architecture-anatomy-dark.png`
 - `assets/brand/mark-on-light.svg`, `assets/brand/mark-on-dark.svg`, `assets/brand/lockup-on-light.png`, `assets/brand/lockup-on-dark.png`
 
 Original SWIPEDECK / SwipeDuck project artwork: Copyright (c) 2026 ximanuki.
+
+Typefaces used to render the README banners, galleries, feature cards and tours (SIL OFL 1.1).
+The PNG and WebP files contain rasterized text. The artwork adds no font files.
+
+- LINE Seed JP (Regular, Bold, ExtraBold) — © LY Corporation
+- DotGothic16 — Copyright 2020 The DotGothic16 Project Authors
+- Geist and Geist Mono — Copyright 2024 The Geist Project Authors
+- Geist Pixel Square — Copyright 2026 The Geist Pixel Project Authors
+- Inter — Copyright 2016 The Inter Project Authors
+
 See `THIRD_PARTY_NOTICES.md` at the repository root for complete scope, audio
 asset notices, and third-party trademark carve-outs.

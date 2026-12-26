@@ -76,6 +76,7 @@ describe("Customer & internal identifier hygiene", () => {
     "tests/unit/lexicon.test.ts",
     "tests/unit/bot-avatars.test.ts",
     "README.md",
+    "README.ja.md",
     "docs/INTEGRATIONS.md",
     "docs/REFERENCE.md",
   ];
