@@ -147,7 +147,7 @@ async function measureEnd(page: Page) {
 }
 
 /** Runs the jobs a few at a time: quick, without starving the page of CPU. */
-async function pool(jobs: Array<() => Promise<void>>, width = 4): Promise<void> {
+async function pool(jobs: Array<() => Promise<void>>, width = process.env.SWIPEDECK_E2E_SERIAL === "1" ? 1 : 4): Promise<void> {
   const queue = [...jobs];
   await Promise.all(Array.from({ length: width }, async () => {
     for (let job = queue.shift(); job; job = queue.shift()) await job();
