@@ -41,12 +41,14 @@ export function initNavigator(d: Navigation) {
   const editor = $("themeEditor") as HTMLDialogElement;
   const guide = $("guideDialog") as HTMLDialogElement;
   const contact = $("agentDialog") as HTMLDialogElement;
-  const isOpen = () => modal.open || outbox.open || designMenu.open || editor.open || guide.open || contact.open;
+  const recovery = $("recoveryDialog") as HTMLDialogElement;
+  const isOpen = () => modal.open || outbox.open || recovery.open || designMenu.open || editor.open || guide.open || contact.open;
   const close = () => {
     if (contact.open) { contact.close(); return; }
     if (guide.open) { guide.close(); return; }
     if (modal.open) modal.close();
     if (outbox.open) outbox.close();
+    if (recovery.open) recovery.close();
     if (designMenu.open) designMenu.close();
     if (editor.open) editor.close();
   };

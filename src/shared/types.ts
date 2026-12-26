@@ -530,6 +530,18 @@ export interface OutcomeResponse {
   message?: string;
 }
 
+/** Outcome of a `requestId` that is not (or not only) a history row: inbox answers, unknown sends. */
+export interface RequestReceipt {
+  requestId: string;
+  cardId: string;
+  action: ActionKind;
+  state: "sent" | "unknown_after_send";
+  at: number;
+  result?: DispatchResult;
+  /** The Orca ask event id for an unconfirmed send, for restart-safe SENT_TTL_MS suppression. */
+  sentEventId?: string;
+}
+
 export interface ApiError {
   ok: false;
   error: string;
@@ -644,6 +656,8 @@ export type HistoryDetailSource = "snapshot" | "orca-live" | "summary-only";
 export interface HistoryRecord {
   /** The Orca question settled locally, for restart-safe suppression. */
   actionEventId?: string;
+  /** The Orca ask event id answered via handoff, for restart-safe SENT_TTL_MS suppression. */
+  sentEventId?: string;
   codexReceipt?: CodexReceipt;
   id: string;
   cardId: string;
