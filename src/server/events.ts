@@ -71,6 +71,7 @@ export class EventHub {
   private lastFingerprintLight = false;
   /** Keep polling with zero streams (a device is subscribed to notifications). */
   private background = false;
+  private pollChangeAt = Number.NEGATIVE_INFINITY;
   /** Bumped on every stop so a poll that was in flight never re-arms a stopped poller. */
   private generation = 0;
 
@@ -113,6 +114,11 @@ export class EventHub {
     return this.clients.size > 0 || this.background;
   }
 
+  /** Whether a poll announced a change within the last `ms`: a request now most likely comes from that. */
+  pollChangeWithin(ms: number): boolean {
+    return performance.now() - this.pollChangeAt < ms;
+  }
+
   /** Sends one event to every open stream. */
   publish(e: LiveEvent): void {
     for (const c of [...this.clients]) c.send(e);
@@ -153,6 +159,7 @@ export class EventHub {
       if (gen !== this.generation) return;
       if (this.lastFingerprint !== null && light === this.lastFingerprintLight && fp !== this.lastFingerprint) {
         this.publish({ type: "queue_changed", source: "orca", reason: "poll" });
+        this.pollChangeAt = performance.now();
       }
       this.lastFingerprint = fp;
       this.lastFingerprintLight = light;

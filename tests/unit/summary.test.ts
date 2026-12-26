@@ -136,6 +136,22 @@ describe("buildSummary & buildDemoSummary", () => {
     expect(clipSummaryAsk("x".repeat(121))).toHaveLength(120);
   });
 
+  test("sanitizes topCards and pending titles with notifyPlainText and 80-code-point clipping", () => {
+    const rawTitle = "確認\u202E\n```ts\nSECRET_TOKEN\n```\n![図](https://example.invalid/signed.png?sig=SECRET) " + "あ".repeat(100);
+    const res = buildSummary({
+      cards: [makeCard({ id: "inbox:clean1", title: rawTitle })],
+      showPreview: true,
+    });
+    const title = res.topCards[0]!.title;
+    expect(title).not.toContain("\u202E");
+    expect(title).not.toContain("SECRET_TOKEN");
+    expect(title).not.toContain("SECRET");
+    expect(title).toContain("（コード）");
+    expect(title).toContain("（画像）");
+    expect(Array.from(title).length).toBeLessThanOrEqual(80);
+    expect(res.pending!.cards[0]!.title).toBe(title);
+  });
+
   test("stripMarkdownToPlainText & cleanActiveWorkText normalize Markdown-heavy descriptions into plain single-paragraph text", () => {
     const raw = [
       "## Queue Zero スクロール修正 (#189)",
@@ -325,20 +341,13 @@ describe("GET /api/summary route", () => {
           stdout: JSON.stringify({ ok: true, result: { bots: [{ id: "b1", name: "ReleaseBot", paused: false }] } }),
         };
       }
-      if (args.includes("needs-you")) {
-        return {
-          code: 0,
-          stderr: "",
-          stdout: JSON.stringify({ ok: true, result: { items: [], counts: { needs_you: 0, in_progress: 1 } } }),
-        };
-      }
-      if (args.includes("in-progress")) {
+      if (args.join(" ").includes("in-progress")) {
         return {
           code: 0,
           stderr: "",
           stdout: JSON.stringify({
             ok: true,
-            result: { items: [{ number: 12, title: "Deploy staging", description: "Uploading artifacts" }] },
+            result: { items: [{ number: 12, status: "in-progress", title: "Deploy staging", description: "Uploading artifacts" }], counts: { needs_you: 0, in_progress: 1 } },
           }),
         };
       }

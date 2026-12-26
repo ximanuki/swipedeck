@@ -5,12 +5,13 @@ import { strict as assert } from "node:assert";
 import { existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { chromium } from "playwright-core";
+import { bothLists } from "../fixtures/both-lists";
 import { startServer } from "../../src/server";
 import { BotAvatars } from "../../src/server/bot-avatars";
 
 const executablePath = [process.env.SWIPEDECK_CHROME, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   Bun.which("chromium"), Bun.which("google-chrome"), Bun.which("chrome")].find((p): p is string => !!p && existsSync(p));
-if (!executablePath) throw new Error("Set SWIPEDECK_CHROME to a Chrome or Chromium executable.");
+if (!executablePath) throw new Error("Chrome/Chromium not found. After the script or 'bun run test:e2e --', pass --SWIPEDECK_CHROME=/path/to/chrome");
 const browser = await chromium.launch({ executablePath, headless: true });
 let working = 0;
 let parallel = 1;
@@ -24,7 +25,7 @@ const { app, server } = startServer({
   historyStorePath: null, inboxStorePath: null, inboxToken: randomUUID() + randomUUID(),
   lexiconPath: null, mediaPolicy: { roots: [], denied: [] },
   botAvatars: new BotAvatars({ botsDir: "", assetsDir: "" }),
-  runner: async args => {
+  runner: bothLists(async args => {
     if (args[0] === "bot" && args[1] === "chats") return response({ chats: [] });
     // The rail shows a solid arc only while the bot itself is working.
     if (args[0] === "worktree" && args[1] === "ps") {
@@ -46,7 +47,7 @@ const { app, server } = startServer({
     }
     unexpected++;
     throw new Error("The activity test never sends to an agent");
-  },
+  }),
 });
 try {
   app.inbox!.create({

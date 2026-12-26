@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { encodePng } from "../../scripts/build";
+import { bothLists } from "../fixtures/both-lists";
 import { startServer } from "../../src/server/index";
 import type { Runner } from "../../src/server/orca-adapter";
 import { buildAllowedHosts, buildMediaPolicy } from "../../src/server/security";
@@ -30,7 +31,7 @@ function chromePath(): string {
     Bun.which("chrome"),
   ];
   const found = candidates.find((c) => c && existsSync(c));
-  if (!found) throw new Error("Chrome/Chromium executable not found; set SWIPEDECK_CHROME.");
+  if (!found) throw new Error("Chrome/Chromium not found. After the script or 'bun run test:e2e --', pass --SWIPEDECK_CHROME=/path/to/chrome");
   return found;
 }
 
@@ -166,7 +167,7 @@ async function main(): Promise<void> {
     lexiconPath: join(tmp, "lexicon.md"),
     mediaPolicy: buildMediaPolicy({ roots: [tmp] }),
     allowedHosts: buildAllowedHosts(""),
-    demoShareOptions: { getInterfaces: syntheticLanInterfaces, registerSignals: false },
+    demoShareOptions: { loopbackOnly: true, getInterfaces: syntheticLanInterfaces, registerSignals: false },
   });
   const tsLiveSrv = startServer({
     host: "127.0.0.1",
@@ -179,7 +180,7 @@ async function main(): Promise<void> {
     mediaPolicy: buildMediaPolicy({ roots: [tmp] }),
     allowedHosts: buildAllowedHosts(""),
     publicUrl: "https://swipedeck-demo.tail-example.ts.net:7443",
-    demoShareOptions: { getInterfaces: syntheticLanInterfaces, registerSignals: false },
+    demoShareOptions: { loopbackOnly: true, getInterfaces: syntheticLanInterfaces, registerSignals: false },
   });
   const demoSrv = startServer({
     host: "127.0.0.1",
@@ -273,7 +274,7 @@ async function main(): Promise<void> {
     host: "127.0.0.1",
     port: 0,
     providers: "orca",
-    runner: qzSixRunner,
+    runner: bothLists(qzSixRunner),
     inboxStorePath: null,
     historyStorePath: null,
     allowedHosts: buildAllowedHosts(""),

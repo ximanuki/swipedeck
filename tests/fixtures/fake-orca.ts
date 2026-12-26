@@ -1,18 +1,20 @@
 #!/usr/bin/env bun
 // Fake Orca CLI for E2E tests. It NEVER talks to real bots.
-// Every invocation is appended to $FAKE_ORCA_LOG as one JSON line ({ argv, body? }).
+// Every invocation is appended to the fixture's orca.log as one JSON line ({ argv, body? }).
 // `orchestration send` copies the --body-file content into the log so tests can assert on it.
 
 import { appendFileSync, readFileSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
 
-const argv = process.argv.slice(2);
-const log = process.env.FAKE_ORCA_LOG;
-const media = process.env.FAKE_ORCA_MEDIA ?? "/nonexistent.png";
+const [dir, ...argv] = process.argv.slice(2);
+if (!dir || !isAbsolute(dir)) throw new Error("Missing mobile fixture directory");
+const log = join(dir, "orca.log");
+const media = join(dir, "cut09-compare.png");
 // A valid attachment from an earlier ask cycle (before the owner's reply): never on the card.
-const oldMedia = process.env.FAKE_ORCA_OLD_MEDIA ?? "/nonexistent-old.png";
+const oldMedia = join(dir, "cut08-history.png");
 
 function record(extra: Record<string, unknown> = {}): void {
-  if (log) appendFileSync(log, JSON.stringify({ argv, at: Date.now(), ...extra }) + "\n");
+  appendFileSync(log, JSON.stringify({ argv, at: Date.now(), ...extra }) + "\n");
 }
 
 function out(result: unknown): never {
@@ -106,7 +108,7 @@ if (cmd === "bot item show") {
       { id: "e890", kind: "commented", actor: { kind: "bot", botId: "fb1" }, data: { images: [{ path: oldMedia, name: "cut08-history.png", bytes: 1 }] } },
       { id: "e891", kind: "commented", actor: { kind: "owner" }, data: { text: "Cut 08 は OK。次は Cut 09 を見せて" } },
       { id: "e897", kind: "commented", data: { files: [{ path: "/etc/../etc/passwd", name: "passwd" }] } },
-      { id: "e898", kind: "commented", data: { images: [{ path: `${process.env.HOME}/.ssh/id_ed25519`, name: "key.png" }] } },
+      { id: "e898", kind: "commented", data: { images: [{ path: join(dirname(dir), ".ssh", "id_ed25519"), name: "key.png" }] } },
     ],
     nextCursor: "fake-page-2",
   });

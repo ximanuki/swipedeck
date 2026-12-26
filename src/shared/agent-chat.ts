@@ -414,6 +414,11 @@ export const PREVIEW_SAID_MAX = 1000;
 export const PREVIEW_ORDER_TOLERANCE_MS = 2000;
 export const POLL_ACTIVE_MS = 3000;
 export const POLL_IDLE_MS = 12500;
+/**
+ * How long after a message was sent its reply is looked for at full pace. A message whose reply cannot
+ * be told from the journal stays "accepted" for good, so later it is only looked at now and then.
+ */
+export const AWAITING_REPLY_MS = 60 * 60_000;
 
 export function normPreview(value: string, max: number): string {
   return value.replace(/[\x00-\x1F\x7F]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
@@ -489,9 +494,9 @@ export function shouldShowRecentFirst(recentAt: number, messages: readonly Pick<
   return !last || recentAt <= last.at + PREVIEW_ORDER_TOLERANCE_MS;
 }
 
-export function nextPollDelayMs(thread: Pick<AgentThread, "channels" | "selected" | "messages" | "working">): number {
+export function nextPollDelayMs(thread: Pick<AgentThread, "channels" | "selected" | "messages" | "working">, now: number = Date.now()): number {
   const source = thread.channels.find((c) => c.key === thread.selected)?.source;
-  const awaiting = Boolean(thread.working) || thread.messages.some((m) => m.role === "owner" && m.status === "accepted");
+  const awaiting = Boolean(thread.working) || thread.messages.some((m) => m.role === "owner" && m.status === "accepted" && now - m.at <= AWAITING_REPLY_MS);
   return source === "inbox" || awaiting ? POLL_ACTIVE_MS : POLL_IDLE_MS;
 }
 export interface ChatSend {

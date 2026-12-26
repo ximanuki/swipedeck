@@ -827,8 +827,16 @@
           <span class="st-item-left"><span class="st-item-title" data-i18n="settings.notify">新着通知</span><span class="st-badge-exp" id="phonePushBadge" data-testid="phone-push-badge" data-i18n="phonePush.badge" hidden>実験的</span></span>
           <span class="st-switch-wrap"><span class="st-switch-state" id="settingsNotifyLabel">OFF</span><span class="st-switch" aria-hidden="true"><span class="st-switch-knob"></span></span></span>
         </button>
+        <button type="button" class="st-item st-item-btn" id="settingsNotifyLive" data-testid="settings-notify-live-toggle" role="switch" aria-checked="false" aria-labelledby="notifyLiveTitle" aria-describedby="notifyLiveHint" hidden><span data-icon="signal"></span>
+          <span class="st-item-left an-text-col">
+            <span class="st-item-title" id="notifyLiveTitle" data-i18n="androidNotify.liveTitle">すぐに知らせる（常駐監視）</span>
+            <span class="an-hint" id="notifyLiveHint" data-i18n="androidNotify.liveHint">常駐接続で新着をすぐ通知</span>
+          </span>
+          <span class="st-switch-wrap"><span class="st-switch-state" id="settingsNotifyLiveLabel">OFF</span><span class="st-switch" aria-hidden="true"><span class="st-switch-knob"></span></span></span>
+        </button>
         </div>
         <p id="phonePushHint" role="status" hidden></p>
+        <button type="button" id="notifyOpenOsSettings" data-testid="notify-open-os-settings" data-i18n="androidNotify.openOsSettings" hidden>端末の通知設定を開く</button>
         <button type="button" id="notifyOpenApp" data-testid="notify-open-app" data-i18n="webPush.openApp" hidden>アプリの通知設定を開く</button>
         <button type="button" id="phonePushForget" data-testid="phone-push-forget" data-i18n="phonePush.forget" hidden>この端末の登録を解除</button>
         <button type="button" id="pushTest" data-testid="push-test" data-i18n="webPush.test" hidden>この端末に試験通知を送る</button>
@@ -1225,30 +1233,45 @@
 <div class="sheet-backdrop" id="clarifyBackdrop" hidden>
   <section class="cv-sheet clarify-sheet" id="clarifySheet" data-testid="clarify-sheet" role="dialog" aria-modal="true" aria-labelledby="clarifyTitle">
     <header class="dr-head">
-      <h2 id="clarifyTitle" data-i18n="clarify.title">分からん — どこが？</h2>
+      <h2 id="clarifyTitle"><span class="cl-title"><span data-i18n="clarify.title">分からん —</span> <span data-i18n="clarify.titleAsk">どこで詰まった？</span></span></h2>
       <button type="button" class="btn paper sm" id="clarifyClose" data-testid="clarify-close-btn" aria-label="閉じる" data-i18n="drawer.close" data-i18n-aria="html.drawerClose">閉じる</button>
     </header>
     <div class="cv-sheet-body" id="clarifyBody">
-      <p class="dr-target" id="clarifyTarget" data-testid="clarify-target" role="note"></p>
-      <div class="target-stale" id="clarifyStale" data-testid="clarify-stale" role="status" hidden></div>
-      <div class="reasons" id="clarifyReasons" role="radiogroup" aria-label="分からない理由" data-i18n-aria="clarify.reasonsAria"></div>
-      <section class="term-pick" id="termPick" data-testid="term-pick" hidden>
-        <h3 data-i18n="clarify.termsTitle">知らない言葉（いくつでも）</h3>
-        <div class="term-chips" id="termChips" role="group" aria-label="言葉の候補" data-i18n-aria="clarify.termsAria"></div>
-        <div class="term-add">
-          <input type="text" id="termInput" data-testid="term-input" maxlength="40" placeholder="ほかの言葉を入れる" aria-label="分からない言葉を入れる" data-i18n-placeholder="clarify.termInputPlaceholder" data-i18n-aria="clarify.termInputAria" />
-          <button type="button" class="btn paper sm" id="termAdd" data-testid="term-add-btn" aria-label="言葉を足す" data-i18n="html.addTerm" data-i18n-aria="html.addTerm">足す</button>
-        </div>
-      </section>
-      <label class="dr-label" for="clarifyNote" data-i18n="clarify.noteLabel">ひとこと（任意）</label>
-      <div class="dr-chips clarify-chips" id="clarifyQuickChips" data-testid="clarify-quick-chips" role="group" aria-label="ひとこと定型文" data-i18n-aria="clarify.quickChipsAria"></div>
-      <textarea id="clarifyNote" data-testid="clarify-note" rows="2" placeholder="例: 結局、私は何をすればいい？" aria-label="補足" data-i18n-placeholder="clarify.notePlaceholder" data-i18n-aria="clarify.noteAria"></textarea>
-      <div class="dr-voice">
-        <button type="button" class="voice-btn" id="clarifyVoiceBtn" data-testid="clarify-voice-btn" aria-label="音声入力を開始" data-i18n-aria="voice.ariaStart" aria-pressed="false"><span class="vb-dot" aria-hidden="true"></span><span id="clarifyVoiceBtnText" data-i18n="voice.label">音声入力</span></button>
-        <span class="voice-status" id="clarifyVoiceStatus" data-testid="clarify-voice-status" role="status" data-i18n="voice.idle">日本語（ja-JP）で聞き取ります</span>
+      <div class="cl-target-row">
+        <p class="dr-target" id="clarifyTarget" data-testid="clarify-target" role="note"></p>
+        <span class="cl-count" id="clarifyCount" data-testid="clarify-count" hidden></span>
       </div>
+      <div class="target-stale" id="clarifyStale" data-testid="clarify-stale" role="status" hidden></div>
+      <div class="reasons" id="clarifyReasons" role="group" aria-label="分からない理由（いくつでも）" data-i18n-aria="clarify.reasonsAria">
+        <div class="cl-panel" id="clarifyPanel" hidden>
+          <section class="term-pick" id="termPick" data-testid="term-pick" aria-labelledby="termPickTitle" hidden>
+            <h4 id="termPickTitle" data-i18n="clarify.termsTitle">知らない言葉（いくつでも・選んだ言葉は辞書に入る）</h4>
+            <div class="term-chips" id="termChips" role="group" aria-label="言葉の候補" data-i18n-aria="clarify.termsAria"></div>
+            <div class="term-add">
+              <input type="text" id="termInput" data-testid="term-input" maxlength="40" placeholder="ほかの言葉を入れる" aria-label="分からない言葉を入れる" data-i18n-placeholder="clarify.termInputPlaceholder" data-i18n-aria="clarify.termInputAria" />
+              <button type="button" class="btn paper sm" id="termAdd" data-testid="term-add-btn" aria-label="言葉を足す" data-i18n="html.addTerm" data-i18n-aria="html.addTerm">足す</button>
+            </div>
+          </section>
+          <section class="visual-pick" id="visualPick" data-testid="visual-pick" hidden>
+            <h4 id="visualPickTitle" data-i18n="clarify.visualAsk">どう見たい？</h4>
+            <div class="cl-ways" id="visualChips" role="radiogroup" aria-labelledby="visualPickTitle" aria-describedby="visualNote"></div>
+            <p class="cl-sr" id="visualNote" data-testid="visual-note"></p>
+          </section>
+        </div>
+      </div>
+      <label class="dr-label" for="clarifyNote" data-i18n="clarify.noteLabel">ひとこと（任意）</label>
+      <div class="cl-chips-frame" id="clarifyChipsFrame">
+        <div class="dr-chips clarify-chips" id="clarifyQuickChips" data-testid="clarify-quick-chips" role="group" aria-label="ひとこと定型文" data-i18n-aria="clarify.quickChipsAria"></div>
+      </div>
+      <div class="cl-chip-form" id="clarifyChipForm"></div>
+      <div class="cl-note-row">
+        <textarea id="clarifyNote" data-testid="clarify-note" rows="1" placeholder="ひとこと補足（例：他社比較も）" aria-label="補足" data-i18n-placeholder="clarify.notePlaceholder" data-i18n-aria="clarify.noteAria"></textarea>
+        <button type="button" class="voice-btn" id="clarifyVoiceBtn" data-testid="clarify-voice-btn" aria-label="音声入力を開始" data-i18n-aria="voice.ariaStart" aria-pressed="false"><span data-icon="mic"></span><span class="cl-sr" id="clarifyVoiceBtnText" data-i18n="voice.label">音声入力</span></button>
+      </div>
+      <p class="voice-status" id="clarifyVoiceStatus" data-testid="clarify-voice-status" role="status" data-i18n="voice.idle">日本語（ja-JP）で聞き取ります</p>
     </div>
-    <button type="button" class="btn ink block" id="clarifySend" data-testid="clarify-send-btn" aria-label="言い直しを頼む" aria-keyshortcuts="Meta+Enter Control+Enter" data-i18n="clarify.send" data-i18n-aria="clarify.sendAria" disabled>言い直しを頼んで次へ</button>
+    <p class="cl-preview" id="clarifyPreview" data-testid="clarify-preview" role="status"><b id="clarifyPreviewLabel" data-i18n="clarify.preview">Bot への指示：</b><span id="clarifyPreviewText"></span></p>
+    <button type="button" class="btn ink block" id="clarifySend" data-testid="clarify-send-btn" aria-label="この内容で出し直しを頼む" aria-keyshortcuts="Meta+Enter Control+Enter" data-i18n="clarify.send" data-i18n-aria="clarify.sendAria" disabled>この内容で出し直しを頼む</button>
   </section>
 </div>
 

@@ -5,8 +5,9 @@
 import "../isolate-data-dir";
 import { chromium, type Browser, type BrowserContext, type CDPSession, type Page } from "playwright-core";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { CLARIFY_REASON_IDS } from "../../src/shared/clarify-reasons";
 import { BotAvatars } from "../../src/server/bot-avatars";
 import { startServer } from "../../src/server/index";
 import { bunRunner } from "../../src/server/orca-adapter";
@@ -30,8 +31,8 @@ const SKINS = [
   { scheme: "plum", mode: "dark", theme: "#201C28" },
 ] as const;
 const UNDO_MS = 8000;
-// The owner's real lexicon: the e2e must never create or change it.
-const REAL_LEXICON = join(homedir(), ".agents", "owner-lexicon", "LEXICON.md");
+// Stand-in for the owner lexicon under the isolated home.
+const HOME_LEXICON = join(homedir(), ".agents", "owner-lexicon", "LEXICON.md");
 const VIEW = { width: 412, height: 915 };
 const DSF = 2.625;
 
@@ -55,7 +56,7 @@ function detectChrome(): string {
   for (const c of candidates) {
     if (c && existsSync(c)) return c;
   }
-  throw new Error("Chrome/Chromium executable not found. Set SWIPEDECK_CHROME to specify its path.");
+  throw new Error("Chrome/Chromium not found. After the script or 'bun run test:e2e --', pass --SWIPEDECK_CHROME=/path/to/chrome");
 }
 
 async function builtinCaptureWithElements(page: Page, imagePath: string): Promise<CaptureResult> {
@@ -393,10 +394,10 @@ async function main(): Promise<number> {
   mkdirSync(SHOTS, { recursive: true });
   rmSync(CLARIFY_SHOTS, { recursive: true, force: true });
   mkdirSync(CLARIFY_SHOTS, { recursive: true });
-  const realLexiconBefore = existsSync(REAL_LEXICON) ? statSync(REAL_LEXICON).mtimeMs : null;
+  const homeLexiconBefore = existsSync(HOME_LEXICON) ? statSync(HOME_LEXICON).mtimeMs : null;
 
   // Fake Orca + a landscape PNG for LIVE media.
-  const tmp = realpathSync(mkdtempSync(join(tmpdir(), "swipedeck-e2e-")));
+  const tmp = realpathSync(mkdtempSync(join(homedir(), "swipedeck-e2e-")));
   const orcaLog = join(tmp, "orca.log");
   const mediaPath = join(tmp, "cut09-compare.png");
   const oldMediaPath = join(tmp, "cut08-history.png");
@@ -416,10 +417,7 @@ async function main(): Promise<number> {
   writeFileSync(oldMediaPath, encodePng(W, H, px.map((v, i) => (i % 4 === 3 ? 255 : 255 - v))));
   writeFileSync(orcaLog, "");
   const lexPath = join(tmp, "owner-lexicon", "LEXICON.md");
-  process.env.FAKE_ORCA_LOG = orcaLog;
-  process.env.FAKE_ORCA_MEDIA = mediaPath;
-  process.env.FAKE_ORCA_OLD_MEDIA = oldMediaPath;
-  const fakeOrca = join(ROOT, "tests/fixtures/fake-orca.ts");
+  const runFakeOrca = bunRunner(join(ROOT, "tests/fixtures/fake-orca.ts"));
   const orcaCalls = () =>
     readFileSync(orcaLog, "utf8")
       .split("\n")
@@ -429,7 +427,7 @@ async function main(): Promise<number> {
   const serverOpts = {
     host: "127.0.0.1",
     port: 0,
-    runner: bunRunner(fakeOrca),
+    runner: (args: string[]) => runFakeOrca([tmp, ...args]),
     mediaPolicy: buildMediaPolicy({ roots: [tmp] }),
     allowedHosts: buildAllowedHosts(""),
     liveEnabled: true,
@@ -762,7 +760,8 @@ async function main(): Promise<number> {
       c = center(await rect(page, "#card"));
       await drag(cdp, c.x, c.y, 170, 0);
       await waitFor(() => cardId(page), (v) => v === "sandbox:ops-14", "last step decides and advances");
-      assert((await page.textContent("#undoLabel"))!.includes("2 問まとめて"), "toast: 2 問まとめて");
+      // Answer 1 is not the recommended one, answer 2 is: together they are not "推奨で決裁".
+      assert((await page.textContent("#undoLabel small")) === "決裁 2 問まとめて", `toast: 決裁 2 問まとめて (${await page.textContent("#undoLabel")})`);
       await flushPending(page);
       await waitFor(() => Promise.resolve(app.sandboxLog.at(-1)?.cardId), (id) => id === "sandbox:design-103", "delivered");
       const body = app.sandboxLog.at(-1)!.body ?? "";
@@ -1172,7 +1171,7 @@ async function main(): Promise<number> {
       await p2.close();
     });
 
-    await step("C1 分からん at 390×844: 4 causes, word pick, demo memory lexicon, auto-glossed next card, card 分かった, lexicon sheet", async () => {
+    await step("C1 分からん at 390×844: the causes, word pick, demo memory lexicon, auto-glossed next card, card 分かった, lexicon sheet", async () => {
       const vp = { width: 390, height: 844 };
       const c3 = await browser!.newContext({ ...ctxOpts, viewport: vp, screen: vp });
       const p3 = await c3.newPage();
@@ -1197,14 +1196,15 @@ async function main(): Promise<number> {
       await p3.tap("[data-testid=open-clarify-btn]");
       await p3.waitForSelector("#clarifyBackdrop", { state: "visible" });
       const reasons = await p3.$$eval("[data-testid^=clarify-reason-]", (bs) => bs.map((b) => b.getAttribute("data-testid")));
-      assert(JSON.stringify(reasons) === JSON.stringify(["clarify-reason-term", "clarify-reason-consequence", "clarify-reason-context", "clarify-reason-visual"]), `4 causes ${reasons}`);
+      assert(JSON.stringify(reasons) === JSON.stringify(CLARIFY_REASON_IDS.map((id) => `clarify-reason-${id}`)), `every cause, in order ${reasons}`);
       assert(await p3.$eval("[data-testid=clarify-send-btn]", (b) => (b as HTMLButtonElement).disabled), "send waits for a cause");
       await p3.tap("[data-testid=clarify-reason-consequence]");
       assert(!(await p3.$eval("[data-testid=clarify-send-btn]", (b) => (b as HTMLButtonElement).disabled)), "1 tap on a cause is enough to send");
-      assert(!(await visible(p3, "[data-testid=term-pick]")), "word pick only for 言葉が分からない");
+      assert(!(await visible(p3, "[data-testid=term-pick]")), "word pick only for 言葉が難しい");
       await sleep(250);
       await p3.screenshot({ path: join(CLARIFY_SHOTS, "390-01-clarify-causes.png") });
-      // 言葉が分からない: chips from the card, multi-select, plus a typed word.
+      // 言葉が難しい alone: chips from the card, multi-select, plus a typed word.
+      await p3.tap("[data-testid=clarify-reason-consequence]");
       await p3.tap("[data-testid=clarify-reason-term]");
       await p3.waitForSelector("[data-testid=term-pick]", { state: "visible" });
       assert(await p3.$eval("[data-testid=clarify-send-btn]", (b) => (b as HTMLButtonElement).disabled), "term needs a word or a note");
@@ -1968,8 +1968,8 @@ async function main(): Promise<number> {
       const sw = await (await fetch(`${base}/sw.js`)).text();
       assert(sw.includes('url.pathname.startsWith("/api/")'), "sw.js skips /api/*");
       assert(pageErrors.length === 0, `page errors: ${pageErrors.join(" | ")}`);
-      const realAfter = existsSync(REAL_LEXICON) ? statSync(REAL_LEXICON).mtimeMs : null;
-      assert(realAfter === realLexiconBefore, `the owner's real LEXICON.md was not touched (${realLexiconBefore} → ${realAfter})`);
+      const homeAfter = existsSync(HOME_LEXICON) ? statSync(HOME_LEXICON).mtimeMs : null;
+      assert(homeAfter === homeLexiconBefore, `the home LEXICON.md was not touched (${homeLexiconBefore} → ${homeAfter})`);
     });
 
     report.screens = shots;

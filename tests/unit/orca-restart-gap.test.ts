@@ -442,7 +442,8 @@ describe("Orca restart double-send guard", () => {
         expect("sentEventId" in detail.item).toBe(false);
         expect(JSON.stringify(detail)).not.toContain("sentEventId");
 
-        // Thread history keeps snapshots but hides both sent and executed action IDs.
+        // Snapshots are loaded on demand. Thread rows omit them and both internal IDs.
+        expect(detail.snapshot).toEqual(expect.any(Object));
         const [sent] = s2.app.history.list(1);
         expect(sent?.sentEventId).toBe(currentEventId);
         s2.app.history.add({
@@ -463,9 +464,9 @@ describe("Orca restart double-send guard", () => {
         expect(threadRes.status).toBe(200);
         const { history } = await threadRes.json();
         expect(history).toHaveLength(2);
-        expect(history).toContainEqual(expect.objectContaining({ id: sent!.id, snapshot: expect.any(Object) }));
+        expect(history).toContainEqual(expect.objectContaining({ id: sent!.id, hasDetail: true }));
         const serialized = JSON.stringify(history);
-        for (const internal of ["sentEventId", "actionEventId", currentEventId, "evt-action-72"]) {
+        for (const internal of ["snapshot", "sentEventId", "actionEventId", currentEventId, "evt-action-72"]) {
           expect(serialized).not.toContain(internal);
         }
       } finally {

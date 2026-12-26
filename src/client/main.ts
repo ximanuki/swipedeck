@@ -5,7 +5,7 @@
 
 import type { AnswerPick, Card, ClarifyPayload, CommentPayload, DecisionPayload, Direction, MediaAsset, SummaryActiveWork, SummaryResponse } from "../shared/types";
 import { NOTE_MAX } from "../shared/types";
-import { annotateTerms } from "../shared/clarify";
+import { annotateTerms, chatOnly } from "../shared/clarify";
 import type { ChatAttachment } from "../shared/agent-chat";
 import { choiceForPick, isCommentPick, isMultiPick, multiSetOf } from "../shared/answer";
 import type {} from "./skin-init";
@@ -23,9 +23,9 @@ import {
   isNotifyCardId,
 } from "../shared/notify";
 import { closeResolvedNotifications, createArrivalAnnouncer, createChatArrivalTracker, createWaitingConfirmer, resolvedNotifications, trackVisibleTab, withoutViewedChannel, type ArrivalItem, type ResolvedScope } from "./arrival";
+import { createAndroidSeenReporter, pageNotificationsEnabled } from "./android-notify";
 import { attachDirectConfirm, cancelActiveHold, confirmSettling, holdInProgress, initConfirm, noteActiveAsk } from "./confirm";
 import { consumeTapMarker, createDeepLinkRouter, type OpenTarget } from "./deep-link";
-import { getNotificationPreference } from "./feature-utils";
 import { activeRegistration } from "./web-push-client";
 import { AssetVersionGuard } from "./asset-guard";
 import { ASSET_VERSION } from "./build-meta";
@@ -33,6 +33,7 @@ import { $ } from "./dom";
 import { endDoublePress, guardDoublePress } from "./double-press";
 import { bindGuide } from "./guide";
 import { CardHandoff } from "./handoff";
+import { createHiddenRest, nothingToShowHidden } from "./hidden-rest";
 import { DragUi } from "./drag-ui";
 import type { FullscreenOpenOptions } from "./fullscreen";
 import { bindFullscreenInput, createFullscreen } from "./fs-input";
@@ -44,7 +45,7 @@ import { stopInlineAudio as stopInlineAudioIn, toggleInlineAudio } from "./media
 import { bindDownloadLinks } from "./media-jobs";
 import { attachDragScroll, bindPointer, SCROLL_EDGE_EPS, type PointerInfo } from "./pointer";
 import { initSheets, hideSheet, onSheetHidden, sheetOpen } from "./sheets/base";
-import { clarifyTarget, closeClarifySheet, initClarifySheet, openClarifyRecovered, refreshClarifyTarget } from "./sheets/clarify";
+import { clarifyTarget, closeClarifySheet, initClarifySheet, openClarifyRecovered, refreshClarifyTarget, type ClarifyDraft } from "./sheets/clarify";
 import { closeHold, holdTarget, initHoldSheet, openHold } from "./sheets/hold";
 import { initLexiconSheet, lexiconEntries, lexOp, loadLexicon, openLexicon } from "./sheets/lexicon";
 import { closeOriginal, initOriginalSheet, openOriginal, originalTarget } from "./sheets/original";
@@ -130,6 +131,8 @@ let loading = false;
 let queueFailure = "";
 let awaitingBot = 0;
 let refreshAfterLoad = false;
+/** The list now on its way may be the poll's, read a few seconds ago (`reuse=1`). */
+let loadingPolled = false;
 let summaryMode: "live" | "demo" = "live";
 let hasInbox = false;
 let activeWork: SummaryActiveWork[] = [];
@@ -538,7 +541,9 @@ const undoQ = new UndoQueue<Pending>({
           ? t("receipt.saved")
           : res.handling === "record_only"
             ? t(res.onSelect === "done" ? "send.recordedDone" : "send.recordedOnly", { bot: p.body.botName, n: p.body.itemNumber })
-            : res.message ?? t("send.ok", { bot: p.body.botName, n: p.body.itemNumber });
+            : p.kind === "clarify" && chatOnly(p.body as ClarifyPayload)
+              ? t("send.okTalk", { bot: p.body.botName, n: p.body.itemNumber })
+              : res.message ?? t("send.ok", { bot: p.body.botName, n: p.body.itemNumber });
         showMessage(message, "ok", res.awaitingReceipt ? 1600 : 3500, undefined, { receipt: true, handoff: !!res.actionOutcome && res.actionOutcome.status !== "executed" });
       }
     } catch (e) {
@@ -715,7 +720,7 @@ function deadlineRejectionNotice(p: Pending, e: ApiError): void {
 /** A refused comment / 分からん waiting to be handed back once no drawer or sheet is open. */
 type DeferredRejection =
   | { kind: "comment"; target: TargetSnapshot }
-  | { kind: "clarify"; target: TargetSnapshot; note: string; reason: ClarifyPayload["reason"] | null; words: string[] };
+  | { kind: "clarify"; target: TargetSnapshot; draft: ClarifyDraft };
 
 /** FIFO, one entry per card id (the latest refusal wins). */
 const deferredRejections: DeferredRejection[] = [];
@@ -743,7 +748,7 @@ function surfaceNextRejection(): void {
     setSheetAvatar(document.querySelector("#drawer > .dr-head"), snap.bot);
     drawer.setTargetStatus(status);
   } else {
-    openClarifyRecovered(snap, state.byId(snap.cardId) ?? null, { note: r.note, reason: r.reason, words: r.words }, status);
+    openClarifyRecovered(snap, state.byId(snap.cardId) ?? null, r.draft, status);
   }
 }
 
@@ -775,7 +780,12 @@ function handleTargetRejection(p: Pending, e?: unknown): void {
     enqueueRejection({ kind: "comment", target: snap });
   } else if (p.kind === "clarify") {
     const body = p.body as ClarifyPayload;
-    enqueueRejection({ kind: "clarify", target: snap, note: p.clarifyDraft ?? body.note ?? "", reason: body.reason ?? null, words: (body.unknownTerms ?? []).slice() });
+    enqueueRejection({ kind: "clarify", target: snap, draft: {
+      note: p.clarifyDraft ?? body.note ?? "",
+      reasons: body.reasons ?? [body.reason],
+      visualStyle: body.visualStyle ?? "auto",
+      words: (body.unknownTerms ?? []).slice(),
+    } });
   }
   const deferred = (p.kind === "comment" && !!p.draft) || p.kind === "clarify" || !!answerWords;
   if (isDeadlineRejection(e)) {
@@ -1061,6 +1071,14 @@ const openAgentFromRail = (agent: string) => {
 let webPushKey: string | null | undefined;
 // Only a visible tab that has its queue (and so plays the arrival sound) holds the others back.
 const visibleTab = trackVisibleTab(document, navigator.locks, () => loaded && !queueFailure);
+/** A hidden page that cannot notify or badge puts live updates off until it is looked at again (#568). */
+const hiddenRest = createHiddenRest({
+  hidden: () => document.visibilityState === "hidden",
+  nothingToShow: () => nothingToShowHidden({
+    permission: typeof Notification === "undefined" ? "unsupported" : Notification.permission,
+    appBadge: "setAppBadge" in navigator,
+  }),
+});
 const cardFirstSeenAt = new Map<string, number>();
 const renotifiedCards = new Set<string>();
 const isClientCardUrgent = (c: Card, now: number): boolean =>
@@ -1068,6 +1086,7 @@ const isClientCardUrgent = (c: Card, now: number): boolean =>
   c.risk?.irreversible === true ||
   (typeof c.expiresAt === "number" && Number.isFinite(c.expiresAt) && c.expiresAt - now <= NOTIFY_URGENT_WINDOW_MS);
 
+const androidSeen = createAndroidSeenReporter();
 const arrivals = createArrivalAnnouncer({
   playSound: () => {
     fx.tone("tick");
@@ -1075,7 +1094,7 @@ const arrivals = createArrivalAnnouncer({
   },
   visible: () => document.visibilityState === "visible",
   otherTabVisible: visibleTab,
-  enabled: getNotificationPreference,
+  enabled: () => pageNotificationsEnabled(),
   permission: () => (typeof Notification === "undefined" ? "unsupported" : Notification.permission),
   registration: async () => ("serviceWorker" in navigator ? activeRegistration(navigator.serviceWorker) : undefined),
   serverKey: () => webPushKey,
@@ -1121,16 +1140,19 @@ function closeResolved(latest: ResolvedScope, confirmed: ResolvedScope | null): 
 const chatArrivals = createChatArrivalTracker();
 const chatUnread = createChatUnreadController({
   isDemo: () => summaryMode === "demo",
-  onChange: (unreadSummary, asOf) => {
+  onChange: (unreadSummary, asOf, fetched) => {
     if (summaryMode === "demo") unreadChannels.reset();
     else {
+      androidSeen.replies(unreadSummary);
       const ids = new Set(Object.keys(unreadSummary.byChannel).filter((k) => unreadSummary.byChannel[k]!.unreadCount > 0));
       const confirmed = unreadChannels.observe({ ids, asOf });
       closeResolved({ unreadChannels: ids, asOf }, confirmed && { unreadChannels: confirmed.ids, asOf: confirmed.asOf });
     }
     const muted = notifyPrefsUi.current().mutedAgents;
-    void arrivals.announce(withoutViewedChannel(
-      chatArrivals.observe(unreadSummary).filter((item) => !isAgentMuted(item.agent, muted)),
+    const arrived = chatArrivals.observe(unreadSummary);
+    const cameWhileHidden = fetched && hiddenRest.catchesUp("chats", asOf);
+    if (!cameWhileHidden) void arrivals.announce(withoutViewedChannel(
+      arrived.filter((item) => !isAgentMuted(item.agent, muted)),
       document.visibilityState === "visible",
       conversations.viewingChannel(),
     ));
@@ -1576,7 +1598,7 @@ function deliver(card: Card, picks: AnswerPick[], dir: Direction, inFs: boolean,
         text: t("main.stampMulti", { n: multiSet.length }),
         sub: multiSet.length > 1 ? t("main.stampMultiSub", { first: multiSet[0]!.label, rest: multiSet.length - 1 }) : `✓ ${multiSet[0]?.label ?? ""}`,
       }
-    : stampForChoice(lastChoice);
+    : stampForChoice(lastChoice, picks.map((p) => choiceForPick(card, p)));
   const multi = picks.length > 1 ? t("main.multiQuestion", { n: picks.length }) : null;
   const source = inFs ? $("fsFrame") : cardEl;
   fx.decision(dir, s.text, { combo: state.combo, ...(multi ?? s.sub ? { sub: (multi ?? s.sub)! } : {}) });
@@ -2160,7 +2182,7 @@ document.addEventListener("visibilitychange", () => {
 });
 
 const liveSync = createLiveSync({
-  onRefresh: () => void load({ background: true }),
+  onRefresh: (polled) => { if (!hiddenRest.putOff("cards")) void load({ background: true, polled }); },
   onStatus: updateLiveConnectionStatus,
   isLoaded: () => loaded,
   onHealth: (health) => {
@@ -2170,14 +2192,16 @@ const liveSync = createLiveSync({
     hasInbox = (health.providers as { inbox?: boolean } | undefined)?.inbox === true;
     $("settingsTestCard").hidden = !hasInbox;
     if (loaded && !busy && !state.current()) renderQueueZero();
-    if (!state.current() && loaded) void refreshSummary(true);
+    if (!state.current() && loaded && !hiddenRest.resting()) void refreshSummary(true);
   },
   onSummaryEvent: () => {
+    // Coming back reads the summary and the receipts again (see visibilitychange and onVisible).
+    if (hiddenRest.resting()) return;
     void updateHistoryReceipts();
     if (!state.current() && loaded) void refreshSummary(true);
   },
   onChatUnreadEvent: () => {
-    void chatUnread.refresh({ sync: false });
+    if (!hiddenRest.putOff("chats")) void chatUnread.refresh({ sync: false });
   },
   onRenotifyEvent: (raw) => {
     if (summaryMode === "demo" || !raw || typeof raw !== "object") return;
@@ -2211,8 +2235,8 @@ const liveSync = createLiveSync({
 // Back online: confirm lost-response answers right away instead of waiting for the next backoff step.
 window.addEventListener("online", pokeVerifiers);
 window.addEventListener("online", () => {
-  if (queueFailure && !loading) void load({ background: true });
-  void chatUnread.refresh();
+  if (queueFailure && !loading && !hiddenRest.putOff("cards")) void load({ background: true });
+  if (!hiddenRest.putOff("chats")) void chatUnread.refresh();
 });
 
 // ---------------------------------------------------------------------------
@@ -2409,17 +2433,23 @@ if (document.visibilityState === "visible") startLivenessTicker();
 // ---------------------------------------------------------------------------
 // Load: first fetch initializes the deck; later refreshes diff-merge (DeckState.sync)
 // ---------------------------------------------------------------------------
-/** Fetches the LIVE queue. A failure shows an error banner; there is no offline fallback deck. */
-async function load(opts: { background?: boolean } = {}): Promise<void> {
+/**
+ * Fetches the LIVE queue. A failure shows an error banner; there is no offline fallback deck.
+ * `polled`: only the server's poll asked for it, so the lists that poll has just read will do.
+ */
+async function load(opts: { background?: boolean; polled?: boolean } = {}): Promise<void> {
   if (loading) {
     // If the owner taps during an automatic fetch, join that request.
     if (!opts.background) {
       refreshBtn.disabled = true;
       refreshBtn.setAttribute("aria-busy", "true");
-    } else refreshAfterLoad = true;
+    }
+    // A refresh by hand shows what is true now: a poll's list is older than the tap, so read once more.
+    if (opts.background || loadingPolled) refreshAfterLoad = true;
     return;
   }
   loading = true;
+  loadingPolled = !!opts.polled;
   const deepLinkLoad = deepLinks.loadStarted();
   const background = !!opts.background && loaded;
   if (!background) {
@@ -2435,7 +2465,7 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
   try {
     const read = sentGuard.beginRead();
     const queueAsOf = Date.now();
-    const data = await fetchQueue();
+    const data = await fetchQueue({ reuse: loadingPolled });
     queueFailure = "";
     const previous = state.current();
     const priorView = previous ? JSON.stringify([previous, state.filteredPosition()]) : "";
@@ -2511,11 +2541,13 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
     const same = !!current && previous?.id === current.id && cardEl.dataset.cardId === current.id &&
       priorView === JSON.stringify([current, state.filteredPosition()]);
     render(same);
+    if (summaryMode !== "demo") androidSeen.cards(data.cards, !data.errors?.length);
     syncOpenTargets();
     // A sync may drop the UI state of delivered cards (unsent checks / picks): a deferred reload can run now.
     queueMicrotask(() => assetGuard.check());
     if (!state.current()) void refreshSummary(true);
-    if (background && added.length) {
+    const cameWhileHidden = hiddenRest.catchesUp("cards", queueAsOf);
+    if (background && added.length && !cameWhileHidden) {
       const muted = notifyPrefsUi.current().mutedAgents;
       const audible = added.filter((c) => c.priority !== "low" && !isAgentMuted(c.botName, muted));
       if (audible.length) {

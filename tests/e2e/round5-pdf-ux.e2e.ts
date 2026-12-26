@@ -33,7 +33,7 @@ function chromePath(): string {
     Bun.which("chrome"),
   ].filter((p): p is string => !!p);
   const found = candidates.find((p) => existsSync(p));
-  if (!found) throw new Error("Set SWIPEDECK_CHROME to your Chrome/Chromium executable.");
+  if (!found) throw new Error("Chrome/Chromium not found. After the script or 'bun run test:e2e --', pass --SWIPEDECK_CHROME=/path/to/chrome");
   return found;
 }
 
@@ -448,7 +448,7 @@ async function run(): Promise<void> {
     await page.locator('[data-testid="open-clarify-btn"]').click();
     await page.waitForSelector("#clarifyBackdrop:not([hidden])");
     await sleep(100);
-    await page.locator('[data-testid="clarify-reason-context"]').click();
+    await page.locator('[data-testid="clarify-reason-reframe"]').click();
     await page.fill("#clarifyNote", "補足テスト");
     await page.evaluate(() => {
       const inp = document.getElementById("clarifyNote")!;

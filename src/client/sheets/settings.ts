@@ -15,6 +15,7 @@ import type { ConnectQrReachability, DemoShareStatusResponse } from "../../share
 import { androidCanOpenSettings, openAndroidAppSettings, WebPushClient } from "../web-push-client";
 import { getNotificationPreference, setNotificationPreference } from "../feature-utils";
 import { notifyBatchWorks, notifySwitchWorks, renderVersionLine } from "../android-app";
+import { createAndroidNotifySwitch, getAndroidNotifyBridge, type AndroidNotifySwitch } from "../android-notify";
 import { showMessage } from "../banner";
 import { sanitizeQrSvg } from "../qr-sanitize";
 import { copyText } from "../clipboard";
@@ -39,6 +40,7 @@ export interface SettingsDeps {
 let deps: SettingsDeps = { fx: null as unknown as Fx, lexCount: () => 0, openLexicon: () => {} };
 let settingsBackdrop: HTMLElement = null as unknown as HTMLElement;
 let pushAlerts: WebPushClient | undefined;
+let androidNotify: AndroidNotifySwitch | null = null;
 let lastProviders: { orca: boolean; inbox: boolean; demo: boolean } | null = null;
 let connectionCheck = 0;
 let lastQrUrl: string | null = null;
@@ -394,9 +396,28 @@ function syncCustomPanel(prefs: ThemePrefs): void {
   count.dataset.active = String(overrides > 0);
 }
 
-/** The arrival-notification switch: Web Push enrollment, or open-tab notifications as a fallback. */
+/** The arrival-notification switch: native Android bridge, Web Push enrollment, or open-tab fallback. */
 function drawNotifySwitch(): void {
   const notify = $("settingsNotify") as HTMLButtonElement;
+  const live = $("settingsNotifyLive") as HTMLButtonElement;
+  const osSettings = $("notifyOpenOsSettings") as HTMLButtonElement;
+  $("notifyBatchRow").hidden = !notifyBatchWorks(window);
+  if (androidNotify) {
+    androidNotify.sync({
+      notifyBtn: notify,
+      notifyLabel: $("settingsNotifyLabel"),
+      liveBtn: live,
+      liveLabel: $("settingsNotifyLiveLabel"),
+      hintEl: $("phonePushHint"),
+      osSettingsBtn: osSettings,
+      openAppBtn: $("notifyOpenApp") as HTMLButtonElement,
+      forgetBtn: $("phonePushForget") as HTMLButtonElement,
+      testBtn: $("pushTest") as HTMLButtonElement,
+    });
+    return;
+  }
+  live.hidden = true;
+  osSettings.hidden = true;
   pushAlerts?.sync(notify, $("settingsNotifyLabel"), $("phonePushHint"),
     $("phonePushForget") as HTMLButtonElement, $("pushTest") as HTMLButtonElement);
   if (!pushAlerts || pushAlerts.pageFallback) {
@@ -409,11 +430,10 @@ function drawNotifySwitch(): void {
     notify.dataset.pushState = pushAlerts?.current ?? "pageOnly";
     $("settingsNotifyLabel").textContent = notifyOn ? "ON" : "OFF";
   }
-  // Android app: notifications are switched on in the app's own settings screen, one tap away.
+  // Legacy Android app: notifications are switched on in the app's own settings screen, one tap away.
   const canOpenApp = androidCanOpenSettings(window);
   $("notifyOpenApp").hidden = !canOpenApp;
   notify.hidden = !notifySwitchWorks(window);
-  $("notifyBatchRow").hidden = !notifyBatchWorks(window);
   if (notify.hidden) {
     // No switch, so nothing to explain. Only an app too old for the button needs the way by hand.
     const hint = $("phonePushHint");
@@ -521,6 +541,7 @@ function editCustom(patch: Partial<CustomModePalette>, animate = false): void {
 
 export function openSettings(): void {
   $("notifyFeedback").hidden = $("testFeedback").hidden = true;
+  androidNotify?.refresh();
   syncSettingsUi();
   $("openSettings").setAttribute("aria-expanded", "true");
   $("openSettings").classList.add("is-active");
@@ -924,8 +945,38 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
   };
   $("settingsTestCard").addEventListener("click", () => void receiveCard(false));
   $("tryInbox").addEventListener("click", () => void receiveCard(true));
+  const androidBridge = getAndroidNotifyBridge(window);
+  androidNotify = androidBridge
+    ? createAndroidNotifySwitch(
+        androidBridge,
+        {
+          onChange: () => drawNotifySwitch(),
+          onDenied: () => drawNotifySwitch(),
+        },
+        window,
+      )
+    : null;
+  if (androidNotify) {
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") {
+        androidNotify?.refresh();
+        if (!settingsBackdrop.hidden) drawNotifySwitch();
+      }
+    });
+  }
+  $("settingsNotifyLive").addEventListener("click", () => {
+    if (!androidNotify) return;
+    $("notifyFeedback").hidden = true;
+    if (androidNotify.toggleLive()) fx.lockTick();
+  });
+  $("notifyOpenOsSettings").addEventListener("click", () => {
+    if (!androidNotify) return;
+    if (!androidNotify.openOsSettings()) {
+      feedback("notifyFeedback", t("webPush.androidManual"));
+    }
+  });
   pushAlerts = new WebPushClient(drawNotifySwitch);
-  if (pushAlerts.apple) {
+  if (!androidNotify && pushAlerts.apple) {
     $("settingsNotify").setAttribute("aria-describedby", "phonePushBadge phonePushHint");
     // Home Screen Web Push is not yet verified on a physical iPhone.
     $("phonePushBadge").hidden = false;
@@ -955,6 +1006,10 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
   $("settingsNotify").addEventListener("click", async () => {
     $("notifyFeedback").hidden = true;
     $("phonePushHint").removeAttribute("data-nudge");
+    if (androidNotify) {
+      if (androidNotify.toggle()) fx.lockTick();
+      return;
+    }
     if (pushAlerts && !pushAlerts.pageFallback) {
       if (pushAlerts.unavailable) {
         explainUnavailableSwitch();

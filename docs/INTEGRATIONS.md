@@ -824,6 +824,26 @@ printf '%s\n' \
 }
 ```
 
+`status` が `clarify` のときは、オーナーはまだ決めていません。`clarify.request` のとおりに問いを直し、出し直してください。「まずチャットで考えを返して」とあるときは、出し直す前にチャットで返します（理由ごとの直し方は [ASKING.md §6](ASKING.md#6-分からんが届いたとき言い直しの依頼)）。
+
+```json
+{
+  "status": "clarify",
+  "clarify": {
+    "reason": "visual",
+    "reasons": ["visual", "verify"],
+    "visualStyle": "compare",
+    "lang": "ja",
+    "reasonText": "画面・図で見たい（比較画像）、本当に大丈夫？ 調べ直して",
+    "request": "1. 実物を直接添付して出し直す（縮小の詰め込みはしない）。比較画像: 1 案 1 枚・原寸。\n2. 確かめたことと、まだのことを分けて書く。抜けを別の目で探し、足りない所は一次情報や実測で調べ直して、出典を付ける。そのうえで、推しを 1 つ示す。",
+    "unknownTerms": [],
+    "note": null
+  }
+}
+```
+
+`reasons` は選ばれた理由の全部で、`term`／`visual`／`dense`／`access`／`consequence`／`verify`／`discuss`／`remix`／`reframe` のうち、選ばれた物が 1 つ以上入ります（古い画面から届いた分だけは `context` が 1 つ入ることがあります）。`reason` は、それを `term`／`consequence`／`context`／`visual` の 1 つで表した値です。`visualStyle`（`auto`／`compare`／`illustration`／`video`／`prototype`）は `visual` があるときだけ入ります。古い記録には `reasons`・`visualStyle`・`lang` がありません。`view: "minimal"` では `lang` と `reasonText` を省き、`request` は残します。
+
 ---
 
 ## 4. HTTP Inbox & 追加 API

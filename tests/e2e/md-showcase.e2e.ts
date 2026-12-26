@@ -6,6 +6,7 @@
 // sheet's link list repeats no link from the text and shows no "dispatch:" bookkeeping, in the text's
 // face; (5) the same in a chat bubble. Screenshots: standard dark / light, terminal, onair at 390px.
 // SWIPEDECK_MD_SHOWCASE_PHASE=before only captures screenshots (no assertions).
+import "../isolate-data-dir";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -24,10 +25,9 @@ const chrome = [
   process.env.SWIPEDECK_CHROME, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   "/Applications/Chromium.app/Contents/MacOS/Chromium", Bun.which("chromium"), Bun.which("google-chrome"),
 ].find((p): p is string => !!p && existsSync(p));
-assert(chrome, "Set SWIPEDECK_CHROME to a local Chrome or Chromium executable");
+assert(chrome, "Chrome/Chromium not found. After the script or 'bun run test:e2e --', pass --SWIPEDECK_CHROME=/path/to/chrome");
 const tmp = realpathSync(mkdtempSync(join(tmpdir(), "md-showcase-")));
 process.env.SWIPEDECK_DATA_DIR = tmp;
-process.env.SWIPEDECK_ORCA_BIN = "/nonexistent-orca";
 
 const showcase = readFileSync(join(import.meta.dir, "fixtures/406-showcase.md"), "utf8");
 const agent = "Forge";

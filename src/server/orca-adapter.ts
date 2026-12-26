@@ -11,7 +11,7 @@ import { latestActivityAt } from "../shared/agent-liveness";
 import { sanitizeHttpUrl } from "../shared/links";
 import { BOT_NAME_RE, isValidBotName } from "../shared/bot-name";
 import { MEDIA_TYPES } from "./security";
-import { composeBotActivity, parseWorktreePsActivity, type ParsedBotActivity, type RawBotWorkItem, type RawWorktreePsRow } from "./rail-motion";
+import { chatMarksOf, composeBotActivity, parseWorktreePsActivity, type ParsedBotActivity, type RawBotWorkItem, type RawWorktreePsRow } from "./rail-motion";
 import { cleanActiveWorkText } from "./summary";
 import type { OrcaPendingCard, OrcaPendingSnapshot } from "./notify/hub";
 import type { FingerprintOptions } from "./providers/types";
@@ -70,10 +70,15 @@ export interface RunResult {
   stderr: string;
   /** true when the runner killed the command at its timeout (it may still have done its work). */
   timedOut?: boolean;
+  /** true when the answer was larger than the runner accepts and was dropped. */
+  overflow?: boolean;
 }
 
 /** Runs the Orca CLI with an argv array. Injected so tests never touch the real CLI. */
 export type Runner = (args: string[]) => Promise<RunResult>;
+
+/** Orca did not answer in time. */
+class OrcaTimeoutError extends Error {}
 
 /** Per-command timeout for the Orca CLI. Orca answers locally; 20s covers a cold start. */
 export const ORCA_TIMEOUT_MS = 20_000;
@@ -84,8 +89,36 @@ export function resolveOrcaBin(): string {
   return Bun.which("orca") ?? "/Applications/Orca.app/Contents/Resources/bin/orca";
 }
 
-export function bunRunner(orcaBin: string, timeoutMs = ORCA_TIMEOUT_MS): Runner {
-  return args => runBounded([orcaBin, ...args], timeoutMs);
+/**
+ * The largest answer accepted from the Orca CLI. `worktree ps` has no option to leave fields out and is not
+ * paged: 150 workspaces with 328 agents were 863 KB (5.8 KB each, the largest 95 KB), 82% of the 1 MiB it
+ * used to have. The next largest were `bot work list` (309 KB) and `bot item list` (191 KB for 8 items).
+ * 8 MiB holds about 1,450 such workspaces, ten times as many.
+ */
+export const ORCA_MAX_BYTES = 8 * 1024 * 1024;
+/** The same command's oversized answer is logged this often at most (the poller asks every 10 s). */
+const OVERFLOW_LOG_MS = 60 * 60_000;
+
+export function bunRunner(
+  orcaBin: string,
+  timeoutMs = ORCA_TIMEOUT_MS,
+  opts: { log?: (msg: string) => void; maxBytes?: number } = {},
+): Runner {
+  const maxBytes = opts.maxBytes ?? ORCA_MAX_BYTES;
+  const logged = new Map<string, number>();
+  return async (args) => {
+    const res = await runBounded([orcaBin, ...args], timeoutMs, maxBytes);
+    if (!res.overflow) return res;
+    // Two words name the command; what follows may be an id or the owner's text.
+    const command = args.slice(0, 2).join(" ");
+    const stderr = `answer over ${maxBytes} bytes was dropped`;
+    const last = logged.get(command);
+    if (last === undefined || Date.now() - last >= OVERFLOW_LOG_MS) {
+      logged.set(command, Date.now());
+      opts.log?.(`[orca] ${command}: ${stderr}`);
+    }
+    return { ...res, stderr };
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -395,12 +428,29 @@ function gateProbe(card: Card, events: RawEvent[]): GateProbe | null {
   };
 }
 
+/** Whether Orca's status of an item still waits for the owner. Absent (an older Orca): it is taken to. */
+function waitsOnOwner(status: unknown): boolean {
+  return typeof status !== "string" || !status.trim() || /^needs[-_]you$/.test(status.trim());
+}
+
+/**
+ * Whether the item left needs-you, or was given the ask `asked`, after the event `seen` ("" = after a
+ * history that was still empty). False when the history does not say.
+ */
+function askedAgain(events: readonly RawEvent[], seen: string | undefined, asked: string | undefined): boolean {
+  if (seen === undefined) return false;
+  const at = events.findIndex((ev) => ev.id === seen);
+  if (seen && at < 0) return false;
+  return events.slice(at + 1).some((ev) =>
+    (asked !== undefined && ev.id === asked) || (ev.kind === "status" && /^needs[-_]you$/.test(String(ev.data?.from ?? ""))));
+}
+
 const loadedVersion = new WeakMap<Card, number>();
 export function mapItemToCard(botName: string, item: RawItem, events: RawEvent[] | undefined, register: RegisterMedia): Card {
   const number = Number(item.number);
   // A bot that received a SWIPEDECK answer moves the item to in-progress; Orca never marks
   // that ask answered (no data.answers), so only a needs-you item can have a pending ask.
-  const open = item.status === undefined || /^needs[-_]you$/.test(String(item.status));
+  const open = waitsOnOwner(item.status);
   const pending = open ? findPendingAsk(events) : null;
   const legacy = open ? (item.question ?? undefined) : undefined;
   // Only the current turn's media: attachments from earlier asks stay in the history.
@@ -493,12 +543,23 @@ const SENDER_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 /**
  * 二重表示ガード (double-display guard): after an answer is handed off, the bot still has to move the item
  * to in-progress. Until then Orca keeps listing the same ask, so it is hidden for this long.
- * A new ask (different eventId) or the item leaving needs-you releases it earlier.
+ * A new ask (both have an eventId, and it is another one) or the item leaving needs-you releases it earlier.
  */
 export const SENT_TTL_MS = 15 * 60_000;
 
 /** TTL cache window for read-only active work polling (`GET /api/summary`). */
 export const ACTIVE_WORK_TTL_MS = 12_000;
+
+/**
+ * How long one read of the fleet may answer requests that a poll itself caused (#568), counted from the
+ * moment that read began. Reading 13 bots takes about 1 s; a page asks 350 ms after the event and a summary
+ * at once, and a phone on a slow line adds about 1 s, so 5 s covers them. It is half the poll interval
+ * (SSE_POLL_MS): a later change is found by the next poll, exactly when it was found before.
+ */
+export const FLEET_REUSE_MS = 5_000;
+
+/** After an Orca that refuses two statuses in one list, how long the lists are asked for one by one. */
+const SPLIT_LISTS_MS = 10 * 60_000;
 
 /** Short TTL cache window for `orca bot list --json` (in-flight deduped, invalidated on change/error). */
 export const BOTS_TTL_MS = 8_000;
@@ -530,6 +591,45 @@ function cloneBotStatus(bot: BotStatus): BotStatus {
 
 function botsSignature(bots: readonly BotStatus[]): string {
   return JSON.stringify(bots.map((b) => [b.id, b.name, b.paused]));
+}
+
+/** What is open with one bot: its needs-you list, and the items being worked on. */
+interface BotOpenItems {
+  needsYou: RawItemList;
+  inProgress: RawItem[];
+}
+
+export interface OrcaQueue {
+  bots: BotStatus[];
+  cards: Card[];
+  errors: string[];
+  awaitingBot: number;
+}
+
+/** One complete read of the fleet by the poller. Kept only while nothing was answered since it began. */
+interface FleetRead {
+  /** When it began: nothing in it is older than this. */
+  at: number;
+  /** `readOrder` when it began and when it ended. */
+  began: number;
+  order: number;
+  bots: BotStatus[];
+  open: BotOpenItems[];
+  ps: Map<string, ParsedBotActivity>;
+}
+
+/** An ask answered from here, hidden until the bot is seen to have taken it up. */
+interface SentAsk {
+  eventId: string | null;
+  until: number;
+  /** The epoch it was answered in: a read that began in it (or before) says nothing about what came after. */
+  epoch: number;
+  /** The newest event of the item when it was answered ("" = none yet); undefined when not known. */
+  seen: string | undefined;
+  /** The item was seen out of needs-you since: once it is back there, it asks something new. */
+  left?: boolean;
+  /** Settled by an action on this server: no bot is expected to take it up. */
+  settled?: boolean;
 }
 
 type PendingObserver = (snapshot: OrcaPendingSnapshot) => void;
@@ -570,6 +670,36 @@ export class OrcaAdapter {
     return bot?.id === id ? bot.chatAt : undefined;
   }
 
+  /** Per open chat (Orca session id): its state and last update in the newest fleet probe. */
+  private chatMarks: ReadonlyMap<string, string> = new Map();
+
+  /** Changes whenever Orca reports news in this chat; undefined when the last fleet probe did not list it. */
+  chatMark(chatId: string): string | undefined {
+    return this.chatMarks.get(chatId);
+  }
+
+  /**
+   * Bumped whenever something is answered from here: when the send starts (`claim`) and again when it ends,
+   * however it ends (`release`). A read that began before belongs to an older epoch: it never answers a
+   * later request.
+   */
+  private epoch = 0;
+  /** Counts read starts and ends, so "began after that one had ended" can be told. */
+  private readOrder = 0;
+  /** `readOrder` when a queue read of its own (not from a poll) last began or ended, also a failed one. */
+  private asked = 0;
+  private fleet: FleetRead | null = null;
+  /** The newest queue read and how new it is (`order`), for requests that may share it. */
+  private sharedQueue: { order: number; at: number; result: Promise<OrcaQueue | null> } | null = null;
+  private splitListsUntil = 0;
+
+  /** Forgets every read that could still answer another request: the next one asks Orca. */
+  forgetReads(): void {
+    this.epoch++;
+    this.fleet = null;
+    this.sharedQueue = null;
+  }
+
   /** Queue reads started / applied: an older read that finishes late never overwrites a newer cache. */
   private queueStarted = 0;
   private queueApplied = 0;
@@ -580,9 +710,15 @@ export class OrcaAdapter {
   // A successful local action does not start a bot/watch or age out with the handoff TTL.
   private readonly completed = new Map<string, string>();
   private readonly undelivered = new Map<string, { event?: string; result: ActionResult }>();
-  restoreAction(cardId: string, eventId: string): void { this.completed.set(cardId, eventId); }
+  /** After a restart: an action that ran at `at`, before anything this server has read. */
+  restoreAction(cardId: string, eventId: string, at: number): void { this.settle(cardId, eventId, at, -1); }
+  /** That ask stays hidden for good. The item without any ask id stays hidden as after a send. */
+  private settle(cardId: string, eventId: string, at: number, epoch: number, seen?: string): void {
+    this.completed.set(cardId, eventId);
+    if (eventId) this.sent.set(cardId, { eventId, until: at + this.sentTtlMs, epoch, seen, settled: true });
+  }
   /** card.id -> the ask it answered and until when it stays hidden. */
-  private sent = new Map<string, { eventId: string | null; until: number }>();
+  private sent = new Map<string, SentAsk>();
   /**
    * Told after an answer (decision, multi-select, comment, 分からん) was handed to a bot, also when the
    * hand-off may have gone through (`send_unknown`): the bot's report comes back in its chat.
@@ -651,6 +787,7 @@ export class OrcaAdapter {
 
   /** Immediately drops cached bot list and notifies dependent caches. */
   invalidateBotsCache(): void {
+    this.forgetReads();
     this.botsCacheGen++;
     this.botsCache = null;
     this.botsInFlight = null;
@@ -669,8 +806,8 @@ export class OrcaAdapter {
   }
 
   /** Remembers that this card's current ask was answered (called after a successful send). */
-  markSent(card: Card): void {
-    this.sent.set(card.id, { eventId: card.eventId ?? null, until: this.now() + this.sentTtlMs });
+  markSent(card: Card, seen?: string): void {
+    this.sent.set(card.id, { eventId: card.eventId ?? null, until: this.now() + this.sentTtlMs, epoch: this.epoch, seen });
   }
 
   /** Restores a recent sent guard after server restart while still inside SENT_TTL_MS. */
@@ -679,28 +816,37 @@ export class OrcaAdapter {
     const until = answeredAt + this.sentTtlMs;
     if (this.now() >= until) return;
     const prev = this.sent.get(cardId);
-    if (!prev || until > prev.until) this.sent.set(cardId, { eventId, until });
+    if (!prev || until > prev.until) this.sent.set(cardId, { eventId, until, epoch: -1, seen: undefined });
   }
 
-  /** True while the card's ask was already answered from SWIPEDECK and the guard is still on. */
+  /**
+   * True while the card's ask was already answered from SWIPEDECK and the guard is still on. Only another ask
+   * id is a new ask: a card without one may be the answered item, half way out of needs-you or unreadable.
+   */
   isSuppressed(card: Card): boolean {
-    if (this.completed.has(card.id) && this.completed.get(card.id) === (card.eventId ?? "")) return true;
+    if (this.completed.get(card.id) === (card.eventId ?? "")) return true;
     const s = this.sent.get(card.id);
     if (!s) return false;
-    if (this.now() >= s.until || (card.eventId ?? null) !== s.eventId) {
+    if (this.now() >= s.until || (card.eventId && s.eventId && card.eventId !== s.eventId)) {
       this.sent.delete(card.id);
       return false;
     }
     return true;
   }
 
+  /** Answers whose bot has not been seen to take the item up yet. */
   get awaitingBot(): number {
-    return this.sent.size;
+    let n = 0;
+    for (const s of this.sent.values()) if (!s.left && !s.settled) n++;
+    return n;
   }
 
   private async json<T>(args: string[]): Promise<T> {
     const res = await this.runner(args);
-    if (res.code !== 0) throw new Error(`orca ${args.slice(0, 3).join(" ")} exited ${res.code}: ${res.stderr.trim().slice(0, 300)}`);
+    if (res.code !== 0) {
+      const message = `orca ${args.slice(0, 3).join(" ")} exited ${res.code}: ${res.stderr.trim().slice(0, 300)}`;
+      throw res.timedOut ? new OrcaTimeoutError(message) : new Error(message);
+    }
     return parseJson<T>(res.stdout);
   }
 
@@ -784,6 +930,7 @@ export class OrcaAdapter {
     try {
       const res = await this.json<{ worktrees?: RawWorktreePsRow[] }>(["worktree", "ps", "--json"]);
       if (!Array.isArray(res?.worktrees)) return null;
+      this.chatMarks = chatMarksOf(res.worktrees);
       return parseWorktreePsActivity(res.worktrees);
     } catch {
       return null;
@@ -838,8 +985,8 @@ export class OrcaAdapter {
    * a cursor seen before ends the loop (a cyclic cursor never spins). Items are de-duplicated
    * by number; `counts` come from the first page.
    */
-  async fetchBotNeedsYou(botName: string): Promise<RawItemList> {
-    const first = await this.json<RawItemList>(["bot", "item", "list", "--bot", botName, "--status", "needs-you", "--json"]);
+  async fetchBotNeedsYou(botName: string, status = "needs-you"): Promise<RawItemList> {
+    const first = await this.json<RawItemList>(["bot", "item", "list", "--bot", botName, "--status", status, "--json"]);
     const items: RawItem[] = [];
     const numbers = new Set<number>();
     const add = (list: RawItem[] | undefined) => {
@@ -857,13 +1004,47 @@ export class OrcaAdapter {
     let cursor = first.nextCursor;
     while (typeof cursor === "string" && cursor.length > 0 && !seenCursors.has(cursor)) {
       seenCursors.add(cursor);
-      const page = await this.json<RawItemList>(["bot", "item", "list", "--bot", botName, "--status", "needs-you", "--cursor", cursor, "--json"]);
+      const page = await this.json<RawItemList>(["bot", "item", "list", "--bot", botName, "--status", status, "--cursor", cursor, "--json"]);
       add(page.items);
       cursor = page.nextCursor;
     }
     const out: RawItemList = { items };
     if (first.counts) out.counts = first.counts;
     return out;
+  }
+
+  /**
+   * The needs-you and in-progress items of one bot in one call. An Orca that refuses two statuses in one
+   * list is asked for each, as before.
+   */
+  private async fetchBotOpenItems(botName: string): Promise<BotOpenItems> {
+    let failure: unknown;
+    if (this.now() >= this.splitListsUntil) {
+      try {
+        const both = await this.fetchBotNeedsYou(botName, "needs-you,in-progress");
+        const working = (it: RawItem) => it?.status === "in-progress" || it?.status === "in_progress";
+        const needsYou: RawItemList = { items: (both.items ?? []).filter((it) => !working(it)) };
+        if (both.counts) needsYou.counts = both.counts;
+        return { needsYou, inProgress: (both.items ?? []).filter(working) };
+      } catch (e) {
+        // Asking a CLI that hung once more would only double the wait.
+        if (e instanceof OrcaTimeoutError) throw e;
+        failure = e;
+      }
+    }
+    const needsYou = await this.fetchBotNeedsYou(botName);
+    if (failure) this.splitListsUntil = this.now() + SPLIT_LISTS_MS;
+    return { needsYou, inProgress: await this.fetchBotInProgress(botName) };
+  }
+
+  /** First page of the items a bot is working on; empty when Orca cannot say. */
+  private async fetchBotInProgress(botName: string): Promise<RawItem[]> {
+    try {
+      const list = await this.json<RawItemList>(["bot", "item", "list", "--bot", botName, "--status", "in-progress", "--json"]);
+      return list.items ?? [];
+    } catch {
+      return [];
+    }
   }
 
   /**
@@ -888,34 +1069,76 @@ export class OrcaAdapter {
     return out;
   }
 
-  async fetchQueue(): Promise<{ bots: BotStatus[]; cards: Card[]; errors: string[]; awaitingBot: number }> {
+  /**
+   * The owner's cards, read from Orca now. `reuse` is for a request that a poll caused, never for one the
+   * owner made: it may be answered from that poll, or from a queue read since, for FLEET_REUSE_MS and only
+   * while nothing was answered from here meanwhile. It never goes back behind what a later read has shown.
+   */
+  async fetchQueue(opts: { reuse?: boolean } = {}): Promise<OrcaQueue> {
+    const epoch = this.epoch;
+    const recent = (at: number) => this.now() - at < FLEET_REUSE_MS;
+    let fleet = opts.reuse && this.fleet && recent(this.fleet.at) ? this.fleet : null;
+    const shared = this.sharedQueue;
+    // Only a read as new as the poll that announced the change: an older one may lack that change.
+    if (fleet && shared && shared.order >= fleet.order && recent(shared.at)) {
+      const q = await shared.result;
+      return q && epoch === this.epoch ? this.queueView(q) : this.fetchQueue();
+    }
+    // A read of its own since the poll began, and not one to share (it failed in part, or overlapped the
+    // poll): the screen may already show something newer than the poll, so Orca is asked again.
+    if (fleet && this.asked > fleet.began) fleet = null;
+    const own = !fleet;
+    const order = fleet ? fleet.order : (this.asked = ++this.readOrder);
+    const read = this.readQueue(fleet).finally(() => {
+      if (own) this.asked = ++this.readOrder;
+    });
+    const entry = {
+      order,
+      at: fleet ? fleet.at : this.now(),
+      // A read with a failed part is not shared: the next request tries again, as before.
+      result: read.then((q) => (q.errors.length ? null : q), () => null),
+    };
+    this.sharedQueue = entry;
+    void entry.result.then((q) => {
+      if (!q && this.sharedQueue === entry) this.sharedQueue = null;
+    });
+    return this.queueView(await read);
+  }
+
+  /** One reader's copy of a queue read, without the cards answered since. */
+  private queueView(q: OrcaQueue): OrcaQueue {
+    return { bots: q.bots.map(cloneBotStatus), cards: q.cards.filter((c) => !this.isSuppressed(c)), errors: q.errors, awaitingBot: this.awaitingBot };
+  }
+
+  private async readQueue(fleet: FleetRead | null): Promise<OrcaQueue> {
     const gen = ++this.queueStarted;
-    const bots = await this.fetchBots({ bypassCache: true });
+    const epoch = this.epoch;
+    const bots = fleet ? fleet.bots.map(cloneBotStatus) : await this.fetchBots({ bypassCache: true });
     const listed = new Set<string>();
     // Stage 1: every bot's needs-you list + single fleet-wide `worktree ps` inside one bounded pool (<= QUEUE_CONCURRENCY).
     type Stage1Task = { kind: "list"; bot: BotStatus } | { kind: "ps" };
-    const stage1Tasks: Stage1Task[] = [...bots.map((bot) => ({ kind: "list" as const, bot })), { kind: "ps" }];
-    let psMap: Map<string, ParsedBotActivity> | null = null;
+    const stage1Tasks: Stage1Task[] = fleet ? [] : [...bots.map((bot) => ({ kind: "list" as const, bot })), { kind: "ps" }];
+    let psMap: Map<string, ParsedBotActivity> | null = fleet?.ps ?? null;
     const stage1Results = await mapBounded(stage1Tasks, QUEUE_CONCURRENCY, async (task) => {
       if (task.kind === "ps") {
         psMap = await this.fetchWorktreePsSafe();
         return null;
       }
       try {
-        return { ok: true as const, list: await this.fetchBotNeedsYou(task.bot.name) };
+        return { ok: true as const, open: await this.fetchBotOpenItems(task.bot.name) };
       } catch (e) {
         return { ok: false as const, error: `${task.bot.name}: ${(e as Error).message}` };
       }
     });
-    const lists = stage1Results.slice(0, bots.length) as Array<
-      { ok: true; list: RawItemList } | { ok: false; error: string }
+    const lists = (fleet ? fleet.open.map((open) => ({ ok: true as const, open })) : stage1Results.slice(0, bots.length)) as Array<
+      { ok: true; open: BotOpenItems } | { ok: false; error: string }
     >;
     // Stage 2: every item show + per-active-bot `bot work list` enrichment inside one bounded pool (<= QUEUE_CONCURRENCY).
     const jobs: Array<{ bot: BotStatus; botIndex: number; it: RawItem; n: number }> = [];
     lists.forEach((res, botIndex) => {
       const bot = bots[botIndex]!;
       if (!res.ok) return;
-      const list = res.list;
+      const list = res.open.needsYou;
       bot.needsYou = Number(list.counts?.needs_you ?? list.items?.length ?? 0);
       bot.inProgress = Number(list.counts?.in_progress ?? 0);
       bot.led = ledFor(bot);
@@ -948,15 +1171,25 @@ export class OrcaAdapter {
       try {
         const shown = await this.fetchItemWithEvents(n);
         const card = mapItemToCard(bot.name, shown.item ?? it, shown.events, this.register);
-        return { card, error: null as string | null, probe: this.gate ? gateProbe(card, shown.events ?? []) : null };
+        const waits = waitsOnOwner(shown.item?.status);
+        return { card, error: null as string | null, shown, waits, probe: this.gate && waits ? gateProbe(card, shown.events ?? []) : null };
       } catch (e) {
-        return { card: mapItemToCard(bot.name, it, [], this.register), error: `${bot.name}#${n}: ${(e as Error).message}` };
+        return { card: mapItemToCard(bot.name, it, [], this.register), waits: true, error: `${bot.name}#${n}: ${(e as Error).message}` };
       }
     });
-    const shownItems = stage2Results.slice(0, jobs.length) as Array<{ card: Card; error: string | null; probe?: GateProbe | null }>;
-    // Questions held back by the gate are not waiting on the owner, so they leave the bot's count too.
+    const shownItems = stage2Results.slice(0, jobs.length) as Array<{ card: Card; error: string | null; waits: boolean; shown?: RawItemShow; probe?: GateProbe | null }>;
+    const newest = gen > this.queueApplied;
+    // The list is older than the item itself (by up to FLEET_REUSE_MS): what left needs-you in between is no
+    // card any more, and neither is a question held back by the gate. Both leave the bot's count too.
     const held = new Set<string>();
     for (const [j, r] of shownItems.entries()) {
+      if (r.shown && newest) this.followSent(r.card, r.shown, r.waits, epoch);
+      if (!r.waits) {
+        held.add(r.card.id);
+        const bot = jobs[j]!.bot;
+        bot.needsYou = Math.max(0, bot.needsYou - 1);
+        continue;
+      }
       if (!r.probe) continue;
       // A read a newer one has already overtaken must not spend an item's bounce on an old question.
       if (gen <= this.queueApplied && !this.gate?.knows(r.probe.ask)) continue;
@@ -969,7 +1202,8 @@ export class OrcaAdapter {
       this.applyBotActivity(bot, psMap, workListMap.get(bot.name) ?? null);
     }
     // Keep the list/worker snapshot independent of the active item cache's expiration.
-    const fleet = bots.map(cloneBotStatus);
+    const snapshot = bots.map(cloneBotStatus);
+    this.keepActiveWork(bots, lists.map((l) => (l.ok ? l.open.inProgress : [])));
     await this.includeActiveWork(bots);
     // Deterministic order: per bot (in `bots` order) its list error, or its item errors in list order.
     const all: Card[] = shownItems.map((r) => r.card);
@@ -983,9 +1217,9 @@ export class OrcaAdapter {
         if (job.botIndex === botIndex && shownItems[j]!.error) errors.push(shownItems[j]!.error!);
       });
     });
-    // The guard is released once the bot moved the item out of needs-you (listed, absent).
+    // The guard is released once the bot moved the item out of needs-you (listed, absent). An item the list
+    // still names keeps it: the next read may use the same list and fail to open the item.
     const present = new Set(all.map((c) => c.id));
-    const newest = gen > this.queueApplied;
     if (newest) {
       this.queueApplied = gen;
       for (const id of [...this.sent.keys()]) {
@@ -1004,12 +1238,23 @@ export class OrcaAdapter {
         });
       this.cards = new Map(shown.map((c) => [c.id, c]));
       // Reuse the fleet probe for /api/bots without extending the bot list's lifetime.
-      if (this.botsCache?.signature === botsSignature(bots)) this.botsCache.bots = fleet;
+      if (this.botsCache?.signature === botsSignature(bots)) this.botsCache.bots = snapshot;
       if (routesChanged) this.notifyBotsInvalidated();
-      return { bots, cards: shown, errors, awaitingBot: this.sent.size };
+      return { bots, cards: shown, errors, awaitingBot: this.awaitingBot };
     }
     // A newer read already applied: answer with that fresher cache instead of this stale snapshot.
-    return { bots, cards: [...this.cards.values()].filter((c) => !this.isSuppressed(c)), errors, awaitingBot: this.sent.size };
+    return { bots, cards: [...this.cards.values()].filter((c) => !this.isSuppressed(c)), errors, awaitingBot: this.awaitingBot };
+  }
+
+  /**
+   * What one opened item tells about the answer sent to it. Released: it is back in needs-you after it was
+   * seen to leave, or its own history says that it left or was asked again without another ask id to tell by.
+   */
+  private followSent(card: Card, shown: RawItemShow, waits: boolean, epoch: number): void {
+    const s = this.sent.get(card.id);
+    if (!s || epoch <= s.epoch) return;
+    if (!waits) s.left = true;
+    else if (s.left || (!(card.eventId && s.eventId) && askedAgain(shown.events ?? [], s.seen, card.eventId))) this.sent.delete(card.id);
   }
 
   /** Applies the gate to one freshly read card. True: keep it off the owner's screen. */
@@ -1071,39 +1316,46 @@ export class OrcaAdapter {
     return entry.result.finally(() => { entry.expiresAt = this.now() + this.activeWorkTtlMs; });
   }
 
+  /** The in-progress items a fleet read brought along stand in for a read of their own. */
+  private keepActiveWork(bots: BotStatus[], inProgress: RawItem[][]): void {
+    const items = bots.flatMap((bot, i) => (bot.paused ? [] : this.activeWorkOf(bot, inProgress[i]!)));
+    this.activeWorkCache = { signature: botsSignature(bots), result: Promise.resolve(items), expiresAt: this.now() + this.activeWorkTtlMs };
+  }
+
   private async readActiveWork(bots: BotStatus[]): Promise<SummaryActiveWork[]> {
     const activeBots = bots.filter((b) => !b.paused);
-    const perBot = await mapBounded(activeBots, QUEUE_CONCURRENCY, async (bot) => {
-      try {
-        const list = await this.json<RawItemList>(["bot", "item", "list", "--bot", bot.name, "--status", "in-progress", "--json"]);
-        const out: SummaryActiveWork[] = [];
-        for (const it of list.items ?? []) {
-          if (it.status && it.status !== "in-progress" && it.status !== "in_progress") continue;
-          const updatedAt = typeof it.updatedAt === "string" ? Date.parse(it.updatedAt) : it.updatedAt;
-          const observation = this.observedActivity.get(bot.name);
-          if (observation?.id === bot.id) observation.itemAt = latestActivityAt(observation.itemAt, updatedAt);
-          const n = Number(it?.number);
-          const title = cleanActiveWorkText(String(it?.title ?? (Number.isInteger(n) && n > 0 ? `#${n}` : "Working")), 140);
-          const rawDetail = typeof it?.description === "string" && it.description.trim()
-            ? it.description
-            : typeof it?.chat?.title === "string" && it.chat.title.trim()
-              ? it.chat.title
-              : "";
-          const detail = rawDetail ? cleanActiveWorkText(rawDetail, 120) : "";
-          out.push({
-            bot: bot.name,
-            ...(Number.isInteger(n) && n > 0 ? { itemNumber: n } : {}),
-            title: title || `#${n}`,
-            status: "in_progress",
-            ...(detail ? { detail } : {}),
-          });
-        }
-        return out;
-      } catch {
-        return [];
-      }
-    });
+    const perBot = await mapBounded(activeBots, QUEUE_CONCURRENCY, async (bot) => this.activeWorkOf(bot, await this.fetchBotInProgress(bot.name)));
     return perBot.flat();
+  }
+
+  private activeWorkOf(bot: BotStatus, items: RawItem[]): SummaryActiveWork[] {
+    try {
+      const out: SummaryActiveWork[] = [];
+      for (const it of items) {
+        if (it.status && it.status !== "in-progress" && it.status !== "in_progress") continue;
+        const updatedAt = typeof it.updatedAt === "string" ? Date.parse(it.updatedAt) : it.updatedAt;
+        const observation = this.observedActivity.get(bot.name);
+        if (observation?.id === bot.id) observation.itemAt = latestActivityAt(observation.itemAt, updatedAt);
+        const n = Number(it?.number);
+        const title = cleanActiveWorkText(String(it?.title ?? (Number.isInteger(n) && n > 0 ? `#${n}` : "Working")), 140);
+        const rawDetail = typeof it?.description === "string" && it.description.trim()
+          ? it.description
+          : typeof it?.chat?.title === "string" && it.chat.title.trim()
+            ? it.chat.title
+            : "";
+        const detail = rawDetail ? cleanActiveWorkText(rawDetail, 120) : "";
+        out.push({
+          bot: bot.name,
+          ...(Number.isInteger(n) && n > 0 ? { itemNumber: n } : {}),
+          title: title || `#${n}`,
+          status: "in_progress",
+          ...(detail ? { detail } : {}),
+        });
+      }
+      return out;
+    } catch {
+      return [];
+    }
   }
 
   private async includeActiveWork(bots: BotStatus[]): Promise<void> {
@@ -1157,7 +1409,7 @@ export class OrcaAdapter {
       const shown = await this.fetchItemWithEvents(n);
       const detail = shown.item ?? item;
       const events = shown.events ?? [];
-      const open = !detail.status || /^needs[-_]you$/.test(detail.status);
+      const open = waitsOnOwner(detail.status);
       const pending = findPendingAsk(events);
       const answered = !pending && events.some((e) => e.data?.ask?.questions?.length);
       const card: OrcaPendingCard | null =
@@ -1198,7 +1450,8 @@ export class OrcaAdapter {
     if (fresh.length) {
       for (const ask of fresh) this.gateProbed.add(ask);
       try {
-        await this.fetchQueue();
+        // The poll this belongs to has just read the lists: only the questions themselves are read.
+        await this.fetchQueue({ reuse: true });
       } catch {
         /* the next poll notifies as if there were no gate */
       }
@@ -1226,18 +1479,25 @@ export class OrcaAdapter {
     const observe = this.onPendingCards;
     const pending = new Map<string, OrcaPendingCard[] | null>();
     const nextHistory = new Map<string, PendingHistoryKey>();
+    const epoch = this.epoch;
+    const at = this.now();
+    const began = ++this.readOrder;
     const bots = await this.fetchBots({ bypassCache: true });
+    const open: Array<BotOpenItems | null> = bots.map(() => null);
     type FpTask = { kind: "list"; bot: BotStatus } | { kind: "ps" };
     const tasks: FpTask[] = [...bots.map((bot) => ({ kind: "list" as const, bot })), ...(light ? [] : [{ kind: "ps" as const }])];
     let psMap: Map<string, ParsedBotActivity> | null = null;
-    const raw = await mapBounded(tasks, QUEUE_CONCURRENCY, async (task) => {
+    const raw = await mapBounded(tasks, QUEUE_CONCURRENCY, async (task, i) => {
       if (task.kind === "ps") {
         psMap = await this.fetchWorktreePsSafe();
         return null;
       }
       const b = task.bot;
       try {
-        const list = await this.fetchBotNeedsYou(b.name);
+        // Nobody looks at the work in progress during a background poll, so it is not asked for.
+        const items = light ? { needsYou: await this.fetchBotNeedsYou(b.name), inProgress: [] } : await this.fetchBotOpenItems(b.name);
+        open[i] = items;
+        const list = items.needsYou;
         if (observe) {
           // A failed notification lookup must not turn a valid stream fingerprint into a failure.
           try {
@@ -1252,6 +1512,10 @@ export class OrcaAdapter {
         return [b.name, "error"];
       }
     });
+    // Kept for the requests this poll causes: only a whole read, and none that an answer has overtaken.
+    this.fleet = !light && psMap && open.every((o) => o !== null) && epoch === this.epoch
+      ? { at, began, order: ++this.readOrder, bots: bots.map(cloneBotStatus), open: open as BotOpenItems[], ps: psMap }
+      : null;
     // Reported only when the observer did not change meanwhile (a stale snapshot never reaches a new hub).
     if (observe && this.onPendingCards === observe) {
       // Keep cached lookups of bots that failed this time, so a recovery does not re-read every item.
@@ -1285,8 +1549,9 @@ export class OrcaAdapter {
       }
       this.activitySignature = activity;
     }
-    // Some CLI versions omit in_progress counts on needs-you lists. Expiry of the shared
-    // snapshot must still let an open rail see those items start and stop.
+    // Some CLI versions omit in_progress counts on needs-you lists: the items themselves let an open
+    // rail see work start and stop.
+    this.keepActiveWork(bots, open.map((o) => o?.inProgress ?? []));
     const activeItems = (await this.activeWorkFor(bots)).map((item) => [item.bot, item.itemNumber]);
     return createHash("sha256").update(JSON.stringify([parts, motionParts, activeItems, ...gatePart])).digest("hex").slice(0, 32);
   }
@@ -1378,6 +1643,12 @@ export class OrcaAdapter {
     }
   }
 
+  /** Frees the in-flight slot. Whatever was read while the answer was on its way is out of date. */
+  private release(card: Card): void {
+    this.inflight.delete(card.id);
+    this.forgetReads();
+  }
+
   /**
    * Claims the in-flight slot for a card. Must be called synchronously right after `validate()` so
    * two concurrent requests can never both pass (no await between the check and the add).
@@ -1387,14 +1658,16 @@ export class OrcaAdapter {
       throw new DispatchError("already_sending", "an answer for this card is already being sent", 409);
     }
     this.inflight.add(card.id);
+    this.forgetReads();
   }
 
   /**
    * Re-reads the item right before a LIVE send. A definitive stale state (the item left needs-you,
    * changed owner, or its pending ask moved on) evicts the card and refuses with 409 `stale_target`;
    * a CLI failure is transient and surfaces as a non-409 error (nothing is sent either way).
+   * Returns the item's newest event id ("" when it has none): what comes after it came after the answer.
    */
-  private async assertLive(card: Card): Promise<void> {
+  private async assertLive(card: Card): Promise<string> {
     let shown: RawItemShow;
     try {
       shown = await this.fetchItemWithEvents(card.itemNumber);
@@ -1403,7 +1676,7 @@ export class OrcaAdapter {
     }
     const item = shown.item;
     const status = item?.status;
-    const open = !!item && (status === undefined || /^needs[-_]you$/.test(String(status)));
+    const open = !!item && waitsOnOwner(status);
     const owner = item?.owner?.name;
     let stale = !open || (typeof owner === "string" && owner.length > 0 && owner !== card.botName);
     if (!stale) {
@@ -1420,6 +1693,7 @@ export class OrcaAdapter {
       this.cards.delete(card.id);
       throw new DispatchError("stale_target", "the item is no longer waiting on this question; refresh first", 409);
     }
+    return shown.events?.at(-1)?.id ?? "";
   }
 
   private answerSent(card: Card, meta?: { handling?: ResolutionHandling; payloadBytes?: number }): void {
@@ -1443,7 +1717,7 @@ export class OrcaAdapter {
     // always "action_required" and chatUnread watching remains active.
     const handling: ResolutionHandling = "action_required";
     try {
-      await this.assertLive(card);
+      const seen = await this.assertLive(card);
       try {
         await this.beforeAnswerSend?.(card);
       } catch {
@@ -1454,17 +1728,17 @@ export class OrcaAdapter {
       } catch (e) {
         // Possibly delivered: guard the card like a sent one so a re-answer cannot deliver twice.
         if (e instanceof DispatchError && e.code === "send_unknown") {
-          this.markSent(card);
+          this.markSent(card, seen);
           this.cards.delete(card.id);
           this.answerSent(card, { handling, payloadBytes });
         }
         throw e;
       }
-      this.markSent(card);
+      this.markSent(card, seen);
       this.cards.delete(card.id);
       this.answerSent(card, { handling, payloadBytes });
     } finally {
-      this.inflight.delete(card.id);
+      this.release(card);
     }
   }
 
@@ -1484,24 +1758,25 @@ export class OrcaAdapter {
     try {
       built = buildDecisionMessage(card, p, note, { attachments });
     } catch (e) {
-      this.inflight.delete(card.id);
+      this.release(card);
       throw e;
     }
     const files = attachments
       .map((a) => a.realPath)
       .filter((fp): fp is string => typeof fp === "string" && fp.length > 0);
     let result: PlannedResult | undefined;
+    let seen: string | undefined;
     try {
       const { plan } = built;
       if (plan && "wakeTriggered" in plan) {
         result = plan;
-        if (!result.wakeTriggered) await this.assertLive(card);
+        if (!result.wakeTriggered) seen = await this.assertLive(card);
       } else if (plan) {
         // A failed handoff can be retried. A mutation with an uncertain result cannot.
         const previous = this.undelivered.get(card.id);
         if (previous && previous.event === card.eventId) result = previous.result;
         else {
-          await this.assertLive(card);
+          seen = await this.assertLive(card);
           result = await executeAction(plan, this.actionRunners, {
             itemId: card.itemNumber, expectedVersion: loadedVersion.get(card), held: built.held,
           });
@@ -1509,13 +1784,13 @@ export class OrcaAdapter {
         }
       }
       if (result && !result.wakeTriggered) {
-        this.restoreAction(card.id, card.eventId ?? "");
+        this.settle(card.id, card.eventId ?? "", this.now(), this.epoch, seen);
         this.cards.delete(card.id);
-        this.inflight.delete(card.id);
+        this.release(card);
         return { ok: true, sent: true, sandbox: false, ...result, message: "Answer saved" };
       }
     } catch (e) {
-      this.inflight.delete(card.id);
+      this.release(card);
       throw e;
     }
     const outcome = result?.actionOutcome;
@@ -1538,7 +1813,7 @@ export class OrcaAdapter {
     try {
       msg = formatClarifyMessage(card, request);
     } catch (e) {
-      this.inflight.delete(card.id);
+      this.release(card);
       throw e;
     }
     await this.deliverClaimed(card, msg.subject, msg.body);
@@ -1565,7 +1840,7 @@ export class OrcaAdapter {
         attachments,
       });
     } catch (e) {
-      this.inflight.delete(card.id);
+      this.release(card);
       throw e;
     }
     const files = attachments

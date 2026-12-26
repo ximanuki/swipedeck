@@ -1,5 +1,6 @@
 // #414 quote reply: long-press menu, reply bar, quote frame, select mode and keyboard paths.
 // Real server and UI; Orca is an in-memory runner only (SWIPEDECK_ORCA_BIN points nowhere).
+import "../isolate-data-dir";
 process.env.TZ = "Asia/Tokyo";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -20,10 +21,9 @@ const chrome = [
   process.env.SWIPEDECK_CHROME, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   "/Applications/Chromium.app/Contents/MacOS/Chromium", Bun.which("chromium"), Bun.which("google-chrome"),
 ].find((p): p is string => !!p && existsSync(p));
-assert(chrome, "Set SWIPEDECK_CHROME to a local Chrome or Chromium executable");
+assert(chrome, "Chrome/Chromium not found. After the script or 'bun run test:e2e --', pass --SWIPEDECK_CHROME=/path/to/chrome");
 const tmp = realpathSync(mkdtempSync(join(tmpdir(), "chat-quote-reply-")));
 process.env.SWIPEDECK_DATA_DIR = tmp;
-process.env.SWIPEDECK_ORCA_BIN = "/nonexistent-orca";
 
 const digest = (...parts: string[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32);
 const agent = "Azara";

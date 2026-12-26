@@ -12,7 +12,7 @@ import { createApp } from "../../src/server/index";
 import { buildAllowedHosts, buildMediaPolicy, CSRF_HEADER } from "../../src/server/security";
 import { ALL_AGENT_TOKEN_SCOPES } from "../../src/shared/agent-tokens";
 
-const HOST = "127.0.0.1:4177";
+const HOST = "agent-access.test";
 const ORIGIN = `http://${HOST}`;
 const CSRF = "u7-access-csrf-".padEnd(44, "c");
 const LEGACY = "u7-access-legacy-".padEnd(44, "l");
@@ -52,7 +52,7 @@ function setup() {
     agentTokensPath: join(dir, "agent-tokens.json"),
     agentTokensEnv: {},
     chatAttachmentsDir: join(dir, "chat-attachments"),
-    allowedHosts: buildAllowedHosts(""),
+    allowedHosts: buildAllowedHosts(HOST),
     mediaPolicy: buildMediaPolicy({ roots: [dir] }),
     log: () => {},
   });
@@ -260,6 +260,22 @@ test("a card id: 403 for another agent's card, 404 for one that does not exist, 
 });
 
 describe("clarify records with a per-agent token", () => {
+  test("a secondary reason matches only the caller's records before counting and limiting", async () => {
+    const t = setup();
+    const [forge, atlas] = [t.issue("Forge"), t.issue("Atlas")];
+    for (const token of [forge, atlas]) {
+      const a = await t.ask(token);
+      const r = await t.call(null, "POST", "/api/clarify", {
+        cardId: a.cardId, botName: a.agent, itemNumber: a.itemNumber, mode: "live", confirmLive: true,
+        reason: "visual", reasons: ["visual", "dense"], visualStyle: "video", unknownTerms: [],
+      });
+      expect(r.status).toBe(200);
+    }
+    const r = await t.call(forge, "GET", `${EVENTS}?status=open&reason=dense&limit=1`);
+    expect([r.status, r.json.total, r.json.events]).toEqual([200, 1, [t.records()[0]]]);
+    expect(r.text).not.toContain("Atlas");
+  });
+
   test("list, filters, count and limit see only the caller's own records", async () => {
     const t = setup();
     const [forge, atlas] = [t.issue("Forge"), t.issue("Atlas")];

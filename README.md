@@ -10,6 +10,8 @@ SwipeDuck brings approval prompts and questions from **Claude Code, Codex, Curso
 
 On your phone, follow the arrows on a card and swipe up, down, left, or right. **One swipe answers even a four-way question.** On desktop, browse the queue alongside the original request and answer with the keyboard.
 
+![SwipeDuck tour showing a media preview, a swipe, multiple Clarify reasons, Undo, Chat, and a theme change](public/brand/feature-tour-en.webp)
+
 ## Features
 
 - **Claude Code approvals** — Forward Bash, Write, and Edit prompts to your phone with `swipedeck hook claude`. Risky actions such as `rm -rf`, `git push --force`, and writes to `.env` trigger a red button that you must hold for 0.65 seconds. SwipeDuck masks secrets such as tokens and keys with `<REDACTED>`. Run `bun src/cli.ts hook snippet claude` to print the configuration JSON.
@@ -18,6 +20,12 @@ On your phone, follow the arrows on a card and swipe up, down, left, or right. *
 - **Media review** — Open images, video, audio, and PDFs from a card. Enter native fullscreen, rotate video by 90°, tap to toggle the top and bottom toolbars, or drag a before-and-after slider across two images.
 - **15 designs and 65 palettes** — Customize colors, background photos, type, logos, motion, and sounds for each theme.
 - **Android source** — The WebView wrapper in `android/` includes native voice input. You can build it from source. There’s no official prebuilt signed APK yet.
+
+### Decide or ask for more detail
+
+Swipe toward an answer to queue it. If you need more information, open **Clarify** and pick any combination of nine reasons. For example, ask for a shorter comparison and a fact check in one request. Review the instructions, add an optional note, and send them together. **Show me** lets you choose a visual format. **What do you think?** asks the agent to reply in Chat first.
+
+![A design review card next to the nine Clarify tiles with two reasons selected](public/brand/feature-card-workflow-en.png)
 
 ## Try the demo
 
@@ -41,6 +49,10 @@ The first question asks which mobile headline to use on desktop.
 All questions and replies are samples. The demo never sends answers or notes to live agents. Reloading clears the answer history and glossary. The [local demo](#local-demo) uses a separate set of eight sample cards for development and testing.
 
 ### Reply or ask a follow-up
+
+![An attachment in the viewer, a chat with DesignBot, and the Undo countdown after a swipe](public/brand/feature-card-media-en.png)
+
+Use **Undo** during the eight-second countdown to take back an ordinary answer. **Send now** skips the countdown. Once sent, an answer cannot be recalled.
 
 - **Comment** answers the current question. For example, “Leave the dependency update for later and just fix the type errors.” You can attach images, PDFs, and text files.
 - **Chat** leaves the question pending. Tap **Chat** in the dock or an agent’s avatar or name to ask, “Can I see the diff first?” The icon flashes when a reply arrives. You can start conversations with Orca bots and HTTP Inbox agents that have registered a receiving channel. See [how messaging, attachments, and caching work for each connection](docs/AGENT-MESSAGES.md).
@@ -162,12 +174,18 @@ Every endpoint below requires the inbox header `Authorization: Bearer <token>`.
 
 - `GET /api/inbox/lexicon/sync-status` reports whether sync is enabled, running, or queued to run again, along with the last result and counts of errors and conflicts.
 - `GET /api/inbox/lexicon` reads the glossary. Use `POST /api/inbox/lexicon` (MCP `add_lexicon_word`) to add one new term and definition at the owner’s request. Existing terms stay unchanged. Use `PATCH /api/inbox/lexicon` to fill in pending definitions.
-- `GET /api/inbox/clarify-events?status=open&reason=context&limit=50` returns `enabled`, `events` ordered newest first, and the filtered `total`. All filters are optional. The `reason` can be `term`, `consequence`, `context`, or `visual`. The limit defaults to 50 and accepts 1–200. An individual agent token only returns records addressed to that agent.
+- `GET /api/inbox/clarify-events?status=open&reason=context&limit=50` returns `enabled`, `events` ordered newest first, and the filtered `total`. All filters are optional. The `reason` filter matches any entry in a record’s `reasons` array. It accepts `term`, `visual`, `dense`, `access`, `consequence`, `verify`, `discuss`, `remix`, `reframe`, and the legacy value `context`. The limit defaults to 50 and accepts 1–200. An individual agent token only returns records addressed to that agent.
 - `PATCH /api/inbox/clarify-events/:id` accepts JSON such as `{"status":"promoted","promotedRecordPath":"records/example.md"}` to record where you copied a resolution. Use `open`, `promoted`, or `dismissed` for `status`. The optional relative path accepts only ASCII letters, digits, `.`, `_`, `-`, and `/`. It disallows `..`, empty segments, and standalone `.` segments. An individual token receives `404` for another agent’s record.
 
 </details>
 
 ## Developer resources
+
+### Queue updates and caching
+
+With Orca connected, each ten-second poll reads pending and active items in one call per bot. The page can reuse that result for five seconds when a poll triggers a queue update. A manual refresh requests a fresh list, and sending an answer invalidates earlier reads.
+
+SwipeDuck uses gzip for eligible text files and list responses when the client requests it. Unchanged build files can return `304`. Attachments and live events bypass compression. See the [request and caching details](docs/REFERENCE.md#security-summary).
 
 [CLI and API reference](docs/REFERENCE.md) · [Integrations](docs/INTEGRATIONS.md) · [Codex follow-up (Japanese)](docs/CODEX.md) · [Security](SECURITY.md) · [Release checks](docs/RELEASE.md)
 

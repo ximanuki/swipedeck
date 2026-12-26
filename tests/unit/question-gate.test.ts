@@ -302,7 +302,7 @@ function orcaWorld(opts: { sendFails?: boolean } = {}) {
     const cmd = args.slice(0, 3).join(" ");
     if (cmd.startsWith("bot list")) return ok({ bots: [{ id: "b1", name: "DemoBot", paused: false }] });
     if (cmd === "bot item list") {
-      return ok(args.includes("needs-you") ? { items: [item], counts: { needs_you: 1, in_progress: 0 } } : { items: [] });
+      return ok(args.join(" ").includes("needs-you") ? { items: [item], counts: { needs_you: 1, in_progress: 0 } } : { items: [] });
     }
     if (cmd === "bot item show") return ok({ item, events: world.events });
     if (cmd === "worktree ps --json") return ok({ worktrees: [] });

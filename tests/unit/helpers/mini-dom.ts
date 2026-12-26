@@ -66,6 +66,9 @@ export class MiniNode {
   get nodeType(): number {
     return this instanceof MiniText ? 3 : this instanceof MiniElement ? 1 : 9;
   }
+  get firstChild(): MiniNode | null {
+    return this.childNodes[0] ?? null;
+  }
   get nextSibling(): MiniNode | null {
     const siblings = this.parentNode?.childNodes ?? [];
     return siblings[siblings.indexOf(this) + 1] ?? null;

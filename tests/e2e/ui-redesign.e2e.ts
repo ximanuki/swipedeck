@@ -17,6 +17,7 @@ import { join, resolve } from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { encodePng } from "../../scripts/build";
 import { designs } from "../../src/client/surfaces";
+import { bothLists } from "../fixtures/both-lists";
 import { BotAvatars } from "../../src/server/bot-avatars";
 import { startServer } from "../../src/server/index";
 import type { Runner } from "../../src/server/orca-adapter";
@@ -44,7 +45,7 @@ function chromePath(): string {
     Bun.which("chrome"),
   ];
   const found = candidates.find((c) => c && existsSync(c));
-  if (!found) throw new Error("Chrome/Chromium executable not found; set SWIPEDECK_CHROME.");
+  if (!found) throw new Error("Chrome/Chromium not found. After the script or 'bun run test:e2e --', pass --SWIPEDECK_CHROME=/path/to/chrome");
   return found;
 }
 
@@ -617,7 +618,7 @@ async function run(): Promise<void> {
     host: "127.0.0.1",
     port: 0,
     providers: "all",
-    runner: makeFakeOrca(slides),
+    runner: bothLists(makeFakeOrca(slides)),
     liveEnabled: true,
     ssePollMs: 10_000,
     mediaPolicy: buildMediaPolicy({ roots: [tmp] }),

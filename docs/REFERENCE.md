@@ -63,7 +63,7 @@ Color scheme, light/dark tone, **JA / EN language**, text density, sound/haptics
   - **Answer History (`GET /api/history`):** Review recent decisions, clarifies, comments, and cancellations across Orca and Inbox from **Settings** or the **Queue Zero** screen (`history.json`, bounded to 500 records, `0600`). The media of the newest 10 answered questions overall **or** the newest 3 per bot (union; pictures, video, audio, PDF) stays viewable as thumbnails that open the card's fullscreen viewer; older media is deleted and the row says so (`SWIPEDECK_HISTORY_MEDIA_KEEP_GLOBAL`, `SWIPEDECK_HISTORY_MEDIA_KEEP`; bounded by 200 MiB total and 500 entries).
   - **Settings live status, 1-tap Test Card & JA/EN toggle:** Inspect live status for `Orca`, `汎用受信箱 / Inbox`, and SSE (`ライブ接続中 / Live`), dispatch a harmless sample card via `POST /api/test-card`, and toggle **日本語 / English** live without reloading.
 - **Lower Thumb-Zone Controls & Clarify Voice Input**
-  - **分からん / Unclear (Clarify):** Send structured feedback (`言葉が分からない` / `結果が分からない` / `背景が見えない` / `実物を見たい`) with optional **Web Speech API voice dictation** (automatically matched to the active JA/EN UI locale) and grow your owner glossary (`lexicon.md`).
+  - **分からん / Unclear (Clarify):** Send structured feedback — one or more reasons (`term`, `visual`, `dense`, `access`, `consequence`, `verify`, `discuss`, `remix`, `reframe`), and for `visual` how to show it. The agent gets one fix-it step per picked reason; `discuss` asks it to reply in chat first — with optional **Web Speech API voice dictation** (automatically matched to the active JA/EN UI locale) and grow your owner glossary (`lexicon.md`).
   - **コメント / Comment Drawer:** Attach a memo (`メモとして添える`) that combines quick chips + text on your next decision, or reply directly with chips, text, or voice dictation.
 - **Built-in Official AI Agent Icons & Orca Avatars**
   - 26 official brand mark sets (52 Light/Dark SVGs) covering all 27 supported tools — organized by brand family (**Google**: `Google Antigravity` / `agy`, `Google Gemini CLI`; **Anthropic**: `Claude Code`, `Claude Desktop`; **OpenAI**: `OpenAI Codex`, `OpenAI / ChatGPT` & `OpenAI Dots`; **Editors & xAI**: `Cursor` / `Grok Build`, `Grok Bot`, `Grok`; **Personal / Cloud**: `Meta Muse`, `Hark` / `Hark Pro`, `Devin`, `OpenClaw`, `Hermes`; **Orchestrators**: `Orca`, `T3 Code`, `Conductor`; **Coding & Editors**: `OpenCode`, `GitHub Copilot`, `Zed`, `Amp`, `Factory` / `Droid`, `Kiro`, `Goose`, `Windsurf`, `Cline`) — automatically render as self-contained, sanitized 128×128 official SVGs tuned for both Light and Dark themes (`?theme=light|dark`, zero CDN fetches), while Orca custom bot avatars (`mascot:` / `upload:` / `emoji:`) always take precedence and unknown bots fall back to deterministic pastel initial tiles.
@@ -126,11 +126,20 @@ bun run dev        # Build client bundle + watch server
 bun run build      # Concat src/client/styles/*.css, generate icons, compute content hash, bundle JS, render index.html & sw.js
 bun run typecheck  # Strict TypeScript check (tsc --noEmit)
 bun test           # Run unit test suite (bunfig.toml sets root = "tests/unit"; same as `bun run test`, requires Poppler for PDF tests)
-bun run test:e2e   # Run all browser suites against isolated loopback fixtures
+bun run test:e2e   # Run the main browser suites against isolated loopback fixtures
 bun run mcp        # Start the stdio MCP server
 ```
 
-> E2E tests launch your locally installed Chrome/Chromium via `playwright-core` (set `SWIPEDECK_CHROME` to override) against ephemeral `127.0.0.1:0` servers. Live Orca tests run exclusively against `tests/fixtures/fake-orca.ts`. Unit tests preload `tests/setup.ts` (via `bunfig.toml`) so they never read or write your `~/.swipedeck` store or token.
+E2E and unit tests use a temporary home and data directory. They ignore inherited `SWIPEDECK_*`, `ORCA_*` and `CODEX_*` settings, including server URLs and test filters. Browser tests use local Chrome/Chromium via `playwright-core`, ephemeral loopback servers or intercepted requests, and synthetic agents. Unit tests preload `tests/setup.ts` via `bunfig.toml`.
+
+If Chrome or Chromium is outside the usual locations and PATH, pass its path explicitly. The runner forwards options to every suite, including child suites, and stops at the first failure.
+
+```sh
+bun tests/e2e/mobile.e2e.ts --SWIPEDECK_CHROME=/path/to/chrome
+bun run test:e2e -- --SWIPEDECK_CHROME=/path/to/chrome
+```
+
+Use the same `--NAME=value` form for capture options such as `--SWIPEDECK_SHOTS=0` or the mobile element-bounds adapter `--SWIPEDECK_ELEMENTS_ADAPTER=/path/to/adapter.ts`. Application settings such as `SWIPEDECK_URL` cannot override the test server.
 
 ---
 
@@ -150,6 +159,8 @@ On first start SWIPEDECK mints `~/.swipedeck/inbox-token` (256-bit, `0600`). Thi
 claude mcp add swipedeck -e SWIPEDECK_AGENT_NAME="Claude Code" -- bun /path/to/swipedeck/src/cli.ts mcp
 codex mcp add swipedeck --env SWIPEDECK_AGENT_NAME=Codex -- bun /path/to/swipedeck/src/cli.ts mcp
 ```
+
+The bridge ends within 5 seconds once its client is gone (stdin closed or nobody reading stdout). A client that closed stdin and is still reading gets every finished answer first, however long it takes to read them; one that takes nothing for 2 seconds is not waited for. Cards already on the deck stay there. It never exits just because it is quiet.
 
 **2. Streamable HTTP MCP (`/mcp`).** Connect directly to the running server without spawning a separate bridge process:
 
@@ -416,9 +427,7 @@ Settings can be exported in your shell or saved in `~/.swipedeck/config.env` (`S
 | `SWIPEDECK_LIVE` | `1` | Set to `0` to hard-disable LIVE queue polling, dispatches, SSE, history, and persistent lexicon writes. |
 | `SWIPEDECK_DEMO` | `0` | Set to `1` for offline preview with 8 synthetic demo cards and an in-memory lexicon. |
 | `SWIPEDECK_SENT_TTL_MS` | `900000` (15 min) | Double-display guard TTL in milliseconds for freshly answered Orca asks. |
-| `SWIPEDECK_URL` | `http://127.0.0.1:4177` (MCP) / *(ephemeral)* (E2E) | Target server URL for the stdio MCP bridge (`http:` / `https:` only, no `user:password@`). |
-| `SWIPEDECK_CHROME` | *(auto-detected)* | Explicit Chrome/Chromium executable path for `bun run test:e2e`. |
-| `SWIPEDECK_ELEMENTS_ADAPTER` | *(built-in capture)* | Optional external Playwright element-bounds capture adapter module for `tests/e2e/mobile.e2e.ts`. |
+| `SWIPEDECK_URL` | `http://127.0.0.1:4177` (MCP) | Target server URL for the stdio MCP bridge (`http:` / `https:` only, no `user:password@`). |
 
 ---
 
@@ -431,6 +440,8 @@ SWIPEDECK applies defense in depth across every API and filesystem boundary (see
 - **Separate Bearer token for `/api/inbox/*` and `/mcp`:** Constant-time compare, `≥ 32` chars / no-whitespace enforcement on `SWIPEDECK_INBOX_TOKEN`, `0600` token file, never exposed in HTML, `/api/health`, API responses, or logs. `/mcp` additionally refuses any cross-origin browser `Origin` (`Origin` must equal `Host`).
 - **Resilient atomic state & config boundaries:** `inbox.json` and `history.json` write atomically (`0600`), roll back memory on persist failure (`inbox.ts`), and switch to read-only fallback instead of overwriting unreadable files when backup rename fails. `config.env` accepts only regular non-symlink files (`≤ 64 KiB`) and `SWIPEDECK_*` keys.
 - **SSE cap & clean teardown:** `GET /api/events` enforces same-origin guards and a 32-client cap (`429`), cleaning up timers and Orca fingerprint polling on disconnect.
+- **One Orca read per poll:** each 10 s poll reads every bot's needs-you and in-progress items in one `orca` call per bot. For 5 s from its start (`FLEET_REUSE_MS`) that read also answers `GET /api/queue?reuse=1`, the refetch a page makes after a `queue_changed` event with `reason: "poll"`, and for 2 s after such an event `GET /api/summary`. `/api/queue` without `reuse=1` (a refresh by hand) always asks Orca, and so does everything after an answer: a read that began before the answer is never used after it. A read that begins after the answer can still be out of date: its list may name an item the bot takes up a moment later. So every read opens each listed item, and one whose status is no longer needs-you is neither a card nor counted (`bots[].needsYou`, `pendingCount`); a status Orca does not report leaves the card as it is. An answered card comes back before `SWIPEDECK_SENT_TTL_MS` only with another ask id, or after its item was seen to leave needs-you; a card without an ask id (the item could not be opened, for one) is not taken for a new question.
+- **Smaller answers:** the build's text files and the lists the page asks for again and again (`/api/queue`, `/api/agent/thread`, `/api/history`, …; the exact set is `GZIP_JSON_PATHS`) are sent with gzip to clients that ask for it, and a build file that did not change is answered with `304`. The page itself is never a `304`: it carries the session token. Attachments, media, ranges and the live stream are always sent as they are.
 - **Shell-free CLI execution & media sandbox:** `Bun.spawn([orcaBin, ...args])` with `0600` `--body-file`; opaque 128-bit media IDs (`/api/media/<32-hex>`) with `realpathSync` + `lstatSync` checks, credential directory denylist, `.env*` refusal, and SVG `sandbox` CSP.
 - **Strict DOM rendering & Service Worker isolation:** Cards, glossary terms, and code/diff blocks are constructed via `textContent` (zero `innerHTML` for untrusted content); Service Worker never caches `/api/*`.
 

@@ -7,6 +7,7 @@
 // C. A desktop reply longer than Orca's 200-character preview: the journal holds it whole, so the
 //    recent view draws it whole in Markdown and never leaves "**" open.
 // Also: a table's short columns ("1", "5", a count) take only their content's width.
+import "../isolate-data-dir";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -23,10 +24,9 @@ const chrome = [
   process.env.SWIPEDECK_CHROME, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   "/Applications/Chromium.app/Contents/MacOS/Chromium", Bun.which("chromium"), Bun.which("google-chrome"),
 ].find((p): p is string => !!p && existsSync(p));
-assert(chrome, "Set SWIPEDECK_CHROME to a local Chrome or Chromium executable");
+assert(chrome, "Chrome/Chromium not found. After the script or 'bun run test:e2e --', pass --SWIPEDECK_CHROME=/path/to/chrome");
 const tmp = realpathSync(mkdtempSync(join(tmpdir(), "chat-followup-")));
 process.env.SWIPEDECK_DATA_DIR = tmp;
-process.env.SWIPEDECK_ORCA_BIN = "/nonexistent-orca";
 
 const ASK = "実装依頼書の内容どう思った？";
 const MAIL = "──── From: ORCA_SESSION_ID:4AD561F9 (orca_session_id:4ad561f9) (status) ────\nSubject: 進捗の連絡";

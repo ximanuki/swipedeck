@@ -20,6 +20,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium, type Browser, type CDPSession, type Page } from "playwright-core";
+import { bothLists } from "../fixtures/both-lists";
 import { startServer } from "../../src/server/index";
 import { BotAvatars } from "../../src/server/bot-avatars";
 import type { Runner } from "../../src/server/orca-adapter";
@@ -42,7 +43,7 @@ function chromePath(): string {
     Bun.which("chrome"),
   ].filter((p): p is string => !!p);
   const found = candidates.find((p) => existsSync(p));
-  if (!found) throw new Error("Set SWIPEDECK_CHROME to your Chrome/Chromium executable.");
+  if (!found) throw new Error("Chrome/Chromium not found. After the script or 'bun run test:e2e --', pass --SWIPEDECK_CHROME=/path/to/chrome");
   return found;
 }
 
@@ -484,7 +485,7 @@ async function run(): Promise<void> {
   const { server } = startServer({
     host: "127.0.0.1",
     port: 0,
-    runner: fakeOrca(),
+    runner: bothLists(fakeOrca()),
     providers: "orca",
     liveEnabled: true,
     ssePollMs: 60_000,

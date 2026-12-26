@@ -9,7 +9,7 @@ import { ASSET_VERSION } from "../../src/client/build-meta";
 
 const executablePath = [process.env.SWIPEDECK_CHROME, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   Bun.which("chromium"), Bun.which("google-chrome"), Bun.which("chrome")].find((p): p is string => !!p && existsSync(p));
-if (!executablePath) throw new Error("Set SWIPEDECK_CHROME to a Chrome or Chromium executable.");
+if (!executablePath) throw new Error("Chrome/Chromium not found. After the script or 'bun run test:e2e --', pass --SWIPEDECK_CHROME=/path/to/chrome");
 const browser = await chromium.launch({ executablePath, headless: true });
 const host = "127.0.0.1";
 const config = { host, port: 0, demoShareEnabled: false, historyStorePath: null, inboxStorePath: null,

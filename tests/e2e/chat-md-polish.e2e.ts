@@ -3,6 +3,7 @@
 // Checks heading steps, GFM task lists, the code block (language label + contained scroll with a
 // fade), and the one HTML form we draw (<details><summary>), on all 16 theme variants.
 // SWIPEDECK_MD_POLISH_PHASE=before only captures screenshots (no assertions), for before/after evidence.
+import "../isolate-data-dir";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,10 +23,9 @@ const chrome = [
   process.env.SWIPEDECK_CHROME, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   "/Applications/Chromium.app/Contents/MacOS/Chromium", Bun.which("chromium"), Bun.which("google-chrome"),
 ].find((p): p is string => !!p && existsSync(p));
-assert(chrome, "Set SWIPEDECK_CHROME to a local Chrome or Chromium executable");
+assert(chrome, "Chrome/Chromium not found. After the script or 'bun run test:e2e --', pass --SWIPEDECK_CHROME=/path/to/chrome");
 const tmp = realpathSync(mkdtempSync(join(tmpdir(), "chat-md-polish-")));
 process.env.SWIPEDECK_DATA_DIR = tmp;
-process.env.SWIPEDECK_ORCA_BIN = "/nonexistent-orca";
 
 const showcase = [
   "# ✨ 文字装飾ショーケース ✨",
@@ -532,7 +532,8 @@ try {
     }
     if (strict && themes[0]!.id === id && themes[0]!.mode === mode) {
       // The next poll redraws the feed (a new preview arrives): folds the reader opened and the code
-      // they scrolled sideways stay as they were, and the code's edge fade follows the offset.
+      // they scrolled sideways stay as they were, and the code's edge fade follows the offset. The
+      // reply itself did not change, so its row is the same element as before (#568).
       const before = await page.evaluate(() => {
         const row = document.querySelector<HTMLElement>("#agentFeed .thread-line[data-role=agent]")!;
         row.dataset.beforeRedraw = "1";
@@ -545,7 +546,8 @@ try {
       });
       chat.lastSaid = "描き直しの確認です。";
       chat.lastActivityAt = Date.now();
-      await page.waitForFunction(() => !document.querySelector("#agentFeed [data-before-redraw]"), null, { timeout: 40_000 });
+      await page.waitForFunction(() => document.getElementById("agentFeed")!.textContent!.includes("描き直しの確認です。"), null, { timeout: 40_000 });
+      assert.equal(await page.locator("#agentFeed .thread-line[data-before-redraw]").count(), 1, "the unchanged reply keeps its element");
       const after = await page.evaluate(() => {
         const row = document.querySelector<HTMLElement>("#agentFeed .thread-line[data-role=agent]")!;
         const pre = row.querySelector<HTMLElement>("pre.md-scroll")!;

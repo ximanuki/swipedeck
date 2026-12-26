@@ -111,19 +111,19 @@ describe("file inputs (#567)", () => {
 describe("notification switch", () => {
   const three = { getNotificationState() {}, setNotificationsEnabled() {}, setLiveMonitorEnabled() {} };
 
-  test("a browser keeps its switch; the Android app has none while nothing connects it", () => {
+  test("a browser keeps its switch; legacy Android APKs hide it and new APKs enable it with all three methods", () => {
     expect(notifySwitchWorks({})).toBe(true);
     expect(notifySwitchWorks(undefined)).toBe(true);
     expect(notifySwitchWorks({ SwipedeckAndroid: { openSettings() {} } })).toBe(false);
-    expect(notifySwitchWorks({ SwipedeckAndroid: three })).toBe(false);
+    expect(notifySwitchWorks({ SwipedeckAndroid: three })).toBe(true);
+    expect(notifySwitchWorks({ SwipedeckAndroid: three }, false)).toBe(false);
     expect(notifySwitchWorks(throwing)).toBe(false);
     expect(isAndroidApp(throwing)).toBe(false);
   });
 
-  test("once connected (PR #13) it takes all three native methods", () => {
-    expect(notifySwitchWorks({ SwipedeckAndroid: three }, true)).toBe(true);
+  test("requires all three native methods; missing any one keeps the switch hidden", () => {
     for (const missing of Object.keys(three)) {
-      expect(notifySwitchWorks({ SwipedeckAndroid: { ...three, [missing]: undefined } }, true), missing).toBe(false);
+      expect(notifySwitchWorks({ SwipedeckAndroid: { ...three, [missing]: undefined } }), missing).toBe(false);
     }
   });
 
