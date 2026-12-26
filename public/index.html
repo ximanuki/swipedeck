@@ -9,15 +9,15 @@
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <title>SwipeDuck</title>
-<link rel="manifest" href="/manifest.webmanifest?v=0ba1710fcb" />
-<link rel="icon" type="image/png" sizes="16x16" media="(prefers-color-scheme: light)" data-favicon="light" href="/icons/01-yellow-duckie-favicon-16-light.png?v=0ba1710fcb" />
-<link rel="icon" type="image/png" sizes="16x16" media="(prefers-color-scheme: dark)" data-favicon="dark" href="/icons/01-yellow-duckie-favicon-16-dark.png?v=0ba1710fcb" />
-<link rel="icon" type="image/png" sizes="32x32" media="(prefers-color-scheme: light)" data-favicon="light" href="/icons/01-yellow-duckie-favicon-32-light.png?v=0ba1710fcb" />
-<link rel="icon" type="image/png" sizes="32x32" media="(prefers-color-scheme: dark)" data-favicon="dark" href="/icons/01-yellow-duckie-favicon-32-dark.png?v=0ba1710fcb" />
-<link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png?v=0ba1710fcb" />
-<script src="/skin-init.js?v=0ba1710fcb"></script>
-<link rel="stylesheet" href="/styles.css?v=0ba1710fcb" />
-<script type="module" src="/dist/app.js?v=0ba1710fcb"></script>
+<link rel="manifest" href="/manifest.webmanifest?v=b2c38cf4f3" />
+<link rel="icon" type="image/png" sizes="16x16" media="(prefers-color-scheme: light)" data-favicon="light" href="/icons/01-yellow-duckie-favicon-16-light.png?v=b2c38cf4f3" />
+<link rel="icon" type="image/png" sizes="16x16" media="(prefers-color-scheme: dark)" data-favicon="dark" href="/icons/01-yellow-duckie-favicon-16-dark.png?v=b2c38cf4f3" />
+<link rel="icon" type="image/png" sizes="32x32" media="(prefers-color-scheme: light)" data-favicon="light" href="/icons/01-yellow-duckie-favicon-32-light.png?v=b2c38cf4f3" />
+<link rel="icon" type="image/png" sizes="32x32" media="(prefers-color-scheme: dark)" data-favicon="dark" href="/icons/01-yellow-duckie-favicon-32-dark.png?v=b2c38cf4f3" />
+<link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png?v=b2c38cf4f3" />
+<script src="/skin-init.js?v=b2c38cf4f3"></script>
+<link rel="stylesheet" href="/styles.css?v=b2c38cf4f3" />
+<script type="module" src="/dist/app.js?v=b2c38cf4f3"></script>
 </head>
 <body>
 <div id="app" class="app" data-mode="live">
@@ -25,13 +25,14 @@
     <div class="top-left">
       <button class="brand-trigger" id="showDesign" type="button" aria-haspopup="dialog" aria-controls="designMenu" aria-label="SwipeDuck · テーマを変更" data-i18n-aria="brand.change">
         <span class="hdr-mark hdr-mark-duck" data-testid="brand-mark-c1" data-brand-duck="01-yellow-duckie" aria-hidden="true">
-          <img class="hdr-duck-img hdr-duck-light" src="/icons/01-yellow-duckie-header-18-light.png?v=0ba1710fcb" width="18" height="18" alt="" decoding="sync" />
-          <img class="hdr-duck-img hdr-duck-dark" src="/icons/01-yellow-duckie-header-18-dark.png?v=0ba1710fcb" width="18" height="18" alt="" decoding="sync" />
+          <img class="hdr-duck-img hdr-duck-light" src="/icons/01-yellow-duckie-header-18-light.png?v=b2c38cf4f3" width="18" height="18" alt="" decoding="sync" />
+          <img class="hdr-duck-img hdr-duck-dark" src="/icons/01-yellow-duckie-header-18-dark.png?v=b2c38cf4f3" width="18" height="18" alt="" decoding="sync" />
         </span>
         <span class="wordmark" id="headerWordmark" aria-hidden="true"><span class="wm-swipe">Swipe</span><b class="wm-duck">Duck</b></span>
       </button>
       <button type="button" id="sampleTag" class="sample-tag" hidden aria-haspopup="dialog" aria-controls="guideDialog"><span class="sample-name">DEMO</span><span class="air-sign" aria-hidden="true">ON AIR</span></button>
       <button type="button" class="snooze-pill" id="headerSnoozePill" data-testid="header-snooze-pill" hidden></button>
+      <button type="button" class="recovery-pill" id="headerRecoveryPill" data-testid="header-recovery-pill" aria-haspopup="dialog" aria-controls="recoveryDialog" hidden></button>
     </div>
     <button class="q-count" type="button" id="openQueue" data-testid="queue-count" aria-haspopup="dialog" aria-controls="queueDialog">
       <span data-icon="list"></span><span id="qCount" hidden aria-hidden="true">0</span>
@@ -456,6 +457,20 @@
     </header>
     <p class="pending-caption" data-i18n="nav.autoSend">残り時間がなくなると送信されます。</p>
     <div class="nav-items" id="pendingItems"></div>
+  </section>
+</dialog>
+<dialog id="recoveryDialog" class="desk-dialog" data-testid="recovery-dialog" aria-labelledby="recoveryTitle">
+  <section class="navigator">
+    <header class="nav-heading">
+      <h2 id="recoveryTitle" data-i18n="recovery.title">未確認の回答</h2>
+      <button type="button" id="recoveryClose" class="icon-btn" data-testid="recovery-close" data-i18n-aria="nav.close" aria-label="一覧を閉じる"><span data-icon="close"></span></button>
+    </header>
+    <p class="recovery-caption" id="recoveryCaption" data-i18n="recovery.caption">前回の終了時に送信を確認できなかった回答です。自動では再送していません。</p>
+    <div class="nav-items" id="recoveryItems" data-testid="recovery-items"></div>
+    <footer class="recovery-foot" id="recoveryFoot" hidden>
+      <button type="button" class="recovery-foot-btn" id="recoveryRecheckAll" data-testid="recovery-recheck-all" data-i18n="recovery.recheckAll">すべて再確認</button>
+      <button type="button" class="recovery-foot-btn is-quiet" id="recoveryDismissAll" data-testid="recovery-dismiss-all" data-i18n="recovery.dismissAll">すべて消す</button>
+    </footer>
   </section>
 </dialog>
 
@@ -978,6 +993,117 @@
               <p class="mcp-guide-note qr-reassurance" id="qrDemoReassurance" data-testid="qr-demo-reassurance" data-i18n="settings.qrDemoReassurance">サンプルカードのみ表示（本番 Bot・辞書・トークンとは完全分離）</p>
             </div>
           </div>
+        </div>
+      </details>
+
+      <details class="mcp-guide at-panel" id="settingsAgentTokens" data-testid="settings-agent-tokens">
+        <summary class="mcp-guide-summary" data-testid="settings-agent-tokens-summary">
+          <span class="mcp-guide-title" data-i18n="agentTokens.title">エージェントごとの接続鍵</span>
+          <span class="mcp-guide-badge" id="agentTokensCountBadge" data-testid="agent-tokens-count-badge" data-i18n="agentTokens.countLoading">確認中</span>
+        </summary>
+        <div class="mcp-guide-body at-body" id="agentTokensBody" data-testid="agent-tokens-body">
+          <p class="mcp-guide-intro at-intro" data-i18n="agentTokens.intro">個別の鍵でつないだエージェントが受け取れるのは、自分の回答やチャットと、共通の用語辞書だけです。共通の鍵のままのエージェントは、これまでどおり全員分を受け取れます。</p>
+
+          <div class="at-alert" id="agentTokensAlert" data-testid="agent-tokens-alert" role="alert" hidden>
+            <p class="at-alert-text" id="agentTokensAlertText"></p>
+            <div class="at-fix" id="agentTokensFix" data-testid="agent-tokens-fix" hidden>
+              <p class="at-alert-text" id="agentTokensFixSteps">Mac で SWIPEDECK のフォルダを開き、下のコマンドを実行してから SWIPEDECK を再起動してください。ファイルが壊れていた場合、いままでの個別の鍵は戻りません。再起動のあとで作り直してください。</p>
+              <code class="at-cmd" id="agentTokensFixCmd" data-testid="agent-tokens-fix-cmd"></code>
+              <button type="button" class="at-btn at-btn-ghost" id="agentTokensFixCopy" data-testid="agent-tokens-fix-copy" data-i18n="agentTokens.fixCopy">コマンドをコピー</button>
+              <p class="at-status" id="agentTokensFixMsg" data-testid="agent-tokens-fix-msg" role="alert" hidden>コピーできませんでした。コマンドを長押ししてコピーするか、Mac で直接入力してください。</p>
+            </div>
+            <button type="button" class="at-btn at-btn-ghost" id="agentTokensRetry" data-testid="agent-tokens-retry" data-i18n="agentTokens.retry" hidden>もう一度読み込む</button>
+          </div>
+
+          <p class="at-status" id="agentTokensNotice" data-testid="agent-tokens-notice" role="status" tabindex="-1" hidden></p>
+          <p class="queue-sr" id="agentTokensProgress" data-testid="agent-tokens-progress" role="status"></p>
+
+          <section class="at-reveal-box" id="agentTokensReveal" data-testid="agent-tokens-reveal" role="group" aria-labelledby="agentTokensRevealTitle" aria-describedby="agentTokensRevealNote" tabindex="-1" hidden>
+            <div class="at-reveal-head">
+              <strong class="at-reveal-title" id="agentTokensRevealTitle" data-i18n="agentTokens.revealTitle">新しい接続鍵（今だけ表示）</strong>
+              <span class="at-reveal-agent" id="agentTokensRevealAgent"></span>
+            </div>
+            <p class="at-reveal-note" id="agentTokensRevealNote" data-i18n="agentTokens.revealNote">この鍵を見られるのは今だけです。画面を閉じるか5分たつと消えて、あとから見返せません。コピーしてエージェントの設定へ貼り付けてください。</p>
+            <code class="at-secret-code" id="agentTokensRevealCode" data-testid="agent-tokens-reveal-code"></code>
+            <div class="at-reveal-actions">
+              <button type="button" class="at-btn at-btn-primary" id="agentTokensRevealCopy" data-testid="agent-tokens-reveal-copy" data-i18n="agentTokens.revealCopy">コピー</button>
+              <button type="button" class="at-btn at-btn-ghost" id="agentTokensRevealDismiss" data-testid="agent-tokens-reveal-dismiss" data-i18n="agentTokens.revealDismiss">閉じて隠す</button>
+            </div>
+            <p class="at-status" id="agentTokensRevealMsg" data-testid="agent-tokens-reveal-msg" role="alert" hidden></p>
+          </section>
+
+          <section class="at-create-card" id="agentTokensCreateCard" data-testid="agent-tokens-create-card">
+            <h4 class="at-sec-title" data-i18n="agentTokens.createHeading">新しい個別の鍵を作る</h4>
+
+            <div class="at-field">
+              <label class="at-field-label" for="agentTokensAgentInput" data-i18n="agentTokens.agentLabel">エージェント名</label>
+              <input type="text" class="at-input" id="agentTokensAgentInput" data-testid="agent-tokens-agent-input" maxlength="64" autocomplete="off" spellcheck="false" placeholder="例: Forge" data-i18n-placeholder="agentTokens.agentPlaceholder">
+              <div class="at-chips" id="agentTokensAgentChips" data-testid="agent-tokens-agent-chips" role="group" aria-label="登録済みのエージェントから選ぶ" data-i18n-aria="agentTokens.agentSuggestionsAria"></div>
+            </div>
+
+            <div class="at-field">
+              <label class="at-field-label" for="agentTokensLabelInput" data-i18n="agentTokens.memoLabel">メモ（任意）</label>
+              <input type="text" class="at-input" id="agentTokensLabelInput" data-testid="agent-tokens-label-input" maxlength="64" autocomplete="off" spellcheck="false" placeholder="例: 本番 Bot" data-i18n-placeholder="agentTokens.memoPlaceholder">
+            </div>
+
+            <div class="at-field">
+              <span class="at-field-label" data-i18n="agentTokens.scopesLabel">この鍵でできること</span>
+              <div class="at-chips" id="agentTokensScopeChips" data-testid="agent-tokens-scope-chips" role="group" aria-label="この鍵でできること" data-i18n-aria="agentTokens.scopesAria" aria-describedby="agentTokensScopesHint">
+                <button type="button" class="at-chip" data-at-scope="asks" aria-pressed="true" data-i18n="agentTokens.scope.asks">質問カード</button>
+                <button type="button" class="at-chip" data-at-scope="chat" aria-pressed="true" data-i18n="agentTokens.scope.chat">チャット</button>
+                <button type="button" class="at-chip" data-at-scope="lexicon" aria-pressed="true" data-i18n="agentTokens.scope.lexicon">用語辞書</button>
+                <button type="button" class="at-chip" data-at-scope="health" aria-pressed="true" data-i18n="agentTokens.scope.health">接続確認</button>
+                <button type="button" class="at-chip" data-at-scope="clarify" aria-pressed="false" data-i18n="agentTokens.scope.clarify">わからん対応</button>
+              </div>
+              <p class="at-hint" id="agentTokensScopesHint" data-i18n="agentTokens.scopesHint">この鍵で見られるのは、このエージェント自身のやり取りだけです（用語辞書だけは全員で共通です）。接続確認は動作のチェック、わからん対応は言い直し依頼の確認と状態の更新に使います。</p>
+            </div>
+
+            <div class="at-field">
+              <span class="at-field-label" data-i18n="agentTokens.expiryLabel">有効期限</span>
+              <div class="at-seg at-expiry-seg" id="agentTokensExpirySeg" data-testid="agent-tokens-expiry-seg" role="radiogroup" aria-label="接続鍵の有効期限" data-i18n-aria="agentTokens.expiryAria">
+                <button type="button" class="at-seg-btn" role="radio" aria-checked="true" tabindex="0" data-expiry-days="" data-i18n="agentTokens.expiry.none">無期限</button>
+                <button type="button" class="at-seg-btn" role="radio" aria-checked="false" tabindex="-1" data-expiry-days="30" data-i18n="agentTokens.expiry.30">30日</button>
+                <button type="button" class="at-seg-btn" role="radio" aria-checked="false" tabindex="-1" data-expiry-days="90" data-i18n="agentTokens.expiry.90">90日</button>
+                <button type="button" class="at-seg-btn" role="radio" aria-checked="false" tabindex="-1" data-expiry-days="365" data-i18n="agentTokens.expiry.365">1年</button>
+              </div>
+            </div>
+
+            <p class="at-form-error" id="agentTokensFormError" data-testid="agent-tokens-form-error" role="alert" hidden></p>
+
+            <button type="button" class="at-btn at-btn-primary at-create-cta" id="agentTokensCreateBtn" data-testid="agent-tokens-create-btn" data-i18n="agentTokens.createBtn">個別の鍵を作る</button>
+          </section>
+
+          <section class="at-list-sec" aria-labelledby="agentTokensListHeading">
+            <h4 class="at-sec-title" id="agentTokensListHeading" tabindex="-1" data-i18n="agentTokens.listHeading">個別の鍵の一覧</h4>
+            <div class="at-list" id="agentTokensList" data-testid="agent-tokens-list"></div>
+          </section>
+
+          <section class="at-policy-box" id="agentTokensPolicyBox" data-testid="agent-tokens-policy-box">
+            <button type="button" class="st-item st-item-btn at-legacy-btn" id="agentTokensLegacyToggle" data-testid="agent-tokens-legacy-toggle" role="switch" aria-checked="true">
+              <span class="at-legacy-text">
+                <span class="st-item-title" data-i18n="agentTokens.legacyTitle">いままでの共通の鍵も使う</span>
+                <span class="at-legacy-hint">
+                  <span class="at-hint" data-i18n="agentTokens.legacyHint">まだ個別の鍵にしていないエージェント向けです。すべて個別の鍵に切り替え終わったらオフにできます。</span>
+                  <span class="at-hint at-legacy-wait" id="agentTokensLegacyWait" data-i18n="agentTokens.legacyChanging" hidden>変更しています…</span>
+                </span>
+              </span>
+              <span class="st-switch-wrap">
+                <span class="st-switch-state" id="agentTokensLegacyState">ON</span>
+                <span class="st-switch" aria-hidden="true"><span class="st-switch-knob"></span></span>
+              </span>
+            </button>
+
+            <div class="at-confirm-box" id="agentTokensLegacyConfirm" data-testid="agent-tokens-legacy-confirm" role="alert" hidden>
+              <p class="at-confirm-text" data-i18n="agentTokens.legacyConfirmWarn">有効な個別の鍵がまだありません。共通の鍵をオフにすると、外のエージェントはどれもつながらなくなります。</p>
+              <div class="at-confirm-actions">
+                <button type="button" class="at-btn at-btn-danger" id="agentTokensLegacyConfirmYes" data-testid="agent-tokens-legacy-confirm-yes" data-i18n="agentTokens.legacyConfirmYes">それでもオフにする</button>
+                <button type="button" class="at-btn at-btn-ghost" id="agentTokensLegacyConfirmNo" data-testid="agent-tokens-legacy-confirm-no" data-i18n="agentTokens.legacyConfirmNo">やめる</button>
+              </div>
+            </div>
+
+            <p class="at-policy-note" id="agentTokensPolicyNote" data-testid="agent-tokens-policy-note" hidden></p>
+            <p class="at-status" id="agentTokensStatus" data-testid="agent-tokens-status" role="alert" hidden></p>
+          </section>
         </div>
       </details>
 

@@ -10,9 +10,9 @@ import type { ChatAttachment } from "../shared/agent-chat";
 import { choiceForPick, isCommentPick, isMultiPick, multiSetOf } from "../shared/answer";
 import type {} from "./skin-init";
 import { actionReceipt } from "./action-copy";
-import { AmbiguousSendError, ApiError, fetchOutcome, fetchQueue, fetchSummary, newRequestId, postAction } from "./api";
+import { AmbiguousSendError, ApiError, fetchHistory, fetchOutcome, fetchQueue, fetchSummary, newRequestId, postAction } from "./api";
 import { resolveAgentDisplayName, setAvatars, setSheetAvatar } from "./avatars";
-import { bindBanner, showMessage } from "./banner";
+import { bindBanner, dismissArenaMsg, showMessage } from "./banner";
 import { LANDSCAPE_QUERY, activeChoices, answerHoldState, checkedOf, commentAnswerOf, completesAllWith, fitCard, isSequence, listStepOptions, multiActive, multiEdges, multiPickOf, multiRowsOf, newCardUi, nextUnansweredStep, offersAnswerComment, reconcileAskRound, renderCardContent, samePick, toggleChecked, toggleMultiMode, type CardUi } from "./card-view";
 import { isCompareDragging } from "./compare-slider";
 import {
@@ -79,6 +79,7 @@ import { closeRailPinMenu, railPinMenuOpen } from "./rail-pins";
 import { initRailPrefsUi } from "./rail-prefs-ui";
 import { initQuestionGateUi } from "./question-gate-ui";
 import { initNotifyPrefsUi } from "./notify-prefs-ui";
+import { initAgentTokensUi } from "./agent-tokens-ui";
 import { initAgentDialog } from "./agent-dialog";
 import { SNOOZE_DURATION_MS, SnoozeStore, deadlineReturns, isSnoozedBy, snoozeDurationFor, snoozeKey } from "./snooze";
 import { DeckState } from "./state";
@@ -86,6 +87,8 @@ import { updateToast, type Pending } from "./toast";
 import { deadlineUndoWindow, realTimers, UndoQueue } from "./undo";
 import { SentGuard } from "./sent-guard";
 import { OutcomeVerifier, type VerifyEnd } from "./send-outcome";
+import { askIdOf, createPeerTabMonitor, UnsentJournal } from "./unsent-journal";
+import { initRecoveryUi } from "./unsent-ui";
 import { drawerElements, mergeNote, VoiceDrawer } from "./voice-drawer";
 import { renderQueueZeroView, renderSnoozePills, syncDock } from "./deck-view";
 import { selectedCount } from "./queue-status";
@@ -510,14 +513,24 @@ async function refreshSummary(force = false): Promise<void> {
 
 /** Answered cards a queue list that left before the send was confirmed must not bring back (#442). */
 const sentGuard = new SentGuard();
+const tabId = newRequestId();
+const unsentJournal = new UnsentJournal({
+  tabId,
+  onStorageError: () => showMessage(t("recovery.storageUnavailable"), "info", 5000),
+});
+let firstReconcileDone = false;
 
 const undoQ = new UndoQueue<Pending>({
   deliver: async (p, id) => {
     try {
       fx.sending(p.body.requestId);
+      if (p.body.requestId) unsentJournal.markPhase(p.body.requestId, "sending");
       const res = await postAction(p.path, p.body);
       // The entry stops counting as pending when this returns: guard the card before that happens.
       sentGuard.answered(p.entry.card);
+      if (p.body.requestId) unsentJournal.remove(p.body.requestId);
+      unsentJournal.removeForTarget(p.entry.card.id, p.entry.card.eventId, askIdOf(p.entry.card.id));
+      recoveryUi.syncFromStorage();
       fx.settled(p.body.requestId, res.sent === true || res.sandbox === true ? "sent" : "failed");
       if (p.kind === "clarify") void loadLexicon();
       if (res && !res.sandbox && res.sent && !p.entry.card.practice) {
@@ -535,6 +548,7 @@ const undoQ = new UndoQueue<Pending>({
         // The server refused because the snapshotted card left the queue (or its ask changed): nothing
         // was sent anywhere. Do not resurrect the card; give the owner their words back on that target.
         sentGuard.answered(p.entry.card);
+        if (p.body.requestId) unsentJournal.remove(p.body.requestId);
         handleTargetRejection(p, e);
         throw e;
       }
@@ -543,6 +557,7 @@ const undoQ = new UndoQueue<Pending>({
           p.entry.deliveryIssue = "unknown";
           // Kept out until a fresh read: a list from before the send must not flash it back (#442).
           sentGuard.answered(p.entry.card);
+          if (p.body.requestId) unsentJournal.markPhase(p.body.requestId, "verifying");
           // The server's send may have reached the bot: never restore (a re-answer could deliver twice).
           showMessage(t("send.unknown", { bot: p.body.botName, n: p.body.itemNumber }), "error");
           liveSync.schedule(0);
@@ -554,6 +569,7 @@ const undoQ = new UndoQueue<Pending>({
           return "verifying";
         }
       }
+      if (p.body.requestId) unsentJournal.remove(p.body.requestId);
       state.restore(p.entry);
       showMessage(t("send.failed", { err: (e as Error).message }), "error");
       render();
@@ -586,6 +602,7 @@ const undoQ = new UndoQueue<Pending>({
 const verifiers = new Set<OutcomeVerifier>();
 
 function startVerifying(p: Pending, id: number): void {
+  if (p.body.requestId) unsentJournal.markPhase(p.body.requestId, "verifying");
   showMessage(t("send.verifying", { bot: p.body.botName, n: p.body.itemNumber }), "info");
   const v: OutcomeVerifier = new OutcomeVerifier({
     requestId: String(p.body.requestId),
@@ -611,6 +628,9 @@ function finishVerifying(p: Pending, id: number, end: VerifyEnd): void {
   switch (end.kind) {
     case "sent":
       sentGuard.answered(p.entry.card);
+      if (p.body.requestId) unsentJournal.remove(p.body.requestId);
+      unsentJournal.removeForTarget(p.entry.card.id, p.entry.card.eventId, askIdOf(p.entry.card.id));
+      recoveryUi.syncFromStorage();
       undoQ.settle(id, "sent");
       if (p.kind === "clarify") void loadLexicon();
       if (end.result?.actionOutcome) showMessage(actionReceipt(end.result.actionOutcome), "ok", 3500, undefined, { receipt: true, handoff: end.result.actionOutcome.status !== "executed" });
@@ -618,6 +638,7 @@ function finishVerifying(p: Pending, id: number, end: VerifyEnd): void {
       liveSync.schedule(0);
       return;
     case "rejected":
+      if (p.body.requestId) unsentJournal.remove(p.body.requestId);
       undoQ.settle(id, "failed", end.error.message);
       if (isTargetRejection(end.error)) {
         sentGuard.answered(p.entry.card);
@@ -633,6 +654,7 @@ function finishVerifying(p: Pending, id: number, end: VerifyEnd): void {
       // Possibly delivered: the card stays out; the next refresh shows it again if it is still waiting.
       p.entry.deliveryIssue = "unknown";
       sentGuard.answered(p.entry.card);
+      if (p.body.requestId) unsentJournal.markPhase(p.body.requestId, "verifying");
       undoQ.settle(id, "failed", end.kind);
       showMessage(t("send.unknown", who), "error");
       liveSync.schedule(0);
@@ -640,6 +662,7 @@ function finishVerifying(p: Pending, id: number, end: VerifyEnd): void {
     case "failed":
     case "give_up_unknown":
       // Confirmed by the server: nothing was delivered.
+      if (p.body.requestId) unsentJournal.remove(p.body.requestId);
       undoQ.settle(id, "failed", end.kind === "failed" ? end.message : "not received");
       state.restore(p.entry);
       showMessage(t("send.failed", { err: end.kind === "failed" ? end.message : t("send.notReceived") }), "error");
@@ -937,6 +960,12 @@ const notifyPrefsUi = initNotifyPrefsUi({
   displayName: resolveAgentDisplayName,
   onChange: () => arrivals.onSettingsChanged(),
 });
+const agentTokensUi = initAgentTokensUi({
+  state,
+  fx,
+  displayName: resolveAgentDisplayName,
+  isDemo: () => summaryMode === "demo",
+});
 const railPrefsUi = initRailPrefsUi({
   state,
   fx,
@@ -957,13 +986,19 @@ const settingsBackdrop = initSettingsSheet({
   onSettingsOpen: () => {
     railPrefsUi.render();
     notifyPrefsUi.render();
+    agentTokensUi.render();
     void railPrefsUi.syncFromServer();
     void notifyPrefsUi.syncFromServer();
+    agentTokensUi.opened();
     void questionGateUi.sync();
   },
   onSettingsSync: () => {
     railPrefsUi.render();
     notifyPrefsUi.render();
+    agentTokensUi.render();
+  },
+  onSettingsClose: () => {
+    agentTokensUi.clearSecret();
   },
 });
 const historyBackdrop = initHistorySheet({
@@ -1132,8 +1167,56 @@ const navigation = initNavigator({
     return true;
   },
 });
+function activeRequestIds(): Set<string> {
+  const ids = new Set<string>();
+  for (const e of undoQ.all()) {
+    if (e.state === "pending" || e.state === "sending" || e.state === "verifying") {
+      if (e.payload.body.requestId) ids.add(e.payload.body.requestId);
+    }
+  }
+  return ids;
+}
+const peerTabMonitor = createPeerTabMonitor({
+  tabId,
+  getActiveRequestIds: () => [...activeRequestIds()],
+});
+const recoveryUi = initRecoveryUi({
+  journal: unsentJournal,
+  peerMonitor: peerTabMonitor,
+  getOwnActiveRequestIds: activeRequestIds,
+  getQueueSnapshot: () => ({
+    ok: !queueFailure,
+    cards: state.cards,
+    errors: state.errors,
+    demoMode: summaryMode === "demo",
+  }),
+  fetchOutcome: (requestId) => fetchOutcome(requestId),
+  fetchHistory: () => fetchHistory(100),
+  reloadQueue: () => load(),
+  openCard: (cardId, liveEventId) => {
+    const targetCard = state.byId(cardId);
+    if (!targetCard) return false;
+    if (state.snoozedIds.has(targetCard.id)) {
+      snoozeStore.restore(targetCard);
+      applySnoozes();
+    }
+    if (state.filterBot && state.filterBot !== targetCard.botName) applyBotFilter(null);
+    if (!state.focusAsk(targetCard.id, liveEventId ?? targetCard.eventId)) return false;
+    cancelActiveHold();
+    fx.lockTick();
+    render();
+    $("card").focus({ preventScroll: true });
+    return true;
+  },
+  openHistory: (bot) => void openHistory(bot ? { bot } : undefined),
+  showBanner: (text, tone, autoClearMs, action) => showMessage(text, tone, autoClearMs, action),
+  dismissBanner: () => {
+    dismissArenaMsg();
+  },
+  blocked: () => busy || sheetOpen() || railPinMenuOpen() || drawer.isOpen || fs.isOpen,
+});
 bindGuide(fx, () => busy || pointerPressed || sheetOpen() || railPinMenuOpen() || navigation.isOpen() || drawer.isOpen || fs.isOpen);
-for (const trigger of ["showDesign", "openQueue", "pendingMore", "undoLabel", "settingsGuide", "emptyGuide", "sampleTag", "keyGuide"]) {
+for (const trigger of ["showDesign", "openQueue", "pendingMore", "undoLabel", "headerRecoveryPill", "settingsGuide", "emptyGuide", "sampleTag", "keyGuide"]) {
   $(trigger).addEventListener("click", cancelActiveHold, { capture: true });
 }
 bindDesignMenu(() => {
@@ -1141,7 +1224,7 @@ bindDesignMenu(() => {
   navigation.mount();
   if (loaded) { render(); if (!cardEl.hidden) enterCard(cardEl); }
 });
-for (const id of ["designMenu", "queueDialog", "pendingDialog", "themeEditor", "guideDialog", "agentDialog"]) {
+for (const id of ["designMenu", "queueDialog", "pendingDialog", "recoveryDialog", "themeEditor", "guideDialog", "agentDialog"]) {
   $(id).addEventListener("close", () => {
     surfaceNextRejection();
     assetGuard.check();
@@ -1520,6 +1603,37 @@ function deliver(card: Card, picks: AnswerPick[], dir: Direction, inFs: boolean,
     answerText: multiSet ? multiSet.map((o) => o.label).join(" / ") : (multi ?? lastChoice.label),
     label: `${s.text.replace(/!+$/, "")}${what ? ` ${what}` : ""}${payload.note ? ` ${t("main.noteTag")}` : ""} ${t("main.toArrow")} ${card.botName} #${card.itemNumber}`,
   }, { delayMs: deadlineUndoWindow(card) });
+  {
+    const scheduled = undoQ.get(entry.pendingId);
+    if (scheduled && payload.requestId) {
+      const hadFreeText =
+        Boolean(payload.note?.trim()) ||
+        Boolean(
+          payload.answers?.some(
+            (a) =>
+              (typeof a.comment === "string" && a.comment.trim().length > 0) ||
+              (Array.isArray(a.attachmentIds) && a.attachmentIds.length > 0),
+          ),
+        );
+      const summaryLabel = multiSet
+        ? multiSet.map((o) => o.label).join(" / ")
+        : picks.length > 1
+          ? t("main.multiQuestion", { n: picks.length })
+          : isCommentPick(lastPick)
+            ? ""
+            : lastChoice.label;
+      unsentJournal.recordPending({
+        requestId: payload.requestId,
+        card,
+        kind: "decide",
+        summaryLabel,
+        createdAt: scheduled.createdAt,
+        deadline: scheduled.deadline,
+        hadFreeText,
+        demoMode: summaryMode === "demo",
+      });
+    }
+  }
   render();
   dragUi.flyOut(source, dir, inFs, () => {
     if (inFs) {
@@ -1575,6 +1689,21 @@ function submitComment(target: TargetSnapshot | null, text: string, chips: strin
     draft: { text, chips },
     label: t("main.commentPending", { bot: target.bot, n: target.itemNumber }),
   }, { delayMs: deadlineUndoWindow(entry.card) });
+  {
+    const scheduled = undoQ.get(entry.pendingId);
+    if (scheduled && body.requestId) {
+      unsentJournal.recordPending({
+        requestId: body.requestId,
+        card: entry.card,
+        kind: "comment",
+        summaryLabel: "",
+        createdAt: scheduled.createdAt,
+        deadline: scheduled.deadline,
+        hadFreeText: Boolean(text.trim() || chips.length > 0 || attachmentIds.length > 0),
+        demoMode: summaryMode === "demo",
+      });
+    }
+  }
   if (inFs) fs.close();
   render();
   return true;
@@ -1588,15 +1717,31 @@ function sendClarify(target: TargetSnapshot, body: ClarifyPayload, reasonTitle: 
   fx.stamp(t("main.clarify"), "var(--ink-primary)", reasonTitle);
   fx.tone("slam");
   fx.vibrate(18);
+  const clarifyBody: ClarifyPayload = { ...body, ...expectationOf(target), requestId: newRequestId() };
   entry.pendingId = undoQ.schedule({
     kind: "clarify",
     path: "/api/clarify",
-    body: { ...body, ...expectationOf(target), requestId: newRequestId() },
+    body: clarifyBody,
     entry,
     target,
     clarifyDraft: body.note ?? "",
     label: t("main.clarifyPending", { reason: reasonTitle, bot: target.bot, n: target.itemNumber }),
   }, { delayMs: deadlineUndoWindow(entry.card) });
+  {
+    const scheduled = undoQ.get(entry.pendingId);
+    if (scheduled && clarifyBody.requestId) {
+      unsentJournal.recordPending({
+        requestId: clarifyBody.requestId,
+        card: entry.card,
+        kind: "clarify",
+        summaryLabel: reasonTitle,
+        createdAt: scheduled.createdAt,
+        deadline: scheduled.deadline,
+        hadFreeText: Boolean(body.note?.trim()),
+        demoMode: summaryMode === "demo",
+      });
+    }
+  }
   render();
   return true;
 }
@@ -1608,6 +1753,7 @@ function undoLatest(): void {
 function undoEntry(id?: number): void {
   const p = undoQ.undo(id);
   if (!p) return;
+  if (p.body.requestId) unsentJournal.remove(p.body.requestId);
   state.restore(p.entry);
   state.focusAsk(p.entry.card.id, p.entry.card.eventId);
   returningFrom(p.entry.dir);
@@ -2396,6 +2542,12 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
     document.body.dataset.ready = "1";
     document.body.dataset.mode = "live";
     deepLinks.loadSucceeded(deepLinkLoad);
+    if (!firstReconcileDone) {
+      firstReconcileDone = true;
+      void recoveryUi.reconcile({ announceBanner: true });
+    } else if (recoveryUi.hasItems()) {
+      void recoveryUi.reconcile({ announceBanner: false });
+    }
   } catch (e) {
     waitingCards.reset();
     queueFailure = (e as Error).message || t("queue.offline");
@@ -2403,6 +2555,10 @@ async function load(opts: { background?: boolean } = {}): Promise<void> {
     if (!busy) {
       renderQueueZero();
       if (!cardEl.hidden) fitCard(cardEl);
+    }
+    if (!firstReconcileDone) {
+      firstReconcileDone = true;
+      void recoveryUi.reconcile({ announceBanner: true });
     }
   } finally {
     loading = false;
@@ -2426,6 +2582,7 @@ document.addEventListener("swipedeck:locale", () => {
   render();
   updateToast(undoQ);
   navigation.drawPending();
+  recoveryUi.refreshLocale();
   drawer.refreshLocale?.();
   fs.refreshLocale();
   syncSettingsUi();

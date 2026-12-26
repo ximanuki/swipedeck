@@ -51,6 +51,8 @@ export interface InboxHealthResponse {
     failing: number;
   };
   agents: AgentHealthEntry[];
+  /** Present when authenticated with a per-agent token (response is scoped to this agent only). */
+  authenticatedAgent?: string;
 }
 
 /**

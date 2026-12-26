@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { CLARIFY_REASONS, NOTE_MAX, UNKNOWN_TERMS_MAX, type ClarifyReason } from "../shared/types";
+import { agentIdentityKey } from "../shared/bot-name";
 import { WORD_MAX } from "../shared/clarify";
 import { atomicWrite } from "./lexicon";
 import { checkStatePath } from "./security";
@@ -116,6 +117,16 @@ function writeEvents(path: string, events: ClarifyCaptureRecord[]) {
   atomicWrite(path, lines.join(""));
 }
 
+/**
+ * True when the record is about a card of this agent. The agent is the name in `source` (`<name>#<card>`),
+ * which every record has, including those saved before per-agent tokens. A source without a card number
+ * (card already gone) or with a masked name belongs to no agent.
+ */
+function belongsTo(event: ClarifyCaptureRecord, agentKey: string): boolean {
+  const name = /^(.+)#\d+$/.exec(event.source)?.[1];
+  return name !== undefined && agentIdentityKey(name) === agentKey;
+}
+
 const clean = (s: string, max: number) => redactSecrets(s.slice(0, REDACTION_INPUT_LIMIT)).trim().slice(0, max);
 
 export class ClarifyCaptureStore {
@@ -130,9 +141,11 @@ export class ClarifyCaptureStore {
     return this.config.enabled;
   }
 
-  list({ status, reason, limit = 50 }: { status?: string; reason?: string; limit?: number } = {}) {
+  /** With `agentKey`, only that agent's records exist for the caller (events and total). */
+  list({ status, reason, limit = 50, agentKey }: { status?: string; reason?: string; limit?: number; agentKey?: string } = {}) {
     const rows = this.config.path ? readEvents(this.config.path, this.warn) : [];
-    const filtered = rows.filter((e) => (!status || e.status === status) && (!reason || e.reason === reason));
+    const filtered = rows.filter((e) =>
+      (!status || e.status === status) && (!reason || e.reason === reason) && (agentKey === undefined || belongsTo(e, agentKey)));
     const count = Number.isFinite(limit) ? Math.min(200, Math.max(1, Math.trunc(limit))) : 50;
     return { enabled: this.enabled, events: filtered.reverse().slice(0, count), total: filtered.length };
   }
@@ -168,11 +181,12 @@ export class ClarifyCaptureStore {
     });
   }
 
-  update(id: string, status: CaptureStatus, path?: string) {
+  /** With `agentKey`, a record of another agent is as unknown as a missing id. */
+  update(id: string, status: CaptureStatus, path?: string, agentKey?: string) {
     if (!isCaptureStatus(status) || (path !== undefined && !validRecordPath(path))) throw new Error("invalid clarify update");
     return this.change((rows) => {
       const event = rows.find((e) => e.id === id);
-      if (!event) return null;
+      if (!event || (agentKey !== undefined && !belongsTo(event, agentKey))) return null;
       event.status = status;
       event.updatedAt = new Date().toISOString();
       if (status !== "promoted") delete event.promotedRecordPath;

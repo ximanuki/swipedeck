@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
-import type { AgentThread, ChatChannel, ChatMessage } from "../shared/agent-chat";
+import type { AgentThread, ChatAttachment, ChatChannel, ChatMessage } from "../shared/agent-chat";
 import { CHAT_TEXT_MAX, isMailHeaderPreview, isOrcaResumePrompt, normPreview, ORCA_PREVIEW_MIN_CUT, RECENT_SAID_FULL_MAX, saidPreviews, saidShownIn } from "../shared/agent-chat";
-import { isValidBotName } from "../shared/bot-name";
+import { agentIdentityKey, isValidBotName } from "../shared/bot-name";
 import { quoteBodyOffset, stripWireQuoteBlock } from "../shared/chat-quote";
 import { REQUEST_ID_RE, type BotStatus, type Card } from "../shared/types";
 import { DispatchError } from "./card-core";
@@ -10,10 +10,10 @@ import { dropCutLinkTail, extractBotReplyAttachments, localMediaToWords, type Bo
 import {
   attachmentView,
   parseAttachmentIds,
+  resolveAttachmentIds,
   sameAttachmentIds,
   stripWireAttachmentBlock,
   type ChatAttachmentStore,
-  type ResolvedChatAttachment,
 } from "./chat-attachments";
 import { CHAT_WIRE_TEXT_MAX, ChatLog, messageView, type ChatRow } from "./chat-log";
 import { INBOX_WAIT_MAX_MS, writeFileAtomic, type GenericInbox } from "./inbox";
@@ -1480,14 +1480,57 @@ export class InboxChats {
     };
   }
 
-  private executePoll(raw: Record<string, unknown>): {
+  /**
+   * Whether a per-agent token may use an uploaded file: it uploaded the file itself, or the owner sent
+   * the file to it (chat message, comment, or per-question comment). Rows written by agents never count:
+   * naming an id in a reply is a claim, not a grant.
+   */
+  mayReadAttachment(attId: string, agentKey: string): boolean {
+    const stored = this.attachments?.resolve(attId);
+    if (!stored) return false;
+    if (stored.ownerAgentKey === agentKey) return true;
+    const has = (list?: readonly ChatAttachment[]) => !!list?.some((a) => a.id === attId);
+    const own = (agent: string) => agentIdentityKey(agent) === agentKey;
+    return (
+      this.log.all().some((row) => row.role === "owner" && own(row.agent) && has(row.attachments)) ||
+      this.inbox
+        .query({ status: "all", exactAgent: agentKey })
+        .some((ask) => has(ask.resolution?.comment?.attachments) || !!ask.resolution?.answers?.some((a) => has(a.attachments)))
+    );
+  }
+
+  private resolveChatAgent(
+    rawAgent: unknown,
+    auth?: { authenticatedAgent?: string | null; strictAgentBinding?: boolean },
+  ): string {
+    if (auth?.authenticatedAgent) {
+      const bound = auth.authenticatedAgent;
+      if (rawAgent === undefined || rawAgent === null || (typeof rawAgent === "string" && rawAgent.trim() === "")) {
+        return bound;
+      }
+      if (typeof rawAgent !== "string") throw new DispatchError("bad_agent", "invalid agent");
+      // Any spelling of the token's own name is fine; the channel always carries the token's spelling.
+      if (agentIdentityKey(rawAgent) === agentIdentityKey(bound)) return bound;
+      if (!isValidBotName(rawAgent)) throw new DispatchError("bad_agent", "invalid agent");
+      if (auth.strictAgentBinding !== false) {
+        throw new DispatchError("agent_mismatch", "agent does not match token", 403);
+      }
+      return bound;
+    }
+    if (!isValidBotName(rawAgent)) throw new DispatchError("bad_agent", "invalid agent");
+    return rawAgent;
+  }
+
+  private executePoll(
+    raw: Record<string, unknown>,
+    auth?: { authenticatedAgent?: string | null; strictAgentBinding?: boolean },
+  ): {
     channelKey: string;
     since: InboxPollCursor | null;
     waitMs: number;
     result: InboxPollResult;
   } {
-    const agent = raw.agent;
-    if (!isValidBotName(agent)) throw new DispatchError("bad_agent", "invalid agent");
+    const agent = this.resolveChatAgent(raw.agent, auth);
     const id = checkRequestId(raw.channelId);
     const channelKey = digest("inbox", agent, id);
     const since = raw.since === undefined ? null : decodeInboxCursor(raw.since, channelKey);
@@ -1502,7 +1545,12 @@ export class InboxChats {
     const asks = new Set(old?.asks);
     if (raw.askId !== undefined) {
       const ask = typeof raw.askId === "string" ? this.inbox.get(raw.askId) : null;
-      if (!ask || ask.agent !== agent) throw new DispatchError("wrong_agent", "ask does not belong to agent", 409);
+      if (!ask || agentIdentityKey(ask.agent) !== agentIdentityKey(agent)) {
+        if (auth?.authenticatedAgent && ask) {
+          throw new DispatchError("agent_mismatch", "ask does not belong to authenticated agent", 403);
+        }
+        throw new DispatchError("wrong_agent", "ask does not belong to agent", 409);
+      }
       asks.add(ask.cardId);
       if (asks.size > INBOX_CHANNEL_ASKS_MAX) asks.delete(asks.values().next().value!);
     }
@@ -1553,16 +1601,24 @@ export class InboxChats {
   /** Async handler supporting bounded long-polling (`waitMs`) with abort/shutdown cleanup. */
   async handleAsync(
     input: unknown,
-    opts: { signal?: AbortSignal; onWait?: (waitMs: number) => void } = {},
+    opts: {
+      signal?: AbortSignal;
+      onWait?: (waitMs: number) => void;
+      authenticatedAgent?: string | null;
+      strictAgentBinding?: boolean;
+    } = {},
   ): Promise<InboxPollResult | { ok: true }> {
     if (!input || typeof input !== "object" || Array.isArray(input)) {
       throw new DispatchError("bad_body", "object required");
     }
     const raw = input as Record<string, unknown>;
+    const auth = opts.authenticatedAgent
+      ? { authenticatedAgent: opts.authenticatedAgent, strictAgentBinding: opts.strictAgentBinding }
+      : undefined;
     if (raw.action !== "poll") {
-      return this.executeReply(raw);
+      return this.executeReply(raw, auth);
     }
-    const { channelKey, since, waitMs, result } = this.executePoll(raw);
+    const { channelKey, since, waitMs, result } = this.executePoll(raw, auth);
     if (result.messages.length > 0 || waitMs <= 0 || this.disposed || opts.signal?.aborted) {
       return result;
     }
@@ -1578,9 +1634,11 @@ export class InboxChats {
     return { ok: true, messages: after.messages, nextCursor: after.nextCursor };
   }
 
-  private executeReply(raw: Record<string, unknown>): { ok: true } {
-    const agent = raw.agent;
-    if (!isValidBotName(agent)) throw new DispatchError("bad_agent", "invalid agent");
+  private executeReply(
+    raw: Record<string, unknown>,
+    auth?: { authenticatedAgent?: string | null; strictAgentBinding?: boolean },
+  ): { ok: true } {
+    const agent = this.resolveChatAgent(raw.agent, auth);
     const id = checkRequestId(raw.channelId);
     const channel = digest("inbox", agent, id);
     if (raw.action !== "reply") throw new DispatchError("bad_action", "use poll or reply");
@@ -1593,14 +1651,11 @@ export class InboxChats {
       throw new DispatchError("request_id_conflict", "reply already used", 409);
     }
     if (!existing) {
-      const resolvedAttachments: ResolvedChatAttachment[] = [];
-      if (attachmentIds.length > 0) {
-        if (!this.attachments) throw new DispatchError("attachments_unavailable", "attachments unavailable", 400);
-        for (const attId of attachmentIds) {
-          const resolved = this.attachments.resolve(attId);
-          if (!resolved) throw new DispatchError("unknown_attachment", "attachment not found or expired", 400);
-          resolvedAttachments.push(resolved);
-        }
+      const resolvedAttachments = resolveAttachmentIds(attachmentIds, this.attachments);
+      // Sending a file on needs the same right as reading it, or an id alone would be enough to take it.
+      const bound = auth?.authenticatedAgent;
+      if (bound && !attachmentIds.every((attId) => this.mayReadAttachment(attId, agentIdentityKey(bound)))) {
+        throw new DispatchError("agent_mismatch", "attachment does not belong to authenticated agent", 403);
       }
       const publicAttachments = resolvedAttachments.length ? resolvedAttachments.map((a) => attachmentView(a)) : undefined;
       const maxAt = this.log.forChannel(channel).reduce((m, r) => Math.max(m, r.at), 0);
