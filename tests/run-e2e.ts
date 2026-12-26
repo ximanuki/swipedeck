@@ -47,6 +47,7 @@ const suites = [
   ["attachment-extensions"],
   ["lite-mode"],
   ["media-viewer-download"],
+  ["android-notify-settings"],
   ["settings-version"],
   ["double-press"],
   ["media-outcome"],

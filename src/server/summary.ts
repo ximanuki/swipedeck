@@ -1,6 +1,7 @@
 // Unified lightweight summary builder for `GET /api/summary`.
 // Consumed by the Android app (notifications / widget) and the Web UI live monitor.
 
+import { clipNotifyText, NOTIFY_TITLE_MAX } from "../shared/notify";
 import type {
   Card,
   SummaryActiveWork,
@@ -223,7 +224,7 @@ export function toSummaryTopCard(
     id: card.id,
     source: cardSummarySource(card, opts.demo),
     bot: card.botName,
-    title: showPreview ? clipSummaryAsk(card.title, 200) : "",
+    title: showPreview ? clipNotifyText(notifyPlainText(card.title), NOTIFY_TITLE_MAX) : "",
     ask: showPreview ? clipSummaryAsk(askText, SUMMARY_ASK_MAX) : "",
     irreversible: card.risk?.irreversible === true,
     expiresAt,

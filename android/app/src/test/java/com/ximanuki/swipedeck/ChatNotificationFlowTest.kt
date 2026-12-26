@@ -908,6 +908,7 @@ class ChatNotificationFlowTest {
         val releaseStreams = CountDownLatch(1)
         val streamBWriter = java.util.concurrent.atomic.AtomicReference<java.io.OutputStream?>(null)
         val summaryHitsFromAAfterSwitch = java.util.concurrent.atomic.AtomicInteger(0)
+        val summaryFetchedFromB = CountDownLatch(1)
         val switchedToB = java.util.concurrent.atomic.AtomicBoolean(false)
 
         dualServer.createContext("/api/summary") { ex ->
@@ -915,6 +916,7 @@ class ChatNotificationFlowTest {
             if (switchedToB.get() && host.startsWith("127.0.0.1")) {
                 summaryHitsFromAAfterSwitch.incrementAndGet()
             }
+            if (host.startsWith("localhost")) summaryFetchedFromB.countDown()
             val body = summaryJson(cards = listOf(card1), chat = chatBlock(currentReplies.get()))
             val bytes = body.toByteArray(Charsets.UTF_8)
             ex.sendResponseHeaders(200, bytes.size.toLong())
@@ -980,15 +982,15 @@ class ChatNotificationFlowTest {
 
             assertTrue("LiveMonitorService must reconnect SSE to URL B", streamBConnected.await(5, TimeUnit.SECONDS))
             afterSwitchPing.countDown()
+            assertTrue("Summary must reach URL B", summaryFetchedFromB.await(10, TimeUnit.SECONDS))
+            val prefs = NotificationPrefsStore(app)
             awaitCondition("initial check on B") {
-                shownCard() != null &&
-                    NotificationPrefsStore(app).getLastServerUrl() == urlB &&
-                    NotificationPrefsStore(app).getChatDedupState().baselineAt != null
+                prefs.getLastServerUrl() == urlB &&
+                    !prefs.isCardsNeedRebaseline() &&
+                    "inbox:c1" in prefs.getNotifiedCardIds() &&
+                    prefs.getChatDedupState().baselineAt != null
             }
-
-            // Dismiss the initial card notification on B so any subsequent re-alert is caught immediately.
-            manager.cancel(SwipedeckNotifications.NOTIF_ID_DECISION)
-            assertNull(shownCard())
+            assertNull("Existing card on B must be baselined silently", shownCard())
 
             // Even if a stray check for old URL A fires, it must be discarded with zero state reset.
             assertTrue(SwipedeckNotifications.checkAndNotify(app, urlA) is SummaryFetchResult.Failure)

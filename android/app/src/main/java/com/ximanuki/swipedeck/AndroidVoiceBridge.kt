@@ -13,9 +13,27 @@ import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 
 /**
+ * Native notification settings and seen-state host called on the main thread after origin validation.
+ */
+interface NotificationSettingsHost {
+    fun stateJson(): String
+    fun setNotificationsEnabled(enabled: Boolean)
+    fun setLiveMonitorEnabled(enabled: Boolean)
+    fun openOsNotificationSettings() = Unit
+    fun reportSeenCards(json: String) = Unit
+    fun reportSeenReplies(json: String) = Unit
+
+    object None : NotificationSettingsHost {
+        override fun stateJson(): String = ""
+        override fun setNotificationsEnabled(enabled: Boolean) = Unit
+        override fun setLiveMonitorEnabled(enabled: Boolean) = Unit
+    }
+}
+
+/**
  * Origin-checked `@JavascriptInterface` bridge exposed as `window.SwipedeckAndroid`.
  *
- * Every action, and `getAppVersion`, verifies on the main thread
+ * Every action, `getAppVersion`, and notification settings method verifies on the main thread
  * that the WebView's active document URL strictly matches the configured SWIPEDECK server origin
  * before invoking any Android capability.
  */
@@ -29,6 +47,7 @@ class AndroidVoiceBridge(
     private val onThemeModeChanged: (isDark: Boolean) -> Unit,
     private val onOpenSettings: () -> Unit = {},
     private val mainHandler: Handler = Handler(Looper.getMainLooper()),
+    private val notificationSettings: NotificationSettingsHost = NotificationSettingsHost.None,
 ) {
 
     @JavascriptInterface
@@ -85,6 +104,68 @@ class AndroidVoiceBridge(
         }
     }
 
+    /**
+     * Native notification state JSON (`enabled`, `live`, `permission`, `canOpenOsSettings`),
+     * or `""` when the calling document does not match the configured server origin or times out.
+     */
+    @JavascriptInterface
+    fun getNotificationState(): String {
+        val read = FutureTask {
+            val url = webViewProvider()?.url
+            if (OriginGuard.isSameOrigin(url, configuredServerUrlProvider())) {
+                notificationSettings.stateJson()
+            } else {
+                ""
+            }
+        }
+        if (Looper.myLooper() == mainHandler.looper) read.run() else mainHandler.post(read)
+        return runCatching { read.get(STATE_READ_TIMEOUT_MS, TimeUnit.MILLISECONDS) }.getOrDefault("")
+    }
+
+    @JavascriptInterface
+    fun setNotificationsEnabled(enabled: Boolean) {
+        runIfSameOrigin {
+            notificationSettings.setNotificationsEnabled(enabled)
+        }
+    }
+
+    @JavascriptInterface
+    fun setLiveMonitorEnabled(enabled: Boolean) {
+        runIfSameOrigin {
+            notificationSettings.setLiveMonitorEnabled(enabled)
+        }
+    }
+
+    @JavascriptInterface
+    fun openOsNotificationSettings() {
+        runIfSameOrigin {
+            notificationSettings.openOsNotificationSettings()
+        }
+    }
+
+    @JavascriptInterface
+    fun reportSeenCards(json: String?) {
+        if (json == null || json.length > DeckSnapshot.MAX_REPORT_LENGTH) return
+        runIfSameOrigin {
+            notificationSettings.reportSeenCards(json)
+        }
+    }
+
+    @JavascriptInterface
+    fun reportSeenReplies(json: String?) {
+        if (json == null || json.length > DeckSnapshot.MAX_REPORT_LENGTH) return
+        runIfSameOrigin {
+            notificationSettings.reportSeenReplies(json)
+        }
+    }
+
+    fun deliverNotificationState(stateJson: String) {
+        runIfSameOrigin { webView ->
+            val quoted = JSONObject.quote(stateJson)
+            webView.evaluateJavascript("window.__swipedeckAndroidNotifyState?.($quoted)", null)
+        }
+    }
+
     fun deliverVoiceResult(transcript: String) {
         runIfSameOrigin { webView ->
             val quoted = JSONObject.quote(transcript)
@@ -119,6 +200,7 @@ class AndroidVoiceBridge(
     companion object {
         const val JS_INTERFACE_NAME = "SwipedeckAndroid"
         private const val VERSION_READ_TIMEOUT_MS = 1_000L
+        private const val STATE_READ_TIMEOUT_MS = 1_000L
         private val langRegex = Regex("^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$")
 
         fun sanitizeLang(raw: String?): String {

@@ -827,8 +827,16 @@
           <span class="st-item-left"><span class="st-item-title" data-i18n="settings.notify">新着通知</span><span class="st-badge-exp" id="phonePushBadge" data-testid="phone-push-badge" data-i18n="phonePush.badge" hidden>実験的</span></span>
           <span class="st-switch-wrap"><span class="st-switch-state" id="settingsNotifyLabel">OFF</span><span class="st-switch" aria-hidden="true"><span class="st-switch-knob"></span></span></span>
         </button>
+        <button type="button" class="st-item st-item-btn" id="settingsNotifyLive" data-testid="settings-notify-live-toggle" role="switch" aria-checked="false" aria-labelledby="notifyLiveTitle" aria-describedby="notifyLiveHint" hidden><span data-icon="signal"></span>
+          <span class="st-item-left an-text-col">
+            <span class="st-item-title" id="notifyLiveTitle" data-i18n="androidNotify.liveTitle">すぐに知らせる（常駐監視）</span>
+            <span class="an-hint" id="notifyLiveHint" data-i18n="androidNotify.liveHint">常駐接続で新着をすぐ通知</span>
+          </span>
+          <span class="st-switch-wrap"><span class="st-switch-state" id="settingsNotifyLiveLabel">OFF</span><span class="st-switch" aria-hidden="true"><span class="st-switch-knob"></span></span></span>
+        </button>
         </div>
         <p id="phonePushHint" role="status" hidden></p>
+        <button type="button" id="notifyOpenOsSettings" data-testid="notify-open-os-settings" data-i18n="androidNotify.openOsSettings" hidden>端末の通知設定を開く</button>
         <button type="button" id="notifyOpenApp" data-testid="notify-open-app" data-i18n="webPush.openApp" hidden>アプリの通知設定を開く</button>
         <button type="button" id="phonePushForget" data-testid="phone-push-forget" data-i18n="phonePush.forget" hidden>この端末の登録を解除</button>
         <button type="button" id="pushTest" data-testid="push-test" data-i18n="webPush.test" hidden>この端末に試験通知を送る</button>

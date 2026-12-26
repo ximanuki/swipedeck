@@ -139,7 +139,8 @@ test("test:e2e builds first and forwards explicit arguments to every suite", () 
   const { commands, code, err } = launches(runner);
   expect(code, err).toBe(0);
   expect(commands.shift()).toEqual(["run", "build"]);
-  expect(commands).toHaveLength(52);
+  expect(commands).toHaveLength(53);
+  expect(commands.map(args => args[0])).toContain("tests/e2e/android-notify-settings.e2e.ts");
   expect(new Set(commands.map(args => args[0])).size).toBe(commands.length);
   for (const args of commands) {
     expect(screens).toContain(args[0]!);

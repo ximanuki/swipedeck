@@ -134,6 +134,13 @@ describe("GET /api/summary chat reply preview & redaction", () => {
     expect(raw).not.toContain("SECRET_CARD_BODY");
     expect(raw).not.toContain("SECRET_CHAT_NAME");
     expect(raw).not.toContain("SECRET_REPLY_BODY");
+
+    // GET /api/agent/unread exposes monotonic serverSeq and per-channel latestSeq for foreground seen-sync.
+    const unreadRes = await app.fetch(new Request(`${ORIGIN}/api/agent/unread?sync=0`, { headers: { host: HOST } }));
+    expect(unreadRes.status).toBe(200);
+    const unreadJson = (await unreadRes.json()) as { serverSeq?: number; latestSeqByChannel?: Record<string, number> };
+    expect(unreadJson.serverSeq).toBe(1);
+    expect(unreadJson.latestSeqByChannel?.[channelKey]).toBe(1);
   });
 
   test("showPreview=true sends clipped notifyPlainText with code and image placeholders", async () => {

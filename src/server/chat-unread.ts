@@ -697,10 +697,13 @@ export class ChatUnreadService {
   summary(): ChatUnreadSummary {
     const rows = this.log.all();
     const summary = computeChatUnread(rows, this.readStore.snapshot(), this.readStore.seqSnapshot());
+    if (!this.log.isCorrupt()) {
+      summary.serverSeq = this.log.currentSeq();
+    }
     for (const row of rows) {
       const entry = summary.byChannel[row.channel];
       if (!entry || row.role !== "agent" || row.at !== entry.latestAt) continue;
-      // Lock-screen text (#411): code and images become placeholders, invisible characters go.
+      // Lock-screen text: code and images become placeholders, invisible characters go.
       const excerpt = clipNotifyText(notifyPlainText(row.text));
       if (excerpt) entry.excerpt = excerpt;
       else delete entry.excerpt;
