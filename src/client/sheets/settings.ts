@@ -632,7 +632,7 @@ export function closeSettings(): void {
 export function initSettingsSheet(d: SettingsDeps): HTMLElement {
   deps = d;
   const fx = d.fx;
-  settingsBackdrop = registerSheet($("settingsBackdrop"), "settings");
+  settingsBackdrop = registerSheet($("settingsBackdrop"), "settings", closeSettings);
   const body = settingsBackdrop.querySelector<HTMLElement>(".st-body")!;
   const nav = settingsBackdrop.querySelector<HTMLElement>(".st-sections")!;
   $("statusRetry").addEventListener("click", () => void refreshSettingsStatus());

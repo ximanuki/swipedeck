@@ -2,6 +2,7 @@
 // and a keyboard trigger per row. Also owns the "select text" mode that hands selection back to
 // the platform. DOM is built with createElement / textContent only; message ids never enter a
 // CSS selector string.
+import { overlays } from "./overlay-stack";
 import { icon } from "./icons";
 
 export type MenuAction = "reply" | "copy" | "copyLink" | "select";
@@ -741,6 +742,7 @@ export function createMessageMenu(o: MessageMenuOptions) {
       return btn;
     }));
     menu.hidden = false;
+    overlays.open(menu, () => close(true));
     row.classList.add("is-menu-target");
     const trigger = triggerOf(row);
     trigger?.setAttribute("aria-expanded", "true");
@@ -783,6 +785,7 @@ export function createMessageMenu(o: MessageMenuOptions) {
     anchorPointer = undefined;
     clearRoom();
     menu.hidden = true;
+    overlays.remove(menu);
     menu.removeAttribute("data-compact");
     menu.style.removeProperty("max-height");
     scrim.hidden = true;
@@ -809,6 +812,7 @@ export function createMessageMenu(o: MessageMenuOptions) {
     selectingId = id;
     row.dataset.selecting = "true";
     o.selectBar.hidden = false;
+    overlays.open(o.selectBar, () => endSelect());
     if (matchMedia("(hover: hover)").matches) {
       const body = row.querySelector<HTMLElement>(".thread-copy-text") ?? row.querySelector<HTMLElement>(".thread-copy");
       if (body) window.getSelection()?.selectAllChildren(body);
@@ -820,6 +824,7 @@ export function createMessageMenu(o: MessageMenuOptions) {
     const row = findRow(selectingId);
     selectingId = null;
     o.selectBar.hidden = true;
+    overlays.remove(o.selectBar);
     if (row) {
       delete row.dataset.selecting;
       const sel = window.getSelection();

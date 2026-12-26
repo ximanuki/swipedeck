@@ -3,7 +3,7 @@
 // (then scrolls internally from line 5+), resets cleanly to 1 line on clear/send/reopen, keeps the
 // Android APK v0.4.0 native <label> + full-bleed <input type="file"> elementFromPoint & filechooser,
 // pre-send staging strip with individual "x" removal, inline error (no alert), PC paste & drag-drop,
-// attachments-only send, cancel queue clear, Orca --file + path-free handoff, History Detail (#372)
+// attachments-only send, draft restoration, Orca --file + path-free handoff, History Detail (#372)
 // image zoom + zero-dep PDF viewer + XSS-safe text preview + Escape priority, and 15-theme audit
 // across 360px / 393px / 1440px.
 //
@@ -1012,7 +1012,7 @@ async function run(): Promise<void> {
     await page.waitForSelector('[data-testid="history-sheet"]', { state: "hidden" });
 
     // =========================================================================
-    // 2. Attachments-Only Send (via Clipboard Paste) on Card #42 + Cancel Clear on Card #43
+    // 2. Attachments-Only Send (via Clipboard Paste) on Card #42 + Draft Restoration on Card #43
     // =========================================================================
     await page.waitForSelector("#card:visible");
     await page.locator('[data-testid="dock-comment-btn"]').tap();
@@ -1051,7 +1051,7 @@ async function run(): Promise<void> {
     assert.equal(sentHandoffs[1]!.item, 42);
     assert(sentHandoffs[1]!.body.includes("添付ファイル 1 件を送信しました"), "fallback text must appear in attachments-only body");
 
-    // Card #43: Cancel clears staged attachments cleanly + Quick-chip memo save/reopen/clear resets to 1 line
+    // Card #43: Close retains the same card’s staged attachment + Quick-chip memo save/reopen/clear resets to 1 line
     await page.waitForSelector("#card:visible");
     await page.locator('[data-testid="dock-comment-btn"]').tap();
     await page.locator('[data-testid="comment-drawer"]:visible').waitFor();
@@ -1066,8 +1066,13 @@ async function run(): Promise<void> {
 
     await page.locator('[data-testid="dock-comment-btn"]').tap();
     await page.locator('[data-testid="comment-drawer"]:visible').waitFor();
-    const afterCancelCount = await page.locator("#commentStaging .staged-item").count();
-    assert.equal(afterCancelCount, 0, "cancel/close must clear the staged attachment queue");
+    const restored = page.locator("#commentStaging .staged-item");
+    assert.equal(await restored.count(), 1, "reopening the same card must retain its staged attachment");
+    await page.locator("#commentStaging .staged-item:not([data-uploading])").waitFor();
+    assert.equal(await restored.locator(".staged-name").textContent(), "check-memo.md");
+    // Memos accept text only. Remove the restored file explicitly before testing memo save.
+    await restored.locator('[data-testid="staged-remove"]').tap();
+    assert.equal(await restored.count(), 0);
 
     // Quick-chip + Save Memo -> Reopen expands cleanly -> Clear Memo resets back to 1 line
     await page.locator('[data-testid="quick-chip-0"]').tap();

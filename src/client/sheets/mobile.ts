@@ -9,7 +9,7 @@ import { hideSheet, registerSheet, showSheet } from "./base";
  * Move the real evidence node instead of cloning live controls and their IDs. */
 export function initEvidence(onAction: (button: HTMLElement) => void) {
   const narrow = matchMedia("(max-width: 899px)");
-  const layer = registerSheet($("detailBackdrop"));
+  const layer = registerSheet($("detailBackdrop"), "modal", close);
   const content = $("detailContent");
   let key: string | undefined;
   function close() {

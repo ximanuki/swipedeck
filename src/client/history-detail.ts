@@ -3,6 +3,7 @@
 // and the original text formatted via Item #368's XSS-safe Markdown renderer (`./markdown`).
 // Strictly DOM APIs (ZERO innerHTML).
 
+import { overlays } from "./overlay-stack";
 import type { ChatAttachment } from "../shared/agent-chat";
 import { isValidBotName } from "../shared/bot-name";
 import { sanitizeHttpUrl } from "../shared/links";
@@ -477,6 +478,7 @@ export async function openHistoryDetail(record: HistoryRecord, triggerEl?: HTMLE
   sheet.dataset.view = "detail";
   listView.hidden = true;
   detailView.hidden = false;
+  overlays.open(detailView, () => $("historyDetailBack").click(), () => !detailView.hidden);
   detailBody.scrollTop = 0;
 
   const handlers = detailAttachmentHandlers(record.agent || record.source);
@@ -526,7 +528,10 @@ export function closeHistoryDetail(opts: { restoreFocus?: boolean } = {}): void 
   activeState = null;
 
   if (sheet) sheet.dataset.view = "list";
-  if (detailView) detailView.hidden = true;
+  if (detailView) {
+    detailView.hidden = true;
+    overlays.remove(detailView);
+  }
   if (listView) listView.hidden = false;
 
   const returnTo = activeReturnFocus;

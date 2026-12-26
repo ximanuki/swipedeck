@@ -1,3 +1,4 @@
+import type { ChatAttachment } from "../shared/agent-chat";
 // Undo toast over the dock: [avatar · "<bot> へ送信予定" · countdown | 取り消す 今すぐ送る] + progress bar.
 
 import type { ClarifyPayload, CommentPayload, DecisionPayload } from "../shared/types";
@@ -22,7 +23,7 @@ export interface Pending {
   /** Immutable destination captured when the action started (the body's target fields come from it). */
   target: TargetSnapshot;
   /** Comment words, kept so a 409 stale-target refusal can hand them back to the owner. */
-  draft?: { text: string; chips: string[] };
+  draft?: { text: string; chips: string[]; attachments?: ChatAttachment[] };
   /** 分からん note as typed, kept so a 409 refusal can hand it back on the original card. */
   clarifyDraft?: string;
   /** Decide: the chosen option(s) in plain words, for the "your answer did not arrive" notice. */

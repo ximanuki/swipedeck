@@ -153,7 +153,7 @@ export function openHold(card: Card, picks: AnswerPick[], dir: Direction): void 
 
 export function initHoldSheet(d: HoldDeps): HTMLElement {
   deps = d;
-  holdBackdrop = registerSheet($("holdBackdrop"));
+  holdBackdrop = registerSheet($("holdBackdrop"), "modal", closeHold);
   const holdBtn = $("holdBtn");
   holdBtn.addEventListener("touchstart", (e) => e.preventDefault(), { passive: false });
   holdBtn.addEventListener("selectstart", (e) => e.preventDefault());

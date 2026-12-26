@@ -3,6 +3,7 @@
 // pinch-zoom transform layer, filmstrip jump bar, interactive video & hardware-instrument audio players,
 // and strict media-lifecycle cleanup on slide change / close.
 
+import { hideLayer, showLayer } from "./overlay-stack";
 import { resolveDownloadTarget, type ResolvedDownloadTarget } from "../shared/media-download";
 import type { Card, ChoiceOption, Direction, MediaAsset, MediaKind } from "../shared/types";
 import { fileNameNodes } from "./clipboard";
@@ -1181,6 +1182,7 @@ export class FullscreenController {
     this.immersiveFallback = false;
     this.lastNativeExitAt = 0;
     this.els.root.hidden = false;
+    showLayer(this.els.root, () => this.handleEscape());
     document.body.classList.add("fs-open");
     this.attachSessionListeners();
     this.setHudHidden(false);
@@ -1795,6 +1797,7 @@ export class FullscreenController {
     resetCompareDrag();
     this.compareMode = false;
     this.els.root.hidden = true;
+    hideLayer(this.els.root);
     this.els.root.classList.remove("is-hud-hidden", "is-native-fs", "is-fs-fallback");
     this.els.root.dataset.hud = "visible";
     this.els.root.dataset.fullscreen = "off";
