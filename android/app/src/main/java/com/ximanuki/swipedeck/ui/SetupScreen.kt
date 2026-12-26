@@ -45,12 +45,14 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ximanuki.swipedeck.R
 
 sealed class SetupStatus {
     data object Idle : SetupStatus()
@@ -94,7 +96,7 @@ fun SetupScreen(
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // Top Brand Header (Kid Duckie 01 + SWIPEDECK wordmark)
+            // Top Brand Header (Kid Duckie 01 + SwipeDuck wordmark)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -106,7 +108,7 @@ fun SetupScreen(
                     DuckieBrandMark(modifier = Modifier.size(30.dp))
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        text = "SWIPEDECK",
+                        text = stringResource(R.string.app_name),
                         color = palette.inkPrimary,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
@@ -369,7 +371,7 @@ fun SetupScreen(
                             palette = palette,
                             isError = true,
                             isChecking = false,
-                            text = "Android の通知権限が拒否されています。端末の設定から SWIPEDECK の通知を許可してください。",
+                            text = "Android の通知権限が拒否されています。端末の設定から SwipeDuck の通知を許可してください。",
                         )
                     }
                 }

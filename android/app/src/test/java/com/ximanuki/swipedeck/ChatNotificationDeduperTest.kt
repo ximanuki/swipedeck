@@ -231,7 +231,7 @@ class ChatNotificationDeduperTest {
         val ovAlert = alerted.alerts.firstOrNull { it.channelKey == ov }
         assertNotNull(ovAlert)
         assertEquals("ほか 3 件の返信", ovAlert!!.title)
-        assertEquals("SWIPEDECK で確認してください", ovAlert.body)
+        assertEquals("SwipeDuck で確認してください", ovAlert.body)
         assertEquals(null, ovAlert.target)
         // Omitted previously-posted keyA must NOT be cancelled while complete=false.
         assertFalse(keyA in alerted.cancelChannelKeys)

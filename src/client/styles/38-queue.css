@@ -83,6 +83,11 @@ html body #app #qzSub {
 #queueZero .qz-actions .btn.ink { background: var(--cta-bg); color: var(--cta-ink); }
 #queueZero .qz-actions .btn:active { transform: scale(.975); }
 #queueZero .qz-actions .btn:disabled { opacity: .62; }
+/* Keep the header and empty panel on separate layers. Android WebView can
+   repeat the top of a shared raster just above the dock on tall screens. */
+html[data-android-app] #app:has(#queueZero[data-stage="welcome"]:not([hidden])) > :is(.top, .arena) {
+  will-change: transform;
+}
 #queueZero[data-stage="welcome"] .qz-actions { width: min(252px,100%); gap: 5px 0; }
 #queueZero[data-stage="welcome"] .btn.ink { width: 100%; }
 #queueZero[data-stage="welcome"] .btn.paper { flex: 1; padding-inline: 6px; background: transparent; border-color: transparent; color: var(--ink-secondary); }

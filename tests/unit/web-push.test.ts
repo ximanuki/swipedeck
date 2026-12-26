@@ -596,10 +596,10 @@ describe("Apple Web Push — private signals", () => {
     handlers.get("push")!(event);
     await work;
     // Not a valid message (and never displayed): the fixed text.
-    expect(shown).toBe("SwipeDeck新しい質問が届きました。");
+    expect(shown).toBe("SwipeDuck新しい質問が届きました。");
     handlers.get("push")!({ ...event, data: null });
     await work;
-    expect(shown).toBe("SwipeDeck新しい質問が届きました。");
+    expect(shown).toBe("SwipeDuck新しい質問が届きました。");
     tabs = [{ url: origin + "/unrelated" }];
     handlers.get("notificationclick")!(event);
     await work;

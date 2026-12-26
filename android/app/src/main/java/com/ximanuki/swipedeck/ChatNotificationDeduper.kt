@@ -179,7 +179,7 @@ object ChatNotificationDeduper {
                 target = null,
                 at = overflowAt,
                 title = "ほか $overflowCount 件の返信",
-                body = "SWIPEDECK で確認してください",
+                body = "SwipeDuck で確認してください",
             )
         }
 
@@ -303,7 +303,7 @@ object ChatNotificationDeduper {
                 target = null,
                 at = overflowAt,
                 title = "ほか $overflowCount 件の返信",
-                body = "SWIPEDECK で確認してください",
+                body = "SwipeDuck で確認してください",
             )
         }
 

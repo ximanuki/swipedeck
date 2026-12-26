@@ -394,7 +394,7 @@ try {
   assert.equal(testShown.length, 1);
   assert.deepEqual(
     { title: testShown[0]!.title, body: testShown[0]!.body, tag: testShown[0]!.tag },
-    { title: "SwipeDeck", body: "通知のテストです。この端末に届いています。", tag: "test" },
+    { title: "SwipeDuck", body: "通知のテストです。この端末に届いています。", tag: "test" },
   );
   assert.match(testShown[0]!.badge, /\/icons\/badge-96\.png\?v=[0-9a-f]{10}$/);
   assert.match(testShown[0]!.icon, /\/icons\/icon-192\.png\?v=[0-9a-f]{10}$/);

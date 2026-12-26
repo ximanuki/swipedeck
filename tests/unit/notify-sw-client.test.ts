@@ -134,7 +134,7 @@ describe("service worker push (AC-C5)", () => {
     const chats = w.buildNotification(w.parsePayload(data({ v: 1, kind: "chat", count: 2, badge: 0 })), "ja");
     expect([chats.title, chats.options.tag]).toEqual(["新しい返信 2 件", "chats"]);
     const fixed = w.buildNotification(null, "ja-JP");
-    expect([fixed.title, fixed.options.body, fixed.options.tag, fixed.options.data.path]).toEqual(["SwipeDeck", "新しい質問が届きました。", "swipedeck-inbox", undefined]);
+    expect([fixed.title, fixed.options.body, fixed.options.tag, fixed.options.data.path]).toEqual(["SwipeDuck", "新しい質問が届きました。", "swipedeck-inbox", undefined]);
     const space = w.buildNotification(w.parsePayload(data({ ...cardMsg, cardId: "orca:Forge Bot:7", agent: "Forge Bot" })), "ja");
     expect(space.options.data.path).toBe("/?open=card&id=orca%3AForge%20Bot%3A7");
   });
