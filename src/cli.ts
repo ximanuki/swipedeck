@@ -135,14 +135,34 @@ export function inspectToken(env: NodeJS.ProcessEnv = process.env): TokenStatus 
   return status;
 }
 
+function tokenFailure(err: Out, recovery: boolean, reason: string): number {
+  err(`token${recovery ? " recovery" : ""} failed: ${reason}`);
+  if (/hard link/.test(reason)) {
+    err("Check the file’s other links. Keep only the intended private file before retrying.");
+  } else if (/unexpected owner/.test(reason)) {
+    err("Verify the file owner and select a private store owned by your account before retrying.");
+  } else if (/symlink|regular file/.test(reason)) {
+    err("SwipeDuck never follows a link here. Move the link away (or point SWIPEDUCK_DATA_DIR at the real folder), then run this command again.");
+  }
+  return 1;
+}
+
 export function runToken(
   flags: Record<string, string | true>,
   out: Out,
-  env: NodeJS.ProcessEnv = process.env,
+  sourceEnv: NodeJS.ProcessEnv = process.env,
   err: Out = (l) => process.stderr.write(`${l}\n`),
   rest: string[] = [],
 ): number {
   const home = homedir();
+  // Report the same recovery guidance whether startup or the store itself
+  // refused the file. Never attempt a repair on an unvalidated path.
+  const env = { ...sourceEnv };
+  try {
+    startupConfig(env);
+  } catch (e) {
+    return tokenFailure(err, rest[0] === "recovery", (e as Error).message);
+  }
   if (rest[0] === "recovery") {
     if (flags["enable-legacy"] !== true) {
       err("Usage: swipeduck token recovery --enable-legacy");
@@ -167,12 +187,7 @@ export function runToken(
       }
       return 0;
     } catch (e) {
-      const reason = (e as Error).message;
-      err(`token recovery failed: ${reason}`);
-      if (/symlink|regular file/.test(reason)) {
-        err("SwipeDuck never follows a link here. Move the link away (or point SWIPEDUCK_DATA_DIR at the real folder), then run this command again.");
-      }
-      return 1;
+      return tokenFailure(err, true, (e as Error).message);
     }
   }
   if (rest.length > 0) {
@@ -228,6 +243,7 @@ export function runToken(
 // ---------------------------------------------------------------------------
 
 export interface DoctorOptions {
+  startupError?: string;
   env?: NodeJS.ProcessEnv;
   home?: string;
   root?: string;
@@ -260,24 +276,8 @@ function modeOf(path: string): string {
   return (statSync(path).mode & 0o777).toString(8);
 }
 
-/** Checks the setup and prints a report. Returns the exit code (0 = no problems). Never prints secrets. */
-export async function runDoctor(out: Out, opts: DoctorOptions = {}): Promise<number> {
-  const env = opts.env ?? process.env;
-  const home = opts.home ?? homedir();
-  const root = opts.root ?? ROOT;
-  const doFetch = opts.fetch ?? fetch;
-  let problems = 0;
-  const ok = (msg: string) => out(`  ok    ${msg}`);
-  const warn = (msg: string) => out(`  warn  ${msg}`);
-  const bad = (msg: string) => {
-    problems++;
-    out(`  FAIL  ${msg}`);
-  };
+function inspectDoctorState(env: NodeJS.ProcessEnv, home: string, out: Out, ok: Out, warn: Out, bad: Out) {
   const show = (p: string) => formatDisplayPath(p, home);
-
-  out(`swipeduck doctor (${VERSION})`);
-  out("");
-  out("Data directory");
   const dataDir = resolveDataDir(env, home);
   if (!existsSync(dataDir)) warn(`${show(dataDir)} does not exist yet (created 0700 on first start)`);
   else {
@@ -347,6 +347,35 @@ export async function runDoctor(out: Out, opts: DoctorOptions = {}): Promise<num
     else ok(`${show(p)}: ${new Lexicon(p).entries().length} word(s)`);
   } catch (e) {
     bad(`lexicon: ${(e as Error).message}`);
+  }
+}
+
+/** Checks the setup and prints a report. Returns the exit code (0 = no problems). Never prints secrets. */
+export async function runDoctor(out: Out, opts: DoctorOptions = {}): Promise<number> {
+  const env = opts.env ?? process.env;
+  const home = opts.home ?? homedir();
+  const root = opts.root ?? ROOT;
+  const doFetch = opts.fetch ?? fetch;
+  let problems = 0;
+  const ok = (msg: string) => out(`  ok    ${msg}`);
+  const warn = (msg: string) => out(`  warn  ${msg}`);
+  const bad = (msg: string) => {
+    problems++;
+    out(`  FAIL  ${msg}`);
+  };
+
+  out(`swipeduck doctor (${VERSION})`);
+  out("");
+  out("Data directory");
+  if (opts.startupError) {
+    bad(`startup: ${opts.startupError}`);
+    warn("Skipping config.env, Inbox token, Agent tokens and Lexicon inspection until startup validation succeeds.");
+  } else {
+    try {
+      inspectDoctorState(env, home, out, ok, warn, bad);
+    } catch (e) {
+      bad((e as Error).message);
+    }
   }
 
   out("");
@@ -644,11 +673,17 @@ export async function main(argv: string[], out: Out = (l) => console.log(l)): Pr
       runStdioMcp();
       return -1;
     }
-    case "doctor":
-      startupConfig();
-      return runDoctor(out);
+    case "doctor": {
+      // Never inspect state or use partially applied file settings after a failed validation.
+      const env = { ...process.env };
+      try {
+        startupConfig(env);
+      } catch (e) {
+        return runDoctor(out, { startupError: (e as Error).message });
+      }
+      return runDoctor(out, { env });
+    }
     case "token":
-      startupConfig();
       return runToken(flags, out, process.env, undefined, rest);
     case "qr":
       startupConfig();
@@ -657,10 +692,11 @@ export async function main(argv: string[], out: Out = (l) => console.log(l)): Pr
       startupConfig();
       return runDemoShare(flags, out);
     case "service":
-      startupConfig();
+      // Status needs only host/port from a safe config. Uninstall needs no application data.
+      if (rest[0] === "status") loadConfigEnv();
+      else if (rest[0] !== "uninstall") startupConfig();
       return runService(rest[0], flags, { out, root: ROOT });
     case "hook":
-      startupConfig();
       return runHook(argv.slice(1), { out, root: ROOT });
     case "chat-repair": {
       startupConfig();
@@ -686,5 +722,9 @@ export async function main(argv: string[], out: Out = (l) => console.log(l)): Pr
 if (import.meta.main) {
   main(process.argv.slice(2)).then((code) => {
     if (code >= 0) process.exit(code);
+  }).catch((e: unknown) => {
+    const message = e instanceof Error ? e.message : "unexpected error";
+    console.error("swipeduck: " + message.replace(/[\r\n]+/g, " "));
+    process.exit(1);
   });
 }

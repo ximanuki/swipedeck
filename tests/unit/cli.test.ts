@@ -96,7 +96,7 @@ describe("swipedeck CLI", () => {
     // Directory path: --print refuses cleanly with exit code 1 and descriptive stderr (no EISDIR crash).
     const tokDir = join(dir, "tok-is-dir");
     mkdirSync(tokDir, { mode: 0o700 });
-    const dirEnv: NodeJS.ProcessEnv = { SWIPEDECK_INBOX_TOKEN_FILE: tokDir };
+    const dirEnv: NodeJS.ProcessEnv = { ...env, SWIPEDECK_INBOX_TOKEN_FILE: tokDir };
     expect(inspectToken(dirEnv)).toMatchObject({ exists: true, regular: false, symlink: false, problem: expect.stringContaining("regular file") });
     out.length = 0;
     const errs: string[] = [];

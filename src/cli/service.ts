@@ -99,6 +99,13 @@ export function buildServicePath(bunPath: string): string {
   return [...new Set(dirs)].join(":");
 }
 
+// launchctl and plist identity do not depend on a usable data directory.
+function serviceTarget(label: string, home: string, uid: number) {
+  const domain = `gui/${uid}`;
+  const launchAgentsDir = join(home, "Library", "LaunchAgents");
+  return { label, domain, target: `${domain}/${label}`, launchAgentsDir, plistPath: join(launchAgentsDir, `${label}.plist`) };
+}
+
 export function resolveServicePaths(opts: {
   label: string;
   home: string;
@@ -110,15 +117,9 @@ export function resolveServicePaths(opts: {
   const dataDir = resolveDataDir(opts.env, opts.home);
   const logsDir = join(dataDir, "logs");
   const logName = opts.label === LEGACY_SERVICE_LABEL ? "swipedeck" : "swipeduck";
-  const launchAgentsDir = join(opts.home, "Library", "LaunchAgents");
-  const domain = `gui/${opts.uid}`;
   return {
-    label: opts.label,
+    ...serviceTarget(opts.label, opts.home, opts.uid),
     dataDir: envValue("DATA_DIR", opts.env) !== undefined ? dataDir : undefined,
-    domain,
-    target: `${domain}/${opts.label}`,
-    launchAgentsDir,
-    plistPath: join(launchAgentsDir, `${opts.label}.plist`),
     logsDir,
     stdoutPath: join(logsDir, logName + ".out.log"),
     stderrPath: join(logsDir, logName + ".err.log"),
@@ -268,15 +269,14 @@ export async function runService(
   const fs = deps.fs ?? DEFAULT_FS;
   const exec = deps.exec ?? defaultExec;
   const doFetch = deps.fetch ?? fetch;
-  const pathsFor = (label: string) => resolveServicePaths({ label, home, uid, root, bunPath, env });
-  let paths = pathsFor(label);
+  let agent = serviceTarget(label, home, uid);
   let printed: ServiceRunResult | undefined;
   // A dry run stays entirely offline. Never rewrite an existing agent or infer a
   // target when launchd and the files on disk disagree.
   if (flags.label === undefined || action === "install") {
     const registered = [];
     for (const name of [DEFAULT_SERVICE_LABEL, LEGACY_SERVICE_LABEL]) {
-      const candidate = pathsFor(name);
+      const candidate = serviceTarget(name, home, uid);
       const present = fs.existsSync(candidate.plistPath);
       const print = action === "install" && flags["dry-run"] === true
         ? undefined : await exec(["launchctl", "print", candidate.target]);
@@ -290,17 +290,19 @@ export async function runService(
       }
       if (present) registered.push({ candidate, print });
     }
-    if (registered.length > 1 || (action === "install" && (registered.length || fs.existsSync(paths.plistPath)))) {
+    if (registered.length > 1 || (action === "install" && (registered.length || fs.existsSync(agent.plistPath)))) {
       err("LaunchAgent already installed or ambiguous. Check both labels before installing.");
       return 1;
     }
     if (registered[0]) {
-      paths = registered[0].candidate;
+      agent = registered[0].candidate;
       printed = registered[0].print;
     }
   }
 
+  const pathsForTarget = () => resolveServicePaths({ label: agent.label, home, uid, root, bunPath, env });
   if (action === "install") {
+    const paths = pathsForTarget();
     const plist = buildLaunchAgentPlist(paths, home);
     const dryRun = flags["dry-run"] === true;
     if (dryRun) {
@@ -342,27 +344,27 @@ export async function runService(
   }
 
   if (action === "uninstall") {
-    await exec(["launchctl", "bootout", paths.target]);
-    const existed = fs.existsSync(paths.plistPath);
-    if (existed) fs.rmSync(paths.plistPath, { force: true });
-    out(`uninstalled LaunchAgent: ${paths.label}${existed ? ` (removed ${paths.plistPath})` : " (plist not present)"}`);
+    await exec(["launchctl", "bootout", agent.target]);
+    const existed = fs.existsSync(agent.plistPath);
+    if (existed) fs.rmSync(agent.plistPath, { force: true });
+    out(`uninstalled LaunchAgent: ${agent.label}${existed ? ` (removed ${agent.plistPath})` : " (plist not present)"}`);
     return 0;
   }
 
   if (action === "restart") {
-    const res = await exec(["launchctl", "kickstart", "-k", paths.target]);
+    const res = await exec(["launchctl", "kickstart", "-k", agent.target]);
     if (res.code !== 0) {
       err(`launchctl kickstart failed: ${(res.stderr || res.stdout).trim()}`);
       err("hint: run `swipeduck service install` if the service is not loaded yet");
       return 1;
     }
-    out(`restarted LaunchAgent: ${paths.label}`);
+    out(`restarted LaunchAgent: ${agent.label}`);
     return 0;
   }
 
   // status
-  const plistExists = fs.existsSync(paths.plistPath);
-  const print = printed ?? await exec(["launchctl", "print", paths.target]);
+  const plistExists = fs.existsSync(agent.plistPath);
+  const print = printed ?? await exec(["launchctl", "print", agent.target]);
   const loaded = print.code === 0;
   const pidMatch = /\bpid\s*=\s*(\d+)/i.exec(print.stdout);
   const stateMatch = /\bstate\s*=\s*([a-zA-Z0-9_-]+)/i.exec(print.stdout);
@@ -386,13 +388,18 @@ export async function runService(
     healthSummary = "unreachable";
   }
 
-  out(`LaunchAgent: ${paths.label}`);
-  out(`plist:       ${paths.plistPath} (${plistExists ? "present" : "missing"})`);
+  out(`LaunchAgent: ${agent.label}`);
+  out(`plist:       ${agent.plistPath} (${plistExists ? "present" : "missing"})`);
   out(
     `launchctl:   ${loaded ? "loaded" : "not loaded"}${stateMatch ? ` (state=${stateMatch[1]})` : ""}${pidMatch ? ` (pid=${pidMatch[1]})` : ""}`,
   );
   out(`health:      ${base}/api/health -> ${healthSummary}`);
-  out(`stdout log:  ${paths.stdoutPath} (${fs.existsSync(paths.stdoutPath) ? "exists" : "not created yet"})`);
-  out(`stderr log:  ${paths.stderrPath} (${fs.existsSync(paths.stderrPath) ? "exists" : "not created yet"})`);
+  try {
+    const paths = pathsForTarget();
+    out(`stdout log:  ${paths.stdoutPath} (${fs.existsSync(paths.stdoutPath) ? "exists" : "not created yet"})`);
+    out(`stderr log:  ${paths.stderrPath} (${fs.existsSync(paths.stderrPath) ? "exists" : "not created yet"})`);
+  } catch (e) {
+    out(`logs:        unavailable (${(e as Error).message})`);
+  }
   return loaded && healthy ? 0 : 1;
 }

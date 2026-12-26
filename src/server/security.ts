@@ -9,7 +9,7 @@ import { DENIED_HOME_DIRS, migratedPath, resolveDataDir, validatePath } from "./
 
 import { envValue } from "./brand-env";
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, extname, isAbsolute, join, normalize, sep } from "node:path";
 import { ALL_AGENT_TOKEN_SCOPES, type AgentTokenScope } from "../shared/agent-tokens";
@@ -429,8 +429,9 @@ export interface InboxTokenSource {
  * Inbox token, in priority order: `opts.token` -> SWIPEDUCK_INBOX_TOKEN (validated: 32+ chars, no
  * whitespace / control characters; an invalid one throws instead of silently weakening auth) -> the token file
  * (`opts.path` -> SWIPEDUCK_INBOX_TOKEN_FILE -> <data dir>/inbox-token).
- * A missing file is minted (256-bit, 0600, parent 0700) with an exclusive hard-link create, so two
- * servers starting at once agree on one token. A symlinked, non-regular, or weak token file is refused.
+ * Create the final name exclusively (wx = O_CREAT | O_EXCL). No temporary hard link can
+ * survive a crash. A competing starter must read the winner, never replace a file it
+ * finds empty (a write may still be in progress). Incomplete tokens fail closed.
  */
 export function resolveInboxToken(opts: { token?: string; path?: string } = {}, env: NodeJS.ProcessEnv = process.env): InboxTokenSource {
   if (opts.token) return { token: opts.token, source: "option" };
@@ -442,12 +443,13 @@ export function resolveInboxToken(opts: { token?: string; path?: string } = {}, 
   }
   const path = checkStatePath(opts.path ?? (envValue("INBOX_TOKEN_FILE", env)?.trim() ?? join(resolveDataDir(env), "inbox-token")), "inbox token file");
   const readExisting = (): string | null => {
-    if (!existsSync(path)) return null;
-    const st = lstatSync(path);
-    if (st.isSymbolicLink() || !st.isFile()) throw new Error("inbox token file must be a regular file (not a symlink)");
+    const st = lstatSync(path, { throwIfNoEntry: false });
+    if (!st) return null;
+    if (!st.isFile()) throw new Error("inbox token file must be a regular file (not a symlink)");
+    if (st.nlink !== 1 || (process.getuid && st.uid !== process.getuid())) throw new Error("unsafe inbox token file owner or hard link");
     if ((st.mode & 0o077) !== 0) chmodSync(path, 0o600);
     const t = readFileSync(path, "utf8").trim();
-    if (!t) return null;
+    if (!t) throw new Error("inbox token file is empty; retry or move it aside after stopping all servers");
     const problem = checkInboxTokenValue(t, "inbox token file");
     if (problem) throw new Error(problem);
     return t;
@@ -457,22 +459,13 @@ export function resolveInboxToken(opts: { token?: string; path?: string } = {}, 
   const dir = dirname(path);
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
   const token = mintToken(INBOX_TOKEN_BYTES);
-  const tmp = join(dir, `.inbox-token.${randomBytes(6).toString("hex")}.tmp`);
   try {
-    writeFileSync(tmp, token + "\n", { mode: 0o600, flag: "wx" });
-    chmodSync(tmp, 0o600);
-    // An empty existing file is replaced; otherwise linkSync fails with EEXIST when another process won.
-    if (existsSync(path) && readFileSync(path, "utf8").trim() === "") rmSync(path, { force: true });
-    try {
-      linkSync(tmp, path);
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-      const other = readExisting();
-      if (other) return { token: other, source: "file", path };
-      throw e;
-    }
-  } finally {
-    rmSync(tmp, { force: true });
+    writeFileSync(path, token + "\n", { mode: 0o600, flag: "wx" });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+    const winner = readExisting();
+    if (!winner) throw e;
+    return { token: winner, source: "file", path };
   }
   return { token, source: "file", path, created: true };
 }

@@ -2876,6 +2876,9 @@ html[data-mode="dark"] .st-sw-plum { --sw-surf: #2B2535; --sw-base: #201C28; --s
   color: var(--ink-muted);
   overflow-wrap: anywhere;
 }
+#settingsMcpGuide .mcp-guide-note {
+  text-wrap: balance;
+}
 /* =========================================================================
    OTHER SHEETS (Comment, Original, Note, Hold, Clarify, Lexicon)
    ========================================================================= */

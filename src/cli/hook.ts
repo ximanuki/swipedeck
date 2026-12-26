@@ -5,6 +5,7 @@
 // clarify, comment, cancel, or timeout, NEVER return `allow` (and NEVER execute `hook exec`).
 
 import { envValue } from "../server/brand-env";
+import { startupConfig } from "../server/config-env";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
@@ -808,7 +809,7 @@ function parseHookTail(args: string[]): {
 // ---------------------------------------------------------------------------
 
 export async function runHook(args: string[], deps: HookDeps = {}): Promise<number> {
-  const env = deps.env ?? process.env;
+  const env = { ...(deps.env ?? process.env) };
   const home = deps.home ?? homedir();
   const root = deps.root ?? resolve(import.meta.dir, "../..");
   const doFetch = deps.fetch ?? fetch;
@@ -843,7 +844,6 @@ export async function runHook(args: string[], deps: HookDeps = {}): Promise<numb
     try {
       fallback = parseOnTimeout(flags["on-timeout"], "ask");
       timeoutSec = parseTimeoutSec(flags.timeout);
-      baseUrl = resolveHookBaseUrl(flags.url, env);
     } catch (e) {
       err((e as Error).message);
       out(JSON.stringify(formatClaudeHookOutput("PreToolUse", "ask", `SwipeDuck hook config error: ${(e as Error).message}`)));
@@ -862,6 +862,16 @@ export async function runHook(args: string[], deps: HookDeps = {}): Promise<numb
     }
 
     const eventName = payload.hook_event_name === "PermissionRequest" ? "PermissionRequest" : "PreToolUse";
+    // Startup can reject the data root or credentials. Claude needs a decision
+    // for the actual event even then, before any token read or network call.
+    try {
+      startupConfig(env);
+      baseUrl = resolveHookBaseUrl(flags.url, env);
+    } catch (e) {
+      err((e as Error).message);
+      out(JSON.stringify(formatClaudeHookOutput(eventName, fallback, "SwipeDuck: hook configuration unavailable")));
+      return 0;
+    }
     const toolName = typeof payload.tool_name === "string" && payload.tool_name.trim() ? payload.tool_name.trim() : "Tool";
     const classification = classifyToolAction(toolName, payload.tool_input);
     const agentName =
@@ -889,6 +899,12 @@ export async function runHook(args: string[], deps: HookDeps = {}): Promise<numb
   }
 
   if (subcommand === "exec") {
+    try {
+      startupConfig(env);
+    } catch (e) {
+      err(`[swipeduck hook exec] blocked: ${(e as Error).message}`);
+      return 126;
+    }
     if (execCmd.length === 0) {
       err("missing command after `--`");
       out(HOOK_USAGE);

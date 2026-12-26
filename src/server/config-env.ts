@@ -140,12 +140,17 @@ export function startupConfig(env = process.env) {
     const value = configured ?? (suffix === "INBOX_TOKEN_FILE" || suffix === "AGENT_TOKENS_PATH" ? join(root, defaults[suffix]) : undefined);
     if (value === undefined) continue;
     const path = checkStatePath(value.trim(), suffix);
-    checkParents(dirname(path));
+    // Lexicons and presets can live in a checkout or a linked folder. Keep
+    // checkStatePath and leaf checks, but reserve strict ancestry for private state.
+    if (suffix !== "LEXICON_PATH" && suffix !== "ACTION_PRESETS_PATH") checkParents(dirname(path));
     try {
       const st = lstatSync(path);
-      if (!st.isFile() || st.nlink !== 1 || (process.getuid && st.uid !== process.getuid())) throw new Error();
+      if (!st.isFile()) throw new Error("expected a regular file (not a symlink)");
+      if (st.nlink !== 1) throw new Error("unexpected hard link");
+      if (process.getuid && st.uid !== process.getuid()) throw new Error("unexpected owner");
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw new Error("Unsafe " + suffix);
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT") throw new Error(`Unsafe ${suffix}: ${code ?? (e as Error).message}`);
     }
     if (configured !== undefined && path !== value) env[resolveEnv(suffix, undefined, env).key!] = path;
   }
