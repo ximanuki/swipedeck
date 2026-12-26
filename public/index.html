@@ -9,15 +9,15 @@
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <title>SwipeDuck</title>
-<link rel="manifest" href="/manifest.webmanifest?v=2d3ffcc8e9" />
-<link rel="icon" type="image/png" sizes="16x16" media="(prefers-color-scheme: light)" data-favicon="light" href="/icons/01-yellow-duckie-favicon-16-light.png?v=2d3ffcc8e9" />
-<link rel="icon" type="image/png" sizes="16x16" media="(prefers-color-scheme: dark)" data-favicon="dark" href="/icons/01-yellow-duckie-favicon-16-dark.png?v=2d3ffcc8e9" />
-<link rel="icon" type="image/png" sizes="32x32" media="(prefers-color-scheme: light)" data-favicon="light" href="/icons/01-yellow-duckie-favicon-32-light.png?v=2d3ffcc8e9" />
-<link rel="icon" type="image/png" sizes="32x32" media="(prefers-color-scheme: dark)" data-favicon="dark" href="/icons/01-yellow-duckie-favicon-32-dark.png?v=2d3ffcc8e9" />
-<link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png?v=2d3ffcc8e9" />
-<script src="/skin-init.js?v=2d3ffcc8e9"></script>
-<link rel="stylesheet" href="/styles.css?v=2d3ffcc8e9" />
-<script type="module" src="/dist/app.js?v=2d3ffcc8e9"></script>
+<link rel="manifest" href="/manifest.webmanifest?v=fcd6d1c033" />
+<link rel="icon" type="image/png" sizes="16x16" media="(prefers-color-scheme: light)" data-favicon="light" href="/icons/01-yellow-duckie-favicon-16-light.png?v=fcd6d1c033" />
+<link rel="icon" type="image/png" sizes="16x16" media="(prefers-color-scheme: dark)" data-favicon="dark" href="/icons/01-yellow-duckie-favicon-16-dark.png?v=fcd6d1c033" />
+<link rel="icon" type="image/png" sizes="32x32" media="(prefers-color-scheme: light)" data-favicon="light" href="/icons/01-yellow-duckie-favicon-32-light.png?v=fcd6d1c033" />
+<link rel="icon" type="image/png" sizes="32x32" media="(prefers-color-scheme: dark)" data-favicon="dark" href="/icons/01-yellow-duckie-favicon-32-dark.png?v=fcd6d1c033" />
+<link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png?v=fcd6d1c033" />
+<script src="/skin-init.js?v=fcd6d1c033"></script>
+<link rel="stylesheet" href="/styles.css?v=fcd6d1c033" />
+<script type="module" src="/dist/app.js?v=fcd6d1c033"></script>
 </head>
 <body>
 <div id="app" class="app" data-mode="live">
@@ -25,8 +25,8 @@
     <div class="top-left">
       <button class="brand-trigger" id="showDesign" type="button" aria-haspopup="dialog" aria-controls="designMenu" aria-label="SwipeDuck · テーマを変更" data-i18n-aria="brand.change">
         <span class="hdr-mark hdr-mark-duck" data-testid="brand-mark-c1" data-brand-duck="01-yellow-duckie" aria-hidden="true">
-          <img class="hdr-duck-img hdr-duck-light" src="/icons/01-yellow-duckie-header-18-light.png?v=2d3ffcc8e9" width="18" height="18" alt="" decoding="sync" />
-          <img class="hdr-duck-img hdr-duck-dark" src="/icons/01-yellow-duckie-header-18-dark.png?v=2d3ffcc8e9" width="18" height="18" alt="" decoding="sync" />
+          <img class="hdr-duck-img hdr-duck-light" src="/icons/01-yellow-duckie-header-18-light.png?v=fcd6d1c033" width="18" height="18" alt="" decoding="sync" />
+          <img class="hdr-duck-img hdr-duck-dark" src="/icons/01-yellow-duckie-header-18-dark.png?v=fcd6d1c033" width="18" height="18" alt="" decoding="sync" />
         </span>
         <span class="wordmark" id="headerWordmark" aria-hidden="true"><span class="wm-swipe">Swipe</span><b class="wm-duck">Duck</b></span>
       </button>
@@ -954,7 +954,7 @@
             <p class="qr-notice" id="qrLiveTailscaleNotice" data-testid="qr-live-tailscale-notice" data-i18n="settings.qrLiveTailscaleNotice">この本番 QR は、同じ Tailscale に入っている自分のスマホ専用です。Tailscale が入っていない携帯からは接続できません（本番 Bot を守る安全設計）。</p>
             <div class="qr-local-warn" id="qrLiveLocalWarn" data-testid="qr-live-local-warn" role="note" hidden>
               <strong class="qr-local-warn-title" data-i18n="settings.qrLiveLocalWarnTitle">スマホからは 127.0.0.1 に接続できません</strong>
-              <p class="qr-local-warn-body" data-i18n="settings.qrLiveLocalWarnBody">Tailscale Serve を有効にし、~/.swipedeck/config.env に SWIPEDECK_PUBLIC_URL="https://&lt;端末名&gt;.ts.net:7443" を設定すると本番 QR が自動反映されます。</p>
+              <p class="qr-local-warn-body" data-i18n="settings.qrLiveLocalWarnBody">Tailscale Serve を有効にし、データフォルダ/config.env に SWIPEDUCK_PUBLIC_URL="https://&lt;端末名&gt;.ts.net:7443" を設定すると本番 QR が自動反映されます。</p>
             </div>
             <div class="qr-stage" id="settingsQrSvg" data-testid="settings-qr-svg" role="img" aria-label="接続用 QR コード" data-i18n-aria="settings.qrAria"></div>
             <div class="mcp-guide-sec">
@@ -1007,7 +1007,7 @@
           <div class="at-alert" id="agentTokensAlert" data-testid="agent-tokens-alert" role="alert" hidden>
             <p class="at-alert-text" id="agentTokensAlertText"></p>
             <div class="at-fix" id="agentTokensFix" data-testid="agent-tokens-fix" hidden>
-              <p class="at-alert-text" id="agentTokensFixSteps">Mac で SWIPEDECK のフォルダを開き、下のコマンドを実行してから SWIPEDECK を再起動してください。ファイルが壊れていた場合、いままでの個別の鍵は戻りません。再起動のあとで作り直してください。</p>
+              <p class="at-alert-text" id="agentTokensFixSteps">Mac で SwipeDuck のフォルダを開き、下のコマンドを実行してから SwipeDuck を再起動してください。ファイルが壊れていた場合、いままでの個別の鍵は戻りません。再起動のあとで作り直してください。</p>
               <code class="at-cmd" id="agentTokensFixCmd" data-testid="agent-tokens-fix-cmd"></code>
               <button type="button" class="at-btn at-btn-ghost" id="agentTokensFixCopy" data-testid="agent-tokens-fix-copy" data-i18n="agentTokens.fixCopy">コマンドをコピー</button>
               <p class="at-status" id="agentTokensFixMsg" data-testid="agent-tokens-fix-msg" role="alert" hidden>コピーできませんでした。コマンドを長押ししてコピーするか、Mac で直接入力してください。</p>
@@ -1113,15 +1113,15 @@
           <span class="mcp-guide-badge">MCP</span>
         </summary>
         <div class="mcp-guide-body">
-          <p class="mcp-guide-intro" data-i18n="settings.mcpGuideIntro">SWIPEDECK は待ち受け側の MCP サーバーです。Claude Code・Codex・Cursor・OpenCode などの AI ツール側に一度だけ登録すると、確認カードが届きます。</p>
+          <p class="mcp-guide-intro" data-i18n="settings.mcpGuideIntro">SwipeDuck は待ち受け側の MCP サーバーです。Claude Code・Codex・Cursor・OpenCode などの AI ツール側に一度だけ登録すると、確認カードが届きます。</p>
 
           <div class="mcp-guide-sec">
             <div class="mcp-guide-row-head">
-              <span class="mcp-guide-label" data-i18n="settings.mcpHookLabel">Claude Code 実行許可フック（swipedeck hook claude）</span>
+              <span class="mcp-guide-label" data-i18n="settings.mcpHookLabel">Claude Code 実行許可フック（swipeduck hook claude）</span>
               <button type="button" class="mcp-copy-btn" data-mcp-copy="claude-hook" data-testid="mcp-copy-claude-hook" data-i18n="settings.mcpCopy">コピー</button>
             </div>
             <pre class="mcp-code-pre"><code id="mcpClaudeHookJson" data-testid="mcp-claude-hook-json"></code></pre>
-            <p class="mcp-guide-note" data-i18n="settings.mcpHookNote">トークンは ~/.swipedeck/inbox-token を自動参照するため、設定ファイルへの記載不要です。</p>
+            <p class="mcp-guide-note" data-i18n="settings.mcpHookNote">トークンは データフォルダ/inbox-token を自動参照するため、設定ファイルへの記載不要です。</p>
           </div>
 
           <div class="mcp-guide-sec">
@@ -1138,7 +1138,7 @@
               <button type="button" class="mcp-copy-btn" data-mcp-copy="doctor" data-testid="mcp-copy-doctor" data-i18n="settings.mcpCopy">コピー</button>
             </div>
             <code class="mcp-code-line" id="mcpDoctorCmd" data-testid="mcp-doctor-cmd">bun src/cli.ts doctor</code>
-            <p class="mcp-guide-note" data-i18n="settings.mcpCliNote">stdio MCP は ~/.swipedeck/inbox-token を自動で読むため、トークンの手貼り不要です。</p>
+            <p class="mcp-guide-note" data-i18n="settings.mcpCliNote">stdio MCP は データフォルダ/inbox-token を自動で読むため、トークンの手貼り不要です。</p>
           </div>
 
           <div class="mcp-guide-sec">

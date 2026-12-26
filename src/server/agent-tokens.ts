@@ -8,13 +8,14 @@
 // - Tightens overly permissive file modes (e.g. 0644 -> 0600) automatically on load.
 // - Fail-closed on corruption / schema mismatch / size cap violation / read error: marks `corrupt = true`
 //   and `readOnly = true`, and forces `allowLegacyShared = false` unless the emergency override
-//   `SWIPEDECK_ALLOW_LEGACY_TOKEN=1` is set. The file stays where it is, so every restart finds it and
-//   stays closed; only the owner's `swipedeck token recovery --enable-legacy` replaces it. A missing store
+//   `SWIPEDUCK_ALLOW_LEGACY_TOKEN=1` is set. The file stays where it is, so every restart finds it and
+//   stays closed; only the owner's `swipeduck token recovery --enable-legacy` replaces it. A missing store
 //   next to an `.unreadable-<ts>` copy is a lost store, not a first use, and is closed as well.
 // - Never writes over a store something else changed since this process last read or wrote it.
 // - Constant-time full-scan verification via crypto.timingSafeEqual (no early break).
 // - Throttled `lastUsedAt` persistence (default 60s) with atomic flush on `dispose()`.
 
+import { envValue } from "./brand-env";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   chmodSync,
@@ -74,7 +75,7 @@ export const AGENT_TOKENS_LAST_USED_FLUSH_MS = 60_000;
 const DUMMY_HASH = Buffer.alloc(32);
 
 export interface AgentTokenStoreOptions {
-  /** Store path (`null` = memory-only, `undefined` = SWIPEDECK_AGENT_TOKENS_PATH or `<dataDir>/agent-tokens.json`). */
+  /** Store path (`null` = memory-only, `undefined` = SWIPEDUCK_AGENT_TOKENS_PATH or `<dataDir>/agent-tokens.json`). */
   path?: string | null;
   /** Environment variables (for emergency legacy overrides and default path). */
   env?: NodeJS.ProcessEnv;
@@ -376,7 +377,7 @@ export function resolveAgentTokensPath(
   env: NodeJS.ProcessEnv = process.env,
 ): string | null {
   if (opt === null) return null;
-  const p = opt ?? (env.SWIPEDECK_AGENT_TOKENS_PATH?.trim() || join(resolveDataDir(env), "agent-tokens.json"));
+  const p = opt ?? (envValue("AGENT_TOKENS_PATH", env)?.trim() || join(resolveDataDir(env), "agent-tokens.json"));
   return checkStatePath(p, "agent tokens store");
 }
 
@@ -407,15 +408,16 @@ export class AgentTokenStore {
     this.log = opts.log ?? (() => {});
     this.now = opts.now ?? Date.now;
     this.updatedAt = Math.floor(this.now());
-    this.legacyForcedByEnv = envFlagTrue(env.SWIPEDECK_ALLOW_LEGACY_TOKEN);
-    this.legacyDisabledByEnv = envFlagTrue(env.SWIPEDECK_DISABLE_LEGACY_TOKEN);
+    this.legacyForcedByEnv = envFlagTrue(envValue("ALLOW_LEGACY_TOKEN", env));
+    this.legacyDisabledByEnv = envFlagTrue(envValue("DISABLE_LEGACY_TOKEN", env));
+    if (this.legacyForcedByEnv && this.legacyDisabledByEnv) throw new Error("Conflicting ALLOW_LEGACY_TOKEN and DISABLE_LEGACY_TOKEN settings");
     this.lastUsedFlushMs =
       typeof opts.lastUsedFlushMs === "number" && Number.isFinite(opts.lastUsedFlushMs) && opts.lastUsedFlushMs >= 0
         ? Math.floor(opts.lastUsedFlushMs)
         : AGENT_TOKENS_LAST_USED_FLUSH_MS;
 
     if (this.legacyForcedByEnv) {
-      this.log("[SECURITY WARNING] SWIPEDECK_ALLOW_LEGACY_TOKEN=1 is active; legacy shared inbox token is forced enabled for this process");
+      this.log("[SECURITY WARNING] SWIPEDUCK_ALLOW_LEGACY_TOKEN=1 is active; legacy shared inbox token is forced enabled for this process");
     }
 
     let resolved: string | null = null;
@@ -438,7 +440,7 @@ export class AgentTokenStore {
     this.readOnly = true;
     this.policy = { allowLegacyShared: false, strictAgentBinding: true };
     this.tokens = [];
-    this.log(`[agent-tokens] ${reason}; failing closed until \`swipedeck token recovery --enable-legacy\` is run`);
+    this.log(`[agent-tokens] ${reason}; failing closed until \`swipeduck token recovery --enable-legacy\` is run`);
   }
 
   private load(): void {
@@ -511,7 +513,7 @@ export class AgentTokenStore {
       throw new AgentTokenError(
         "store_readonly",
         this.corrupt
-          ? "agent tokens store is corrupt and read-only; run `swipedeck token recovery --enable-legacy` to recover"
+          ? "agent tokens store is corrupt and read-only; run `swipeduck token recovery --enable-legacy` to recover"
           : "agent tokens store is read-only",
         503,
       );
@@ -552,7 +554,7 @@ export class AgentTokenStore {
     }
     try {
       if (this.changedOutside()) {
-        throw new AgentTokenError("store_changed", "agent tokens store was changed outside this server; restart SWIPEDECK to load it", 409);
+        throw new AgentTokenError("store_changed", "agent tokens store was changed outside this server; restart SwipeDuck to load it", 409);
       }
       this.writeStore();
       this.dirtyLastUsed = false;
@@ -913,7 +915,7 @@ export class AgentTokenStore {
 }
 
 /**
- * Inspects `<dataDir>/agent-tokens.json` safely for `swipedeck doctor` (never reads or exposes plaintext/hashes).
+ * Inspects `<dataDir>/agent-tokens.json` safely for `swipeduck doctor` (never reads or exposes plaintext/hashes).
  */
 export function inspectAgentTokensStore(
   env: NodeJS.ProcessEnv = process.env,
@@ -931,7 +933,7 @@ export function inspectAgentTokensStore(
   } catch (e) {
     if (errnoCode(e) === "ENOENT") {
       if (!hasUnreadableCopy(path)) return { path, exists: false, symlink: false, regular: false, corrupt: false };
-      const problem = "store is missing but an unreadable copy of it exists — run `swipedeck token recovery --enable-legacy`";
+      const problem = "store is missing but an unreadable copy of it exists — run `swipeduck token recovery --enable-legacy`";
       return { path, exists: false, symlink: false, regular: false, corrupt: true, problem };
     }
     return { path, exists: true, symlink: false, regular: false, corrupt: true, problem: "could not stat agent tokens store" };
@@ -1006,13 +1008,13 @@ export function inspectAgentTokensStore(
       mode,
       modeOk,
       corrupt: true,
-      problem: `corrupt store (${(e as Error).message.slice(0, 100)}) — run \`swipedeck token recovery --enable-legacy\``,
+      problem: `corrupt store (${(e as Error).message.slice(0, 100)}) — run \`swipeduck token recovery --enable-legacy\``,
     };
   }
 }
 
 /**
- * CLI recovery helper (`swipedeck token recovery --enable-legacy`):
+ * CLI recovery helper (`swipeduck token recovery --enable-legacy`):
  * Re-enables `allowLegacyShared: true` in `<dataDir>/agent-tokens.json`, keeping every readable record.
  * An unreadable store is first copied to `.unreadable-<ts>` and then replaced in one step, so being cut
  * off half-way leaves it either still closed or recovered, never missing.

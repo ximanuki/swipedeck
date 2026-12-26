@@ -238,7 +238,7 @@ describe("U13-4c: Orca clearDirective() 1-line compression", () => {
       expect(d).toContain("orca bot item show 489");
       expect(d).toContain("orca bot item set 489 --expected-version <V> --status in-progress --comment '");
       expect(d).toContain("チャット1〜3行報告(NO_REPLY不可)");
-      expect(d).toContain("SWIPEDECK宛orca orchestration reply不要");
+      expect(d).toContain("SwipeDuck宛orca orchestration reply不要");
     }
   });
 
@@ -250,7 +250,7 @@ describe("U13-4c: Orca clearDirective() 1-line compression", () => {
     const card = app.inbox!.card(created.ask.id)!;
     const orcaMsg = formatAnswerMessage(card, [{ q: 0, choice: card.choices.right! }], "swipe-right", "", { audience: "orca" });
     const agentMsg = formatAnswerMessage(card, [{ q: 0, choice: card.choices.right! }], "swipe-right", "", { audience: "agent" });
-    expect(orcaMsg.body).toContain("SWIPEDECK宛orca orchestration reply不要");
+    expect(orcaMsg.body).toContain("SwipeDuck宛orca orchestration reply不要");
     expect(agentMsg.body).not.toContain("orca bot item");
     expect(agentMsg.body).not.toContain("orca orchestration reply");
   });

@@ -1,8 +1,8 @@
-// SWIPEDECK MCP bridge: JSON-RPC 2.0 message handling and the seven tools (no I/O of its own except
-// HTTP calls to the SWIPEDECK inbox through the injected `fetch`). The stdio transport is in ./index.ts.
+// SwipeDuck MCP bridge: JSON-RPC 2.0 message handling and the seven tools (no I/O of its own except
+// HTTP calls to the SwipeDuck inbox through the injected `fetch`). The stdio transport is in ./index.ts.
 //
 // The same handler serves the stdio bridge (./index.ts) and the Streamable HTTP endpoint `/mcp` on the
-// SWIPEDECK server itself (src/server/mcp-http.ts, which injects an in-process `fetch`).
+// SwipeDuck server itself (src/server/mcp-http.ts, which injects an in-process `fetch`).
 //
 // Tools:
 //   ask_owner         — POST /api/inbox/asks, then (wait: true) long-poll /wait (capped per RPC: default 45 s, override 5..120 s).
@@ -10,15 +10,16 @@
 //
 // Every piece of model-facing prose that mentions the per-RPC cap (initialize instructions, tool descriptions,
 // the pending hint, readable results) is built from the handler's resolved cap, so an overridden
-// SWIPEDECK_MCP_MAX_WAIT_SECONDS never contradicts the advertised schema `maximum` or the runtime wait.
+// SWIPEDUCK_MCP_MAX_WAIT_SECONDS never contradicts the advertised schema `maximum` or the runtime wait.
 //   list_asks         — GET /api/inbox/asks with status/session/agent/limit filtering (newest first).
 //   cancel_ask        — DELETE /api/inbox/asks/:id.
 //   get_lexicon       — GET /api/inbox/lexicon (the owner's word list: gloss "unknown" words).
 //   fill_lexicon_note — PATCH /api/inbox/lexicon (safely fill a pending （言い直し待ち） note only).
 //   add_lexicon_word  — POST /api/inbox/lexicon (append one explicitly requested unknown word).
 // Resources:
-//   swipedeck://lexicon — the same lexicon as Markdown (LEXICON.md grammar).
+//   swipeduck://lexicon — the same lexicon as Markdown (LEXICON.md grammar).
 
+import { envValue } from "../server/brand-env";
 import { wikiHint } from "../server/wiki";
 import { DEFAULT_PREAMBLE, defaultMcpLexiconSource, formatLexicon, isPendingNote, LexiconError, validateAddWordInput } from "../server/lexicon";
 import { INBOX_FIELDS_MAX, INBOX_PROJECTABLE_FIELDS, INBOX_VIEW_MODES, type InboxProjectableField, type InboxViewMode } from "../shared/inbox-projection";
@@ -27,8 +28,8 @@ import { ACTION_IDS, type ActionOutcome } from "../shared/types";
 import { validateAskKeys } from "../server/action-input";
 import type { LexiconEntry, OptionOnSelect, OptionWake, ResolutionHandling } from "../shared/types";
 
-export const MCP_SERVER_NAME = "swipedeck";
-export const LEXICON_URI = "swipedeck://lexicon";
+export const MCP_SERVER_NAME = "swipeduck";
+export const LEXICON_URI = "swipeduck://lexicon";
 /** MCP "resource not found". */
 export const RESOURCE_NOT_FOUND = -32002;
 
@@ -42,7 +43,7 @@ export const METHOD_NOT_FOUND = -32601;
 export const INVALID_PARAMS = -32602;
 export const INTERNAL_ERROR = -32603;
 
-/** Bounds for optional SWIPEDECK_MCP_MAX_WAIT_SECONDS env override (5..120 s). */
+/** Bounds for optional SWIPEDUCK_MCP_MAX_WAIT_SECONDS env override (5..120 s). */
 export const RPC_WAIT_CAP_MIN_S = 5;
 export const RPC_WAIT_CAP_MAX_S = 120;
 /** Default maximum seconds a single MCP RPC call will block (safely below 60 s / 120 s / 180 s clients). */
@@ -65,11 +66,11 @@ export const WAIT_SLICE_MS = 15_000;
 export const WAIT_CHUNK_MS = WAIT_SLICE_MS;
 
 /**
- * Resolves the per-RPC wait cap from `SWIPEDECK_MCP_MAX_WAIT_SECONDS` (string) or a programmatic number
+ * Resolves the per-RPC wait cap from `SWIPEDUCK_MCP_MAX_WAIT_SECONDS` (string) or a programmatic number
  * (`createApp({ mcpMaxWaitSeconds })`): floored and clamped to 5..120, default 45.
  * Missing, blank, non-numeric, or non-finite values fall back safely to MAX_RPC_WAIT_SECONDS.
  */
-export function resolveMaxRpcWaitSeconds(raw: string | number | null | undefined = process.env.SWIPEDECK_MCP_MAX_WAIT_SECONDS): number {
+export function resolveMaxRpcWaitSeconds(raw: string | number | null | undefined = envValue("MCP_MAX_WAIT_SECONDS")): number {
   if (raw === undefined || raw === null) return MAX_RPC_WAIT_SECONDS;
   if (typeof raw !== "number" && typeof raw !== "string") return MAX_RPC_WAIT_SECONDS;
   const trimmed = String(raw).trim();
@@ -79,21 +80,21 @@ export function resolveMaxRpcWaitSeconds(raw: string | number | null | undefined
   return Math.min(Math.max(RPC_WAIT_CAP_MIN_S, Math.floor(n)), RPC_WAIT_CAP_MAX_S);
 }
 
-/** Hint returned when a wait slice ends while the card stays open on SWIPEDECK (built from the resolved cap). */
+/** Hint returned when a wait slice ends while the card stays open on SwipeDuck (built from the resolved cap). */
 export function pendingWaitHint(capS: number = MAX_RPC_WAIT_SECONDS): string {
-  return `Owner has not answered yet. Card remains open on SWIPEDECK. Call get_answer({ askId, waitSeconds: ${capS} }) (or pass view: "minimal" for compact output) to keep waiting without re-sending.`;
+  return `Owner has not answered yet. Card remains open on SwipeDuck. Call get_answer({ askId, waitSeconds: ${capS} }) (or pass view: "minimal" for compact output) to keep waiting without re-sending.`;
 }
 
 /** Universal MCP initialize instructions (60 s / 120 s / 180 s hosts), built from the resolved per-RPC cap. */
 export function mcpInstructions(capS: number = MAX_RPC_WAIT_SECONDS): string {
   return (
-    "SWIPEDECK puts your decision questions on the owner's phone as swipe cards. " +
+    "SwipeDuck puts your decision questions on the owner's phone as swipe cards. " +
     "Universal timeout safety (60 s / 120 s / 180 s MCP clients — Zed, Claude Code, Codex, Cursor, Grok Build, OpenCode, Cline, Windsurf, Antigravity, etc.): " +
     `prefer ask_owner(..., wait: false, idempotencyKey: "...") to receive askId immediately, then call get_answer({ askId, waitSeconds: ${capS} }) in a loop until settled. ` +
     `Even with wait: true, a single RPC call blocks at most ${capS} s (while keeping the full card lifetime, default ${ASK_TIMEOUT_DEFAULT_S} s / max ${ASK_TIMEOUT_MAX_S} s, open on the deck) and cleanly returns { status: "pending", askId, expiresAt, waitedSeconds, hint } without cancelling the card. ` +
     'After any restart, disconnect, or timeout, call list_asks({ session, status: "pending" }) (or status: "all") to recover askId and inspect answers without creating duplicate cards. ' +
     'Pass view: "minimal" (or fields) to get_answer / list_asks for compact low-token responses. ' +
-    "If a call fails because SWIPEDECK is temporarily unreachable (restart, sleep/wake), retry it after a few seconds with the same idempotencyKey; it never creates a duplicate card."
+    "If a call fails because SwipeDuck is temporarily unreachable (restart, sleep/wake), retry it after a few seconds with the same idempotencyKey; it never creates a duplicate card."
   );
 }
 
@@ -121,11 +122,11 @@ export interface JsonRpcResponse {
 }
 
 export interface McpConfig {
-  /** SWIPEDECK base URL (http/https). An invalid URL is reported by every tool call. */
+  /** SwipeDuck base URL (http/https). An invalid URL is reported by every tool call. */
   baseUrl: string;
   /** Returns the inbox token, or null when none is configured (read per call: the server may mint it later). */
   readToken: () => string | null;
-  /** Default agent label for ask_owner and source for add_lexicon_word (SWIPEDECK_AGENT_NAME). */
+  /** Default agent label for ask_owner and source for add_lexicon_word (SWIPEDUCK_AGENT_NAME). */
   agentName?: string;
   version: string;
   fetch?: typeof fetch;
@@ -133,7 +134,7 @@ export interface McpConfig {
   notify?: (msg: { jsonrpc: "2.0"; method: string; params: unknown }) => void;
   /** Diagnostics (stderr only; never stdout). */
   log?: (msg: string) => void;
-  /** Override MAX_RPC_WAIT_SECONDS (env SWIPEDECK_MCP_MAX_WAIT_SECONDS or tests). */
+  /** Override MAX_RPC_WAIT_SECONDS (env SWIPEDUCK_MCP_MAX_WAIT_SECONDS or tests). */
   maxRpcWaitSeconds?: number;
   /** Override WAIT_SLICE_MS long-poll / progress heartbeat interval (tests only). */
   waitSliceMs?: number;
@@ -237,17 +238,17 @@ export function buildTools(capS: number = MAX_RPC_WAIT_SECONDS) {
   return [
   {
     name: "ask_owner",
-    title: "Ask the owner on SWIPEDECK",
+    title: "Ask the owner on SwipeDuck",
     description:
-      "Puts a decision card on the owner's SWIPEDECK (a phone swipe deck) and, by default, waits for the answer. " +
+      "Puts a decision card on the owner's SwipeDuck (a phone swipe deck) and, by default, waits for the answer. " +
       "Use it whenever you need a human decision: options become swipe edges (option 1 = right/recommended, then left, up, down; 5+ become tap rows). " +
       "Write `decide` (one sentence: what is being decided), `stopped` (what is blocked) and `reassurance` so the card reads without context. " +
       "Supplying `terms: [{ word, note }]` also automatically fills matching pending (（言い直し待ち）) entries in the owner's lexicon. " +
-      `Single-RPC wait safety (universal across 60 s, 120 s, and 180 s MCP clients): even when wait: true and timeoutSeconds is 300 (default 5 min card lifetime, up to 3600 s), one RPC call waits at most ${capS} s (server cap; configurable via SWIPEDECK_MCP_MAX_WAIT_SECONDS, 5..120 s) and cleanly returns { status: "pending", askId, expiresAt, waitedSeconds, hint } without cancelling the card. ` +
+      `Single-RPC wait safety (universal across 60 s, 120 s, and 180 s MCP clients): even when wait: true and timeoutSeconds is 300 (default 5 min card lifetime, up to 3600 s), one RPC call waits at most ${capS} s (server cap; configurable via SWIPEDUCK_MCP_MAX_WAIT_SECONDS, 5..120 s) and cleanly returns { status: "pending", askId, expiresAt, waitedSeconds, hint } without cancelling the card. ` +
       `Prefer ask_owner(..., wait: false, idempotencyKey: "...") to get askId immediately, then loop get_answer({ askId, waitSeconds: ${capS} }), and call list_asks({ session, status: \"pending\" }) to recover askId after any restart or timeout. ` +
       "Returns status answered | clarify | comment | cancelled | pending. On clarify, follow clarify.request and ask again; if it asks for a reply in chat, do that first. " +
       "When options differ, fill change / pros / cons / effort on each option (change = whose what becomes what): the card shows them as a comparison table, which is faster to decide from than prose. " +
-      "SWIPEDECK checks a question before the owner sees it: attach an image or video (or pass before and after) when the owner has to judge how something looks, and say what changes for each option (change, or detail / effect). A question missing these comes back once with status sent_back and the fix; correct it and call ask_owner again. " +
+      "SwipeDuck checks a question before the owner sees it: attach an image or video (or pass before and after) when the owner has to judge how something looks, and say what changes for each option (change, or detail / effect). A question missing these comes back once with status sent_back and the fix; correct it and call ask_owner again. " +
       "With 2+ questions the owner may answer any question in their own words: that answer has option: null, kind/via \"comment\" and the text in label/comment. A status comment on a multi-question ask carries comment.questionContext { index, total, prompt }. " +
       "With multi: true (top level or per question) the owner may check several options; that answer has option: null, label \"A, B\", multi: true, options and labels (multiBy says who made it multi: ask / hint / owner). " +
       "Set onTimeout to say what happens if the owner does not reply before the card's deadline (the card shows it under the decision): \"stop\" (withdraw the card; you stop this work), \"recommended\" (answer with the recommended option of every question; needs an explicit recommended on each, and goes ahead only when each recommended option has reversible: true (or 戻せる / Reversible) and no words such as 取り消せない / cannot be undone — otherwise the ask is accepted with a warning and stops at the deadline instead; applied 10 s after the deadline so a last-moment owner answer still wins, see defaultAt), \"cancel\" (same as cancelOnTimeout: true) or \"renotify\" (send one reminder push notification when the deadline passes and keep the card pending on the deck). " +
@@ -257,7 +258,7 @@ export function buildTools(capS: number = MAX_RPC_WAIT_SECONDS) {
       type: "object",
       properties: {
         title: { type: "string", description: "Card title (one line, max 200 chars)." },
-        agent: { type: "string", description: "Your display name on the deck (default: SWIPEDECK_AGENT_NAME or \"Agent\")." },
+        agent: { type: "string", description: "Your display name on the deck (default: SWIPEDUCK_AGENT_NAME or \"Agent\")." },
         decide: { type: "string", description: "決めること: one sentence describing the decision." },
         stopped: { type: "string", description: "止まっているもの: what is blocked until the owner answers." },
         reassurance: { type: "string", description: "安心材料: why this is safe / what is not at risk." },
@@ -297,13 +298,13 @@ export function buildTools(capS: number = MAX_RPC_WAIT_SECONDS) {
           minLength: 1,
           maxLength: IDEMPOTENCY_KEY_MAX,
           description:
-            "Optional deduplication key (1..128 chars), scoped per declared agent name (case-insensitive; defaults to SWIPEDECK_AGENT_NAME or \"Agent\") across active and retained settled asks (last 500). Reusing a key returns the existing non-cancelled ask (deduplicated: true) instead of creating a duplicate card; cancelled asks may be re-created.",
+            "Optional deduplication key (1..128 chars), scoped per declared agent name (case-insensitive; defaults to SWIPEDUCK_AGENT_NAME or \"Agent\") across active and retained settled asks (last 500). Reusing a key returns the existing non-cancelled ask (deduplicated: true) instead of creating a duplicate card; cancelled asks may be re-created.",
         },
         expiresAt: { type: "number", description: "Epoch ms for card expiry (countdown on the card). Default with wait or timeoutSeconds >= 5: now + timeoutSeconds." },
         wait: {
           type: "boolean",
           default: true,
-          description: `Wait up to min(timeoutSeconds, ${capS}) s in this call (default true; cap configurable via SWIPEDECK_MCP_MAX_WAIT_SECONDS). Set wait: false to get askId immediately and poll with get_answer({ askId, waitSeconds: ${capS} }).`,
+          description: `Wait up to min(timeoutSeconds, ${capS}) s in this call (default true; cap configurable via SWIPEDUCK_MCP_MAX_WAIT_SECONDS). Set wait: false to get askId immediately and poll with get_answer({ askId, waitSeconds: ${capS} }).`,
         },
         timeoutSeconds: {
           type: "number",
@@ -321,7 +322,7 @@ export function buildTools(capS: number = MAX_RPC_WAIT_SECONDS) {
           type: "string",
           enum: ["stop", "recommended", "renotify", "cancel"],
           description:
-            "What SWIPEDECK does by itself when the card's deadline (timeoutSeconds / expiresAt) passes unanswered. Omit to keep the card waiting. " +
+            "What SwipeDuck does by itself when the card's deadline (timeoutSeconds / expiresAt) passes unanswered. Omit to keep the card waiting. " +
             "\"stop\": withdraw the card (status cancelled, reason expired) and you stop. \"recommended\": answer with each question's recommended option (status answered, via default); refused unless every question has an explicit recommended, and applied only when each recommended option has reversible: true (or 戻せる / Reversible) with no words saying it cannot be undone; otherwise it stops instead, with a warning. \"cancel\": withdraw (= cancelOnTimeout: true). \"renotify\": send one reminder push notification to the owner at the deadline and keep the card waiting on the deck. " +
             "timeoutSeconds is capped at 3600 here; for a longer deadline send expiresAt (epoch ms, up to 7 days ahead).",
         },
@@ -340,7 +341,7 @@ export function buildTools(capS: number = MAX_RPC_WAIT_SECONDS) {
     title: "Get the owner's answer",
     description:
       "Reads the status of an ask created by ask_owner. Non-blocking when waitSeconds is omitted or 0. " +
-      `With waitSeconds > 0 (recommended ${capS}; any value above the server's RPC cap — ${capS} s on this server, configurable via SWIPEDECK_MCP_MAX_WAIT_SECONDS — is capped so 60 s / 120 s / 180 s MCP hosts never abort), waits for the owner and returns { status: \"pending\", askId, expiresAt, waitedSeconds, hint } cleanly if still unanswered.`,
+      `With waitSeconds > 0 (recommended ${capS}; any value above the server's RPC cap — ${capS} s on this server, configurable via SWIPEDUCK_MCP_MAX_WAIT_SECONDS — is capped so 60 s / 120 s / 180 s MCP hosts never abort), waits for the owner and returns { status: \"pending\", askId, expiresAt, waitedSeconds, hint } cleanly if still unanswered.`,
     inputSchema: {
       type: "object",
       properties: {
@@ -360,9 +361,9 @@ export function buildTools(capS: number = MAX_RPC_WAIT_SECONDS) {
   },
   {
     name: "list_asks",
-    title: "List SWIPEDECK asks",
+    title: "List SwipeDuck asks",
     description:
-      "Lists recent SWIPEDECK asks newest-first so you can recover askId or inspect answers after any timeout, disconnect, or server restart without re-sending duplicate cards. " +
+      "Lists recent SwipeDuck asks newest-first so you can recover askId or inspect answers after any timeout, disconnect, or server restart without re-sending duplicate cards. " +
       `Follow up with get_answer({ askId, waitSeconds: ${capS} }) to wait for (at most ${capS} s per call) or read any ask in full. ` +
       "Supports filtering by status (\"pending\" | \"answered\" | \"cancelled\" | \"all\", default \"all\"), session (case-insensitive substring match), agent (case-insensitive substring match), and limit (1..100, default 20).",
     inputSchema: {
@@ -392,7 +393,7 @@ export function buildTools(capS: number = MAX_RPC_WAIT_SECONDS) {
     name: "get_lexicon",
     title: "Read the owner's lexicon",
     description:
-      "Returns the owner's word list from SWIPEDECK. Words under \"unknown\" are ones the owner did not understand: explain or replace them before you use them in a question. Words under \"known\" need no gloss.",
+      "Returns the owner's word list from SwipeDuck. Words under \"unknown\" are ones the owner did not understand: explain or replace them before you use them in a question. Words under \"known\" need no gloss.",
     inputSchema: {
       type: "object",
       properties: { section: { type: "string", enum: ["all", "unknown", "known"], default: "all", description: "Which words to return (default all)." } },
@@ -438,7 +439,7 @@ export function buildTools(capS: number = MAX_RPC_WAIT_SECONDS) {
           type: "string",
           minLength: 1,
           maxLength: 40,
-          description: "Optional origin label such as 'project-a#12' or 'AgentName#12' (1..40 chars, single line). Defaults to SWIPEDECK_AGENT_NAME when configured, otherwise 'MCP'.",
+          description: "Optional origin label such as 'project-a#12' or 'AgentName#12' (1..40 chars, single line). Defaults to SWIPEDUCK_AGENT_NAME when configured, otherwise 'MCP'.",
         },
       },
       required: ["word", "note"],
@@ -488,33 +489,33 @@ class QuestionGateToolError extends ToolError {
 }
 
 /**
- * A transient SWIPEDECK outage (connection refused / reset, DNS hiccup, HTTP 502/503/504 while the server
+ * A transient SwipeDuck outage (connection refused / reset, DNS hiccup, HTTP 502/503/504 while the server
  * restarts or the machine wakes from sleep). Reported as isError: true with `retryable: true`; long-polls
  * retry it internally until their deadline instead of failing the whole call.
  */
 export class TransientToolError extends ToolError {}
 
-/** HTTP statuses that mean "SWIPEDECK (or a proxy in front of it) is momentarily unavailable". */
+/** HTTP statuses that mean "SwipeDuck (or a proxy in front of it) is momentarily unavailable". */
 export const TRANSIENT_HTTP_STATUSES: ReadonlySet<number> = new Set([502, 503, 504]);
 /** Delay between internal retries of a transiently failing long-poll slice. */
 export const TRANSIENT_RETRY_MS = 1_000;
 
 /** Model-facing recovery guidance appended to every transient failure. */
 export const TRANSIENT_RETRY_GUIDANCE =
-  "This is usually temporary (SWIPEDECK restarting, or the machine waking from sleep). Retry the same call in a few seconds: " +
+  "This is usually temporary (SwipeDuck restarting, or the machine waking from sleep). Retry the same call in a few seconds: " +
   "ask_owner is safe to retry with the same idempotencyKey (it never creates a duplicate card), and " +
   'list_asks({ status: "pending" }) recovers the askId of any card that was already created.';
 
-/** Validates SWIPEDECK_URL: http(s) only, no user:password. Returns the base without a trailing slash. */
+/** Validates SWIPEDUCK_URL: http(s) only, no user:password. Returns the base without a trailing slash. */
 export function parseBaseUrl(raw: string): string {
   let url: URL;
   try {
     url = new URL(raw);
   } catch {
-    throw new ToolError(`SWIPEDECK_URL is not a valid URL. Set it to the SWIPEDECK server, e.g. http://127.0.0.1:4177`);
+    throw new ToolError(`SWIPEDUCK_URL is not a valid URL. Set it to the SwipeDuck server, e.g. http://127.0.0.1:4177`);
   }
-  if (url.protocol !== "http:" && url.protocol !== "https:") throw new ToolError(`SWIPEDECK_URL must be http:// or https:// (got ${url.protocol})`);
-  if (url.username || url.password) throw new ToolError("SWIPEDECK_URL must not contain user:password; the inbox token is read from SWIPEDECK_INBOX_TOKEN or the token file");
+  if (url.protocol !== "http:" && url.protocol !== "https:") throw new ToolError(`SWIPEDUCK_URL must be http:// or https:// (got ${url.protocol})`);
+  if (url.username || url.password) throw new ToolError("SWIPEDUCK_URL must not contain user:password; the inbox token is read from SWIPEDUCK_INBOX_TOKEN or the token file");
   url.search = "";
   url.hash = "";
   return url.href.replace(/\/+$/, "");
@@ -686,7 +687,7 @@ export function structuredFor(
 
 export function readableFor(ask: AskView, opts: { timedOut?: boolean; waitSliceEnded?: boolean; capS?: number } = {}): string {
   const capS = opts.capS ?? MAX_RPC_WAIT_SECONDS;
-  const head = `SWIPEDECK ask #${ask.itemNumber} "${ask.title}" (askId ${ask.id})`;
+  const head = `SwipeDuck ask #${ask.itemNumber} "${ask.title}" (askId ${ask.id})`;
   const r = ask.resolution;
   switch (ask.status) {
     case "answered": {
@@ -765,7 +766,7 @@ export function readableFor(ask: AskView, opts: { timedOut?: boolean; waitSliceE
         return `${head}: the deadline has passed. An answer the owner gave just before it may still arrive; if none does, the server applies the recommended option at defaultAt (in about ${left} s). Call get_answer({ askId: "${ask.id}", waitSeconds: ${Math.min(capS, left + 5)} }) to read which one it was.`;
       }
       if (opts.waitSliceEnded) {
-        return `${head}: still pending after the ${capS}s RPC wait slice. The card remains open on SWIPEDECK; call get_answer({ askId: "${ask.id}", waitSeconds: ${capS} }) to keep waiting without re-sending.`;
+        return `${head}: still pending after the ${capS}s RPC wait slice. The card remains open on SwipeDuck; call get_answer({ askId: "${ask.id}", waitSeconds: ${capS} }) to keep waiting without re-sending.`;
       }
       return opts.timedOut
         ? `${head}: still waiting for the owner (timed out). The card stays on the deck; call get_answer({ askId: "${ask.id}", waitSeconds: ${capS} }) to keep waiting without re-sending, or cancel_ask to withdraw it.`
@@ -880,9 +881,9 @@ function listResolutionText(resolution: AskView["resolution"]): string {
 
 /** Format before field selection so text-only callers retain identity and file references. */
 export function conciseListText(asks: readonly AskView[]): string {
-  if (!asks.length) return "SWIPEDECK asks (0): none";
+  if (!asks.length) return "SwipeDuck asks (0): none";
   const lines = asks.map(({ id, status, resolution }) => `${id} ${status}${listResolutionText(resolution)}`);
-  return `SWIPEDECK asks (${asks.length}): ${lines.join("\n")}`;
+  return `SwipeDuck asks (${asks.length}): ${lines.join("\n")}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -960,7 +961,7 @@ function lexiconEntries(data: Record<string, unknown>): LexiconView {
   return { persistent: data.persistent === true, path: typeof data.path === "string" ? data.path : null, entries };
 }
 
-/** The lexicon as LEXICON.md Markdown (same grammar as the file SWIPEDECK writes). */
+/** The lexicon as LEXICON.md Markdown (same grammar as the file SwipeDuck writes). */
 export function lexiconMarkdown(entries: LexiconEntry[]): string {
   return formatLexicon({ preamble: DEFAULT_PREAMBLE, entries });
 }
@@ -999,13 +1000,13 @@ export function createMcpHandler(cfg: McpConfig) {
     const token = cfg.readToken();
     if (!token) {
       throw new ToolError(
-        "No SWIPEDECK inbox token. Start the server once (`bun run start` in the swipedeck checkout) to mint ~/.swipedeck/inbox-token, or set SWIPEDECK_INBOX_TOKEN / SWIPEDECK_INBOX_TOKEN_FILE for this MCP server.",
+        "No SwipeDuck inbox token. Start the server once (`bun run start` in the swipeduck checkout) to mint <data dir>/inbox-token, or set SWIPEDUCK_INBOX_TOKEN / SWIPEDUCK_INBOX_TOKEN_FILE for this MCP server.",
       );
     }
     const u = new URL(base);
     if (!warnedPlainHttp && u.protocol === "http:" && !["127.0.0.1", "localhost", "[::1]"].includes(u.hostname)) {
       warnedPlainHttp = true;
-      log(`[swipedeck-mcp] warning: SWIPEDECK_URL uses plain http to a non-loopback host; the inbox token travels unencrypted`);
+      log(`[swipeduck-mcp] warning: SWIPEDUCK_URL uses plain http to a non-loopback host; the inbox token travels unencrypted`);
     }
     let res: Response;
     try {
@@ -1021,7 +1022,7 @@ export function createMcpHandler(cfg: McpConfig) {
       const message = (e as Error)?.message || String(e);
       const detail = typeof code === "string" && code && !message.includes(code) ? `${code}: ${message}` : message;
       throw new TransientToolError(
-        `SWIPEDECK is not reachable at ${base} (${detail.slice(0, 160)}). If it is not running, start it with \`bun run start\` in the swipedeck checkout, or set SWIPEDECK_URL to where it runs. ${TRANSIENT_RETRY_GUIDANCE}`,
+        `SwipeDuck is not reachable at ${base} (${detail.slice(0, 160)}). If it is not running, start it with \`bun run start\` in the swipeduck checkout, or set SWIPEDUCK_URL to where it runs. ${TRANSIENT_RETRY_GUIDANCE}`,
       );
     }
     let data: Record<string, unknown> = {};
@@ -1037,11 +1038,11 @@ export function createMcpHandler(cfg: McpConfig) {
       const code = typeof data.code === "string" ? data.code : "error";
       const msg = typeof data.error === "string" ? data.error : res.statusText;
       if (TRANSIENT_HTTP_STATUSES.has(res.status)) {
-        throw new TransientToolError(`SWIPEDECK is temporarily unavailable (${res.status} ${code}): ${msg}. ${TRANSIENT_RETRY_GUIDANCE}`);
+        throw new TransientToolError(`SwipeDuck is temporarily unavailable (${res.status} ${code}): ${msg}. ${TRANSIENT_RETRY_GUIDANCE}`);
       }
       if (res.status === 422 && code === "question_gate") throw new QuestionGateToolError(msg, data.gate);
-      const hint = res.status === 401 ? " Check that SWIPEDECK_INBOX_TOKEN / the token file matches the server's ~/.swipedeck/inbox-token." : "";
-      throw new ToolError(`SWIPEDECK refused the request (${res.status} ${code}): ${msg}.${hint}`);
+      const hint = res.status === 401 ? " Check that SWIPEDUCK_INBOX_TOKEN / the token file matches the server's <data dir>/inbox-token." : "";
+      throw new ToolError(`SwipeDuck refused the request (${res.status} ${code}): ${msg}.${hint}`);
     }
     return { status: res.status, data };
   }
@@ -1113,7 +1114,7 @@ export function createMcpHandler(cfg: McpConfig) {
       } catch (e) {
         if (!(e instanceof TransientToolError) || signal.aborted) throw e;
         lastTransient = e;
-        log(`[swipedeck-mcp] wait slice for ${id} hit a transient outage; retrying: ${e.message.slice(0, 120)}`);
+        log(`[swipeduck-mcp] wait slice for ${id} hit a transient outage; retrying: ${e.message.slice(0, 120)}`);
         await pause(Math.min(TRANSIENT_RETRY_MS, Math.max(0, deadline - Date.now())), signal);
         continue;
       }
@@ -1129,7 +1130,7 @@ export function createMcpHandler(cfg: McpConfig) {
             progressToken,
             progress: round,
             total: totalSlices,
-            message: `Waiting for owner response on SWIPEDECK (${elapsed}s / ${totalS}s)...`,
+            message: `Waiting for owner response on SwipeDuck (${elapsed}s / ${totalS}s)...`,
           },
         });
       }
@@ -1316,7 +1317,7 @@ export function createMcpHandler(cfg: McpConfig) {
         if (compactMode) {
           const items = fields?.length ? rows : rows.map(({ id, ...rest }) => ({ askId: id, ...rest }));
           // Older HTTP servers may omit the optional pre-projection text.
-          const text = typeof res.listText === "string" ? res.listText : `SWIPEDECK asks (${items.length}): ${JSON.stringify(items)}`;
+          const text = typeof res.listText === "string" ? res.listText : `SwipeDuck asks (${items.length}): ${JSON.stringify(items)}`;
           return toolResult({ count: items.length, asks: items }, text);
         }
         const rawAsks = rows as AskView[];
@@ -1366,7 +1367,7 @@ export function createMcpHandler(cfg: McpConfig) {
           const asks = rawAsks.map((ask, i) => ({ ...items[i], ...ask }));
           return toolResult({ count: asks.length, filters, asks }, conciseListText(rawAsks), false, { includeJsonInText: true });
         }
-        const lines = [`SWIPEDECK asks (${items.length} item(s), newest first; status=${status}${session ? `, session~="${session}"` : ""}${agent ? `, agent~="${agent}"` : ""}).`];
+        const lines = [`SwipeDuck asks (${items.length} item(s), newest first; status=${status}${session ? `, session~="${session}"` : ""}${agent ? `, agent~="${agent}"` : ""}).`];
         for (const [i, it] of items.entries()) {
           const meta = [it.status, it.agent, it.session ? `session:${it.session}` : ""].filter(Boolean).join(" · ");
           lines.push(`- #${it.itemNumber} [${meta}] "${it.title}" (askId ${it.askId})${listResolutionText(rawAsks[i]!.resolution)}${it.answerSummary ? ` — ${it.answerSummary}` : ""}`);
@@ -1388,7 +1389,7 @@ export function createMcpHandler(cfg: McpConfig) {
         const unknown = picked.filter((e) => !e.known);
         const known = picked.filter((e) => e.known);
         const fmt = (e: LexiconEntry) => `- ${e.word}${e.note ? ` — ${e.note}` : " — (no explanation yet)"}`;
-        const lines = [`SWIPEDECK owner lexicon (${picked.length} word(s)${lex.path ? `, ${lex.path}` : ""}).`];
+        const lines = [`SwipeDuck owner lexicon (${picked.length} word(s)${lex.path ? `, ${lex.path}` : ""}).`];
         if (section !== "known") lines.push("", "Unknown to the owner (explain or replace these):", ...(unknown.length ? unknown.map(fmt) : ["(none)"]));
         if (section !== "unknown") lines.push("", "Already known (no gloss needed):", ...(known.length ? known.map(fmt) : ["(none)"]));
         const data = { section, persistent: lex.persistent, path: lex.path, unknown: unknown.map((e) => e.word), known: known.map((e) => e.word), entries: picked };
@@ -1448,7 +1449,7 @@ export function createMcpHandler(cfg: McpConfig) {
             return toolResult({ ok: true, added: false, status, entry }, skipped + "the owner has marked it as known.");
           }
         }
-        throw new ToolError("SWIPEDECK returned an unexpected response to the lexicon addition.");
+        throw new ToolError("SwipeDuck returned an unexpected response to the lexicon addition.");
       }
       default:
         throw new RpcError(INVALID_PARAMS, `unknown tool: ${name}`);
@@ -1478,7 +1479,7 @@ export function createMcpHandler(cfg: McpConfig) {
         return { resourceTemplates: [] };
       case "resources/read": {
         if (!isObject(params) || typeof params.uri !== "string") throw new RpcError(INVALID_PARAMS, "resources/read needs { uri }");
-        if (params.uri !== LEXICON_URI) throw new RpcError(RESOURCE_NOT_FOUND, `resource not found: ${params.uri.slice(0, 200)}`);
+        if (params.uri !== LEXICON_URI && params.uri !== "swipedeck://lexicon") throw new RpcError(RESOURCE_NOT_FOUND, `resource not found: ${params.uri.slice(0, 200)}`);
         let text: string;
         try {
           text = lexiconMarkdown(lexiconEntries(await http("GET", "/api/inbox/lexicon", undefined, signal)).entries);
@@ -1486,7 +1487,7 @@ export function createMcpHandler(cfg: McpConfig) {
           if (e instanceof ToolError) throw new RpcError(INTERNAL_ERROR, e.message);
           throw e;
         }
-        return { contents: [{ uri: LEXICON_URI, mimeType: "text/markdown", text }] };
+        return { contents: [{ uri: params.uri, mimeType: "text/markdown", text }] };
       }
       case "tools/call": {
         if (!isObject(params) || typeof params.name !== "string") throw new RpcError(INVALID_PARAMS, "tools/call needs { name, arguments }");
@@ -1549,7 +1550,7 @@ export function createMcpHandler(cfg: McpConfig) {
       // A cancelled request gets no response (MCP cancellation rules).
       if (ctl.signal.aborted) return null;
       if (e instanceof RpcError) return { jsonrpc: "2.0", id, error: { code: e.code, message: e.message } };
-      log(`[swipedeck-mcp] internal error in ${req.method}: ${(e as Error).message}`);
+      log(`[swipeduck-mcp] internal error in ${req.method}: ${(e as Error).message}`);
       return { jsonrpc: "2.0", id, error: { code: INTERNAL_ERROR, message: "internal error" } };
     } finally {
       outer?.removeEventListener("abort", onOuter);

@@ -179,7 +179,7 @@ describe("swipedeck hook claude (end-to-end & fail-safe)", () => {
       hookSpecificOutput: {
         hookEventName: "PreToolUse",
         permissionDecision: "allow",
-        permissionDecisionReason: "SWIPEDECK で許可: バックアップ確認済み",
+        permissionDecisionReason: "SwipeDuck で許可: バックアップ確認済み",
       },
     });
 
@@ -227,7 +227,7 @@ describe("swipedeck hook claude (end-to-end & fail-safe)", () => {
         hookEventName: "PermissionRequest",
         decision: {
           behavior: "deny",
-          message: "SWIPEDECK で拒否: 今は実行しないで",
+          message: "SwipeDuck で拒否: 今は実行しないで",
         },
       },
     });

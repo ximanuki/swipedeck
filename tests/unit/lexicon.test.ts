@@ -111,7 +111,7 @@ describe("lexicon: path and atomic save", () => {
   test("env override; default is ~/.swipedeck/lexicon.md (legacy LEXICON.md only when it exists)", () => {
     // No legacy file under this home: the unified data directory wins.
     const ownerHome = join(dir, "owner-home");
-    expect(resolveLexiconPath(undefined, ownerHome, {} as NodeJS.ProcessEnv)).toBe(join(ownerHome, ".swipedeck", "lexicon.md"));
+    expect(resolveLexiconPath(undefined, ownerHome, {} as NodeJS.ProcessEnv)).toBe(join(ownerHome, ".swipeduck", "lexicon.md"));
     expect(resolveLexiconPath(join(dir, "x", "L.md"), ownerHome)).toBe(join(dir, "x", "L.md"));
   });
   test("refuses relative, traversal, non-.md, NUL, credential dirs and a symlinked file", () => {
@@ -684,7 +684,7 @@ describe("分からん (clarify) message and validation", () => {
     const card = buildSandboxDeck().find((c) => c.id === "sandbox:release-93-v2")!;
     const r = checkClarify({ ...base, unknownTerms: ["npm", "OIDC"], note: "結局どうなる？" });
     const m = formatClarifyMessage(card, r);
-    expect(m.subject).toStartWith(`SWIPEDECK 分からん #${card.itemNumber}`);
+    expect(m.subject).toStartWith(`SWIPEDUCK 分からん #${card.itemNumber}`);
     expect(m.body).toContain("分からない理由: 言葉が難しい");
     expect(m.body).toContain("分からなかった言葉: npm、OIDC");
     expect(m.body).toContain("用語: npm = <平易な1行説明>");
@@ -710,7 +710,7 @@ describe("分からん (clarify) message and validation", () => {
     const r = await a.dispatchClarify(base, "live");
     expect(r.sent).toBe(true);
     const send = calls.find((c) => c[0] === "orchestration")!;
-    expect(send.slice(0, 10)).toEqual(["orchestration", "send", "--from", "swipedeck", "--to", "bot:BuildBot", "--item", "7", "--type", "handoff"]);
+    expect(send.slice(0, 10)).toEqual(["orchestration", "send", "--from", "swipeduck", "--to", "bot:BuildBot", "--item", "7", "--type", "handoff"]);
     expect(bodies[0]).toContain('"kind":"clarify"');
     expect(bodies[0]).toContain('"ask":"e700"');
     expect((await a.fetchQueue()).cards.length).toBe(0);

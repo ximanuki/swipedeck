@@ -1,4 +1,4 @@
-# SwipeDeck の操作音
+# SwipeDuck の操作音
 
 ## 旧版の実測
 

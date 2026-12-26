@@ -1,4 +1,5 @@
 // The server holds the binding. Owner requests can select a choice, never supply an action.
+import { envValue } from "./brand-env";
 import type { ResolvedAnswer } from "../shared/answer";
 import { allChoices, type ActionOutcome, type ActionReasonCode, type Card, type ChoiceOption, type DecisionPayload, type ResolutionHandling, type WhitelistedAction } from "../shared/types";
 import { object, positive, validateAction } from "./action-input";
@@ -188,7 +189,7 @@ function green(c: unknown): boolean {
     c.status === "COMPLETED" && typeof c.conclusion === "string" && ["SUCCESS", "NEUTRAL", "SKIPPED"].includes(c.conclusion);
 }
 async function checkPr(gh: Runner, repo: string, number: number, sha: string): Promise<Check> {
-  const allowed = process.env.SWIPEDECK_ACTION_ALLOWED_REPOS;
+  const allowed = envValue("ACTION_ALLOWED_REPOS");
   if (allowed !== undefined && !allowed.split(",").some(v => v.trim().toLowerCase() === repo.toLowerCase())) return "repo_not_allowed";
   const pr = await readJson(gh, ["pr", "view", String(number), "-R", repo, "--json", fields]);
   if (pr.state !== "OPEN") return "pr_not_open";

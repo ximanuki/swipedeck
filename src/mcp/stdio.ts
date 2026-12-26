@@ -1,30 +1,31 @@
-// SWIPEDECK MCP server over stdio (newline-delimited JSON-RPC 2.0).
+// SwipeDuck MCP server over stdio (newline-delimited JSON-RPC 2.0).
 //   stdout: JSON-RPC messages only. Every diagnostic goes to stderr.
 //
-//   SWIPEDECK_URL                    SWIPEDECK server (default http://127.0.0.1:4177; http/https only)
-//   SWIPEDECK_INBOX_TOKEN            inbox Bearer token, or
-//   SWIPEDECK_INBOX_TOKEN_FILE       file holding it (default <SWIPEDECK_DATA_DIR or ~/.swipedeck>/inbox-token)
-//   SWIPEDECK_AGENT_NAME             default `agent` label for ask_owner
-//   SWIPEDECK_MCP_MAX_WAIT_SECONDS   optional single-RPC wait cap override (clamped 5..120, default 45)
+//   SWIPEDUCK_URL                    SwipeDuck server (default http://127.0.0.1:4177; http/https only)
+//   SWIPEDUCK_INBOX_TOKEN            inbox Bearer token, or
+//   SWIPEDUCK_INBOX_TOKEN_FILE       file holding it (default <SWIPEDUCK_DATA_DIR or ~/.swipeduck>/inbox-token)
+//   SWIPEDUCK_AGENT_NAME             default `agent` label for ask_owner
+//   SWIPEDUCK_MCP_MAX_WAIT_SECONDS   optional single-RPC wait cap override (clamped 5..120, default 45)
 //
-// Entry points: `bun src/mcp/index.ts`, `bun run mcp`, or `swipedeck mcp` (src/cli.ts).
+// Entry points: `bun src/mcp/index.ts`, `bun run mcp`, or `swipeduck mcp` (src/cli.ts).
 
+import { envValue } from "../server/brand-env";
 import { readFileSync, writeSync } from "node:fs";
-import { homedir } from "node:os";
+import { checkStatePath, resolveDataDir } from "../server/security";
 import { join } from "node:path";
 import pkg from "../../package.json";
 import { createMcpHandler, INVALID_REQUEST, resolveMaxRpcWaitSeconds } from "./protocol";
 
 export function tokenFilePath(env: NodeJS.ProcessEnv = process.env): string {
-  const explicit = env.SWIPEDECK_INBOX_TOKEN_FILE?.trim();
-  if (explicit) return explicit;
-  const dataDir = env.SWIPEDECK_DATA_DIR?.trim() || join(homedir(), ".swipedeck");
+  const explicit = envValue("INBOX_TOKEN_FILE", env)?.trim();
+  if (explicit) return checkStatePath(explicit, "inbox token file");
+  const dataDir = resolveDataDir(env);
   return join(dataDir, "inbox-token");
 }
 
 /** Read on every call: the server mints the file on its first start, which may come after this process. */
 export function readToken(env: NodeJS.ProcessEnv = process.env): string | null {
-  const fromEnv = env.SWIPEDECK_INBOX_TOKEN?.trim();
+  const fromEnv = envValue("INBOX_TOKEN", env)?.trim();
   if (fromEnv) return fromEnv;
   try {
     return readFileSync(tokenFilePath(env), "utf8").trim() || null;
@@ -131,11 +132,11 @@ export function runStdioMcp(): void {
       };
       onWritten();
     });
-  const maxRpcWaitSeconds = resolveMaxRpcWaitSeconds(process.env.SWIPEDECK_MCP_MAX_WAIT_SECONDS);
+  const maxRpcWaitSeconds = resolveMaxRpcWaitSeconds(envValue("MCP_MAX_WAIT_SECONDS"));
   const handler = createMcpHandler({
-    baseUrl: process.env.SWIPEDECK_URL?.trim() || "http://127.0.0.1:4177",
+    baseUrl: envValue("URL")?.trim() || "http://127.0.0.1:4177",
     readToken: () => readToken(),
-    agentName: process.env.SWIPEDECK_AGENT_NAME?.trim() || undefined,
+    agentName: envValue("AGENT_NAME")?.trim() || undefined,
     version: (pkg as { version?: string }).version ?? "0.0.0",
     maxRpcWaitSeconds,
     notify: send,
@@ -145,10 +146,10 @@ export function runStdioMcp(): void {
   // The bridge is long-lived (one process per MCP client session): a stray rejection or exception from a
   // transient network failure (server restart, sleep/wake) is logged to stderr and never kills it.
   process.on("unhandledRejection", (reason) => {
-    log(`[swipedeck-mcp] unhandled rejection (ignored): ${String((reason as Error)?.message ?? reason).slice(0, 200)}`);
+    log(`[swipeduck-mcp] unhandled rejection (ignored): ${String((reason as Error)?.message ?? reason).slice(0, 200)}`);
   });
   process.on("uncaughtException", (err) => {
-    log(`[swipedeck-mcp] uncaught exception (ignored): ${String(err?.message ?? err).slice(0, 200)}`);
+    log(`[swipeduck-mcp] uncaught exception (ignored): ${String(err?.message ?? err).slice(0, 200)}`);
   });
 
   const pending = new Set<Promise<void>>();
@@ -197,7 +198,7 @@ export function runStdioMcp(): void {
       .then((out) => {
         for (const r of out) send(r);
       })
-      .catch((e) => log(`[swipedeck-mcp] ${(e as Error).message}`))
+      .catch((e) => log(`[swipeduck-mcp] ${(e as Error).message}`))
       .finally(() => {
         pending.delete(p);
       });
@@ -229,5 +230,5 @@ export function runStdioMcp(): void {
   });
   process.stdin.on("error", () => void shutdown());
 
-  log(`[swipedeck-mcp] ready (SWIPEDECK_URL=${process.env.SWIPEDECK_URL?.trim() || "http://127.0.0.1:4177"})`);
+  log("[swipeduck-mcp] ready");
 }

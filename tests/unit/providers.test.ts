@@ -394,7 +394,7 @@ describe("unified lexicon path", () => {
     const home = realpathSync(mkdtempSync(join(tmpdir(), "sd-lexhome-")));
     try {
       const env = {} as NodeJS.ProcessEnv;
-      expect(resolveLexiconPath(undefined, home, env)).toBe(join(home, ".swipedeck", "lexicon.md"));
+      expect(resolveLexiconPath(undefined, home, env)).toBe(join(home, ".swipeduck", "lexicon.md"));
       expect(defaultLexiconPath({ SWIPEDECK_DATA_DIR: join(home, "dd") } as NodeJS.ProcessEnv, home)).toBe(join(home, "dd", "lexicon.md"));
       expect(resolveLexiconPath(undefined, home, { SWIPEDECK_DATA_DIR: join(home, "dd") } as NodeJS.ProcessEnv)).toBe(join(home, "dd", "lexicon.md"));
       mkdirSync(join(home, ".agents", "owner-lexicon"), { recursive: true });

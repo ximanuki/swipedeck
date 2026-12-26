@@ -1,5 +1,5 @@
 {
-  "name": "swipedeck",
+  "name": "swipeduck",
   "version": "0.1.0",
   "license": "MIT",
   "type": "module",
@@ -8,6 +8,7 @@
     "bun": ">=1.2"
   },
   "bin": {
+    "swipeduck": "./src/cli.ts",
     "swipedeck": "./src/cli.ts"
   },
   "homepage": "https://github.com/ximanuki/swipedeck",

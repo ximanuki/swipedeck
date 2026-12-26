@@ -18,7 +18,7 @@ import { ASSET_VERSION } from "../../src/client/build-meta";
 
 const ROOT = resolve(import.meta.dir, "../..");
 const ADAPTER = process.env.SWIPEDECK_ELEMENTS_ADAPTER;
-const SHOTS = join(ROOT, ".swipedeck", "screenshots");
+const SHOTS = process.env.SWIPEDECK_SHOTS_DIR ?? join(ROOT, ".swipedeck", "screenshots");
 const CLARIFY_SHOTS = join(ROOT, "tmp", "clarify-shots");
 const ROUND19C = join(ROOT, "tmp", "round19c-shots");
 const R21 = join(ROOT, "tmp", "r21-shots");

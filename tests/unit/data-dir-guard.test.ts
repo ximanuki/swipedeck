@@ -27,5 +27,5 @@ test("scripts outside this repository's tests/ are not affected, even below a fo
   mkdirSync(dir, { recursive: true });
   const script = join(dir, "start.ts");
   writeFileSync(script, `import { resolveDataDir } from ${JSON.stringify(join(ROOT, "src/server/security.ts"))};\nconsole.log(resolveDataDir());\n`);
-  expect(run(script)).toEqual({ code: 0, out: join(home, ".swipedeck"), err: "" });
+  expect(run(script)).toEqual({ code: 0, out: join(home, ".swipeduck"), err: "" });
 });

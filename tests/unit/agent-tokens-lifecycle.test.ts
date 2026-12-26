@@ -335,7 +335,7 @@ describe("A store that cannot be read stays closed until the owner recovers it",
 
     const cli = Bun.spawnSync([process.execPath, "src/cli.ts", "token", "recovery", "--enable-legacy"], { cwd: root, env });
     expect(cli.exitCode).toBe(0);
-    expect(cli.stdout.toString()).toContain("restart SWIPEDECK");
+    expect(cli.stdout.toString()).toContain("restart SwipeDuck");
     expect(await startAndAsk(SHARED, token)).toEqual([200, 401]);
   }, 60_000);
 });
@@ -390,13 +390,13 @@ describe("Recovery command and doctor say what to do next", () => {
     const { code, text } = recover({ SWIPEDECK_DATA_DIR: dir });
     expect(code).toBe(0);
     expect(text).toContain("per-agent tokens in it are lost");
-    expect(text).toContain("restart SWIPEDECK");
+    expect(text).toContain("restart SwipeDuck");
   });
 
   test("SWIPEDECK_DISABLE_LEGACY_TOKEN=1 keeps the shared token off: said, not hidden", () => {
     const { code, text } = recover({ SWIPEDECK_DATA_DIR: tmp(), SWIPEDECK_DISABLE_LEGACY_TOKEN: "1" });
     expect(code).toBe(0);
-    expect(text).toContain("SWIPEDECK_DISABLE_LEGACY_TOKEN");
+    expect(text).toContain("SWIPEDUCK_DISABLE_LEGACY_TOKEN");
   });
 
   test("a symlinked store is refused with the way out", () => {

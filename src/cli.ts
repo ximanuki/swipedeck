@@ -1,18 +1,19 @@
 #!/usr/bin/env bun
-// swipedeck — zero-dependency command line for SWIPEDECK.
+// swipeduck — zero-dependency command line for SwipeDuck.
 //
-//   swipedeck start [--host H] [--port N] [--demo] [--open]   run the server (reads ~/.swipedeck/config.env)
-//   swipedeck mcp                                             stdio MCP bridge (for Claude Code, Codex, Cursor…)
-//   swipedeck doctor                                          check the setup; prints MCP config snippets
-//   swipedeck token [--print]                                 inbox token file status (raw token only with --print)
-//   swipedeck qr [--url <url>]                                print a terminal QR for the sanitized server origin
-//   swipedeck demo-share [--port 4179] [--minutes 30]         start an isolated 30-min LAN guest demo with QR
-//   swipedeck service <install|uninstall|restart|status>      manage macOS LaunchAgent background service
-//   swipedeck hook <claude|exec|snippet>                      execution-approval bridge for Claude Code / CLI
-//   swipedeck chat-repair <list|undo|clean|merge-follow-ups>  chat ledger repairs: undo, backups, before a rollback
+//   swipeduck start [--host H] [--port N] [--demo] [--open]   run the server (reads <data dir>/config.env)
+//   swipeduck mcp                                             stdio MCP bridge (for Claude Code, Codex, Cursor…)
+//   swipeduck doctor                                          check the setup; prints MCP config snippets
+//   swipeduck token [--print]                                 inbox token file status (raw token only with --print)
+//   swipeduck qr [--url <url>]                                print a terminal QR for the sanitized server origin
+//   swipeduck demo-share [--port 4179] [--minutes 30]         start an isolated 30-min LAN guest demo with QR
+//   swipeduck service <install|uninstall|restart|status>      manage macOS LaunchAgent background service
+//   swipeduck hook <claude|exec|snippet>                      execution-approval bridge for Claude Code / CLI
+//   swipeduck chat-repair <list|undo|clean|merge-follow-ups>  chat ledger repairs: undo, backups, before a rollback
 //
 // Secrets: no command prints the inbox token or a config.env value unless `token --print` asks for it.
 
+import { envValue } from "./server/brand-env";
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -20,10 +21,10 @@ import { runHook } from "./cli/hook";
 import { runService } from "./cli/service";
 import { BotAvatars } from "./server/bot-avatars";
 import { inspectAgentTokensStore, recoverAgentTokensLegacy } from "./server/agent-tokens";
-import { loadConfigEnv, resolveConfigEnvPath } from "./server/config-env";
+import { loadConfigEnv, resolveConfigEnvPath, startupConfig } from "./server/config-env";
 import { clampDemoShareMinutes, DEFAULT_DEMO_SHARE_MINUTES, DEFAULT_DEMO_SHARE_PORT, DemoShareManager, type DemoShareManagerOptions } from "./server/demo-share";
 import { formatDisplayPath, Lexicon, resolveLexiconPath } from "./server/lexicon";
-import { buildAllowedHosts, checkInboxTokenValue, classifyConnectReachability, isLoopbackHost, parsePublicUrl, resolveDataDir } from "./server/security";
+import { checkStatePath, buildAllowedHosts, checkInboxTokenValue, classifyConnectReachability, isLoopbackHost, parsePublicUrl, resolveDataDir } from "./server/security";
 import { MCP_TOKEN_PLACEHOLDER } from "./shared/mcp-guide";
 import { renderQrTerminal } from "./shared/qr";
 import type { DemoShareStatusResponse } from "./shared/types";
@@ -32,22 +33,22 @@ export const ROOT = resolve(import.meta.dir, "..");
 const VERSION = (JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as { version?: string }).version ?? "0.0.0";
 export const TOKEN_PLACEHOLDER = MCP_TOKEN_PLACEHOLDER;
 
-export const USAGE = `swipedeck ${VERSION}
+export const USAGE = `swipeduck ${VERSION}
 
 Usage:
-  swipedeck start [--host <host>] [--port <port>] [--demo] [--open]
-  swipedeck mcp
-  swipedeck doctor
-  swipedeck token [--print]
-  swipedeck token recovery --enable-legacy
-  swipedeck qr [--url <url>]
-  swipedeck demo-share [--port <port>] [--minutes <1-60>]
-  swipedeck service <install|uninstall|restart|status> [--label <label>] [--dry-run]
-  swipedeck hook <claude|exec|snippet> [options]
-  swipedeck chat-repair <list|undo <record>|clean [--keep <n>] [--yes]|merge-follow-ups>
-  swipedeck help
+  swipeduck start [--host <host>] [--port <port>] [--demo] [--open]
+  swipeduck mcp
+  swipeduck doctor
+  swipeduck token [--print]
+  swipeduck token recovery --enable-legacy
+  swipeduck qr [--url <url>]
+  swipeduck demo-share [--port <port>] [--minutes <1-60>]
+  swipeduck service <install|uninstall|restart|status> [--label <label>] [--dry-run]
+  swipeduck hook <claude|exec|snippet> [options]
+  swipeduck chat-repair <list|undo <record>|clean [--keep <n>] [--yes]|merge-follow-ups>
+  swipeduck help
 
-Settings: environment variables or ~/.swipedeck/config.env (SWIPEDECK_* keys).`;
+Settings: environment variables or <data dir>/config.env (SWIPEDUCK_* keys).\nLegacy swipedeck and SWIPEDECK_* are supported. Existing ~/.swipedeck data stays in place.`;
 
 type Out = (line: string) => void;
 
@@ -103,12 +104,12 @@ export interface TokenStatus {
 }
 
 export function tokenPath(env: NodeJS.ProcessEnv = process.env): string {
-  return env.SWIPEDECK_INBOX_TOKEN_FILE?.trim() || join(resolveDataDir(env), "inbox-token");
+  return checkStatePath(envValue("INBOX_TOKEN_FILE", env)?.trim() ?? join(resolveDataDir(env), "inbox-token"), "inbox token");
 }
 
 /** Inspects the inbox token without minting it and without returning its value. */
 export function inspectToken(env: NodeJS.ProcessEnv = process.env): TokenStatus {
-  const fromEnv = env.SWIPEDECK_INBOX_TOKEN?.trim();
+  const fromEnv = envValue("INBOX_TOKEN", env)?.trim();
   const path = tokenPath(env);
   if (fromEnv) {
     const problem = checkInboxTokenValue(fromEnv);
@@ -144,7 +145,7 @@ export function runToken(
   const home = homedir();
   if (rest[0] === "recovery") {
     if (flags["enable-legacy"] !== true) {
-      err("Usage: swipedeck token recovery --enable-legacy");
+      err("Usage: swipeduck token recovery --enable-legacy");
       return 2;
     }
     try {
@@ -153,38 +154,38 @@ export function runToken(
       if (res.action === "recovered_corrupt") {
         out(`agent tokens store: ${display} (unreadable file kept as ${formatDisplayPath(res.backupPath!, home)})`);
         out("the per-agent tokens in it are lost: issue new ones in Settings after the restart");
-        out("recovery complete: clean store created with allowLegacyShared=true (restart SWIPEDECK to apply)");
+        out("recovery complete: clean store created with allowLegacyShared=true (restart SwipeDuck to apply)");
       } else if (res.action === "created") {
         out(`agent tokens store: ${display} (created 0600)`);
-        out("recovery complete: allowLegacyShared=true (restart SWIPEDECK to apply)");
+        out("recovery complete: allowLegacyShared=true (restart SwipeDuck to apply)");
       } else {
         out(`agent tokens store: ${display} (${res.tokenCount} token record(s) preserved)`);
-        out("recovery complete: allowLegacyShared=true (restart SWIPEDECK to apply)");
+        out("recovery complete: allowLegacyShared=true (restart SwipeDuck to apply)");
       }
-      if (["1", "true"].includes(env.SWIPEDECK_DISABLE_LEGACY_TOKEN?.trim().toLowerCase() ?? "")) {
-        out("note: SWIPEDECK_DISABLE_LEGACY_TOKEN is still set, so the shared token stays refused until you remove it");
+      if (["1", "true"].includes(envValue("DISABLE_LEGACY_TOKEN", env)?.trim().toLowerCase() ?? "")) {
+        out("note: SWIPEDUCK_DISABLE_LEGACY_TOKEN is still set, so the shared token stays refused until you remove it");
       }
       return 0;
     } catch (e) {
       const reason = (e as Error).message;
       err(`token recovery failed: ${reason}`);
       if (/symlink|regular file/.test(reason)) {
-        err("SWIPEDECK never follows a link here. Move the link away (or point SWIPEDECK_DATA_DIR at the real folder), then run this command again.");
+        err("SwipeDuck never follows a link here. Move the link away (or point SWIPEDUCK_DATA_DIR at the real folder), then run this command again.");
       }
       return 1;
     }
   }
   if (rest.length > 0) {
-    err(`unknown token subcommand: ${rest[0]} (expected: swipedeck token [--print] or swipedeck token recovery --enable-legacy)`);
+    err(`unknown token subcommand: ${rest[0]} (expected: swipeduck token [--print] or swipeduck token recovery --enable-legacy)`);
     return 2;
   }
   const st = inspectToken(env);
   if (st.source === "env") {
-    out(`inbox token: from SWIPEDECK_INBOX_TOKEN (${st.length} chars)${st.problem ? ` — ${st.problem}` : ""}`);
+    out(`inbox token: from SWIPEDUCK_INBOX_TOKEN (${st.length} chars)${st.problem ? ` — ${st.problem}` : ""}`);
   } else {
     out(`inbox token file: ${formatDisplayPath(st.path, home)}`);
     if (!st.exists) {
-      out("status: not created yet — run `swipedeck start` once to mint it (0600)");
+      out("status: not created yet — run `swipeduck start` once to mint it (0600)");
       return 1;
     }
     out(`status: exists, permissions ${st.mode}${st.modeOk ? " (ok)" : " (too open)"}, created ${st.created}, ${st.length ?? 0} chars`);
@@ -192,9 +193,9 @@ export function runToken(
   }
   if (flags.print === true) {
     if (st.source === "env") {
-      const raw = env.SWIPEDECK_INBOX_TOKEN?.trim() ?? "";
+      const raw = envValue("INBOX_TOKEN", env)?.trim() ?? "";
       if (!raw || st.problem) {
-        err(`refusing --print: ${st.problem ?? "SWIPEDECK_INBOX_TOKEN is empty"}`);
+        err(`refusing --print: ${st.problem ?? "SWIPEDUCK_INBOX_TOKEN is empty"}`);
         return 1;
       }
       out(raw);
@@ -241,17 +242,17 @@ export function mcpSnippets(root: string, baseUrl: string): string[] {
   const url = `${baseUrl}/mcp`;
   return [
     "Claude Code (stdio):",
-    `  claude mcp add swipedeck -- bun ${cli} mcp`,
+    `  claude mcp add swipeduck -- bun ${cli} mcp`,
     "Claude Code (Streamable HTTP):",
-    `  claude mcp add --transport http swipedeck ${url} --header "Authorization: Bearer ${TOKEN_PLACEHOLDER}"`,
+    `  claude mcp add --transport http swipeduck ${url} --header "Authorization: Bearer ${TOKEN_PLACEHOLDER}"`,
     "Codex (~/.codex/config.toml):",
-    "  [mcp_servers.swipedeck]",
+    "  [mcp_servers.swipeduck]",
     '  command = "bun"',
     `  args = ["${cli}", "mcp"]`,
     "Cursor (.cursor/mcp.json, stdio):",
-    `  { "mcpServers": { "swipedeck": { "command": "bun", "args": ["${cli}", "mcp"] } } }`,
+    `  { "mcpServers": { "swipeduck": { "command": "bun", "args": ["${cli}", "mcp"] } } }`,
     "Cursor (.cursor/mcp.json, Streamable HTTP):",
-    `  { "mcpServers": { "swipedeck": { "url": "${url}", "headers": { "Authorization": "Bearer ${TOKEN_PLACEHOLDER}" } } } }`,
+    `  { "mcpServers": { "swipeduck": { "url": "${url}", "headers": { "Authorization": "Bearer ${TOKEN_PLACEHOLDER}" } } } }`,
   ];
 }
 
@@ -274,7 +275,7 @@ export async function runDoctor(out: Out, opts: DoctorOptions = {}): Promise<num
   };
   const show = (p: string) => formatDisplayPath(p, home);
 
-  out(`swipedeck doctor (${VERSION})`);
+  out(`swipeduck doctor (${VERSION})`);
   out("");
   out("Data directory");
   const dataDir = resolveDataDir(env, home);
@@ -296,7 +297,7 @@ export async function runDoctor(out: Out, opts: DoctorOptions = {}): Promise<num
       const r = loadConfigEnv(cfgPath, scratch);
       if (r.error) bad(`${show(cfgPath)}: ${r.error}`);
       else ok(`${show(cfgPath)}: ${r.applied.length + r.skipped.length} key(s)${r.applied.length + r.skipped.length ? ` (${[...r.applied, ...r.skipped].join(", ")})` : ""}; values not shown`);
-      if (r.skipped.some((k) => !k.startsWith("SWIPEDECK_"))) warn("only SWIPEDECK_* keys are applied from config.env");
+      if (r.skipped.some((k) => !/^SWIPE(?:DECK|DUCK)_/.test(k))) warn("only SWIPEDUCK_* or SWIPEDECK_* keys are applied from config.env");
     }
   } catch (e) {
     bad(`config.env: ${(e as Error).message}`);
@@ -306,9 +307,9 @@ export async function runDoctor(out: Out, opts: DoctorOptions = {}): Promise<num
   out("Inbox token");
   const tok = inspectToken(env);
   if (tok.source === "env") {
-    if (tok.problem) bad(`SWIPEDECK_INBOX_TOKEN: ${tok.problem}`);
-    else ok(`from SWIPEDECK_INBOX_TOKEN (${tok.length} chars; value not shown)`);
-  } else if (!tok.exists) warn(`${show(tok.path)} not created yet (minted 0600 on first \`swipedeck start\`)`);
+    if (tok.problem) bad(`SWIPEDUCK_INBOX_TOKEN: ${tok.problem}`);
+    else ok(`from SWIPEDUCK_INBOX_TOKEN (${tok.length} chars; value not shown)`);
+  } else if (!tok.exists) warn(`${show(tok.path)} not created yet (minted 0600 on first \`swipeduck start\`)`);
   else if (tok.problem) bad(`${show(tok.path)}: ${tok.problem}`);
   else ok(`${show(tok.path)} (mode ${tok.mode}, ${tok.length} chars; value not shown)`);
 
@@ -327,12 +328,12 @@ export async function runDoctor(out: Out, opts: DoctorOptions = {}): Promise<num
           `legacy=${at.allowLegacyShared ? "on" : "off"}, strict=${at.strictAgentBinding ? "on" : "off"}; values/hashes not shown)`,
       );
     }
-    const allowEnv = env.SWIPEDECK_ALLOW_LEGACY_TOKEN?.trim().toLowerCase();
-    const disableEnv = env.SWIPEDECK_DISABLE_LEGACY_TOKEN?.trim().toLowerCase();
+    const allowEnv = envValue("ALLOW_LEGACY_TOKEN", env)?.trim().toLowerCase();
+    const disableEnv = envValue("DISABLE_LEGACY_TOKEN", env)?.trim().toLowerCase();
     if (allowEnv === "1" || allowEnv === "true") {
-      warn("SWIPEDECK_ALLOW_LEGACY_TOKEN=1 is set (emergency legacy shared token override active)");
+      warn("SWIPEDUCK_ALLOW_LEGACY_TOKEN=1 is set (emergency legacy shared token override active)");
     } else if (disableEnv === "1" || disableEnv === "true") {
-      ok("SWIPEDECK_DISABLE_LEGACY_TOKEN=1 is set (legacy shared token disabled by env)");
+      ok("SWIPEDUCK_DISABLE_LEGACY_TOKEN=1 is set (legacy shared token disabled by env)");
     }
   } catch (e) {
     bad(`agent tokens: ${(e as Error).message}`);
@@ -341,7 +342,7 @@ export async function runDoctor(out: Out, opts: DoctorOptions = {}): Promise<num
   out("");
   out("Lexicon");
   try {
-    const p = resolveLexiconPath(env.SWIPEDECK_LEXICON_PATH, home, env);
+    const p = resolveLexiconPath(envValue("LEXICON_PATH", env), home, env);
     if (!existsSync(p)) ok(`${show(p)} (not created yet; written on the first 分からん)`);
     else ok(`${show(p)}: ${new Lexicon(p).entries().length} word(s)`);
   } catch (e) {
@@ -357,9 +358,9 @@ export async function runDoctor(out: Out, opts: DoctorOptions = {}): Promise<num
 
   out("");
   out("Server");
-  const rawHost = env.SWIPEDECK_HOST?.trim() || "127.0.0.1";
+  const rawHost = envValue("HOST", env)?.trim() || "127.0.0.1";
   const host = rawHost === "0.0.0.0" || rawHost === "::" ? "127.0.0.1" : rawHost.includes(":") && !rawHost.startsWith("[") ? `[${rawHost}]` : rawHost;
-  const port = Number(env.SWIPEDECK_PORT ?? 4177) || 4177;
+  const port = Number(envValue("PORT", env) ?? 4177) || 4177;
   const base = `http://${host}:${port}`;
   try {
     const ctl = new AbortController();
@@ -370,11 +371,11 @@ export async function runDoctor(out: Out, opts: DoctorOptions = {}): Promise<num
     if (r.ok && h.ok) ok(`${base} is up (version ${h.version ?? "?"}; orca=${h.providers?.orca ?? "?"} inbox=${h.providers?.inbox ?? "?"}; ${h.inboxPending ?? 0} pending)`);
     else warn(`${base} answered ${r.status}${h.ok === false ? " (self-test failed: run `bun run build`)" : ""}`);
   } catch {
-    warn(`${base} is not running (start it with \`swipedeck start\`)`);
+    warn(`${base} is not running (start it with \`swipeduck start\`)`);
   }
 
   out("");
-  out("MCP client config (replace the placeholder with the contents of ~/.swipedeck/inbox-token):");
+  out("MCP client config (replace the placeholder with the contents of <data dir>/inbox-token):");
   for (const line of mcpSnippets(root, base)) out(`  ${line}`);
   out("");
   out(problems ? `${problems} problem(s) found.` : "No problems found.");
@@ -409,19 +410,19 @@ export function sanitizeQrOrigin(raw: string): string {
   return parsed.origin;
 }
 
-/** Resolves the default live QR URL for `swipedeck qr` when `--url` is omitted. */
+/** Resolves the default live QR URL for `swipeduck qr` when `--url` is omitted. */
 export function resolveCliQrUrl(env: NodeJS.ProcessEnv = process.env): string {
-  const pub = parsePublicUrl(env.SWIPEDECK_PUBLIC_URL);
+  const pub = parsePublicUrl(envValue("PUBLIC_URL", env));
   if (pub) return pub;
 
-  const envUrlRaw = env.SWIPEDECK_URL?.trim();
+  const envUrlRaw = envValue("URL", env)?.trim();
   const envUrlOrigin = parsePublicUrl(envUrlRaw);
   if (envUrlOrigin) {
     const h = new URL(envUrlOrigin).hostname.toLowerCase();
     if (!isLoopbackHost(h)) return envUrlOrigin;
   }
 
-  const allowed = [...buildAllowedHosts(env.SWIPEDECK_ALLOWED_HOSTS ?? "")];
+  const allowed = [...buildAllowedHosts(envValue("ALLOWED_HOSTS", env) ?? "")];
   const tsHost = allowed.find((h) => !isLoopbackHost(h) && h.length > 7 && h.endsWith(".ts.net"));
   if (tsHost) {
     try {
@@ -441,9 +442,9 @@ export function resolveCliQrUrl(env: NodeJS.ProcessEnv = process.env): string {
   }
 
   if (envUrlRaw) return envUrlRaw;
-  const rawHost = env.SWIPEDECK_HOST?.trim() || "127.0.0.1";
+  const rawHost = envValue("HOST", env)?.trim() || "127.0.0.1";
   const host = rawHost === "0.0.0.0" || rawHost === "::" ? "127.0.0.1" : rawHost.includes(":") && !rawHost.startsWith("[") ? `[${rawHost}]` : rawHost;
-  const port = Number(env.SWIPEDECK_PORT ?? 4177) || 4177;
+  const port = Number(envValue("PORT", env) ?? 4177) || 4177;
   return `http://${host}:${port}`;
 }
 
@@ -482,7 +483,7 @@ export function runQr(
     if (reachability === "tailscale") {
       out("Tailscale required — only phones signed into your Tailscale tailnet can connect");
     } else {
-      out("Tailscale required — 127.0.0.1 is reachable on this Mac only (set SWIPEDECK_PUBLIC_URL for Tailscale, or run `swipedeck demo-share` for Wi-Fi guest demo)");
+      out("Tailscale required — 127.0.0.1 is reachable on this Mac only (set SWIPEDUCK_PUBLIC_URL for Tailscale, or run `swipeduck demo-share` for Wi-Fi guest demo)");
     }
   }
   out("");
@@ -637,33 +638,32 @@ export async function main(argv: string[], out: Out = (l) => console.log(l)): Pr
     case "start":
       return runStart(flags);
     case "mcp": {
-      // The bridge runs until stdin closes; config.env can carry SWIPEDECK_URL / SWIPEDECK_AGENT_NAME.
-      const cfg = loadConfigEnv();
-      if (cfg.error) process.stderr.write(`[config] ${cfg.error}\n`);
+      // The bridge runs until stdin closes; config.env can carry SWIPEDUCK_URL / SWIPEDUCK_AGENT_NAME.
+      startupConfig();
       const { runStdioMcp } = await import("./mcp/stdio");
       runStdioMcp();
       return -1;
     }
     case "doctor":
-      loadConfigEnv();
+      startupConfig();
       return runDoctor(out);
     case "token":
-      loadConfigEnv();
+      startupConfig();
       return runToken(flags, out, process.env, undefined, rest);
     case "qr":
-      loadConfigEnv();
+      startupConfig();
       return runQr(flags, out);
     case "demo-share":
-      loadConfigEnv();
+      startupConfig();
       return runDemoShare(flags, out);
     case "service":
-      loadConfigEnv();
+      startupConfig();
       return runService(rest[0], flags, { out, root: ROOT });
     case "hook":
-      loadConfigEnv();
+      startupConfig();
       return runHook(argv.slice(1), { out, root: ROOT });
     case "chat-repair": {
-      loadConfigEnv();
+      startupConfig();
       const { runChatRepair } = await import("./cli/chat-repair");
       return runChatRepair(rest, flags, { out });
     }

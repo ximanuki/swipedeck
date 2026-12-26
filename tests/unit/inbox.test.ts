@@ -398,7 +398,7 @@ describe("inbox card lifecycle", () => {
     const ask = app.inbox!.get(created.id)!;
     expect(ask.status).toBe("comment");
     expect(ask.resolution!.comment).toEqual({ text: "README も直して", chips: ["急ぎ"] });
-    expect(ask.resolution!.summary).toContain("オーナーが SWIPEDECK で");
+    expect(ask.resolution!.summary).toContain("オーナーが SwipeDuck で");
   });
 
   test("DELETE withdraws a pending card (gone from the queue); unknown ids are 404", async () => {

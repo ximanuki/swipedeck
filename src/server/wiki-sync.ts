@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { envValue } from "./brand-env";
 import { isAbsolute } from "node:path";
 import type { Readable } from "node:stream";
 import { REDACTION_INPUT_LIMIT, redactSecrets } from "./wiki";
@@ -9,16 +10,16 @@ function milliseconds(raw: string | undefined, fallback: number, min: number, ma
 }
 
 export function loadLexiconSyncConfig(env: NodeJS.ProcessEnv) {
-  const bin = env.SWIPEDECK_LEXICON_SYNC_BIN ?? "";
-  const argsText = env.SWIPEDECK_LEXICON_SYNC_ARGS?.trim();
+  const bin = envValue("LEXICON_SYNC_BIN", env) ?? "";
+  const argsText = envValue("LEXICON_SYNC_ARGS", env)?.trim();
   const config = {
     enabled: false, bin, args: [] as string[], configError: null as string | null,
-    debounceMs: milliseconds(env.SWIPEDECK_LEXICON_SYNC_DEBOUNCE_MS, 1500, 0, 60000),
-    timeoutMs: milliseconds(env.SWIPEDECK_LEXICON_SYNC_TIMEOUT_MS, 30000, 1000, 120000),
+    debounceMs: milliseconds(envValue("LEXICON_SYNC_DEBOUNCE_MS", env), 1500, 0, 60000),
+    timeoutMs: milliseconds(envValue("LEXICON_SYNC_TIMEOUT_MS", env), 30000, 1000, 120000),
   };
   if (!bin.trim()) return config;
   if (!isAbsolute(bin) || bin.includes("\0")) {
-    config.configError = "SWIPEDECK_LEXICON_SYNC_BIN must be an absolute path without NUL";
+    config.configError = "SWIPEDUCK_LEXICON_SYNC_BIN must be an absolute path without NUL";
     return config;
   }
   try {
@@ -27,7 +28,7 @@ export function loadLexiconSyncConfig(env: NodeJS.ProcessEnv) {
     config.args = args;
     config.enabled = true;
   } catch {
-    config.configError = "SWIPEDECK_LEXICON_SYNC_ARGS must be a JSON array of strings without NUL";
+    config.configError = "SWIPEDUCK_LEXICON_SYNC_ARGS must be a JSON array of strings without NUL";
   }
   return config;
 }
@@ -60,10 +61,10 @@ function hasConflicts(stdout: string): boolean {
 function syncEnv(path: string, reason: string) {
   const env = { ...process.env };
   for (const key of Object.keys(env)) {
-    if (/^SWIPEDECK_(INBOX_TOKEN|SESSION_SECRET|AUTH_TOKEN)/i.test(key)) delete env[key];
+    if (/^SWIPE(?:DECK|DUCK)_(INBOX_TOKEN|SESSION_SECRET|AUTH_TOKEN)/i.test(key)) delete env[key];
   }
-  env.SWIPEDECK_LEXICON_PATH = path;
-  env.SWIPEDECK_SYNC_REASON = reason;
+  env.SWIPEDUCK_LEXICON_PATH = env.SWIPEDECK_LEXICON_PATH = path;
+  env.SWIPEDUCK_SYNC_REASON = env.SWIPEDECK_SYNC_REASON = reason;
   return env;
 }
 

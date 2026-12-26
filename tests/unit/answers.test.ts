@@ -75,7 +75,7 @@ describe("buildDecisionMessage", () => {
     expect(b.kind).toBe("send");
     expect(b.held).toBe(false);
     expect(b.body.split("\n")[0]).toBe(`${rel.questions[0]!.prompt} → ログイン不要の自動公開にする`);
-    expect(b.body).toContain("（SWIPEDECK から · 下スワイプ）");
+    expect(b.body).toContain("（SwipeDuck から · 下スワイプ）");
     expect(machine(b.body)).toMatchObject({ item: 93, ask: "sandbox-v2-93", via: "swipe-down", answers: [{ q: 0, option: 3, label: "ログイン不要の自動公開にする" }] });
   });
   test("an irreversible 4th option needs the hold on a down swipe too", () => {
@@ -179,7 +179,7 @@ describe("OrcaAdapter LIVE answers", () => {
     const r = await a.dispatchDecision({ cardId: "orca:ReleaseBot:93", botName: "ReleaseBot", itemNumber: 93, direction: "down", note: "設定手順も教えて", ...live }, "live");
     expect(r.sent).toBe(true);
     expect(w.sends).toHaveLength(1);
-    expect(w.sends[0]!.args.slice(0, 10)).toEqual(["orchestration", "send", "--from", "swipedeck", "--to", "bot:ReleaseBot", "--item", "93", "--type", "handoff"]);
+    expect(w.sends[0]!.args.slice(0, 10)).toEqual(["orchestration", "send", "--from", "swipeduck", "--to", "bot:ReleaseBot", "--item", "93", "--type", "handoff"]);
     expect(machine(w.sends[0]!.body)).toMatchObject({ via: "swipe-down", answers: [{ q: 0, option: 3 }], note: "設定手順も教えて" });
     expect(w.sends[0]!.body).toContain("下スワイプ＋ひとこと");
   });

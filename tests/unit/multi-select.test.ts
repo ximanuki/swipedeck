@@ -41,9 +41,11 @@ const decide = (card: Card, answers: AnswerPick[], note = "", extra: Record<stri
   buildDecisionMessage(card, { cardId: card.id, botName: card.botName, itemNumber: card.itemNumber, mode: "live", answers, ...extra }, note);
 
 // ---------------------------------------------------------------------------
-describe("legacy answers stay byte-identical", () => {
+describe("legacy answers stay byte-identical except for the brand", () => {
   // Generated from the pre-multi commit with the same inputs (helpers/legacy-answer-snapshots.json).
-  const snaps = JSON.parse(readFileSync(resolve(import.meta.dir, "helpers/legacy-answer-snapshots.json"), "utf8")) as Record<string, { subject: string; body: string }>;
+  const snaps = JSON.parse(readFileSync(resolve(import.meta.dir, "helpers/legacy-answer-snapshots.json"), "utf8"), (key, value) =>
+    key === "subject" ? value.replace(/^SWIPEDECK /, "SWIPEDUCK ") :
+    key === "body" ? value.replace("SWIPEDECK から", "SwipeDuck から").replace("SWIPEDECK宛", "SwipeDuck宛") : value) as Record<string, { subject: string; body: string }>;
   const deck = buildSandboxDeck();
   const by = (k: string): Card => structuredClone(deck.find((c) => c.id === `sandbox:${k}`)!);
   const seq = (): Card => {
@@ -199,7 +201,7 @@ describe("Orca message: multiBy notes, subject, trailer", () => {
     expect(b.body).toContain("次のリリースに入れる機能は？ → オフライン同期, 共有リンク");
     expect(b.body).not.toContain("※");
     expect(b.body).toContain("複数選択 2 件");
-    expect(b.subject).toBe("SWIPEDECK 回答 #120: オフライン同期 他1件");
+    expect(b.subject).toBe("SWIPEDUCK 回答 #120: オフライン同期 他1件");
     const tr = machine(b.body);
     expect(tr.via).toBe("multi");
     expect(tr.answers).toEqual([{ q: 0, option: null, label: "オフライン同期, 共有リンク", multi: true, options: [0, 1], labels: ["オフライン同期", "共有リンク"], multiBy: "ask" }]);
@@ -224,7 +226,7 @@ describe("Orca message: multiBy notes, subject, trailer", () => {
     const long = inboxCard({ question: "どれを入れますか？", options: [{ label: "長".repeat(120) }, { label: "短い案" }], multi: true });
     const b = decide(long, [{ q: 0, options: [0, 1] }]);
     expect(b.subject.length).toBeLessThanOrEqual(SUBJECT_MAX);
-    expect(b.subject.startsWith("SWIPEDECK 回答 #")).toBe(true);
+    expect(b.subject.startsWith("SWIPEDUCK 回答 #")).toBe(true);
   });
   test("sequence with a multi step: numbered only when a comment is present", () => {
     const card = inboxCard({ questions: [{ prompt: "入れる機能は？", options: OPTS.slice(0, 3), multi: true }, { prompt: "公開日は？", options: [{ label: "今週" }, { label: "来週" }] }] });

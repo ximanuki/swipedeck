@@ -140,9 +140,9 @@ describe("swipedeck CLI", () => {
 
   test("MCP snippets cover Claude Code, Codex and Cursor (stdio + HTTP) with the placeholder only", () => {
     const s = mcpSnippets("/opt/swipedeck", "http://127.0.0.1:4177").join("\n");
-    expect(s).toContain("claude mcp add swipedeck -- bun /opt/swipedeck/src/cli.ts mcp");
-    expect(s).toContain("--transport http swipedeck http://127.0.0.1:4177/mcp");
-    expect(s).toContain("[mcp_servers.swipedeck]");
+    expect(s).toContain("claude mcp add swipeduck -- bun /opt/swipedeck/src/cli.ts mcp");
+    expect(s).toContain("--transport http swipeduck http://127.0.0.1:4177/mcp");
+    expect(s).toContain("[mcp_servers.swipeduck]");
     expect(s).toContain('"mcpServers"');
     expect(s).toContain(`Bearer ${TOKEN_PLACEHOLDER}`);
   });

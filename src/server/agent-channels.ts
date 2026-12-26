@@ -146,7 +146,7 @@ export function normChatText(value: string): string {
 }
 
 export function isOrcaMailHeader(text: string): boolean {
-  return text.trimStart().startsWith("──── From:");
+  return /^──── From:/i.test(text.trimStart());
 }
 
 export function matchesUserTurn(ownerText: string, turn: Pick<AgentTurn, "userText" | "shortened">): boolean {

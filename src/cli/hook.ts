@@ -1,14 +1,15 @@
-// Execution-approval hook bridge (`swipedeck hook <claude|exec|snippet>`).
-// Bridges Claude Code (PreToolUse / PermissionRequest) and generic CLI commands to SWIPEDECK cards.
+// Execution-approval hook bridge (`swipeduck hook <claude|exec|snippet>`).
+// Bridges Claude Code (PreToolUse / PermissionRequest) and generic CLI commands to SwipeDuck cards.
 //
 // Fail-safe invariant: on server unreachable, missing/bad token, HTTP error, invalid JSON,
 // clarify, comment, cancel, or timeout, NEVER return `allow` (and NEVER execute `hook exec`).
 
+import { envValue } from "../server/brand-env";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import type { InboxResolution } from "../server/inbox";
-import { resolveDataDir } from "../server/security";
+import { checkStatePath, resolveDataDir } from "../server/security";
 
 export const DEFAULT_HOOK_TIMEOUT_SEC = 120;
 export const HOOK_TIMEOUT_MIN_SEC = 5;
@@ -23,9 +24,9 @@ export const OPTION_DENY = "拒否する";
 export const OPTION_ASK = "端末側で確認する";
 
 export const HOOK_USAGE = `Usage:
-  swipedeck hook claude [--url <url>] [--timeout <sec>] [--on-timeout ask|deny] [--agent-name <name>]
-  swipedeck hook exec [--url <url>] [--timeout <sec>] [--on-timeout deny] [--agent-name <name>] -- <cmd...>
-  swipedeck hook snippet claude`;
+  swipeduck hook claude [--url <url>] [--timeout <sec>] [--on-timeout ask|deny] [--agent-name <name>]
+  swipeduck hook exec [--url <url>] [--timeout <sec>] [--on-timeout deny] [--agent-name <name>] -- <cmd...>
+  swipeduck hook snippet claude`;
 
 export type HookDecision = "allow" | "deny" | "ask";
 export type FallbackDecision = "ask" | "deny";
@@ -330,34 +331,34 @@ export function classifyToolAction(toolName: string, toolInput: unknown): Action
 // ---------------------------------------------------------------------------
 
 export function resolveHookBaseUrl(flagUrl: string | true | undefined, env: NodeJS.ProcessEnv = process.env): string {
-  const raw = (typeof flagUrl === "string" ? flagUrl.trim() : "") || env.SWIPEDECK_URL?.trim();
-  if (raw) {
+  const raw = typeof flagUrl === "string" ? flagUrl.trim() : envValue("URL", env)?.trim();
+  if (raw !== undefined) {
     let parsed: URL;
     try {
       parsed = new URL(raw);
     } catch {
-      throw new Error("invalid --url / SWIPEDECK_URL (expected http:// or https:// URL)");
+      throw new Error("invalid --url / SWIPEDUCK_URL (expected http:// or https:// URL)");
     }
     if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || parsed.username || parsed.password) {
       throw new Error("--url must be http(s) without credentials");
     }
     return parsed.origin;
   }
-  const rawHost = env.SWIPEDECK_HOST?.trim() || "127.0.0.1";
+  const rawHost = envValue("HOST", env)?.trim() || "127.0.0.1";
   const host =
     rawHost === "0.0.0.0" || rawHost === "::"
       ? "127.0.0.1"
       : rawHost.includes(":") && !rawHost.startsWith("[")
         ? `[${rawHost}]`
         : rawHost;
-  const port = Number(env.SWIPEDECK_PORT ?? 4177) || 4177;
+  const port = Number(envValue("PORT", env) ?? 4177) || 4177;
   return `http://${host}:${port}`;
 }
 
 export function readHookInboxToken(env: NodeJS.ProcessEnv = process.env, home = homedir()): string | null {
-  const fromEnv = env.SWIPEDECK_INBOX_TOKEN?.trim();
+  const fromEnv = envValue("INBOX_TOKEN", env)?.trim();
   if (fromEnv) return fromEnv;
-  const tokenFile = env.SWIPEDECK_INBOX_TOKEN_FILE?.trim() || join(resolveDataDir(env, home), "inbox-token");
+  const tokenFile = checkStatePath(envValue("INBOX_TOKEN_FILE", env)?.trim() ?? join(resolveDataDir(env, home), "inbox-token"), "inbox token", home);
   try {
     return readFileSync(tokenFile, "utf8").trim() || null;
   } catch {
@@ -411,13 +412,13 @@ async function withDeadline<T>(
 ): Promise<T> {
   const remainingMs = deadlineMs - now();
   if (remainingMs <= 0) {
-    const err = new Error("SWIPEDECK request deadline exceeded");
+    const err = new Error("SwipeDuck request deadline exceeded");
     err.name = "AbortError";
     throw err;
   }
   const controller = new AbortController();
   const timer = setTimeout(() => {
-    const err = new Error("SWIPEDECK request deadline exceeded");
+    const err = new Error("SwipeDuck request deadline exceeded");
     err.name = "AbortError";
     controller.abort(err);
   }, remainingMs);
@@ -433,14 +434,14 @@ export function mapResolutionToDecision(
   fallback: FallbackDecision,
 ): ApprovalOutcome {
   if (!isPlainObject(resolution) || typeof resolution.status !== "string") {
-    return { decision: fallback, reason: "SWIPEDECK: no resolution returned (fail-safe fallback)" };
+    return { decision: fallback, reason: "SwipeDuck: no resolution returned (fail-safe fallback)" };
   }
   const memo = typeof resolution.note === "string" && resolution.note.trim() ? resolution.note.trim() : "";
 
   if (resolution.status === "answered") {
     const answers = (resolution as { answers?: unknown }).answers;
     if (!Array.isArray(answers) || answers.length === 0) {
-      return { decision: fallback, reason: "SWIPEDECK: malformed answer list (fail-safe fallback)" };
+      return { decision: fallback, reason: "SwipeDuck: malformed answer list (fail-safe fallback)" };
     }
     const first = answers[0];
     if (
@@ -450,27 +451,27 @@ export function mapResolutionToDecision(
       typeof first.label !== "string" ||
       first.label.length === 0
     ) {
-      return { decision: fallback, reason: "SWIPEDECK: malformed answer entry (fail-safe fallback)" };
+      return { decision: fallback, reason: "SwipeDuck: malformed answer entry (fail-safe fallback)" };
     }
     if (first.option === 0 && first.label === OPTION_ALLOW) {
       return {
         decision: "allow",
-        reason: memo ? `SWIPEDECK で許可: ${memo}` : "SWIPEDECK で許可されました",
+        reason: memo ? `SwipeDuck で許可: ${memo}` : "SwipeDuck で許可されました",
       };
     }
     if (first.option === 1 && first.label === OPTION_DENY) {
       return {
         decision: "deny",
-        reason: memo ? `SWIPEDECK で拒否: ${memo}` : "SWIPEDECK で拒否されました",
+        reason: memo ? `SwipeDuck で拒否: ${memo}` : "SwipeDuck で拒否されました",
       };
     }
     if (first.option === 2 && first.label === OPTION_ASK) {
       return {
         decision: "ask",
-        reason: memo ? `SWIPEDECK: 端末側で確認 (${memo})` : "SWIPEDECK: 端末側で確認が選択されました",
+        reason: memo ? `SwipeDuck: 端末側で確認 (${memo})` : "SwipeDuck: 端末側で確認が選択されました",
       };
     }
-    return { decision: fallback, reason: "SWIPEDECK: unexpected or mismatched answer option (fail-safe fallback)" };
+    return { decision: fallback, reason: "SwipeDuck: unexpected or mismatched answer option (fail-safe fallback)" };
   }
 
   if (resolution.status === "clarify") {
@@ -480,7 +481,7 @@ export function mapResolutionToDecision(
     const detail = note || reasonText || "補足要求";
     return {
       decision: fallback,
-      reason: `SWIPEDECK: 分からん（${detail}）のため許可せずフォールバック`,
+      reason: `SwipeDuck: 分からん（${detail}）のため許可せずフォールバック`,
     };
   }
 
@@ -492,15 +493,15 @@ export function mapResolutionToDecision(
     const commentText = parts.join(" / ");
     return {
       decision: fallback === "deny" ? "deny" : "ask",
-      reason: commentText ? `SWIPEDECK コメント: ${commentText}` : "SWIPEDECK: コメント付きで保留されました",
+      reason: commentText ? `SwipeDuck コメント: ${commentText}` : "SwipeDuck: コメント付きで保留されました",
     };
   }
 
   if (resolution.status === "cancelled") {
-    return { decision: fallback, reason: "SWIPEDECK: カードが取り下げられました" };
+    return { decision: fallback, reason: "SwipeDuck: カードが取り下げられました" };
   }
 
-  return { decision: fallback, reason: "SWIPEDECK: unresolved status (fail-safe fallback)" };
+  return { decision: fallback, reason: "SwipeDuck: unresolved status (fail-safe fallback)" };
 }
 
 async function requestSwipedeckApproval(opts: {
@@ -518,7 +519,7 @@ async function requestSwipedeckApproval(opts: {
   now: () => number;
 }): Promise<ApprovalOutcome> {
   if (!opts.token) {
-    return { decision: opts.fallback, reason: "SWIPEDECK inbox token not found (fail-safe fallback)" };
+    return { decision: opts.fallback, reason: "SwipeDuck inbox token not found (fail-safe fallback)" };
   }
 
   const startMs = opts.now();
@@ -590,7 +591,7 @@ async function requestSwipedeckApproval(opts: {
     if (!createResult.ok) {
       return {
         decision: opts.fallback,
-        reason: `SWIPEDECK returned HTTP ${createResult.status} on create (fail-safe fallback)`,
+        reason: `SwipeDuck returned HTTP ${createResult.status} on create (fail-safe fallback)`,
       };
     }
     if (
@@ -599,14 +600,14 @@ async function requestSwipedeckApproval(opts: {
       typeof createResult.created.id !== "string" ||
       !createResult.created.id
     ) {
-      return { decision: opts.fallback, reason: "SWIPEDECK returned invalid create response (fail-safe fallback)" };
+      return { decision: opts.fallback, reason: "SwipeDuck returned invalid create response (fail-safe fallback)" };
     }
     askId = createResult.created.id;
   } catch (e) {
     if (isAbortError(e) || opts.now() >= deadlineMs) {
-      return { decision: opts.fallback, reason: `SWIPEDECK approval timed out after ${opts.timeoutSec}s` };
+      return { decision: opts.fallback, reason: `SwipeDuck approval timed out after ${opts.timeoutSec}s` };
     }
-    return { decision: opts.fallback, reason: "SWIPEDECK server unreachable (fail-safe fallback)" };
+    return { decision: opts.fallback, reason: "SwipeDuck server unreachable (fail-safe fallback)" };
   }
 
   // Long-poll until resolved or timeout (each wait request bounded by client-side AbortSignal deadline).
@@ -638,7 +639,7 @@ async function requestSwipedeckApproval(opts: {
       if (!waitResult.ok) {
         return {
           decision: opts.fallback,
-          reason: `SWIPEDECK returned HTTP ${waitResult.status} while waiting (fail-safe fallback)`,
+          reason: `SwipeDuck returned HTTP ${waitResult.status} while waiting (fail-safe fallback)`,
           askId,
         };
       }
@@ -652,7 +653,7 @@ async function requestSwipedeckApproval(opts: {
       ) {
         return {
           decision: opts.fallback,
-          reason: "SWIPEDECK returned invalid wait response (fail-safe fallback)",
+          reason: "SwipeDuck returned invalid wait response (fail-safe fallback)",
           askId,
         };
       }
@@ -661,7 +662,7 @@ async function requestSwipedeckApproval(opts: {
         if (!isPlainObject(resolution) || resolution.status !== data.status) {
           return {
             decision: opts.fallback,
-            reason: "SWIPEDECK returned invalid wait resolution (fail-safe fallback)",
+            reason: "SwipeDuck returned invalid wait resolution (fail-safe fallback)",
             askId,
           };
         }
@@ -676,7 +677,7 @@ async function requestSwipedeckApproval(opts: {
     if (isAbortError(e) || opts.now() >= deadlineMs) {
       timedOut = true;
     } else {
-      return { decision: opts.fallback, reason: "SWIPEDECK wait interrupted or unreachable (fail-safe fallback)", askId };
+      return { decision: opts.fallback, reason: "SwipeDuck wait interrupted or unreachable (fail-safe fallback)", askId };
     }
   }
 
@@ -697,7 +698,7 @@ async function requestSwipedeckApproval(opts: {
     }
   }
 
-  return { decision: opts.fallback, reason: `SWIPEDECK approval timed out after ${opts.timeoutSec}s`, askId };
+  return { decision: opts.fallback, reason: `SwipeDuck approval timed out after ${opts.timeoutSec}s`, askId };
 }
 
 // ---------------------------------------------------------------------------
@@ -764,7 +765,7 @@ async function defaultSpawn(argv: string[]): Promise<number> {
 }
 
 // ---------------------------------------------------------------------------
-// Flag parsing for `swipedeck hook ...` (preserves everything after `--`)
+// Flag parsing for `swipeduck hook ...` (preserves everything after `--`)
 // ---------------------------------------------------------------------------
 
 const HOOK_VALUE_FLAGS = new Set(["url", "timeout", "on-timeout", "agent-name"]);
@@ -845,7 +846,7 @@ export async function runHook(args: string[], deps: HookDeps = {}): Promise<numb
       baseUrl = resolveHookBaseUrl(flags.url, env);
     } catch (e) {
       err((e as Error).message);
-      out(JSON.stringify(formatClaudeHookOutput("PreToolUse", "ask", `SWIPEDECK hook config error: ${(e as Error).message}`)));
+      out(JSON.stringify(formatClaudeHookOutput("PreToolUse", "ask", `SwipeDuck hook config error: ${(e as Error).message}`)));
       return 2;
     }
 
@@ -856,7 +857,7 @@ export async function runHook(args: string[], deps: HookDeps = {}): Promise<numb
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("stdin must be a JSON object");
       payload = parsed as ClaudeHookPayload;
     } catch {
-      out(JSON.stringify(formatClaudeHookOutput("PreToolUse", fallback, "SWIPEDECK: invalid hook stdin JSON (fail-safe fallback)")));
+      out(JSON.stringify(formatClaudeHookOutput("PreToolUse", fallback, "SwipeDuck: invalid hook stdin JSON (fail-safe fallback)")));
       return 0;
     }
 
@@ -865,7 +866,7 @@ export async function runHook(args: string[], deps: HookDeps = {}): Promise<numb
     const classification = classifyToolAction(toolName, payload.tool_input);
     const agentName =
       (typeof flags["agent-name"] === "string" && flags["agent-name"].trim()) ||
-      env.SWIPEDECK_AGENT_NAME?.trim() ||
+      envValue("AGENT_NAME", env)?.trim() ||
       "Claude Code";
 
     const outcome = await requestSwipedeckApproval({
@@ -909,7 +910,7 @@ export async function runHook(args: string[], deps: HookDeps = {}): Promise<numb
     const classification = classifyToolAction("exec", { command: cmdDisplay });
     const agentName =
       (typeof flags["agent-name"] === "string" && flags["agent-name"].trim()) ||
-      env.SWIPEDECK_AGENT_NAME?.trim() ||
+      envValue("AGENT_NAME", env)?.trim() ||
       "CLI Exec";
 
     const outcome = await requestSwipedeckApproval({
@@ -918,7 +919,7 @@ export async function runHook(args: string[], deps: HookDeps = {}): Promise<numb
       agentName,
       title: `コマンド実行許可: ${oneLine(execCmd[0]!, 80)}`,
       decide: `${classification.summary} を実行するか`,
-      stopped: "コマンド実行が SWIPEDECK 承認待ち",
+      stopped: "コマンド実行が SwipeDuck 承認待ち",
       classification,
       timeoutSec,
       fallback,
@@ -927,7 +928,7 @@ export async function runHook(args: string[], deps: HookDeps = {}): Promise<numb
     });
 
     if (outcome.decision !== "allow") {
-      err(`[swipedeck hook exec] blocked (${outcome.decision}): ${outcome.reason}`);
+      err(`[swipeduck hook exec] blocked (${outcome.decision}): ${outcome.reason}`);
       return 126;
     }
 

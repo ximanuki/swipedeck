@@ -95,7 +95,7 @@ export class CodexDesk {
   }
 
   private get now() { return (this.options.now ?? Date.now)(); }
-  private get session() { return this.binding.preview ? "動作見本" : "SwipeDeck 専用"; }
+  private get session() { return this.binding.preview ? "動作見本" : "SwipeDuck 専用"; }
 
   private commit(patch: Partial<Binding>): void {
     const next = { ...this.binding, ...patch };

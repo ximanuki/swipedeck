@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "swipedeck",
+      "name": "swipeduck",
       "devDependencies": {
         "@types/bun": "^1.4.5",
         "jp-editorial-engine": "github:ximanuki/jp-editorial-engine#2e2372d3d819fdbd66dbb3bd7b20bd48adf4659c",

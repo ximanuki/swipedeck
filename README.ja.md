@@ -14,8 +14,8 @@ Claude Code、Codex、Cursor など**普段お使いの AI エージェントだ
 
 ## 主な機能
 
-- **Claude Code 実行許可フック（`swipedeck hook claude`）**　既存の Bash / Write / Edit の実行許可プロンプトをそのままスマホへ届けます。`rm -rf` や `git push --force`、`.env` 書き込みなどの危険操作は赤い 0.65 秒長押しガードへ自動で切り替わり、トークンや鍵などの秘密情報は `<REDACTED>` に伏せ字化されます（`bun src/cli.ts hook snippet claude` で設定 JSON を即出力）。
-- **汎用 MCP / HTTP Inbox（全 27 ツール対応）**　stdio MCP（`swipedeck mcp`）・Streamable HTTP（`POST /mcp`）・HTTP Inbox（`/api/inbox/asks`）で Claude Code・Codex・Cursor・Gemini CLI・OpenCode・Zed など幅広いエージェントから質問を受け取れます。Codex 向けに[返事の回収ガイド](docs/CODEX.md)と専用会話再開（`bun run codex:desk`）も用意しています。
+- **Claude Code 実行許可フック（`swipeduck hook claude`）**　既存の Bash / Write / Edit の実行許可プロンプトをそのままスマホへ届けます。`rm -rf` や `git push --force`、`.env` 書き込みなどの危険操作は赤い 0.65 秒長押しガードへ自動で切り替わり、トークンや鍵などの秘密情報は `<REDACTED>` に伏せ字化されます（`bun src/cli.ts hook snippet claude` で設定 JSON を即出力）。
+- **汎用 MCP / HTTP Inbox（全 27 ツール対応）**　stdio MCP（`swipeduck mcp`）・Streamable HTTP（`POST /mcp`）・HTTP Inbox（`/api/inbox/asks`）で Claude Code・Codex・Cursor・Gemini CLI・OpenCode・Zed など幅広いエージェントから質問を受け取れます。Codex 向けに[返事の回収ガイド](docs/CODEX.md)と専用会話再開（`bun run codex:desk`）も用意しています。
 - **両方向ファイル添付 ＆ 高速チャット**　下部ドックの「チャット」からエージェントへ直接話しかけられ、新着返信は未読アイコン点滅で知らせます。オーナー送信・エージェント返信の**両方向で画像・PDF・テキスト添付**に対応し、メモリキャッシュによる即時再表示と楽観送信で待ち時間を抑えています。
 - **リッチなメディア確認**　画像・動画・音声・PDF をカードから開き、本物のフルスクリーン表示、**動画の 90° 回転**、上下ツールバーのタップ切替、複数画像の Before/After スライダー比較まで手元で完結します。
 - **15 デザイン（14 テーマ＋Standard）・65 配色 ＆ Android ソース収録**　配色・背景写真・書体・ロゴ・動き・操作音をテーマごとにカスタマイズできます。また、ネイティブ音声入力付きの Android WebView ラッパーのソースを `android/` に収録しています（現時点ではソースビルド用で、公式署名済み APK の配布は行っていません）。
@@ -83,8 +83,8 @@ Claude Code、Codex、Cursor など**普段お使いの AI エージェントだ
 [Bun](https://bun.sh/)（`>= 1.2`）と Git を用意します。PDF ページプレビューや単体テスト（`bun test`）までまとめて使う場合は Poppler（macOS: `brew install poppler` / Debian・Ubuntu: `sudo apt-get install -y poppler-utils`）も導入してください。
 
 ```sh
-git clone https://github.com/ximanuki/swipedeck.git
-cd swipedeck
+git clone https://github.com/ximanuki/swipedeck.git SwipeDuck
+cd SwipeDuck
 bun install --frozen-lockfile
 bun run demo
 ```
@@ -99,7 +99,21 @@ bun run demo
 
 ## 接続する
 
-ローカルデモを終了し、同じディレクトリで自分の受信箱を起動します。最初に `start` を一度起動すると `~/.swipedeck/` と認証トークン（`inbox-token`, `0600`）が自動作成されるため、その後で別ターミナルから `doctor` を実行すると状態診断と MCP 設定スニペットをそのまま確認できます（初回 `start` 前に `doctor` を実行しても正常ですが、データディレクトリやトークン未作成・サーバー未起動の想定 `warn` が表示されます）。
+### 既存環境を引き継ぐ
+
+| 項目 | 新しい名前 | 互換性 |
+|---|---|---|
+| CLI | `swipeduck` | `swipedeck` も同じ実行ファイルを起動します。旧名の npm パッケージ公開を保証するものではありません。 |
+| 設定 | `SWIPEDUCK_*` | `SWIPEDECK_*` も使えます。引数、プロセス環境、`config.env` の順に優先し、同じ層では新名を優先します。認証設定が競合すると起動を止めます。 |
+| 保存先 | `~/.swipeduck/` | `~/.swipedeck/` だけがある場合は以下の保存先もすべて旧フォルダです。自動移動はありません。 |
+| MCP | `swipeduck://lexicon` | `swipedeck://lexicon` も読めます。登録は1つにしてください。 |
+| macOS | `com.ximanuki.swipeduck` | `service status`、`restart`、`uninstall` は旧ラベルも検出します。既存の plist は書き換えません。 |
+
+`bun src/cli.ts doctor` で保存先を確認できます。両方あるときは書き込むアプリをすべて止め、双方をバックアップしてから `SWIPEDUCK_DATA_DIR` に一方の絶対パスを指定してください。保存先と `SWIPEDUCK_CONFIG_ENV` はプロセス環境で指定します。旧版に戻すときは新サービスを停止し、同じ保存先を `SWIPEDECK_DATA_DIR` と旧名の個別設定で指定してから、MCP 登録とサービスのラベルを元に戻してください。二重起動は避けてください。移行中に Orca の送信者と件名を旧名に保つには `SWIPEDUCK_ORCA_FROM=swipedeck` を指定します。
+
+### 初回起動
+
+ローカルデモを終了し、同じディレクトリで自分の受信箱を起動します。新規環境で `start` を初めて起動すると `~/.swipeduck/` と認証トークン（`inbox-token`, `0600`）が自動作成されるため、その後で別ターミナルから `doctor` を実行すると状態診断と MCP 設定スニペットをそのまま確認できます（初回 `start` 前に `doctor` を実行しても正常ですが、データディレクトリやトークン未作成・サーバー未起動の想定 `warn` が表示されます）。
 
 ```sh
 bun run build
@@ -116,8 +130,8 @@ bun src/cli.ts doctor
 bun src/cli.ts hook snippet claude
 
 # Claude Code にローカルの stdio MCP サーバーとして登録する場合
-# ~/.swipedeck/inbox-token を自動で読み込みます
-claude mcp add swipedeck -e SWIPEDECK_AGENT_NAME="Claude Code" -- bun "$(pwd)/src/cli.ts" mcp
+# ~/.swipeduck/inbox-token を自動で読み込みます
+claude mcp add swipeduck -e SWIPEDUCK_AGENT_NAME="Claude Code" -- bun "$(pwd)/src/cli.ts" mcp
 ```
 
 初期設定では汎用受信箱（HTTP Inbox）と MCP（stdio / Streamable HTTP `/mcp`）が有効です。Orca CLI がある環境では Orca の判断待ちも自動で表示されます（Orca が無くてもそのまま使えます）。
@@ -142,16 +156,16 @@ claude mcp add swipedeck -e SWIPEDECK_AGENT_NAME="Claude Code" -- bun "$(pwd)/sr
 
 | 環境変数 | 設定と動作 |
 | --- | --- |
-| `SWIPEDECK_LEXICON_SYNC_BIN` | 信頼できる同期プログラムの絶対パス。例は `/usr/local/bin/llm-wiki`。未設定・空欄なら実行しません。 |
-| `SWIPEDECK_LEXICON_SYNC_ARGS` | 引数のJSON文字列配列。既定は `[]`。例は `["lexicon","sync","--local","{{LEXICON_PATH}}","--json"]`。要素全体が `{{LEXICON_PATH}}` のときだけ辞書のパスに置き換えます。 |
-| `SWIPEDECK_LEXICON_SYNC_DEBOUNCE_MS` | 最後の変更から実行までの待ち時間。既定は1,500ミリ秒、範囲は0〜60,000。 |
-| `SWIPEDECK_LEXICON_SYNC_TIMEOUT_MS` | 実行の制限時間。既定は30,000ミリ秒、範囲は1,000〜120,000。 |
-| `SWIPEDECK_CLARIFY_CAPTURE_ENABLED` | `1` または `true` で、送信に成功した「分からん」をデータディレクトリの `clarify-events.jsonl` に保存します。 |
-| `SWIPEDECK_CLARIFY_CAPTURE_PATH` | 専用の保存先ファイル。パスの指定だけでも保存が有効になります。 |
-| `SWIPEDECK_WIKI_WAKARAN_HINT` | `1` または `true` で、Orcaの引き継ぎとMCPの `get_answer` に解決後の記録手順を添えます。用語だけの場合はメモがあるときに限ります。 |
-| `SWIPEDECK_WIKI_CLI_NAME` | 手順に表示するコマンド名。英数字と `.`、`_`、`-` が使えます。既定は `llm-wiki`。 |
+| `SWIPEDUCK_LEXICON_SYNC_BIN` | 信頼できる同期プログラムの絶対パス。例は `/usr/local/bin/llm-wiki`。未設定・空欄なら実行しません。 |
+| `SWIPEDUCK_LEXICON_SYNC_ARGS` | 引数のJSON文字列配列。既定は `[]`。例は `["lexicon","sync","--local","{{LEXICON_PATH}}","--json"]`。要素全体が `{{LEXICON_PATH}}` のときだけ辞書のパスに置き換えます。 |
+| `SWIPEDUCK_LEXICON_SYNC_DEBOUNCE_MS` | 最後の変更から実行までの待ち時間。既定は1,500ミリ秒、範囲は0〜60,000。 |
+| `SWIPEDUCK_LEXICON_SYNC_TIMEOUT_MS` | 実行の制限時間。既定は30,000ミリ秒、範囲は1,000〜120,000。 |
+| `SWIPEDUCK_CLARIFY_CAPTURE_ENABLED` | `1` または `true` で、送信に成功した「分からん」をデータディレクトリの `clarify-events.jsonl` に保存します。 |
+| `SWIPEDUCK_CLARIFY_CAPTURE_PATH` | 専用の保存先ファイル。パスの指定だけでも保存が有効になります。 |
+| `SWIPEDUCK_WIKI_WAKARAN_HINT` | `1` または `true` で、Orcaの引き継ぎとMCPの `get_answer` に解決後の記録手順を添えます。用語だけの場合はメモがあるときに限ります。 |
+| `SWIPEDUCK_WIKI_CLI_NAME` | 手順に表示するコマンド名。英数字と `.`、`_`、`-` が使えます。既定は `llm-wiki`。 |
 
-辞書の変更を保存すると、応答を待たせずに同期を予約します。シェルは使いません。同期プログラムにはサーバーの環境変数から `SWIPEDECK_INBOX_TOKEN`、`SWIPEDECK_SESSION_SECRET`、`SWIPEDECK_AUTH_TOKEN` で始まる変数を除き、`SWIPEDECK_LEXICON_PATH` と変更理由の `SWIPEDECK_SYNC_REASON` を設定して渡します。実行中の変更は次の1回にまとめます。終了コード2かJSON出力の空でない `conflicts` 配列は競合を示します。競合やエラーの後は次の変更まで再実行しません。
+辞書の変更を保存すると、応答を待たせずに同期を予約します。シェルは使いません。新旧両方の接頭辞で秘密を除外し、辞書パスと同期理由を両方の表記で同じ子プロセスに渡します。同期プログラムにはサーバーの環境変数から `SWIPEDUCK_INBOX_TOKEN`、`SWIPEDUCK_SESSION_SECRET`、`SWIPEDUCK_AUTH_TOKEN` で始まる変数を除き、`SWIPEDUCK_LEXICON_PATH` と変更理由の `SWIPEDUCK_SYNC_REASON` を設定して渡します。実行中の変更は次の1回にまとめます。終了コード2かJSON出力の空でない `conflicts` 配列は競合を示します。競合やエラーの後は次の変更まで再実行しません。
 
 記録には質問の抜粋・メモ・用語が含まれます。一般的な認証情報をマスクし、所有者のみ読み書きできるファイル（`0600`）に最大500件・512 KiBまで保存します。上限に達すると処理済みの古い記録から削除します。マスクには限界があるため、共有前に内容を確認してください。Wikiへの転記は手動です。解決後、文脈・失敗・判断・実測のいずれかに当てはまる場合だけ、秘密情報を含まない原文を引用します。
 

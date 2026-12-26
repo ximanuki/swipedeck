@@ -86,10 +86,10 @@ describe("SwipeDuck Option C wordmark & brand assets (Item #618)", () => {
 
       // Compatibility boundaries preserved verbatim
       expect(readme).toContain("https://github.com/ximanuki/swipedeck.git");
-      expect(readme).toContain("swipedeck hook claude");
-      expect(readme).toContain("swipedeck mcp");
+      expect(readme).toContain("swipeduck hook claude");
+      expect(readme).toContain("swipeduck mcp");
       expect(readme).toContain("~/.swipedeck/");
-      expect(readme).toContain("claude mcp add swipedeck");
+      expect(readme).toContain("claude mcp add swipeduck");
     });
 
     test(`${file} artwork has the expected dimensions and attribution`, () => {
@@ -157,7 +157,8 @@ describe("SwipeDuck Option C wordmark & brand assets (Item #618)", () => {
       name: string;
       bin: Record<string, string>;
     };
-    expect(pkg.name).toBe("swipedeck");
+    expect(pkg.name).toBe("swipeduck");
+    expect(pkg.bin.swipeduck).toBe("./src/cli.ts");
     expect(pkg.bin.swipedeck).toBe("./src/cli.ts");
   });
 });

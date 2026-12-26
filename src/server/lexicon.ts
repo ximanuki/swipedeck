@@ -15,6 +15,8 @@
 // against the same credential denylist as media (security.ts). SANDBOX uses `path: null`
 // (memory only) and never touches a file.
 
+import { migratedPath } from "./data-dir";
+import { envValue } from "./brand-env";
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -218,9 +220,10 @@ export function formatDisplayPath(fullPath: string, home = homedir()): string {
  * Explicit path (SWIPEDECK_LEXICON_PATH) -> legacy ~/.agents/owner-lexicon/LEXICON.md if it exists ->
  * <data dir>/lexicon.md (~/.swipedeck/lexicon.md).
  */
-export function resolveLexiconPath(raw: string | undefined = process.env.SWIPEDECK_LEXICON_PATH, home = homedir(), env: NodeJS.ProcessEnv = process.env): string {
+export function resolveLexiconPath(raw?: string, home = homedir(), env: NodeJS.ProcessEnv = process.env): string {
   let p: string;
-  if (raw && raw.trim()) p = raw.trim();
+  raw ??= envValue("LEXICON_PATH", env);
+  if (raw && raw.trim()) p = migratedPath(raw.trim(), home);
   else {
     const legacy = legacyLexiconPath(home);
     p = existsSync(legacy) ? legacy : defaultLexiconPath(env, home);

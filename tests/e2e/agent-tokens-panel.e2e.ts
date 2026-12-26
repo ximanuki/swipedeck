@@ -939,8 +939,8 @@ async function saysWhenAndWhy(): Promise<void> {
   assert.match(await card(2), /期限切れ/, "expired since the list was made");
   assert.equal(await text(page, "#agentTokensCountBadge"), "2件");
   for (const [list, name] of [
-    [{ legacyForcedByEnv: true }, "SWIPEDECK_ALLOW_LEGACY_TOKEN"],
-    [{ legacyDisabledByEnv: true }, "SWIPEDECK_DISABLE_LEGACY_TOKEN"],
+    [{ legacyForcedByEnv: true }, "SWIPEDUCK_ALLOW_LEGACY_TOKEN"],
+    [{ legacyDisabledByEnv: true }, "SWIPEDUCK_DISABLE_LEGACY_TOKEN"],
   ] as const) {
     use(api(list));
     await openPanel(page);

@@ -4,6 +4,7 @@
 // SwipeDuck artwork and are preserved by default. Pass `--legacy` explicitly if you want
 // to overwrite them with the legacy phone-stack composite banner.
 import "../tests/isolate-data-dir";
+import { envValue } from "../src/server/brand-env";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
@@ -15,9 +16,9 @@ const root = resolve(import.meta.dir, "..");
 const assets = resolve(root, "assets");
 const brand = resolve(assets, "brand");
 mkdirSync(brand, { recursive: true });
-const executablePath = [process.env.SWIPEDECK_CHROME, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+const executablePath = [envValue("CHROME"), "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   Bun.which("chromium"), Bun.which("google-chrome"), Bun.which("chrome")].find((f): f is string => !!f && existsSync(f));
-if (!executablePath) throw Error("Chrome/Chromium not found. Pass --SWIPEDECK_CHROME=/path/to/chrome after the script.");
+if (!executablePath) throw Error("Chrome/Chromium not found. Pass --SWIPEDUCK_CHROME=/path/to/chrome after the script.");
 const browser = await chromium.launch({
   executablePath,
   headless: true,

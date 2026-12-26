@@ -1112,7 +1112,7 @@ describe("7. 45s RPC cap, 300s default card lifetime, SWIPEDECK_MCP_MAX_WAIT_SEC
       expect(p.progress).toBe(i + 1);
       expect(p.progress).toBeLessThan(p.total);
       totals.add(p.total);
-      expect(p.message).toMatch(/^Waiting for owner response on SWIPEDECK \(\d+s \/ [\d.]+s\)\.\.\.$/);
+      expect(p.message).toMatch(/^Waiting for owner response on SwipeDuck \(\d+s \/ [\d.]+s\)\.\.\.$/);
     }
     // total (planned slices) is fixed for the whole wait: ceil(160 ms / 45 ms) = 4.
     expect([...totals]).toEqual([4]);

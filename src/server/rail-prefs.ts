@@ -2,6 +2,7 @@
 // (~/.swipedeck/rail-prefs.json + ~/.swipedeck/rail-avatars/<24hex>.(png|jpg|webp)),
 // plus inbox/MCP agent enrichment (first-contact ascending order at the tail of the rail).
 
+import { envValue } from "./brand-env";
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -90,7 +91,7 @@ function writeBytesAtomic(path: string, bytes: Uint8Array): void {
 
 export function resolveRailPrefsPath(opt: string | null | undefined, env: NodeJS.ProcessEnv = process.env): string | null {
   if (opt === null) return null;
-  const p = opt ?? (env.SWIPEDECK_RAIL_PREFS_PATH?.trim() || join(resolveDataDir(env), "rail-prefs.json"));
+  const p = opt ?? (envValue("RAIL_PREFS_PATH", env)?.trim() || join(resolveDataDir(env), "rail-prefs.json"));
   return checkStatePath(p, "rail prefs store");
 }
 
@@ -413,7 +414,7 @@ export function enrichRailBots(opts: {
   const skippedCards = new Set<string>();
   for (const a of opts.inboxAsks ?? []) {
     // Skip withdrawn/cancelled asks and settled built-in SWIPEDECK test cards.
-    if (a.status === "cancelled" || (a.agent === "SWIPEDECK" && a.status !== "pending")) {
+    if (a.status === "cancelled" || (/^swipe(?:deck|duck)$/i.test(a.agent) && a.status !== "pending")) {
       skippedCards.add(a.cardId);
       continue;
     }

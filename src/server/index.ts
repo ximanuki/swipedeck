@@ -1,33 +1,34 @@
-// SWIPEDECK Bun HTTP server: static PWA + JSON API.
-//   SWIPEDECK_HOST (default 127.0.0.1), SWIPEDECK_PORT (default 4177)
-//   SWIPEDECK_ALLOWED_HOSTS  extra allowed hostnames (comma separated)
-//   SWIPEDECK_PUBLIC_URL     canonical public http(s)://host[:port] origin for Smart Live QR (auto-trusted in allowedHosts)
-//   SWIPEDECK_MEDIA_ROOTS    media roots (path-delimiter separated)
-//   SWIPEDECK_ORCA_BIN       Orca CLI path
-//   SWIPEDECK_ORCA_FROM      sender handle passed as --from to `orca orchestration send` (default swipedeck)
-//   SWIPEDECK_LIVE=0         hard-disable LIVE mode (queue + dispatch)
-//   SWIPEDECK_DEMO=1         optional offline preview: serve the built-in sample deck and an
+// SwipeDuck Bun HTTP server: static PWA + JSON API.
+//   SWIPEDUCK_HOST (default 127.0.0.1), SWIPEDUCK_PORT (default 4177)
+//   SWIPEDUCK_ALLOWED_HOSTS  extra allowed hostnames (comma separated)
+//   SWIPEDUCK_PUBLIC_URL     canonical public http(s)://host[:port] origin for Smart Live QR (auto-trusted in allowedHosts)
+//   SWIPEDUCK_MEDIA_ROOTS    media roots (path-delimiter separated)
+//   SWIPEDUCK_ORCA_BIN       Orca CLI path
+//   SWIPEDUCK_ORCA_FROM      sender handle passed as --from to `orca orchestration send` (default swipeduck)
+//   SWIPEDUCK_LIVE=0         hard-disable LIVE mode (queue + dispatch)
+//   SWIPEDUCK_DEMO=1         optional offline preview: serve the built-in sample deck and an
 //                            in-memory lexicon instead of calling the Orca CLI (off by default).
 //                            The UI still boots as LIVE; nothing is ever sent to a bot.
-//   SWIPEDECK_ORCA_BOTS_DIR / SWIPEDECK_ORCA_ASSETS_DIR  bot.json files / Orca mascot SVGs (read only)
-//   SWIPEDECK_PROVIDERS      auto (default) | all | orca | inbox — which card sources are active.
+//   SWIPEDUCK_ORCA_BOTS_DIR / SWIPEDUCK_ORCA_ASSETS_DIR  bot.json files / Orca mascot SVGs (read only)
+//   SWIPEDUCK_PROVIDERS      auto (default) | all | orca | inbox — which card sources are active.
 //                            auto: the HTTP inbox always; Orca when its CLI is installed (or a runner is injected).
-//   SWIPEDECK_DATA_DIR       SWIPEDECK state directory (default ~/.swipedeck, created 0700)
-//   SWIPEDECK_INBOX_STORE    inbox JSON store (default <data dir>/inbox.json, 0600, atomic writes)
-//   SWIPEDECK_INBOX_TOKEN / SWIPEDECK_INBOX_TOKEN_FILE  Bearer token for /api/inbox/* and /mcp (default
+//   SWIPEDUCK_DATA_DIR       SwipeDuck state directory (new ~/.swipeduck, existing ~/.swipedeck retained)
+//   SWIPEDUCK_INBOX_STORE    inbox JSON store (default <data dir>/inbox.json, 0600, atomic writes)
+//   SWIPEDUCK_INBOX_TOKEN / SWIPEDUCK_INBOX_TOKEN_FILE  Bearer token for /api/inbox/* and /mcp (default
 //                            file <data dir>/inbox-token, minted on first start; never logged or served).
 //                            An env token must be 32+ chars without whitespace / control characters.
-//   SWIPEDECK_LEXICON_PATH   lexicon file (default: an existing ~/.agents/owner-lexicon/LEXICON.md, else
+//   SWIPEDUCK_LEXICON_PATH   lexicon file (default: an existing ~/.agents/owner-lexicon/LEXICON.md, else
 //                            <data dir>/lexicon.md)
-//   SWIPEDECK_CONFIG_ENV     settings file read at startup (default <data dir>/config.env; SWIPEDECK_* keys)
+//   SWIPEDUCK_CONFIG_ENV     settings file read at startup (default <data dir>/config.env; SWIPEDUCK_* keys)
 //
 // Routes beyond the deck: GET /api/events (live SSE stream), GET /api/history (recent answers),
 // POST /api/test-card (one safe sample card), GET/POST/PATCH /api/inbox/lexicon and /mcp (Streamable HTTP MCP).
 //
 // The app always starts in LIVE: `?mode=` may be omitted on every route. Without
-// SWIPEDECK_DEMO=1 an explicit `mode: "sandbox"` is refused, so no sample card can mix
+// SWIPEDUCK_DEMO=1 an explicit `mode: "sandbox"` is refused, so no sample card can mix
 // into a real queue by accident.
 
+import { envValue } from "./brand-env";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { ASSET_VERSION } from "../client/build-meta";
 import { homedir } from "node:os";
@@ -40,7 +41,8 @@ import { LexiconSyncScheduler, loadLexiconSyncConfig } from "./wiki-sync";
 import { annotateTerms, cleanNote, cleanWord } from "../shared/clarify";
 import { renderQrSvg } from "../shared/qr";
 import { AVATAR_COPIES_DIRNAME, BotAvatars, normalizeAvatarTheme, serveBotAvatar } from "./bot-avatars";
-import { loadConfigEnv } from "./config-env";
+import { ensureDataDir } from "./data-dir";
+import { startupConfig } from "./config-env";
 import { DemoShareManager, type DemoShareManagerOptions } from "./demo-share";
 import { isPushEndpoint } from "./notify/web-push/endpoint-policy";
 import { PUSH_PLATFORMS, PushStoreError, parseKinds, parsePushKeys, type PushPlatform } from "./notify/web-push/store";
@@ -295,7 +297,7 @@ const STATIC_TYPES: Record<string, string> = {
 
 export interface AppOptions {
   /**
-   * Owner-configured Web Push (#411 PR3). undefined = from SWIPEDECK_WEB_PUSH_SUBJECT (off when unset,
+   * Owner-configured Web Push (#411 PR3). undefined = from SWIPEDUCK_WEB_PUSH_SUBJECT (off when unset,
    * D6); null = off. Never used for demo or read-only mode.
    */
   webPush?: WebPushOptions | null;
@@ -307,13 +309,13 @@ export interface AppOptions {
   actionRunners?: import("./actions").ActionRunners;
   mediaPolicy?: MediaPolicy;
   allowedHosts?: Set<string> | Iterable<string>;
-  /** Canonical public origin (`SWIPEDECK_PUBLIC_URL`) for Smart Live QR; its host is auto-trusted when valid. */
+  /** Canonical public origin (`SWIPEDUCK_PUBLIC_URL`) for Smart Live QR; its host is auto-trusted when valid. */
   publicUrl?: string | null;
   token?: string;
   liveEnabled?: boolean;
   log?: (msg: string) => void;
   adapterOptions?: AdapterOptions;
-  /** Lexicon path (default: SWIPEDECK_LEXICON_PATH, then an existing ~/.agents/owner-lexicon/LEXICON.md, then <data dir>/lexicon.md). null disables disk lexicon entirely. */
+  /** Lexicon path (default: SWIPEDUCK_LEXICON_PATH, then an existing ~/.agents/owner-lexicon/LEXICON.md, then <data dir>/lexicon.md). null disables disk lexicon entirely. */
   lexiconPath?: string | null;
   /**
    * Orca bot pictures (default: ~/.orca/bots + Orca.app assets, read only; uploaded pictures are
@@ -321,7 +323,7 @@ export interface AppOptions {
    */
   botAvatars?: BotAvatars;
   /**
-   * Offline preview (default: SWIPEDECK_DEMO=1, otherwise false): the built-in sample deck and
+   * Offline preview (default: SWIPEDUCK_DEMO=1, otherwise false): the built-in sample deck and
    * memory lexicon answer every route without calling Orca, while responses say `mode: "live"`.
    */
   demoMode?: boolean;
@@ -329,13 +331,13 @@ export interface AppOptions {
   demoShareEnabled?: boolean;
   /** Optional overrides for the server's `DemoShareManager` (e.g. injectable interfaces/clock for tests). */
   demoShareOptions?: DemoShareManagerOptions;
-  /** Card sources (default: SWIPEDECK_PROVIDERS, else "auto"). See resolveProviders. */
+  /** Card sources (default: SWIPEDUCK_PROVIDERS, else "auto"). See resolveProviders. */
   providers?: ProviderMode;
-  /** Inbox Bearer token (default: SWIPEDECK_INBOX_TOKEN, then the token file). */
+  /** Inbox Bearer token (default: SWIPEDUCK_INBOX_TOKEN, then the token file). */
   inboxToken?: string;
-  /** Inbox token file (default: SWIPEDECK_INBOX_TOKEN_FILE, then <data dir>/inbox-token). */
+  /** Inbox token file (default: SWIPEDUCK_INBOX_TOKEN_FILE, then <data dir>/inbox-token). */
   inboxTokenPath?: string;
-  /** Inbox store (default: SWIPEDECK_INBOX_STORE, then <data dir>/inbox.json); null = memory only. */
+  /** Inbox store (default: SWIPEDUCK_INBOX_STORE, then <data dir>/inbox.json); null = memory only. */
   inboxStorePath?: string | null;
   /** Default agent label for inbox asks that send no `agent`. */
   inboxDefaultAgent?: string;
@@ -351,14 +353,14 @@ export interface AppOptions {
    * well in demo mode and when the inbox store is memory only, unless set explicitly.
    */
   questionGatePath?: string | null;
-  /** Switch position when no question-gate state exists yet (default: on, unless SWIPEDECK_QUESTION_GATE=off). */
+  /** Switch position when no question-gate state exists yet (default: on, unless SWIPEDUCK_QUESTION_GATE=off). */
   questionGateEnabled?: boolean;
   /** Read-only, in-process projection. Only installed for an explicitly started Codex desk. */
   codexReceipt?: (item: HistoryRecord) => CodexReceipt | undefined;
   /** Live stream keepalive / Orca fingerprint poll interval (ms). Defaults 25 s / 10 s. */
   sseKeepaliveMs?: number;
   ssePollMs?: number;
-  /** Optional single-RPC wait cap for Streamable HTTP `/mcp` (defaults to SWIPEDECK_MCP_MAX_WAIT_SECONDS or 45 s). */
+  /** Optional single-RPC wait cap for Streamable HTTP `/mcp` (defaults to SWIPEDUCK_MCP_MAX_WAIT_SECONDS or 45 s). */
   mcpMaxWaitSeconds?: number;
   /** Optional PDF renderer override (defaults to system Poppler -> Ghostscript auto-detection). */
   pdfRenderer?: PdfRenderer;
@@ -370,9 +372,9 @@ export interface AppOptions {
    * is memory only.
    */
   historyMediaDir?: string | null;
-  /** Answered questions per bot that keep media (default: SWIPEDECK_HISTORY_MEDIA_KEEP, else 3). */
+  /** Answered questions per bot that keep media (default: SWIPEDUCK_HISTORY_MEDIA_KEEP, else 3). */
   historyMediaKeep?: number;
-  /** Newest answered questions across all bots that keep media (default: SWIPEDECK_HISTORY_MEDIA_KEEP_GLOBAL, else 10; 0 when historyMediaKeep is 0 and unset). */
+  /** Newest answered questions across all bots that keep media (default: SWIPEDUCK_HISTORY_MEDIA_KEEP_GLOBAL, else 10; 0 when historyMediaKeep is 0 and unset). */
   historyMediaKeepGlobal?: number;
   /** Total bytes of kept history media across all bots (default: 200 MiB, like chat attachments). */
   historyMediaTotalMaxBytes?: number;
@@ -396,13 +398,13 @@ export interface AppOptions {
   agentActivityFlushIntervalMs?: number;
   /** Active liveness threshold in ms (default AGENT_ACTIVE_WINDOW_MS = 15 min; tests). */
   agentActivityWindowMs?: number;
-  /** Persistent per-agent token store path (default SWIPEDECK_AGENT_TOKENS_PATH or `<dataDir>/agent-tokens.json`; null = memory only). */
+  /** Persistent per-agent token store path (default SWIPEDUCK_AGENT_TOKENS_PATH or `<dataDir>/agent-tokens.json`; null = memory only). */
   agentTokensPath?: string | null;
   /** Clock for per-agent token expiry, rotation grace, and lastUsedAt (tests). */
   agentTokensNow?: () => number;
   /** Throttle interval for per-agent token `lastUsedAt` writes in ms (default 60,000 ms; tests). */
   agentTokensLastUsedFlushMs?: number;
-  /** Env override for per-agent token store (`SWIPEDECK_ALLOW_LEGACY_TOKEN` / `SWIPEDECK_DISABLE_LEGACY_TOKEN`; tests). */
+  /** Env override for per-agent token store (`SWIPEDUCK_ALLOW_LEGACY_TOKEN` / `SWIPEDUCK_DISABLE_LEGACY_TOKEN`; tests). */
   agentTokensEnv?: NodeJS.ProcessEnv;
   /** Cooldown between background Orca unread sync passes in ms (default 2500). */
   chatUnreadSyncCooldownMs?: number;
@@ -411,7 +413,7 @@ export interface AppOptions {
   /** The watch of a bot's chats after a card answer (window, gaps, clock and timer hooks for tests). */
   chatAnswerWatch?: AnswerWatchOptions;
   /**
-   * Notification sender (#411). PR3 supplies the Web Push sender when SWIPEDECK_WEB_PUSH_SUBJECT is
+   * Notification sender (#411). PR3 supplies the Web Push sender when SWIPEDUCK_WEB_PUSH_SUBJECT is
    * set (D6); tests inject a fake. Without one no NotificationHub exists and nothing extra is polled.
    */
   notifySink?: NotifySink | null;
@@ -419,7 +421,7 @@ export interface AppOptions {
   notifyCoalesceMs?: number;
   /** Notification batch max-wait override in ms (tests). */
   notifyBatchMaxWaitMs?: number;
-  /** Notification settings file path; null = memory only. Default: SWIPEDECK_NOTIFY_SETTINGS_PATH / <dataDir>/notify-settings.json. */
+  /** Notification settings file path; null = memory only. Default: SWIPEDUCK_NOTIFY_SETTINGS_PATH / <dataDir>/notify-settings.json. */
   notifySettingsPath?: string | null;
   /** Clock for notification presence expiry (tests). */
   notifyNow?: () => number;
@@ -438,7 +440,7 @@ export interface Providers {
 }
 
 /**
- * Which card sources run. The demo fixture and SWIPEDECK_LIVE=0 run none (unchanged behaviour).
+ * Which card sources run. The demo fixture and SWIPEDUCK_LIVE=0 run none (unchanged behaviour).
  * - auto: inbox always; Orca when a runner was injected or the Orca CLI binary exists, so a machine
  *   without Orca serves inbox cards with 200 instead of 502 orca_unavailable.
  * - all: both, even without the Orca CLI (its errors then surface as before).
@@ -478,7 +480,7 @@ export interface App {
   adapter: OrcaAdapter;
   registry: MediaRegistry;
   selfTest: SelfTest;
-  /** True when the server runs the offline preview (SWIPEDECK_DEMO=1 / demoMode). */
+  /** True when the server runs the offline preview (SWIPEDUCK_DEMO=1 / demoMode). */
   demoMode: boolean;
   /** Demo-mode dispatches. `body` is the message LIVE would have sent (decisions on known cards). */
   sandboxLog: Array<{ kind: "decide" | "comment" | "clarify"; cardId: string; at: number; detail: string; body?: string }>;
@@ -501,9 +503,9 @@ export interface App {
   webPush: WebPushService | null;
   /** Recorded answers (Orca / demo); inbox answers come from the inbox store. */
   history: HistoryStore;
-  /** Persisted bot rail order & visibility preferences (~/.swipedeck/rail-prefs.json). */
+  /** Persisted bot rail order & visibility preferences (<data dir>/rail-prefs.json). */
   railPrefs: RailPrefsStore;
-  /** Holds incomplete questions back from the owner once (~/.swipedeck/question-gate.json). */
+  /** Holds incomplete questions back from the owner once (<data dir>/question-gate.json). */
   questionGate: QuestionGate;
   /** Isolated 30-minute LAN guest demo share manager (null when disabled or in demoMode). */
   demoShare: DemoShareManager | null;
@@ -526,7 +528,7 @@ export interface App {
 
 /** The sample card behind `POST /api/test-card`: clearly labelled, harmless to answer, nothing waits for it. */
 export const TEST_CARD_ASK = {
-  agent: "SWIPEDECK",
+  agent: "SwipeDuck",
   title: "テストカード（Test card）— 何を選んでも安全です",
   decide: "この端末にカードが届くかを確かめる（Check that cards reach this device）",
   stopped: "何も止まっていません（Nothing is blocked）",
@@ -545,7 +547,7 @@ function practiceAsk(locale: string | null) {
   if (locale !== "ja" && locale !== "en") return structuredClone(TEST_CARD_ASK);
   const ja = locale === "ja";
   return {
-    agent: "SWIPEDECK",
+    agent: "SwipeDuck",
     title: ja ? "テストカード" : "Test card",
     decide: ja ? "ひと息つくなら、どちらにしますか？" : "What would you like on your break?",
     stopped: ja ? "練習用のカードです。回答はエージェントに届きません。" : "Practice card. Your answer won't go to an agent.",
@@ -631,7 +633,7 @@ export function createApp(opts: AppOptions = {}): App {
       ? opts.publicUrl
       : opts.allowedHosts !== undefined
         ? null
-        : (process.env.SWIPEDECK_PUBLIC_URL ?? null);
+        : (envValue("PUBLIC_URL") ?? null);
   const publicOrigin = parsePublicUrl(rawPublicUrl);
   const allowed = opts.allowedHosts
     ? normalizeAllowedHosts(opts.allowedHosts, publicOrigin)
@@ -639,7 +641,7 @@ export function createApp(opts: AppOptions = {}): App {
   const token = opts.token ?? mintToken();
   // Independent per-server random browser session cookie minted at startup for authenticated GET/HEAD attachment reads.
   const sessionCookieToken = mintToken();
-  const androidUpdateDir = opts.androidUpdateDir === undefined ? process.env.SWIPEDECK_ANDROID_UPDATE_DIR : opts.androidUpdateDir;
+  const androidUpdateDir = opts.androidUpdateDir === undefined ? envValue("ANDROID_UPDATE_DIR") : opts.androidUpdateDir;
   const androidDistribution = {
     directory: androidUpdateDir?.trim() ? androidUpdateDir : null,
     publicDir, publicOrigin, allowed, sessionCookieToken,
@@ -655,8 +657,8 @@ export function createApp(opts: AppOptions = {}): App {
   const pdfRenderer = opts.pdfRenderer ?? new PdfRenderer();
   const log = opts.log ?? (() => {});
   const runner = opts.runner ?? bunRunner(resolveOrcaBin(), ORCA_TIMEOUT_MS, { log });
-  const liveEnabled = opts.liveEnabled ?? process.env.SWIPEDECK_LIVE !== "0";
-  const demoMode = opts.demoMode ?? process.env.SWIPEDECK_DEMO === "1";
+  const liveEnabled = opts.liveEnabled ?? envValue("LIVE") !== "0";
+  const demoMode = opts.demoMode ?? envValue("DEMO") === "1";
   const questionGatePath = opts.questionGatePath !== undefined ? opts.questionGatePath : demoMode || !liveEnabled || opts.inboxStorePath !== undefined || opts.runner !== undefined ? null : undefined;
   // An explicit inbox store or an injected Orca runner means a test, a preview or a dedicated desk:
   // nothing is written to the owner's data dir and the gate is opt-in.
@@ -682,7 +684,7 @@ export function createApp(opts: AppOptions = {}): App {
     if (requested !== undefined && requested !== null && requested !== "live" && requested !== "sandbox") {
       throw new DispatchError("bad_mode", 'mode must be "live"', 400);
     }
-    if (requested === "sandbox" && !demoMode) throw new DispatchError("demo_disabled", "the sample deck needs SWIPEDECK_DEMO=1", 400);
+    if (requested === "sandbox" && !demoMode) throw new DispatchError("demo_disabled", "the sample deck needs SWIPEDUCK_DEMO=1", 400);
     return demoMode ? "sandbox" : "live";
   };
   const backendParam = (url: URL): RunMode => backendFor(url.searchParams.get("mode") ?? undefined);
@@ -691,7 +693,7 @@ export function createApp(opts: AppOptions = {}): App {
   let lexiconError = "";
   if (opts.lexiconPath !== null) {
     try {
-      lexiconPath = resolveLexiconPath(opts.lexiconPath ?? process.env.SWIPEDECK_LEXICON_PATH);
+      lexiconPath = resolveLexiconPath(opts.lexiconPath ?? envValue("LEXICON_PATH"));
     } catch (e) {
       lexiconError = (e as Error).message;
       log(`[lexicon] ${lexiconError}`);
@@ -708,9 +710,9 @@ export function createApp(opts: AppOptions = {}): App {
 
   // ---- providers + inbox ---------------------------------------------------
   let providerMode: ProviderMode = "auto";
-  const requestedProviders = (opts.providers ?? process.env.SWIPEDECK_PROVIDERS ?? "auto").trim().toLowerCase();
+  const requestedProviders = (opts.providers ?? envValue("PROVIDERS") ?? "auto").trim().toLowerCase();
   if ((PROVIDER_MODES as readonly string[]).includes(requestedProviders)) providerMode = requestedProviders as ProviderMode;
-  else log(`[providers] unknown SWIPEDECK_PROVIDERS value; using auto`);
+  else log(`[providers] unknown SWIPEDUCK_PROVIDERS value; using auto`);
   const providers = resolveProviders(providerMode, { liveEnabled, demoMode, runnerInjected: opts.runner !== undefined, orcaInstalled: orcaBinExists });
   let inbox: GenericInbox | null = null;
   let inboxToken = "";
@@ -727,7 +729,7 @@ export function createApp(opts: AppOptions = {}): App {
       log(`[inbox] disabled: ${inboxError}`);
     }
   }
-  const inboxDefaultAgent = opts.inboxDefaultAgent ?? process.env.SWIPEDECK_AGENT_NAME;
+  const inboxDefaultAgent = opts.inboxDefaultAgent ?? envValue("AGENT_NAME");
   const avatars = opts.botAvatars ?? (demoMode ? new BotAvatars({ botsDir: "", assetsDir: "" }) : new BotAvatars({ copiesDir: avatarCopiesDir(opts.inboxStorePath === null, log), log }));
 
   // ---- card sources, history, live stream ----------------------------------
@@ -757,7 +759,7 @@ export function createApp(opts: AppOptions = {}): App {
     log(`[rail-prefs] ${(e as Error).message.slice(0, 200)}; keeping rail prefs in memory`);
     railPrefs = new RailPrefsStore({ path: null, log });
   }
-  const inboxDisabledReason = inboxError ? "the inbox is unavailable on this server" : "the inbox provider is off (SWIPEDECK_PROVIDERS)";
+  const inboxDisabledReason = inboxError ? "the inbox is unavailable on this server" : "the inbox provider is off (SWIPEDUCK_PROVIDERS)";
   let chatAttachments: ChatAttachmentStore | null = null;
   if (!demoMode && liveEnabled) {
     const attachDir =
@@ -968,7 +970,7 @@ export function createApp(opts: AppOptions = {}): App {
             ? join(dirname(opts.historyStorePath), "agent-tokens.json")
             : opts.inboxStorePath
               ? join(dirname(opts.inboxStorePath), "agent-tokens.json")
-              : undefined; // the store resolves it exactly like `swipedeck token recovery` and `doctor`
+              : undefined; // the store resolves it exactly like `swipeduck token recovery` and `doctor`
   const agentTokens = new AgentTokenStore({
     path: agentTokensPath,
     env: opts.agentTokensEnv,
@@ -977,7 +979,7 @@ export function createApp(opts: AppOptions = {}): App {
     log,
   });
   const metricsNow = opts.metricsNow ?? Date.now;
-  const envMetricsPath = process.env.SWIPEDECK_METRICS_PATH?.trim() || undefined;
+  const envMetricsPath = envValue("METRICS_PATH")?.trim() || undefined;
   const metricsPath =
     demoMode || !liveEnabled
       ? null
@@ -1033,7 +1035,7 @@ export function createApp(opts: AppOptions = {}): App {
     const out: Array<{ agent: string; lastActiveAt: number }> = [];
     if (inbox) {
       for (const a of inbox.list("all")) {
-        if (a.agent === "SWIPEDECK") continue;
+        if (/^swipe(?:deck|duck)$/i.test(a.agent)) continue;
         out.push({ agent: a.agent, lastActiveAt: a.createdAt });
       }
     }
@@ -1155,7 +1157,7 @@ export function createApp(opts: AppOptions = {}): App {
   // Web Push (#411 PR3): only with an operator contact (D6) on a LIVE, non-demo server with a card
   // source. It is the NotificationHub's sink; tests may inject another sink instead.
   let webPush: WebPushService | null = null;
-  const contact = process.env.SWIPEDECK_WEB_PUSH_SUBJECT?.trim();
+  const contact = envValue("WEB_PUSH_SUBJECT")?.trim();
   const pushConfig = opts.webPush === undefined
     ? (contact && opts.inboxStorePath !== null ? { subject: contact } : null)
     : opts.webPush;
@@ -1422,7 +1424,7 @@ export function createApp(opts: AppOptions = {}): App {
 
   async function queue(backend: RunMode, reuse: boolean): Promise<Response> {
     const mode: RunMode = "live";
-    if (backend === "live" && !liveEnabled) return fail(403, "live_disabled", "LIVE mode is disabled on this server (SWIPEDECK_LIVE=0)");
+    if (backend === "live" && !liveEnabled) return fail(403, "live_disabled", "LIVE mode is disabled on this server (SWIPEDUCK_LIVE=0)");
     // 502 only when a source failed and no other source has a card (ProviderRegistry.fetchQueue).
     const q = await providerRegistry.fetchQueue("/api/queue", { reuse });
     await backfillFromTerms(
@@ -1443,7 +1445,7 @@ export function createApp(opts: AppOptions = {}): App {
   }
 
   function requireInbox(): GenericInbox {
-    if (!inbox) throw new DispatchError("inbox_disabled", inboxError ? "the inbox is unavailable on this server" : "the inbox provider is off (SWIPEDECK_PROVIDERS)", 403);
+    if (!inbox) throw new DispatchError("inbox_disabled", inboxError ? "the inbox is unavailable on this server" : "the inbox provider is off (SWIPEDUCK_PROVIDERS)", 403);
     return inbox;
   }
 
@@ -2223,7 +2225,7 @@ export function createApp(opts: AppOptions = {}): App {
       if (method === "GET" && path === "/api/events") {
         if (!liveEnabled && !demoMode) return fail(403, "live_disabled", "LIVE mode is disabled");
         const stream = events.open(req.signal);
-        if (!stream) return fail(429, "too_many_streams", "too many live streams are open; close other SWIPEDECK tabs");
+        if (!stream) return fail(429, "too_many_streams", "too many live streams are open; close other SwipeDuck tabs");
         // The stream is idle between events (keepalive every 25 s): lift Bun's 10 s idle timeout.
         server?.timeout?.(req, 0);
         return new Response(stream, {
@@ -2361,7 +2363,7 @@ export function createApp(opts: AppOptions = {}): App {
       if (method === "POST" && path === "/api/test-card") {
         if (!liveEnabled && !demoMode) throw new DispatchError("live_disabled", "LIVE mode is disabled", 403);
         if (!inbox) {
-          throw new DispatchError("inbox_disabled", demoMode ? "the sample deck already shows test cards (SWIPEDECK_DEMO=1)" : "test cards use the inbox, which is off on this server", 409);
+          throw new DispatchError("inbox_disabled", demoMode ? "the sample deck already shows test cards (SWIPEDUCK_DEMO=1)" : "test cards use the inbox, which is off on this server", 409);
         }
         const language = url.searchParams.get("practice");
         const { ask } = inbox.create(practiceAsk(language), undefined, language === "ja" || language === "en");
@@ -2378,7 +2380,7 @@ export function createApp(opts: AppOptions = {}): App {
         }
         const useDemo = rawMode === "demo" || demoMode;
         if (useDemo) return json({ ...buildDemoSummary(Date.now()), chat: { totalUnread: 0, latest: null } } satisfies SummaryResponse);
-        if (!liveEnabled) return fail(403, "live_disabled", "LIVE mode is disabled on this server (SWIPEDECK_LIVE=0)");
+        if (!liveEnabled) return fail(403, "live_disabled", "LIVE mode is disabled on this server (SWIPEDUCK_LIVE=0)");
         let cards;
         let complete = false;
         try {
@@ -2755,16 +2757,16 @@ export function createApp(opts: AppOptions = {}): App {
 
 export function startServer(opts: AppOptions & { host?: string; port?: number } = {}) {
   const app = createApp(opts);
-  const hostname = opts.host ?? process.env.SWIPEDECK_HOST ?? "127.0.0.1";
+  const hostname = opts.host ?? envValue("HOST") ?? "127.0.0.1";
   const warn = opts.log ?? ((msg: string) => console.warn(msg));
   if (!isLoopbackHost(hostname)) {
     warn(
-      `[SECURITY WARNING] SWIPEDECK is binding to non-loopback host "${hostname}". ` +
+      `[SECURITY WARNING] SwipeDuck is binding to non-loopback host "${hostname}". ` +
         `Do not expose this server directly to an untrusted LAN — use Tailscale Serve or an authenticated HTTPS reverse proxy, ` +
-        `and add the exact public hostname via SWIPEDECK_ALLOWED_HOSTS.`,
+        `and add the exact public hostname via SWIPEDUCK_ALLOWED_HOSTS.`,
     );
   }
-  const server = Bun.serve(serveOptions(app, hostname, opts.port ?? Number(process.env.SWIPEDECK_PORT ?? 4177)));
+  const server = Bun.serve(serveOptions(app, hostname, opts.port ?? Number(envValue("PORT") ?? 4177)));
   {
     // A stopped server stops watching bots' chats too (no Orca calls after stop()).
     const stopServer = server.stop.bind(server);
@@ -2857,29 +2859,29 @@ export function serveOptions(app: Pick<App, "fetch">, hostname: string, port: nu
   };
 }
 
-/** Startup used by `bun src/server/index.ts` and `swipedeck start`: config.env, env checks, listen, report. */
+/** Startup used by `bun src/server/index.ts` and `swipeduck start`: config.env, env checks, listen, report. */
 export function runServerMain(opts: AppOptions & { host?: string; port?: number } = {}) {
-  const cfg = loadConfigEnv();
-  if (cfg.error) console.warn(`[config] ${cfg.error} (${cfg.path})`);
-  else if (cfg.loaded) console.log(`[config] ${cfg.path}: ${cfg.applied.length} setting(s) applied${cfg.applied.length ? ` (${cfg.applied.join(", ")})` : ""}`);
-  // A weak or malformed SWIPEDECK_INBOX_TOKEN is a startup error, not a silently disabled inbox.
-  const envToken = process.env.SWIPEDECK_INBOX_TOKEN?.trim();
-  const tokenProblem = envToken ? checkInboxTokenValue(envToken) : null;
-  if (tokenProblem) {
-    console.error(`[inbox] ${tokenProblem}`);
-    process.exit(1);
+  const cfg = startupConfig();
+  if (cfg.loaded) console.log(`[config] ${cfg.path}: ${cfg.applied.length} setting(s) applied${cfg.applied.length ? ` (${cfg.applied.join(", ")})` : ""}`);
+  if (opts.port === undefined) {
+    const port = envValue("PORT");
+    if (port !== undefined && (!/^\d+$/.test(port) || Number(port) > 65535)) throw new Error("Invalid PORT setting");
   }
+  if (opts.providers === undefined && !/^(auto|all|orca|inbox)$/i.test(envValue("PROVIDERS")?.trim() ?? "auto")) {
+    throw new Error("Invalid PROVIDERS setting");
+  }
+  if (!(opts.demoMode ?? envValue("DEMO") === "1")) ensureDataDir();
   const { app, server } = startServer({ log: (m) => console.log(m), ...opts });
-  console.log(`SWIPEDECK ${VERSION} listening on http://${server.hostname}:${server.port}${app.demoMode ? " (demo preview: sample deck, nothing is sent)" : ""}`);
+  console.log(`SwipeDuck ${VERSION} listening on http://${server.hostname}:${server.port}${app.demoMode ? " (demo preview: sample deck, nothing is sent)" : ""}`);
   console.log(`self-test: ${app.selfTest.ok ? "PASS" : "FAIL"} ${JSON.stringify(app.selfTest.checks)}`);
   // Never the inbox token itself: agents read it from the token file (see docs/INTEGRATIONS.md).
-  console.log(`providers: orca=${app.providers.orca} inbox=${app.inbox !== null}${app.inbox ? ` (Bearer token: SWIPEDECK_INBOX_TOKEN or the token file, default ~/.swipedeck/inbox-token; MCP: /mcp or \`swipedeck mcp\`)` : ""}`);
+  console.log(`providers: orca=${app.providers.orca} inbox=${app.inbox !== null}${app.inbox ? ` (Bearer token: SWIPEDUCK_INBOX_TOKEN or the token file, default <data dir>/inbox-token; MCP: /mcp or \`swipeduck mcp\`)` : ""}`);
   if (app.lexicon?.path) console.log(`lexicon: ${formatDisplayPath(app.lexicon.path, homedir())}`);
-  const rawPub = process.env.SWIPEDECK_PUBLIC_URL?.trim();
+  const rawPub = envValue("PUBLIC_URL")?.trim();
   if (rawPub) {
     const parsedPub = parsePublicUrl(rawPub);
     if (parsedPub) console.log(`public url: ${parsedPub}`);
-    else console.warn("[config] SWIPEDECK_PUBLIC_URL is invalid and was ignored (expected http(s)://host[:port] without credentials)");
+    else console.warn("[config] SWIPEDUCK_PUBLIC_URL is invalid and was ignored (expected http(s)://host[:port] without credentials)");
   }
   if (!app.selfTest.ok) console.error("self-test failed; run `bun run build` first");
   return { app, server };

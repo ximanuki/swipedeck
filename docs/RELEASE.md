@@ -1,4 +1,4 @@
-# SwipeDeck のリリース確認
+# SwipeDuck のリリース確認
 
 ## 公開デモのリンクを確認する
 
@@ -36,7 +36,7 @@ bun test          # bunfig.toml で tests/unit を実行（bun run test と同�
 bun run test:e2e
 ```
 
-ブラウザテストは Chrome または Chromium を使います。ブラウザのパスは、単独実行では `bun tests/e2e/mobile.e2e.ts --SWIPEDECK_CHROME=/path/to/chrome`、一括実行では `bun run test:e2e -- --SWIPEDECK_CHROME=/path/to/chrome` のように引数で渡します。端末の `SWIPEDECK_*` や `ORCA_*` は引き継ぎません。テストでは一時的なループバックサーバーとサンプルデータを使います。Orca 連携のテストはテスト用の代替実装で実行します。
+ブラウザテストは Chrome または Chromium を使います。ブラウザのパスは、単独実行では `bun tests/e2e/mobile.e2e.ts --SWIPEDUCK_CHROME=/path/to/chrome`、一括実行では `bun run test:e2e -- --SWIPEDUCK_CHROME=/path/to/chrome` のように引数で渡します。端末の `SWIPEDUCK_*` と `SWIPEDECK_*` や `ORCA_*` は引き継ぎません。テストでは一時的なループバックサーバーとサンプルデータを使います。Orca 連携のテストはテスト用の代替実装で実行します。
 
 | 確認したい操作 | 主なテスト |
 | --- | --- |
@@ -70,7 +70,7 @@ Android は Android SDK と JDK を用意した環境で、`android` から `./g
 `bun run brand` でデモの実画面から [ロゴ素材](../assets/brand/)（`mark-*.svg` / `lockup-*.png`）を再生成できます。現在の SwipeDuck ヒーローバナー（`assets/hero-banner-{light,dark}.png`）は誤上書き防止のため既定では保持されます（旧レイアウトのバナーを上書き生成する場合のみ `bun scripts/brand.ts --legacy` を明示指定）。配布用のソースはコミットに含まれるファイルから作成できます。
 
 ```sh
-git archive --format=zip --prefix=swipedeck/ --output=../SwipeDeck-source.zip HEAD
+git archive --format=zip --prefix=swipeduck/ --output=../SwipeDuck-source.zip HEAD
 ```
 
 ローカルの設定、個人用URL、端末の画面写真は配布物に含めないでください。既存のサーバーを更新するときは、回答の送信待ちがなくなってから切り替えます。

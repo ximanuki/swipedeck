@@ -220,7 +220,7 @@ export function termCandidates(card: Card, known: string[] = [], max = 16, step?
   const words = layers.terms.map((t) => t.word);
   for (const w of words) if (!active || containsWord(head, w)) push(w);
 
-  const skip = /^(Bot|SWIPEDECK|OK|or|and|the|to|of|http|https|www)$/i;
+  const skip = /^(Bot|SWIPEDECK|SWIPEDUCK|OK|or|and|the|to|of|http|https|www)$/i;
   const filler = /^(今回|今日|明日|最初|最後|確認|必要|選択|質問|対応|内容|入力|実物|表示|比較|原文|理由|候補|言葉|設定|項目|決定|自分|複数|上下左右|前回|一度.*)$/;
   function scan(text: string): void {
     if (out.length >= max) return;

@@ -63,8 +63,8 @@ describe("swipedeck service (macOS LaunchAgent)", () => {
     expect(plist).toContain("<key>ThrottleInterval</key>\n  <integer>5</integer>");
     expect(plist).toContain(ORCA_APP_BIN_DIR);
     expect(plist).toContain("/opt/bun/bin");
-    expect(plist).toContain("/Users/example/.swipedeck/logs/swipedeck.out.log");
-    expect(plist).toContain("/Users/example/.swipedeck/logs/swipedeck.err.log");
+    expect(plist).toContain("/Users/example/.swipeduck/logs/swipeduck.out.log");
+    expect(plist).toContain("/Users/example/.swipeduck/logs/swipeduck.err.log");
     expect(plist).not.toContain(SECRET_TOKEN);
     expect(plist).not.toContain("SWIPEDECK_INBOX_TOKEN");
   });
@@ -108,6 +108,7 @@ describe("swipedeck service (macOS LaunchAgent)", () => {
       env: { SWIPEDECK_INBOX_TOKEN: SECRET_TOKEN },
       fs: mem.fs,
       exec: async (argv) => {
+        if (argv[1] === "print") return { code: 113, stdout: "", stderr: "not loaded" };
         calls.push(argv);
         return { code: 0, stdout: "", stderr: "" };
       },
@@ -121,7 +122,7 @@ describe("swipedeck service (macOS LaunchAgent)", () => {
     expect(calls).toEqual([]);
     const text = out.join("\n");
     expect(text).toContain("[dry-run]");
-    expect(text).toContain("/Users/example/Library/LaunchAgents/com.ximanuki.swipedeck.plist");
+    expect(text).toContain("/Users/example/Library/LaunchAgents/com.ximanuki.swipeduck.plist");
     expect(text).toContain("<plist version=\"1.0\">");
     expect(text).not.toContain(SECRET_TOKEN);
   });
@@ -141,6 +142,7 @@ describe("swipedeck service (macOS LaunchAgent)", () => {
       env: { SWIPEDECK_INBOX_TOKEN: SECRET_TOKEN },
       fs: mem.fs,
       exec: async (argv): Promise<ServiceRunResult> => {
+        if (argv[1] === "print") return { code: 113, stdout: "", stderr: "not loaded" };
         calls.push(argv);
         // Simulate bootout returning non-zero when service wasn't loaded yet
         if (argv[0] === "launchctl" && argv[1] === "bootout") return { code: 3, stdout: "", stderr: "No such process" };
@@ -153,7 +155,7 @@ describe("swipedeck service (macOS LaunchAgent)", () => {
     expect(code).toBe(0);
     expect(err).toEqual([]);
     const plistPath = "/Users/example/Library/LaunchAgents/com.example.swipedeck.dev.plist";
-    expect(mem.dirs.get("/Users/example/.swipedeck/logs")).toBe(0o700);
+    expect(mem.dirs.get("/Users/example/.swipeduck/logs")).toBe(0o700);
     expect(mem.files.get(plistPath)?.mode).toBe(0o600);
     expect(mem.files.get(plistPath)?.data).not.toContain(SECRET_TOKEN);
     expect(calls).toEqual([
@@ -176,6 +178,7 @@ describe("swipedeck service (macOS LaunchAgent)", () => {
       bunPath: "/opt/bun/bin/bun",
       fs: mem.fs,
       exec: async (argv) => {
+        if (argv[1] === "print") return { code: 113, stdout: "", stderr: "not loaded" };
         calls.push(argv);
         return { code: 1, stdout: "", stderr: "malformed xml" };
       },
@@ -204,6 +207,7 @@ describe("swipedeck service (macOS LaunchAgent)", () => {
       bunPath: "/opt/bun/bin/bun",
       fs: mem.fs,
       exec: async (argv) => {
+        if (argv[1] === "print") return { code: argv[2]!.endsWith("swipedeck") ? 0 : 113, stdout: "", stderr: "" };
         calls.push(argv);
         return { code: 0, stdout: "", stderr: "" };
       },
@@ -216,7 +220,7 @@ describe("swipedeck service (macOS LaunchAgent)", () => {
     expect(calls).toEqual([["launchctl", "bootout", "gui/501/com.ximanuki.swipedeck"]]);
 
     calls.length = 0;
-    const rCode = await runService("restart", {}, {
+    const rCode = await runService("restart", { label: "com.ximanuki.swipedeck" }, {
       platform: "darwin",
       home: "/Users/example",
       uid: 501,
@@ -238,7 +242,7 @@ describe("swipedeck service (macOS LaunchAgent)", () => {
     const mem = createMemoryFs();
     const plistPath = "/Users/example/Library/LaunchAgents/com.ximanuki.swipedeck.plist";
     mem.files.set(plistPath, { data: "<plist/>", mode: 0o600 });
-    mem.files.set("/Users/example/.swipedeck/logs/swipedeck.out.log", { data: "listening\n", mode: 0o600 });
+    mem.files.set("/Users/example/.swipeduck/logs/swipedeck.out.log", { data: "listening\n", mode: 0o600 });
 
     const out: string[] = [];
     const code = await runService("status", {}, {
@@ -249,7 +253,7 @@ describe("swipedeck service (macOS LaunchAgent)", () => {
       bunPath: "/opt/bun/bin/bun",
       env: {},
       fs: mem.fs,
-      exec: async () => ({ code: 0, stdout: "state = running\npid = 43210\n", stderr: "" }),
+      exec: async (args) => ({ code: args[2]!.endsWith("swipedeck") ? 0 : 113, stdout: "state = running\npid = 43210\n", stderr: "" }),
       fetch: async () => Response.json({ ok: true, version: "0.1.0", inboxPending: 3 }),
       out: (l) => out.push(l),
       err: () => {},
@@ -273,4 +277,26 @@ describe("swipedeck service (macOS LaunchAgent)", () => {
     expect(code).toBe(2);
     expect(err.join("\n")).toContain("invalid --label");
   });
+});
+
+test("legacy discovery refuses duplicate installs and contradictory registrations before any mutation", async () => {
+  for (const [action, files, loaded] of [
+    ["install", ["swipedeck"], ["swipedeck"]],
+    ["install", [], ["swipedeck"]],
+    ["restart", ["swipedeck", "swipeduck"], ["swipedeck", "swipeduck"]],
+    ["uninstall", ["swipedeck"], ["swipeduck"]],
+  ] as [string, string[], string[]][]) {
+    const mem = createMemoryFs();
+    for (const name of files) mem.files.set("/Users/example/Library/LaunchAgents/com.ximanuki." + name + ".plist", { data: "<plist/>", mode: 0o600 });
+    const result = await runService(action, {}, {
+      platform: "darwin", fs: mem.fs, home: "/Users/example", env: {},
+      exec: async argv => {
+        expect(argv[1]).toBe("print");
+        return { code: loaded.some(name => argv[2]!.endsWith(name)) ? 0 : 113, stdout: "", stderr: "" };
+      },
+      err: () => {},
+    });
+    expect(result).toBe(1);
+    expect(mem.ops).toEqual([]);
+  }
 });

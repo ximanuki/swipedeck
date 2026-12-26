@@ -1,3 +1,4 @@
+import { orcaSubjectBrand } from "./brand-env";
 // Question gate runtime: decides, once per question, whether it goes to the owner now, goes back to the
 // asking agent first, or goes to the owner with a "something may be missing" notice. The rules
 // themselves live in src/shared/question-gate.ts; this file owns the state around them.
@@ -10,6 +11,7 @@
 //   - A question that existed before the gate was switched on is never touched.
 //   - Switching the gate off shows everything.
 
+import { envValue } from "./brand-env";
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { GATE_RULES, evaluateQuestionGate, type GateFinding, type GateInput, type GateRule } from "../shared/question-gate";
@@ -113,12 +115,12 @@ function count(value: unknown): number {
 
 export function resolveQuestionGatePath(opt: string | null | undefined, env: NodeJS.ProcessEnv = process.env): string | null {
   if (opt === null) return null;
-  const p = opt ?? (env.SWIPEDECK_QUESTION_GATE_STORE?.trim() || join(resolveDataDir(env), "question-gate.json"));
+  const p = opt ?? (envValue("QUESTION_GATE_STORE", env)?.trim() || join(resolveDataDir(env), "question-gate.json"));
   return checkStatePath(p, "question gate store");
 }
 
 export function questionGateDefaultEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return !/^(?:0|off|false)$/i.test(env.SWIPEDECK_QUESTION_GATE?.trim() ?? "");
+  return !/^(?:0|off|false)$/i.test(envValue("QUESTION_GATE", env)?.trim() ?? "");
 }
 
 export class QuestionGate {
@@ -462,18 +464,18 @@ function findingLines(findings: readonly GateFinding[], questions: GateInput["qu
 /** The hand-off an Orca bot receives when its question was held back. */
 export function formatGateBounceMessage(card: Card, findings: readonly GateFinding[], questions: GateInput["questions"]): { subject: string; body: string } {
   const short = findings.map((f) => RULE_TEXT[f.rule].short).join("・");
-  const subject = `SWIPEDECK 差し戻し #${card.itemNumber}: ${short}`;
+  const subject = `${orcaSubjectBrand()} 差し戻し #${card.itemNumber}: ${short}`;
   const rules = findings.map((f) => f.rule);
   const lines = [
-    `SWIPEDECK の自動チェックが、#${card.itemNumber}「${promptClip(card.layers.decide || card.title)}」の問いを差し戻しました。`,
-    "送り主はオーナーではなく SWIPEDECK です。オーナーにはまだこの問いを見せていません。これは回答でも承認でもありません。",
+    `SwipeDuck の自動チェックが、#${card.itemNumber}「${promptClip(card.layers.decide || card.title)}」の問いを差し戻しました。`,
+    "送り主はオーナーではなく SwipeDuck です。オーナーにはまだこの問いを見せていません。これは回答でも承認でもありません。",
     "",
     "引っかかった決まり:",
     ...findingLines(findings, questions, false),
     "",
     "直した問いを新しいイベントで出し直すと、オーナーに届きます。差し戻しはこの Item で 1 回だけです。出し直した問いがまだ引っかかる場合や、出し直せない場合は、「抜けがあるかもしれません」を付けてオーナーに表示します。",
     "",
-    "（SWIPEDECK から · 差し戻し）",
+    "（SwipeDuck から · 差し戻し）",
     "",
     reaskDirective(card.itemNumber),
     "",
@@ -490,7 +492,7 @@ export class QuestionGateError extends DispatchError {
     super(
       "question_gate",
       [
-        "SWIPEDECK 差し戻し: this question was not shown to the owner yet (automatic check by SWIPEDECK, not a reply from the owner).",
+        "SwipeDuck 差し戻し: this question was not shown to the owner yet (automatic check by SwipeDuck, not a reply from the owner).",
         "引っかかった決まり:",
         ...findingLines(findings, questions, true),
         "Fix it and send the question again. It is sent back once: if the next one still trips, it is shown to the owner with a notice.",

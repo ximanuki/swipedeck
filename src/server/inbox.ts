@@ -8,6 +8,7 @@
 // - State is persisted atomically (temp file + rename, 0600 in a 0700 directory) so pending asks and the
 //   item-number counter survive restarts. `storePath: null` keeps everything in memory (tests).
 
+import { envValue } from "./brand-env";
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -336,7 +337,7 @@ export interface GenericInboxOptions {
 
 export function resolveInboxStorePath(opt: string | null | undefined, env: NodeJS.ProcessEnv = process.env): string | null {
   if (opt === null) return null;
-  const p = opt ?? (env.SWIPEDECK_INBOX_STORE?.trim() || join(resolveDataDir(env), "inbox.json"));
+  const p = opt ?? (envValue("INBOX_STORE", env)?.trim() || join(resolveDataDir(env), "inbox.json"));
   return checkStatePath(p, "inbox store");
 }
 
@@ -1211,7 +1212,7 @@ export class GenericInbox {
   constructor(opts: GenericInboxOptions) {
     this.storePath = resolveInboxStorePath(opts.storePath);
     this.register = opts.register;
-    this.actionRunners = opts.actionRunners ?? { orca: args => runBounded([process.env.SWIPEDECK_ORCA_BIN || "orca", ...args], 20_000) };
+    this.actionRunners = opts.actionRunners ?? { orca: args => runBounded([envValue("ORCA_BIN") || "orca", ...args], 20_000) };
     this.log = opts.log ?? (() => {});
     this.now = opts.now ?? Date.now;
     this.sweepBackoffBaseMs =

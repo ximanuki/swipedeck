@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { envValue } from "./brand-env";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { CLARIFY_KNOWN_IDS } from "../shared/clarify-reasons";
@@ -14,8 +15,8 @@ const MAX_BYTES = 512 * 1024;
 const MAX_EVENTS = 500;
 
 export function loadClarifyCaptureConfig(env: NodeJS.ProcessEnv, dataDir: string) {
-  const explicit = env.SWIPEDECK_CLARIFY_CAPTURE_PATH?.trim();
-  const flag = env.SWIPEDECK_CLARIFY_CAPTURE_ENABLED;
+  const explicit = envValue("CLARIFY_CAPTURE_PATH", env)?.trim();
+  const flag = envValue("CLARIFY_CAPTURE_ENABLED", env);
   const enabled = flag === "1" || flag === "true";
   const path = explicit || (enabled ? join(dataDir, "clarify-events.jsonl") : null);
   if (!path || path.includes("\0")) return { enabled: false, path: null };

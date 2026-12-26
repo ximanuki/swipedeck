@@ -1,3 +1,4 @@
+import { orcaSubjectBrand } from "./brand-env";
 // Pure card / message helpers shared by every provider (Orca adapter, generic HTTP inbox).
 // No I/O: the Orca CLI bridge and the inbox both build cards and owner-answer messages here.
 
@@ -204,7 +205,7 @@ const KIND_ANSWER: Record<Exclude<ChoiceOption["kind"], "reply">, string> = {
   god: "神。最高評価で採用し、これを基準にしてください。",
 };
 
-/** The machine-readable last line every SWIPEDECK message ends with. */
+/** The machine-readable last line every SwipeDuck message ends with. */
 export interface SwipeDeckLine {
   v: 1;
   item: number;
@@ -265,18 +266,18 @@ export function clearDirective(itemNumber: number, summary: string, kind: Direct
     comment: "SD補足",
     clarify: "SD分からん",
   };
-  return `手順(${label[kind]}): \`orca bot item show ${n}\`→\`orca bot item set ${n} --expected-version <V> --status in-progress --comment '${prefix[kind]}: ${safe}'\`。${chatFirst ? "チャットで考えを返す" : "チャット1〜3行報告"}(NO_REPLY不可)・SWIPEDECK宛orca orchestration reply不要`;
+  return `手順(${label[kind]}): \`orca bot item show ${n}\`→\`orca bot item set ${n} --expected-version <V> --status in-progress --comment '${prefix[kind]}: ${safe}'\`。${chatFirst ? "チャットで考えを返す" : "チャット1〜3行報告"}(NO_REPLY不可)・SwipeDuck宛orca orchestration reply不要`;
 }
 
 /**
  * Steps for a question-gate bounce. Unlike an answer, the item must stay in needs-you: the bot replaces
- * the question in place, and if it never does, SWIPEDECK can still find the question and show it.
+ * the question in place, and if it never does, SwipeDuck can still find the question and show it.
  */
 export function reaskDirective(itemNumber: number): string {
   const n = Number.isInteger(itemNumber) && itemNumber > 0 ? itemNumber : 0;
   return [
     "【受信 Bot への最優先手順】",
-    `これは SWIPEDECK の自動チェックからの #${n} の差し戻しです（オーナーの回答ではありません）。確認待ち（needs-you）は解除せず、上の直し方どおりに直した問いを同じ Item に出し直してください。新しい問いを出すと、前の問いは置き換わります。`,
+    `これは SwipeDuck の自動チェックからの #${n} の差し戻しです（オーナーの回答ではありません）。確認待ち（needs-you）は解除せず、上の直し方どおりに直した問いを同じ Item に出し直してください。新しい問いを出すと、前の問いは置き換わります。`,
     `1. \`orca bot item show ${n}\` で現在の Version を確認`,
     `2. \`orca bot item set ${n} --expected-version <Version> --status needs-you --comment '<状況>' --ask '<直した問い>' --option '<選択肢> | 変わること: <誰の何がどう変わるか> ／ よい点: … ／ 悪い点: … ／ 手間: …' --file <画像や動画のパス>\` で出し直す（付けるものが無ければ --file は省く）`,
     "出し直せないときは、何も変えなくて大丈夫です。30 分後に、元の問いが注記付きでオーナーに出ます。",
@@ -398,7 +399,7 @@ export function formatAnswerMessage(
   const n = (note ?? "").trim();
   if (n) lines.push("", `ひとこと: ${n}`);
   const how = howJa(via, via === "multi" ? (answers[0]?.multi?.length ?? 1) : answers.length) + (opts.held ? "・押さえて確定" : "");
-  lines.push("", `（SWIPEDECK から · ${how}${n ? "＋ひとこと" : ""}）`);
+  lines.push("", `（SwipeDuck から · ${how}${n ? "＋ひとこと" : ""}）`);
   const summary = answers.map(answerLabelOf).join(" / ");
   if (opts.audience !== "agent") lines.push("", clearDirective(card.itemNumber, summary, "answer"));
   lines.push(
@@ -436,7 +437,7 @@ export function formatAnswerMessage(
     }),
   );
   const first = answers[0] ? answerShortLabelOf(answers[0]) : "";
-  const subject = clip(`SWIPEDECK 回答 #${card.itemNumber}: ${first}`, SUBJECT_MAX);
+  const subject = clip(`${orcaSubjectBrand()} 回答 #${card.itemNumber}: ${first}`, SUBJECT_MAX);
   return { subject, body: lines.join("\n") + "\n" };
 }
 
@@ -589,17 +590,17 @@ export function formatClarifyMessage(
     const sample = r.unknownTerms[0]!;
     if (en) {
       const other = opts.audience !== "agent" ? "you can also call `fill_lexicon_note` or edit that entry" : "`fill_lexicon_note` works too";
-      lines.push(`Lexicon: put \`用語: ${sample} = <one plain line>\` (or structured \`terms\`) in the new question and SWIPEDECK fills the waiting 「（言い直し待ち）」 entry by itself (${other}).`);
+      lines.push(`Lexicon: put \`用語: ${sample} = <one plain line>\` (or structured \`terms\`) in the new question and SwipeDuck fills the waiting 「（言い直し待ち）」 entry by itself (${other}).`);
     } else {
       lines.push(
         opts.audience !== "agent"
-          ? `辞書反映: 出し直す問いに \`用語: ${sample} = <平易な1行説明>\`（または構造化 \`terms\`）を含めると、SWIPEDECK が辞書の「（言い直し待ち）」を自動で埋めます（必要なら \`fill_lexicon_note\` や辞書の「（言い直し待ち）」欄を直接更新しても構いません）。`
-          : `辞書反映: 出し直す問いに \`用語: ${sample} = <平易な1行説明>\`（または構造化 \`terms\`）を含めると、SWIPEDECK が辞書の「（言い直し待ち）」を自動で埋めます（\`fill_lexicon_note\` でも埋められます）。`,
+          ? `辞書反映: 出し直す問いに \`用語: ${sample} = <平易な1行説明>\`（または構造化 \`terms\`）を含めると、SwipeDuck が辞書の「（言い直し待ち）」を自動で埋めます（必要なら \`fill_lexicon_note\` や辞書の「（言い直し待ち）」欄を直接更新しても構いません）。`
+          : `辞書反映: 出し直す問いに \`用語: ${sample} = <平易な1行説明>\`（または構造化 \`terms\`）を含めると、SwipeDuck が辞書の「（言い直し待ち）」を自動で埋めます（\`fill_lexicon_note\` でも埋められます）。`,
       );
     }
   }
   if (r.note) lines.push("", en ? `Note: ${r.note}` : `ひとこと: ${r.note}`);
-  lines.push("", en ? "(from SWIPEDECK · 分からん)" : "（SWIPEDECK から · 分からん）");
+  lines.push("", en ? "(from SwipeDuck · 分からん)" : "（SwipeDuck から · 分からん）");
   if (opts.audience !== "agent") lines.push("", clearDirective(card.itemNumber, `分からん（${short}）`, "clarify", chatFirst(r)));
   const hint = wikiHint(r);
   if (hint) lines.push(hint);
@@ -608,7 +609,7 @@ export function formatClarifyMessage(
   lines.push(
     `swipedeck: ${JSON.stringify({ v: 1, item: card.itemNumber, ask: card.eventId ?? null, kind: "clarify", reason: r.reason, reasons, ...visual, unknownTerms: r.unknownTerms, note: r.note || null })}`,
   );
-  return { subject: clip(`SWIPEDECK 分からん #${card.itemNumber}: ${short}`, SUBJECT_MAX), body: lines.join("\n") + "\n" };
+  return { subject: clip(`${orcaSubjectBrand()} 分からん #${card.itemNumber}: ${short}`, SUBJECT_MAX), body: lines.join("\n") + "\n" };
 }
 
 /**
@@ -629,8 +630,8 @@ export function formatCommentMessage(
   const ctx = opts.questionContext && opts.questionContext.total > 1 ? opts.questionContext : null;
   const attachments = opts.attachments ?? [];
   const baseUrl = opts.attachmentBaseUrl ?? "/api/comment/attachment";
-  const subject = clip(`SWIPEDECK コメント #${card.itemNumber}${ctx ? ` (${ctx.index + 1}/${ctx.total} 問目)` : ""}`, SUBJECT_MAX);
-  const lines = [`オーナーが SWIPEDECK で #${card.itemNumber}「${card.title}」にコメントしました。`, ""];
+  const subject = clip(`${orcaSubjectBrand()} コメント #${card.itemNumber}${ctx ? ` (${ctx.index + 1}/${ctx.total} 問目)` : ""}`, SUBJECT_MAX);
+  const lines = [`オーナーが SwipeDuck で #${card.itemNumber}「${card.title}」にコメントしました。`, ""];
   if (ctx) lines.push(questionContextHeader(ctx), "");
   if (chips.length) lines.push(`- クイック指示: ${chips.join(" / ")}`);
   const trimmed = text.trim();
