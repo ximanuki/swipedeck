@@ -49,17 +49,24 @@ export class DraftAttachments {
 }
 
 /** A network or session failure is not evidence that this particular upload expired. */
-export async function invalidAttachments(items: readonly StagedAttachment[], request = fetch): Promise<StagedAttachment[]> {
+export async function invalidAttachments(
+  items: readonly StagedAttachment[],
+  request = fetch,
+  onNetworkError?: () => void,
+): Promise<StagedAttachment[]> {
   const results = await Promise.all(items.map(async (item) => {
     if (item.status !== "ready") return;
     const id = item.attachment?.id;
     if (!id || !/^[a-f0-9]{32}$/.test(id)) return item;
     try {
       const response = await request("/api/comment/attachment/" + id, {
-        method: "HEAD", credentials: "same-origin", cache: "no-store", redirect: "error",
+        method: "HEAD", signal: AbortSignal.timeout(5000), credentials: "same-origin", cache: "no-store", redirect: "error",
       });
       if ([400, 404, 410, 413, 415].includes(response.status)) return item;
-    } catch { /* Keep the reference until the server can confirm. */ }
+    } catch {
+      // A timed-out check must not remove the attachment or authorize a pending send.
+      onNetworkError?.();
+    }
   }));
   return results.filter((item) => item !== undefined);
 }

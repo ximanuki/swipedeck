@@ -90,7 +90,7 @@ body[data-user-motion="off"] .fs-hud-btn[aria-busy="true"]::after {
 }
 
 /* 3. 8-Bit and Terminal: no rounded corner anywhere, whatever is added to these surfaces later. */
-html:is([data-design="eight"], [data-design="terminal"]) :is(#settingsSheet, #fs, #drawer),
+html:is([data-design="eight"], [data-design="terminal"]) :is(#settingsSheet, #fs, #drawer, .cv-sheet, .orig-sheet, .hold-sheet),
 html:is([data-design="eight"], [data-design="terminal"]) :is(#settingsSheet, #fs, #drawer) *,
 html:is([data-design="eight"], [data-design="terminal"]) :is(#settingsSheet, #fs, #drawer) *::before,
 html:is([data-design="eight"], [data-design="terminal"]) :is(#settingsSheet, #fs, #drawer) *::after {

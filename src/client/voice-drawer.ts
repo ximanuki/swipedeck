@@ -172,10 +172,15 @@ export class VoiceDrawer {
     bindBackdropDismiss(els.backdrop, () => this.close());
     els.noteSave.addEventListener("click", () => this.saveNote());
     els.noteClear.addEventListener("click", () => this.clearNote());
-    els.send.addEventListener("click", (e) => {
+    els.send.addEventListener("click", async (e) => {
+      if (this.submitting) return;
       guardDoublePress(e, els.send);
-      this.submit();
-      if (this.isOpen) endDoublePress(); // nothing was sent
+      let sent = false;
+      try {
+        sent = await this.submit();
+      } finally {
+        if (!sent) endDoublePress(); // A successful send transfers the guard to the undo bar.
+      }
     });
     els.input.addEventListener("input", () => {
       this.fitInput();
@@ -883,17 +888,21 @@ export class VoiceDrawer {
 
   private async checkAttachments(): Promise<boolean> {
     const generation = this.generation;
-    const invalid = await invalidAttachments(this.staged);
+    let networkError = false;
+    const invalid = await invalidAttachments(this.staged, fetch, () => { networkError = true; });
     if (generation !== this.generation || !this.isOpen) return false;
-    if (!invalid.length) return true;
+    if (!invalid.length) {
+      if (networkError) this.setAttachStatus(t("chat.attachPreviewNetwork"));
+      return !networkError;
+    }
     for (const item of invalid) this.removeAttachment(item.localId);
     this.draft.reselect = true;
     this.setAttachStatus(t("drawer.reselect"));
     return false;
   }
 
-  private async submit(): Promise<void> {
-    if (this.submitting || !this.isOpen || this.isUploadingAttachments()) return;
+  private async submit(): Promise<boolean> {
+    if (this.submitting || !this.isOpen || this.isUploadingAttachments()) return false;
     // Existing answer metadata is already part of a saved pick. Keep that edit path synchronous.
     if (this.staged.some((item) => !this.cardState?.attachments?.some((a) => a.id === item.attachment?.id))) {
       const generation = this.generation;
@@ -903,23 +912,23 @@ export class VoiceDrawer {
       this.submitting = true;
       this.refreshSend();
       const valid = await this.checkAttachments();
-      if (generation !== this.generation) return;
+      if (generation !== this.generation) return false;
       this.submitting = false;
       this.refreshSend();
-      if (!valid || items.some((item) => !this.staged.includes(item))) return;
+      if (!valid || items.some((item) => !this.staged.includes(item))) return false;
       if (typed !== this.els.input.value || selected.length !== this.selected.size ||
-          selected.some((chip) => !this.selected.has(chip))) return;
+          selected.some((chip) => !this.selected.has(chip))) return false;
     }
     const text = this.els.input.value.trim();
     const chips = this.selectedChips();
     const attachments = this.readyAttachments();
     const attachmentIds = attachments.map((a) => a.id);
-    if (this.isUploadingAttachments()) return;
-    if (!text && chips.length === 0 && attachmentIds.length === 0) return;
+    if (this.isUploadingAttachments()) return false;
+    if (!text && chips.length === 0 && attachmentIds.length === 0) return false;
     if (this.status !== "live") {
       // Re-assert the block (and the notice) even if something re-enabled the button.
       this.setTargetStatus(this.status);
-      return;
+      return false;
     }
     this.submitting = true;
     this.renderAttachments();
@@ -931,7 +940,7 @@ export class VoiceDrawer {
       this.submitting = false;
       this.renderAttachments();
       this.refreshSend();
-      return;
+      return false;
     }
     this.clearAttachments();
     this.clearDraft();
@@ -939,5 +948,6 @@ export class VoiceDrawer {
     this.fitInput();
     this.submitting = false;
     this.hide();
+    return true;
   }
 }

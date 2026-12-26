@@ -57,6 +57,24 @@ test("discard only confirmed stale references, keeping valid and temporarily unr
   expect(invalid.map((entry) => entry.localId)).toEqual(["b", "!"]);
 });
 
+test("a hanging HEAD times out without discarding the upload or permitting a send", async () => {
+  const draft = [file("a")];
+  const saved = draft[0]!.attachment;
+  let aborted = false;
+  let unavailable = false;
+  const hanging = ((_url: string, { signal }: RequestInit) => new Promise<Response>((_, reject) => {
+    signal?.addEventListener("abort", () => {
+      aborted = true;
+      reject(signal.reason);
+    }, { once: true });
+  })) as unknown as typeof fetch;
+  const invalid = await invalidAttachments(draft, hanging, () => { unavailable = true; });
+  expect(aborted).toBe(true);
+  expect(unavailable).toBe(true);
+  expect(invalid).toEqual([]);
+  expect(draft[0]?.attachment).toBe(saved);
+}, 10_000);
+
 test("opening promotes, intervening closes and stale dialog events cannot pop the parent", () => {
   const stack = new OverlayStack<string>();
   const closed: string[] = [];
