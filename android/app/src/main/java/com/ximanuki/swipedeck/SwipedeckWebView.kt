@@ -26,7 +26,8 @@ data class WebViewCallbacks(
     val onShowFileChooser: (WebView, ValueCallback<Array<Uri>>, FileChooserSpec) -> Boolean = { _, _, _ -> false },
     val onShowCustomView: (View, WebChromeClient.CustomViewCallback?) -> Unit = { _, cb -> cb?.onCustomViewHidden() },
     val onHideCustomView: () -> Unit = {},
-    val onMainFrameError: (detail: String) -> Unit,
+    val onMainFrameError: (failure: LoadFailure) -> Unit,
+    val onHistoryChanged: () -> Unit = {},
     val onMainFrameReady: () -> Unit,
     val onMainFramePageFinished: (WebView, String?, Boolean) -> Unit = { _, _, _ -> },
     val onThemeDetected: (isDark: Boolean, themeColorHex: String?) -> Unit,
@@ -198,13 +199,24 @@ object SwipedeckWebView {
         private val callbacks: WebViewCallbacks,
     ) : WebViewClient() {
         private var mainFrameFailed = false
+        private var failedPageFinished = false
+        private var mainFrameUrl: String? = null
+
+        private fun fail(failure: LoadFailure) {
+            mainFrameFailed = true
+            failedPageFinished = false
+            callbacks.onMainFrameError(failure)
+        }
 
         fun resetMainFrameFailure() {
+            failedPageFinished = false
             mainFrameFailed = false
         }
 
         override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
-            // Do not clear mainFrameFailed here: Chromium calls onReceivedHttpError(5xx) BEFORE onPageStarted.
+            // Chromium can report HTTP failures before onPageStarted. Only reset a finished failure.
+            if (failedPageFinished) resetMainFrameFailure()
+            mainFrameUrl = url
             super.onPageStarted(view, url, favicon)
         }
 
@@ -214,6 +226,11 @@ object SwipedeckWebView {
         ): Boolean {
             val uri = request?.url ?: return true
             return handleNavigation(uri, configuredServerUrlProvider(), callbacks.onOpenExternalUrl)
+        }
+
+        override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+            super.doUpdateVisitedHistory(view, url, isReload)
+            callbacks.onHistoryChanged()
         }
 
         override fun onPageCommitVisible(view: WebView?, url: String?) {
@@ -226,7 +243,8 @@ object SwipedeckWebView {
         override fun onPageFinished(view: WebView?, url: String?) {
             super.onPageFinished(view, url)
             val failed = mainFrameFailed
-            mainFrameFailed = false
+            // Chromium may finish its own error document twice. Neither is a usable deck.
+            failedPageFinished = failed
             val succeeded = !failed && OriginGuard.isSameOrigin(url, configuredServerUrlProvider())
             if (view != null && succeeded) {
                 syncThemeFromDocument(view, callbacks.onThemeDetected)
@@ -237,18 +255,24 @@ object SwipedeckWebView {
             }
         }
 
+        override fun onReceivedSslError(
+            view: WebView?, handler: android.webkit.SslErrorHandler?, error: android.net.http.SslError?,
+        ) {
+            handler?.cancel()
+            if (error != null && error.url == (mainFrameUrl ?: view?.url)) {
+                fail(LoadFailure.CERTIFICATE)
+            }
+        }
+
         override fun onReceivedError(
             view: WebView?,
             request: WebResourceRequest?,
             error: WebResourceError?,
         ) {
             if (request?.isForMainFrame == true) {
-                mainFrameFailed = true
                 val desc = error?.description?.toString().orEmpty()
                 val code = error?.errorCode ?: 0
-                callbacks.onMainFrameError(
-                    if (desc.isNotBlank()) "$desc (code $code)" else "接続エラー (code $code)",
-                )
+                fail(LoadFailure.web(code, desc))
             }
         }
 
@@ -258,12 +282,8 @@ object SwipedeckWebView {
             errorResponse: WebResourceResponse?,
         ) {
             val status = errorResponse?.statusCode ?: 0
-            if (request?.isForMainFrame == true && status >= 500) {
-                mainFrameFailed = true
-                val reason = errorResponse?.reasonPhrase.orEmpty()
-                callbacks.onMainFrameError(
-                    if (reason.isNotBlank()) "HTTP $status $reason" else "HTTP $status",
-                )
+            if (request?.isForMainFrame == true && status >= 400) {
+                fail(LoadFailure.http(status))
             }
         }
     }

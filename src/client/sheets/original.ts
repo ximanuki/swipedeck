@@ -24,7 +24,7 @@ function releaseOriginalBody(): void {
 
 export function initOriginalSheet(actions?: SourceSelection): HTMLElement {
   selection = actions;
-  origBackdrop = registerSheet($("origBackdrop"));
+  origBackdrop = registerSheet($("origBackdrop"), "modal", closeOriginal);
   onSheetHidden(() => {
     if (origBackdrop?.hidden) {
       releaseOriginalBody();

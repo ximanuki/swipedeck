@@ -42,6 +42,11 @@ export function onMediaJobsChange(fn: () => void): void {
   listeners.add(fn);
 }
 
+/** A picker can outlive the button's busy indicator. Its job ends only on settlement. */
+export function mediaWorkPending(): boolean {
+  return jobs.size > 0;
+}
+
 /** Whether this file is still being saved or shared (`kind`: only that one). */
 export function isMediaBusy(href: string, kind?: Kind): boolean {
   for (const job of jobs) if (job.busy && job.href === href && (!kind || job.kind === kind)) return true;

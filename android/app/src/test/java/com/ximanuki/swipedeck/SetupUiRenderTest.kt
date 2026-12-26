@@ -172,13 +172,14 @@ class SetupUiRenderTest {
             darkTheme = true,
             assertions = {
                 compose.onNodeWithTag("offline-overlay").assertIsDisplayed()
-                compose.onNodeWithText("再読み込み (Retry)").assertIsDisplayed()
-                compose.onNodeWithText("接続先を変更 (Change URL)").assertIsDisplayed()
+                compose.onNodeWithText("再読み込み").assertIsDisplayed()
+                compose.onNodeWithText("接続先を変更").assertIsDisplayed()
             },
         ) {
             OfflineOverlay(
                 serverUrl = "https://your-host.ts.net:7443",
-                errorDetail = "ERR_NAME_NOT_RESOLVED (-2)",
+                failure = LoadFailure.NETWORK,
+                japanese = true,
                 onRetry = {},
                 onChangeUrl = {},
             )
@@ -192,13 +193,14 @@ class SetupUiRenderTest {
             darkTheme = false,
             assertions = {
                 compose.onNodeWithTag("offline-overlay").assertIsDisplayed()
-                compose.onNodeWithText("再読み込み (Retry)").assertIsDisplayed()
-                compose.onNodeWithText("接続先を変更 (Change URL)").assertIsDisplayed()
+                compose.onNodeWithText("再読み込み").assertIsDisplayed()
+                compose.onNodeWithText("接続先を変更").assertIsDisplayed()
             },
         ) {
             OfflineOverlay(
                 serverUrl = "https://your-host.ts.net:7443",
-                errorDetail = "HTTP 502 Bad Gateway",
+                failure = LoadFailure.SERVER,
+                japanese = true,
                 onRetry = {},
                 onChangeUrl = {},
             )

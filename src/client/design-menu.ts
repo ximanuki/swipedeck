@@ -1,3 +1,4 @@
+import { showDialog } from "./overlay-stack";
 import { bindBackdropDismiss, markBackdropOpened } from "./backdrop";
 import { $ } from "./dom";
 import { playSheet } from "./choreography";
@@ -64,7 +65,7 @@ export function bindDesignMenu(onChange: () => void): void {
       });
       panel.appendChild(b);
     }
-    dlg.showModal();
+    showDialog(dlg);
     playSheet(dlg);
     markBackdropOpened(dlg);
     panel.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus({ preventScroll: false });

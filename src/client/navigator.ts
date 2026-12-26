@@ -1,3 +1,4 @@
+import { showDialog } from "./overlay-stack";
 import { bindBackdropDismiss, markBackdropOpened } from "./backdrop";
 import type { Card } from "../shared/types";
 import { avatarImg, resolveAgentDisplayName } from "./avatars";
@@ -134,7 +135,7 @@ export function initNavigator(d: Navigation) {
     if (d.blocked() || isOpen()) return;
     if (!desktop.matches) {
       $("navAgents").append($("ledbar"));
-      modal.showModal();
+      showDialog(modal);
       markBackdropOpened(modal);
     }
     draw(true);
@@ -249,7 +250,7 @@ export function initNavigator(d: Navigation) {
   }
   function openPending() {
     if (isOpen() || d.blocked() || !d.pending.pendingCount()) return;
-    outbox.showModal();
+    showDialog(outbox);
     markBackdropOpened(outbox);
     timeHandle = window.setInterval(drawPending, 250);
     drawPending();

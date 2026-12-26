@@ -4287,6 +4287,24 @@ body.fs-open .app { visibility: hidden; }
   0% { opacity: 1; transform: translate(0, 0) rotate(0) scale(1); }
   100% { opacity: 0; transform: translate(var(--tx), var(--ty)) rotate(var(--rot)) scale(0.4); }
 }
+
+/* A sheet above an existing modal still owns its own scrim and edges. */
+dialog.overlay-host {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0px;
+  background: transparent;
+  color: inherit;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  -webkit-tap-highlight-color: transparent;
+}
+dialog.overlay-host::backdrop { background: transparent; }
 /* =========================================================================
    DESKTOP POINTER MEDIA STRIP GRAB CURSOR (scrollbars hidden everywhere)
    ========================================================================= */
@@ -22609,7 +22627,7 @@ body[data-user-motion="off"] .fs-hud-btn[aria-busy="true"]::after {
 }
 
 /* 3. 8-Bit and Terminal: no rounded corner anywhere, whatever is added to these surfaces later. */
-html:is([data-design="eight"], [data-design="terminal"]) :is(#settingsSheet, #fs, #drawer),
+html:is([data-design="eight"], [data-design="terminal"]) :is(#settingsSheet, #fs, #drawer, .cv-sheet, .orig-sheet, .hold-sheet),
 html:is([data-design="eight"], [data-design="terminal"]) :is(#settingsSheet, #fs, #drawer) *,
 html:is([data-design="eight"], [data-design="terminal"]) :is(#settingsSheet, #fs, #drawer) *::before,
 html:is([data-design="eight"], [data-design="terminal"]) :is(#settingsSheet, #fs, #drawer) *::after {

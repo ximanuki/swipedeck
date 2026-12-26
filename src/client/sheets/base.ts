@@ -1,6 +1,7 @@
 // Shared bottom-sheet plumbing: every scrim opens through showSheet / closes through hideSheet,
 // and backdrop taps go through the one bindBackdropDismiss helper (src/client/backdrop.ts).
 
+import { hideLayer, showLayer } from "../overlay-stack";
 import { playSheet, revealParent } from "../choreography";
 import { markBackdropOpened } from "../backdrop";
 import { $ } from "../dom";
@@ -10,6 +11,7 @@ import type { Fx } from "../fx";
 let fx: Pick<Fx, "sheetOpen"> = { sheetOpen: () => {} };
 let drawerOpen: () => boolean = () => false;
 const modal = new Set<HTMLElement>();
+const dismiss = new WeakMap<HTMLElement, () => void>();
 let settingsBackdrop: HTMLElement | null = null;
 
 export function initSheets(opts: { fx: Pick<Fx, "sheetOpen">; drawerOpen: () => boolean }): void {
@@ -18,7 +20,8 @@ export function initSheets(opts: { fx: Pick<Fx, "sheetOpen">; drawerOpen: () => 
 }
 
 /** Registers a backdrop; the settings sheet dims the deck instead of hiding it (body.settings-open). */
-export function registerSheet(b: HTMLElement, kind: "modal" | "settings" = "modal"): HTMLElement {
+export function registerSheet(b: HTMLElement, kind: "modal" | "settings" = "modal", close?: () => void): HTMLElement {
+  if (close) dismiss.set(b, close);
   if (kind === "settings") settingsBackdrop = b;
   else modal.add(b);
   return b;
@@ -38,6 +41,7 @@ export function showSheet(b: HTMLElement): void {
   b.hidden = false;
   if (wasHidden) fx.sheetOpen();
   markBackdropOpened(b);
+  showLayer(b, dismiss.get(b) ?? (() => hideSheet(b)));
   if (wasHidden && b.firstElementChild) playSheet(b.firstElementChild as HTMLElement);
   if (settingsBackdrop && !settingsBackdrop.hidden && b !== settingsBackdrop) {
     const back = b.querySelector<HTMLButtonElement>(".dr-head [id$=Close]");
@@ -62,6 +66,7 @@ export function onSheetHidden(cb: () => void): void {
 export function hideSheet(b: HTMLElement): void {
   const leaving = !b.hidden;
   b.hidden = true;
+  hideLayer(b);
   if (leaving && typeof document !== "undefined" && typeof document.querySelector === "function" && b.isConnected) revealParent();
   const back = b.querySelector?.<HTMLButtonElement>("[data-return-settings]");
   if (back) {

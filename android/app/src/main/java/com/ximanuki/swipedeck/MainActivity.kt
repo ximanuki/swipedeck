@@ -2,6 +2,10 @@ package com.ximanuki.swipedeck
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
+import android.net.ConnectivityManager
+import android.os.Handler
+import android.os.Looper
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
@@ -15,6 +19,7 @@ import android.webkit.ValueCallback
 import android.speech.RecognizerIntent
 import android.webkit.WebView
 import android.widget.Toast
+import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
@@ -34,11 +39,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -83,7 +90,13 @@ class MainActivity : ComponentActivity() {
     private var notificationsEnabled by mutableStateOf(false)
     private var liveMonitorEnabled by mutableStateOf(false)
     private var notificationPermissionDenied by mutableStateOf(false)
-    private var offlineError by mutableStateOf<String?>(null)
+    private var offlineError by mutableStateOf<LoadFailure?>(null)
+    private lateinit var recovery: OfflineRecovery
+    private var overlayOpen = false
+    private val preview = BackPreview()
+    private var guarding = false
+    private var discardDialog: AlertDialog? = null
+    private val main = Handler(Looper.getMainLooper())
     internal var waitingForFrame by mutableStateOf(true)
     private var isDarkChrome by mutableStateOf(true)
     private var chromeCanvasColor by mutableStateOf<Color?>(null)
@@ -205,64 +218,153 @@ class MainActivity : ComponentActivity() {
         deliverNotificationState(force = true)
     }
 
-    private val backCallback = object : OnBackPressedCallback(true) {
-        override fun handleOnBackPressed() {
-            if (::fullscreenController.isInitialized && fullscreenController.onBackPressed()) {
-                return
-            }
-            if (showQrScanner) {
-                showQrScanner = false
-                return
-            }
-            if (showSetup && activeServerUrl != null) {
-                healthCheckSeq.incrementAndGet()
-                showSetup = false
-                setupStatus = SetupStatus.Idle
-                deliverNotificationState()
-                return
-            }
-            if (offlineError != null) {
-                finish()
-                return
-            }
-            val currentWebView = webView
-            if (currentWebView == null || showSetup) {
-                finish()
-                return
-            }
-            val closeOverlayScript = """
-                (function() {
-                  try {
-                    const dlg = Array.from(document.querySelectorAll("dialog[open]")).at(-1);
-                    if (dlg) {
-                      if (typeof dlg.requestClose === "function") dlg.requestClose();
-                      else if (dlg.dispatchEvent(new Event("cancel", { cancelable:true }))) dlg.close();
-                      return true;
-                    }
-                    if (typeof window.__swipedeckAndroidCanClose === 'function' && window.__swipedeckAndroidCanClose()) {
-                      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-                      return true;
-                    }
-                  } catch (e) {}
-                  return false;
-                })()
-            """.trimIndent()
-            currentWebView.evaluateJavascript(closeOverlayScript) { result ->
-                if (webView !== currentWebView || isFinishing || isDestroyed) return@evaluateJavascript
-                if (result == "true") return@evaluateJavascript
-                if (currentWebView.canGoBack()) {
-                    currentWebView.goBack()
-                } else {
-                    finish()
-                }
+    private fun destination(): BackDestination {
+        val deck = webView?.takeIf { offlineError == null && !waitingForFrame }
+        return backDestination(
+            ::fullscreenController.isInitialized && fullscreenController.isInFullscreen,
+            showQrScanner, showSetup, activeServerUrl != null, deck != null && overlayOpen,
+            deck?.canGoBack() == true,
+        )
+    }
+
+    private fun syncBack() {
+        val enabled = destination() != BackDestination.SYSTEM
+        if (backCallback.isEnabled != enabled) backCallback.isEnabled = enabled
+    }
+
+    private val backCallback = object : OnBackPressedCallback(false) {
+        override fun handleOnBackStarted(backEvent: BackEventCompat) = preview.begin(destination())
+
+        override fun handleOnBackProgressed(backEvent: BackEventCompat) {
+            // Only preview the native surface. Never resize or navigate the WebView during a gesture.
+            if (showSetup || showQrScanner) {
+                window.decorView.alpha = 1f - 0.05f * backEvent.progress
             }
         }
+
+        override fun handleOnBackCancelled() {
+            preview.cancel()
+            window.decorView.alpha = 1f
+        }
+
+        override fun handleOnBackPressed() {
+            window.decorView.alpha = 1f
+            when (preview.commit(destination())) {
+                BackDestination.FULLSCREEN -> fullscreenController.onBackPressed()
+                BackDestination.QR -> showQrScanner = false
+                BackDestination.SETUP -> {
+                    healthCheckSeq.incrementAndGet()
+                    showSetup = false
+                    setupStatus = SetupStatus.Idle
+                    deliverNotificationState()
+                }
+                BackDestination.OVERLAY -> webView?.let { view ->
+                    view.evaluateJavascript("window.__swipedeckAndroidBack?.()") { result ->
+                        if (view === webView && result != "true") {
+                            overlayOpen = false
+                            syncBack()
+                        }
+                    }
+                }
+                BackDestination.HISTORY -> guardNavigation { webView?.goBack() }
+                BackDestination.SYSTEM -> {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                }
+                null -> Unit
+            }
+            syncBack()
+        }
+    }
+
+    /** All routes into Setup dispose of the current AndroidView, including shortcuts. */
+    private fun enterSetup() = guardNavigation {
+        recovery.stop(reset = true)
+        healthCheckSeq.incrementAndGet()
+        setupUrlInput = activeServerUrl.orEmpty()
+        setupStatus = SetupStatus.Idle
+        showQrScanner = false
+        showSetup = true
+    }
+
+    private fun guardNavigation(proceed: () -> Unit) {
+        val view = webView
+        if (view == null || showSetup) {
+            proceed()
+            return
+        }
+        if (guarding || discardDialog != null || isFinishing || isDestroyed) return
+        val loaded = offlineError == null
+        guarding = true
+        var answered = false
+        fun decide(result: String?) {
+            if (answered) return
+            answered = true
+            guarding = false
+            if (isFinishing || isDestroyed || view !== webView) return
+            val nativeWork = mediaBridge.pageAwaitsResult() || mediaBridge.pickerOpenedAt != null ||
+                pendingFileChooser.owner === view
+            if (!confirmDiscard(result, loaded, nativeWork)) {
+                proceed()
+                return
+            }
+            val ja = configStore.lastLanguage(Locale.getDefault().language) == "ja"
+            discardDialog = AlertDialog.Builder(this)
+                .setTitle(if (ja) "入力を破棄しますか？" else "Discard your work?")
+                .setMessage(if (ja) "下書きや添付が消え、送信や保存が中断されることがあります。"
+                    else "Drafts and attachments may be lost. Sending or saving may be interrupted.")
+                .setNegativeButton(if (ja) "入力に戻る" else "Return to editing", null)
+                .setPositiveButton(if (ja) "破棄して進む" else "Discard and continue") { _, _ ->
+                    if (webView === view && !isFinishing && !isDestroyed) proceed()
+                }
+                .setOnDismissListener { discardDialog = null }
+                .show()
+        }
+        if (!loaded) return decide(null)
+        // A wedged renderer must never implicitly authorize discarding a draft.
+        val timeout = Runnable { decide(null) }
+        main.postDelayed(timeout, 1500L)
+        runCatching {
+            rememberPageLanguage()
+            view.evaluateJavascript("window.__swipedeckHasUnsavedInput?.()") {
+                main.removeCallbacks(timeout)
+                decide(it)
+            }
+        }.onFailure {
+            main.removeCallbacks(timeout)
+            decide(null)
+        }
+    }
+
+    private fun recoverIfNeeded(immediate: Boolean) {
+        val server = activeServerUrl ?: return
+        if (inFront && !showSetup && !showQrScanner && offlineError?.transient == true) {
+            recovery.start(server, immediate)
+        } else {
+            recovery.stop()
+        }
+    }
+
+    internal fun retryFailedPage() {
+        val view = webView ?: return
+        val server = activeServerUrl ?: return
+        if (offlineError == null || showSetup || showQrScanner || isDestroyed || isFinishing) return
+        recovery.stop()
+        offlineError = null
+        waitingForFrame = true
+        SwipedeckWebView.resetMainFrameFailure(view)
+        view.loadUrl(server)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
 
+        recovery = OfflineRecovery(
+            getSystemService(ConnectivityManager::class.java),
+            recovered = { if (inFront) retryFailedPage() },
+            failed = { offlineError = it },
+        )
         configStore = ServerConfigStore(applicationContext)
         notificationPrefs = NotificationPrefsStore(applicationContext)
         // The WebView starts transparent. Reuse only the last canvas and tone,
@@ -310,12 +412,10 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             },
-            onOpenSettings = {
-                healthCheckSeq.incrementAndGet()
-                setupUrlInput = activeServerUrl.orEmpty()
-                setupStatus = SetupStatus.Idle
-                showQrScanner = false
-                showSetup = true
+            onOpenSettings = ::enterSetup,
+            onOverlayChanged = {
+                overlayOpen = it
+                syncBack()
             },
             notificationSettings = object : NotificationSettingsHost {
                 override fun stateJson(): String = buildNotificationStateJson()
@@ -381,6 +481,7 @@ class MainActivity : ComponentActivity() {
 
         fullscreenController = WebFullscreenController(
             activity = this,
+            onFullscreenChanged = { syncBack() },
             onRestoreAppearance = {
                 val effectiveDark = when {
                     showQrScanner -> true
@@ -394,6 +495,7 @@ class MainActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this, backCallback)
 
         setContent {
+            SideEffect { syncBack() }
             val effectiveDark = when {
                 showQrScanner -> true
                 showSetup -> isSystemNightMode()
@@ -502,19 +604,10 @@ class MainActivity : ComponentActivity() {
                             if (currentError != null) {
                                 OfflineOverlay(
                                     serverUrl = targetUrl,
-                                    errorDetail = currentError,
-                                    onRetry = {
-                                        offlineError = null
-                                        waitingForFrame = true
-                                        SwipedeckWebView.resetMainFrameFailure(webView)
-                                        webView?.loadUrl(targetUrl)
-                                    },
-                                    onChangeUrl = {
-                                        healthCheckSeq.incrementAndGet()
-                                        setupUrlInput = targetUrl
-                                        setupStatus = SetupStatus.Idle
-                                        showSetup = true
-                                    },
+                                    failure = currentError,
+                                    japanese = configStore.lastLanguage(LocalConfiguration.current.locales[0].language) == "ja",
+                                    onRetry = ::retryFailedPage,
+                                    onChangeUrl = ::enterSetup,
                                 )
                             }
                         }
@@ -534,11 +627,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (isOpenSetupIntent(intent)) {
-            healthCheckSeq.incrementAndGet()
-            setupUrlInput = activeServerUrl.orEmpty()
-            setupStatus = SetupStatus.Idle
-            showQrScanner = false
-            showSetup = true
+            enterSetup()
             return
         }
         val open = OpenTarget.fromIntentWithTrust(intent, notificationPrefs.getOrCreateTapToken())
@@ -546,25 +635,14 @@ class MainActivity : ComponentActivity() {
             if (open.target.isAggregate && !open.trusted) return
             if (openTarget(open)) return
         }
-        if (intent.getBooleanExtra(EXTRA_REFRESH_WEBVIEW, false)) {
-            val targetUrl = activeServerUrl
-            if (targetUrl != null) {
-                showQrScanner = false
-                showSetup = false
-                val pageFailed = offlineError != null
-                offlineError = null
-                webView?.let { wv ->
-                    if (lastLoadedUrl != targetUrl) {
-                        lastLoadedUrl = targetUrl
-                        SwipedeckWebView.resetMainFrameFailure(wv)
-                        wv.loadUrl(targetUrl)
-                    } else if (pageFailed || !mediaBridge.pageAwaitsResult()) {
-                        // Not while a save or a share is under way or unseen: loading again would drop it.
-                        // The page reads the list again by itself when it is shown.
-                        SwipedeckWebView.resetMainFrameFailure(wv)
-                        wv.reload()
-                    }
-                }
+        if (intent.getBooleanExtra(EXTRA_REFRESH_WEBVIEW, false) && activeServerUrl != null) {
+            showQrScanner = false
+            showSetup = false
+            // A running page refreshes its own queue on foreground via the live runtime.
+            if (offlineError != null) {
+                retryFailedPage()
+            } else if (!mediaBridge.pageAwaitsResult()) {
+                webView?.evaluateJavascript(REFRESH_DECK, null)
             }
         }
     }
@@ -581,23 +659,28 @@ class MainActivity : ComponentActivity() {
         setupStatus = SetupStatus.Idle
         showQrScanner = false
         showSetup = false
-        val hadError = offlineError != null
-        offlineError = null
+        if (offlineError != null) {
+            pendingOpenTarget = open
+            recoverIfNeeded(immediate = true)
+            return true
+        }
         val current = webView
         if (current == null) {
             pendingOpenTarget = open
             return true
         }
-        if (hadError || lastLoadedUrl != serverUrl || !OriginGuard.isSameOrigin(current.url, serverUrl)) {
-            pendingOpenTarget = open
-            lastLoadedUrl = serverUrl
-            waitingForFrame = true
-            SwipedeckWebView.resetMainFrameFailure(current)
-            current.loadUrl(serverUrl)
-            return true
-        }
         if (waitingForFrame) {
             pendingOpenTarget = open
+            return true
+        }
+        if (lastLoadedUrl != serverUrl || !OriginGuard.isSameOrigin(current.url, serverUrl)) {
+            guardNavigation {
+                pendingOpenTarget = open
+                lastLoadedUrl = serverUrl
+                waitingForFrame = true
+                SwipedeckWebView.resetMainFrameFailure(current)
+                current.loadUrl(serverUrl)
+            }
             return true
         }
         pendingOpenTarget = null
@@ -637,14 +720,18 @@ class MainActivity : ComponentActivity() {
                         SwipedeckWebView.openExternally(this@MainActivity, uri)
                     }
                 },
+                onHistoryChanged = { if (webView === createdRef) syncBack() },
                 onMainFrameError = { detail ->
                     if (createdRef != null && webView === createdRef) {
-                        offlineError = detail
+                        if (offlineError?.transient != false) offlineError = detail
+                        recoverIfNeeded(immediate = false)
+                        syncBack()
                     }
                 },
                 onMainFrameReady = {
                     if (createdRef != null && webView === createdRef) {
                         waitingForFrame = false
+                        syncBack()
                     }
                 },
                 onMainFramePageFinished = { view, url, succeeded ->
@@ -660,6 +747,7 @@ class MainActivity : ComponentActivity() {
             ),
         ).also { created ->
             createdRef = created
+            overlayOpen = false
             webView = created
             lastLoadedUrl = targetUrl
             offlineError = null
@@ -676,6 +764,9 @@ class MainActivity : ComponentActivity() {
         if (!succeeded || webView !== view || isFinishing || isDestroyed) return
         val serverUrl = activeServerUrl ?: return
         if (!OriginGuard.isSameOrigin(url, serverUrl)) return
+        recovery.stop(reset = true)
+        offlineError = null
+        syncBack()
         val open = pendingOpenTarget ?: return
         pendingOpenTarget = null
         deliverOpenTargetToWebView(view, open, serverUrl, fromColdLoad = true)
@@ -697,13 +788,12 @@ class MainActivity : ComponentActivity() {
                 return@evaluateJavascript
             }
             if (!::mediaBridge.isInitialized || !mediaBridge.pageAwaitsResult()) {
-                if (open.target.isAggregate) {
-                    if (!fromColdLoad) {
-                        SwipedeckWebView.resetMainFrameFailure(view)
-                        view.reload()
-                    }
-                } else {
-                    view.loadUrl(fallbackUrl)
+                when {
+                    // An aggregate notification has no specific destination. Even on an older
+                    // server, keep the current document and let foreground sync catch it up.
+                    open.target.isAggregate -> if (!fromColdLoad) view.evaluateJavascript(REFRESH_DECK, null)
+                    fromColdLoad -> view.loadUrl(fallbackUrl)
+                    else -> guardNavigation { view.loadUrl(fallbackUrl) }
                 }
             }
         }
@@ -712,6 +802,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         inFront = true
+        recoverIfNeeded(immediate = true)
         val recoveredPermission = SwipedeckNotifications.onAppForegrounded(applicationContext)
         webView?.onResume()
         refreshNotificationUiState()
@@ -744,6 +835,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         inFront = false
+        recovery.stop()
+        backCallback.handleOnBackCancelled()
         val deckVisible = !showSetup &&
             !showQrScanner &&
             offlineError == null &&
@@ -760,6 +853,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        main.removeCallbacksAndMessages(null)
+        discardDialog?.dismiss()
+        recovery.destroy()
         // Better said over another app than not at all.
         showWaitingToasts()
         healthCheckSeq.incrementAndGet()
@@ -832,11 +928,7 @@ class MainActivity : ComponentActivity() {
             }.getOrDefault(false)
         }
         if (!launched) {
-            healthCheckSeq.incrementAndGet()
-            setupUrlInput = activeServerUrl.orEmpty()
-            setupStatus = SetupStatus.Idle
-            showQrScanner = false
-            showSetup = true
+            enterSetup()
         }
     }
 
@@ -908,6 +1000,8 @@ class MainActivity : ComponentActivity() {
             view.destroy()
         }
         if (webView === view) {
+            recovery.stop(reset = true)
+            overlayOpen = false
             webView = null
             lastLoadedUrl = null
         }
@@ -935,6 +1029,7 @@ class MainActivity : ComponentActivity() {
                 }
                 when (result) {
                     is HealthCheckResult.Healthy -> {
+                        recovery.stop(reset = true)
                         val previousUrl = configStore.getEffectiveUrl()
                         configStore.saveUrl(result.normalizedUrl)
                         if (previousUrl != null && previousUrl != result.normalizedUrl) {
@@ -1018,6 +1113,7 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+        private const val REFRESH_DECK = "window.__swipedeckRefresh?.()"
         const val ACTION_OPEN_SETUP = "com.ximanuki.swipedeck.ACTION_OPEN_SETUP"
         const val EXTRA_OPEN_SETUP = "com.ximanuki.swipedeck.EXTRA_OPEN_SETUP"
         const val EXTRA_REFRESH_WEBVIEW = "com.ximanuki.swipedeck.EXTRA_REFRESH_WEBVIEW"

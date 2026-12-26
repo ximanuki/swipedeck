@@ -213,6 +213,14 @@ function renderClarifyQuickChips(): void {
   chipsFade?.sync();
 }
 
+/** Only the visible sheet owns a draft. A reason alone is a sendable answer. */
+export function hasUnsavedClarify(): boolean {
+  if (!clarifyTarget()) return false;
+  return !!(clarifyReasons.size || clarifyPicked.size || clarifyStyle !== "auto" || noteField().value.trim() ||
+    ($("termInput") as HTMLInputElement).value.trim() ||
+    $("clarifyChipForm").querySelector<HTMLInputElement>("input")?.value.trim());
+}
+
 export function closeClarifySheet(): void {
   clarifySpeech?.stop();
   clarifySpeech?.refreshIdle();
@@ -495,7 +503,7 @@ export function initClarifySheet(d: ClarifyDeps): HTMLElement {
   deps = d;
   buildReasons();
   chipsFade = watchHorizontalEdgeFade($("clarifyChipsFrame"), $("clarifyQuickChips"), $("clarifyQuickChips"));
-  clarifyBackdrop = registerSheet($("clarifyBackdrop"));
+  clarifyBackdrop = registerSheet($("clarifyBackdrop"), "modal", closeClarifySheet);
   $("openClarify").addEventListener("click", () => openClarify());
   clarifySpeech = new SpeechController({
     btn: $("clarifyVoiceBtn") as HTMLButtonElement,
