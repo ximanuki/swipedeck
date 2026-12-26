@@ -34,7 +34,7 @@ const executablePath = [
   Bun.which("chromium"),
   Bun.which("chrome"),
 ].find((c): c is string => !!c && existsSync(c));
-if (!executablePath) throw new Error("Set SWIPEDECK_CHROME to your Chrome/Chromium executable.");
+if (!executablePath) throw new Error("Chrome/Chromium not found. After the script or 'bun run test:e2e --', pass --SWIPEDECK_CHROME=/path/to/chrome");
 
 type Rule = "RING" | "TAB" | "CORNER" | "TAP" | "TEXT";
 interface Breach { rule: Rule; what: string; detail: string }

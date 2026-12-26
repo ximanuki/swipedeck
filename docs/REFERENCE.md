@@ -126,11 +126,20 @@ bun run dev        # Build client bundle + watch server
 bun run build      # Concat src/client/styles/*.css, generate icons, compute content hash, bundle JS, render index.html & sw.js
 bun run typecheck  # Strict TypeScript check (tsc --noEmit)
 bun test           # Run unit test suite (bunfig.toml sets root = "tests/unit"; same as `bun run test`, requires Poppler for PDF tests)
-bun run test:e2e   # Run all browser suites against isolated loopback fixtures
+bun run test:e2e   # Run the main browser suites against isolated loopback fixtures
 bun run mcp        # Start the stdio MCP server
 ```
 
-> E2E tests launch your locally installed Chrome/Chromium via `playwright-core` (set `SWIPEDECK_CHROME` to override) against ephemeral `127.0.0.1:0` servers. Live Orca tests run exclusively against `tests/fixtures/fake-orca.ts`. Unit tests preload `tests/setup.ts` (via `bunfig.toml`) so they never read or write your `~/.swipedeck` store or token.
+E2E and unit tests use a temporary home and data directory. They ignore inherited `SWIPEDECK_*`, `ORCA_*` and `CODEX_*` settings, including server URLs and test filters. Browser tests use local Chrome/Chromium via `playwright-core`, ephemeral loopback servers or intercepted requests, and synthetic agents. Unit tests preload `tests/setup.ts` via `bunfig.toml`.
+
+If Chrome or Chromium is outside the usual locations and PATH, pass its path explicitly. The runner forwards options to every suite, including child suites, and stops at the first failure.
+
+```sh
+bun tests/e2e/mobile.e2e.ts --SWIPEDECK_CHROME=/path/to/chrome
+bun run test:e2e -- --SWIPEDECK_CHROME=/path/to/chrome
+```
+
+Use the same `--NAME=value` form for capture options such as `--SWIPEDECK_SHOTS=0` or the mobile element-bounds adapter `--SWIPEDECK_ELEMENTS_ADAPTER=/path/to/adapter.ts`. Application settings such as `SWIPEDECK_URL` cannot override the test server.
 
 ---
 
@@ -416,9 +425,7 @@ Settings can be exported in your shell or saved in `~/.swipedeck/config.env` (`S
 | `SWIPEDECK_LIVE` | `1` | Set to `0` to hard-disable LIVE queue polling, dispatches, SSE, history, and persistent lexicon writes. |
 | `SWIPEDECK_DEMO` | `0` | Set to `1` for offline preview with 8 synthetic demo cards and an in-memory lexicon. |
 | `SWIPEDECK_SENT_TTL_MS` | `900000` (15 min) | Double-display guard TTL in milliseconds for freshly answered Orca asks. |
-| `SWIPEDECK_URL` | `http://127.0.0.1:4177` (MCP) / *(ephemeral)* (E2E) | Target server URL for the stdio MCP bridge (`http:` / `https:` only, no `user:password@`). |
-| `SWIPEDECK_CHROME` | *(auto-detected)* | Explicit Chrome/Chromium executable path for `bun run test:e2e`. |
-| `SWIPEDECK_ELEMENTS_ADAPTER` | *(built-in capture)* | Optional external Playwright element-bounds capture adapter module for `tests/e2e/mobile.e2e.ts`. |
+| `SWIPEDECK_URL` | `http://127.0.0.1:4177` (MCP) | Target server URL for the stdio MCP bridge (`http:` / `https:` only, no `user:password@`). |
 
 ---
 

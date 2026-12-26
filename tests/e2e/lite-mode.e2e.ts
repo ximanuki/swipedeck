@@ -1,4 +1,5 @@
 // Real inbox and touch gestures, isolated from the owner's deck. Optional PNGs go outside the repo.
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

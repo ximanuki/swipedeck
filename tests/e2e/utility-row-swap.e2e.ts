@@ -59,7 +59,7 @@ const chrome = [
   Bun.which("google-chrome"),
   Bun.which("chrome"),
 ].find((p): p is string => !!p && existsSync(p));
-if (!chrome) throw new Error("Set SWIPEDECK_CHROME to a Chrome or Chromium executable.");
+if (!chrome) throw new Error("Chrome/Chromium not found. After the script or 'bun run test:e2e --', pass --SWIPEDECK_CHROME=/path/to/chrome");
 
 async function openPage(
   browser: Awaited<ReturnType<typeof chromium.launch>>,

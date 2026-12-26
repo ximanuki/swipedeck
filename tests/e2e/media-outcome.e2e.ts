@@ -45,7 +45,7 @@ const executablePath = [
   Bun.which("chromium"),
   Bun.which("chrome"),
 ].find((c): c is string => !!c && existsSync(c));
-if (!executablePath) throw new Error("Set SWIPEDECK_CHROME to your Chrome/Chromium executable.");
+if (!executablePath) throw new Error("Chrome/Chromium not found. After the script or 'bun run test:e2e --', pass --SWIPEDECK_CHROME=/path/to/chrome");
 
 /** "android-old" is the app v0.5.0 or earlier: no way to save or share. */
 type Host = "android" | "android-old" | "browser";
