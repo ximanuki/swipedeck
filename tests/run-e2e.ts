@@ -50,6 +50,7 @@ const suites = [
   ["lite-mode"],
   ["media-viewer-download"],
   ["android-notify-settings"],
+  ["android-update"],
   ["settings-version"],
   ["double-press"],
   ["media-outcome"],

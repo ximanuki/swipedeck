@@ -1,0 +1,87 @@
+import { constants } from "node:fs";
+import { lstat, open, realpath, type FileHandle } from "node:fs/promises";
+import { join, sep } from "node:path";
+import { isAllowedHost, parseCookie, SECURITY_HEADERS, SESSION_COOKIE_NAME, tokensEqual } from "./security";
+
+const headers = { ...SECURITY_HEADERS, "Cache-Control": "private, no-store" };
+const deny = (status: number) => new Response(null, {
+  status, headers: status === 405 ? { ...headers, Allow: "GET" } : headers,
+});
+
+export function isHttps(req: Request, publicOrigin: string | null): boolean {
+  return new URL(req.url).protocol === "https:" ||
+    req.headers.get("x-forwarded-proto")?.toLowerCase() === "https" ||
+    (!!publicOrigin?.startsWith("https://") && new URL(publicOrigin).host === req.headers.get("host"));
+}
+
+function metadata(raw: string) {
+  const { applicationId, versionCode, versionName, sha256, sizeBytes, releaseNotes } = JSON.parse(raw);
+  if (applicationId !== "com.ximanuki.swipedeck" ||
+      !Number.isSafeInteger(versionCode) || versionCode <= 0 ||
+      typeof versionName !== "string" || !versionName.trim() || /[\x00-\x1f\x7f]/.test(versionName) ||
+      typeof sha256 !== "string" || !/^[a-f0-9]{64}$/.test(sha256) ||
+      !Number.isSafeInteger(sizeBytes) || sizeBytes <= 0 ||
+      typeof releaseNotes !== "string" || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(releaseNotes)) return null;
+  return { applicationId, versionCode, versionName, sha256, sizeBytes, releaseNotes,
+    apkUrl: `/api/android/apk/${versionCode}` };
+}
+
+interface Distribution {
+  directory: string | null;
+  publicDir: string;
+  publicOrigin: string | null;
+  allowed: Set<string>;
+  sessionCookieToken: string;
+}
+
+// Open only fixed, single-component names under the canonical private directory.
+// Serve from the same descriptor we checked, even across an atomic publish.
+export async function androidRelease(req: Request, config: Distribution): Promise<Response> {
+  const { directory, publicDir, publicOrigin, allowed, sessionCookieToken } = config;
+  if (!directory?.trim()) return deny(404);
+  let apk: FileHandle | undefined;
+  try {
+    if (!(await lstat(directory)).isDirectory()) return deny(404);
+    const root = await realpath(directory);
+    if (root === publicDir || root.startsWith(publicDir + sep)) return deny(404);
+    const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+    const manifest = await open(join(root, "release.json"), flags);
+    let release;
+    try {
+      if (!(await manifest.stat()).isFile()) return deny(404);
+      release = metadata(await manifest.readFile("utf8"));
+    } finally {
+      await manifest.close();
+    }
+    if (!release) return deny(404);
+    apk = await open(join(root, `${release.versionCode}.apk`), flags);
+    const stat = await apk.stat();
+    if (!stat.isFile() || stat.size !== release.sizeBytes) return deny(404);
+
+    const host = req.headers.get("host");
+    if (!host || !isAllowedHost(host, allowed)) return deny(403);
+    const origin = req.headers.get("origin");
+    const expected = publicOrigin ?? new URL(`${new URL(req.url).protocol}//${host}`).origin;
+    if (origin !== null && origin !== expected) return deny(403);
+    if (req.method !== "GET") return deny(405);
+    const session = parseCookie(req.headers.get("cookie"), SESSION_COOKIE_NAME);
+    if (req.headers.has("authorization") || !session || !tokensEqual(session, sessionCookieToken)) return deny(401);
+
+    const url = new URL(req.url);
+    if (url.search || url.hash) return deny(404);
+    if (url.pathname === "/api/android/release") return Response.json(release, { headers });
+    if (url.pathname !== release.apkUrl) return deny(404);
+    // Bun.serve rewrites ReadableStream responses to chunked transfer. A byte
+    // snapshot preserves Content-Length and cannot follow a swapped pathname.
+    const bytes = await apk.readFile();
+    if (bytes.length !== release.sizeBytes ||
+        new Bun.CryptoHasher("sha256").update(bytes).digest("hex") !== release.sha256) return deny(404);
+    return new Response(bytes, {
+      headers: { ...headers, "Content-Type": "application/vnd.android.package-archive", "Content-Length": String(stat.size) },
+    });
+  } catch {
+    return deny(404);
+  } finally {
+    await apk?.close().catch(() => {});
+  }
+}

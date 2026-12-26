@@ -380,7 +380,7 @@ The build outputs `android/dist/swipedeck-android.apk` (requires JDK 21 and Andr
 - **First launch & health check:** Enter your SWIPEDECK server URL (`https://…` or private loopback/LAN/Tailscale `http://…`); the app verifies `GET /api/health` before opening the full-screen deck.
 - **Change server anytime without chrome clutter:** Long-press the SWIPEDECK launcher icon and choose **サーバー設定 / Server URL**.
 - **Native Android dictation & theme sync:** Exposes an origin-verified `SwipedeckAndroid` bridge so **Comment** and **分からん (Clarify)** voice buttons work via `RecognizerIntent.ACTION_RECOGNIZE_SPEECH` even when WebView omits `SpeechRecognition`, and Android status/navigation bar contrast tracks Light / Dark switches live.
-- **Version line:** The last row of the settings sheet shows the app version next to the web build (a browser shows the web build only). The page reads it through `SwipedeckAndroid.getAppVersion()`, which answers the deck's own origin only; v0.6.0 and earlier, which have no such method, are recognised by the bridges they do have.
+- **Version line:** Near the end of the settings sheet, the version line shows the app version next to the web build (a browser shows the web build only). The page reads it through `SwipedeckAndroid.getAppVersion()`, which answers the deck's own origin only; v0.6.0 and earlier, which have no such method, are recognised by the bridges they do have.
 - **Notifications:** The page cannot switch the app's notifications, so the app shows no notification switch, only a button that opens the app's own settings. It leaves out **Batch pending cards** as well: the app builds its notifications from `GET /api/summary`, which follows the title preview and the muted agents but not the batch size.
 - **Saving files:** A file is received in full before the place you picked is opened, so a failed download never changes a file that was already there. If a save fails, only a file created for that save is removed.
 - **External links & Back button:** Same-origin navigation stays inside the deck; external PR/Linear links open in your default browser; pressing Back closes any open sheet, comment drawer, or fullscreen viewer first.
@@ -390,6 +390,27 @@ To run Android unit & Robolectric UI tests:
 ```bash
 cd android && ./gradlew :app:testDebugUnitTest
 ```
+
+### Optional Android updates on a private server
+
+Leave updates off for public or shared deployments. Anyone who can load the deck can receive its session cookie. Restrict the HTTPS endpoint to the owner’s devices, keep the backend private, and configure `SWIPEDECK_PUBLIC_URL` with the external HTTPS origin. Have the trusted proxy set the original Host and HTTPS scheme. The Android app uses the configured server root and the system trust store.
+
+1. Bootstrap a signed, single-APK build manually. Pass `-PswipedeckSelfUpdate=true` and `-PswipedeckUpdateCertSha256=<lowercase SHA-256 hex of the signing certificate>` to Gradle. Use your existing signing process and keep the private key offline. The standard build omits installer access. A missing pin leaves the bridge unavailable.
+2. Sign each new monolithic APK with the same key, application ID and a strictly higher version code. Check the APK with `apksigner verify --print-certs`. Confirm the certificate fingerprint matches the pin. Read the version fields from the signed APK.
+3. Set `SWIPEDECK_ANDROID_UPDATE_DIR` to a private directory outside `public/`. Put the complete APK there as `<versionCode>.apk` (for example, `8.apk`). Publish `release.json` by atomic rename after the APK is in place. Never reuse a version code. Use the actual APK byte count and SHA-256 hex digest. The example below shows the field types with placeholders for the file measurements.
+
+```json
+{
+  "applicationId": "com.ximanuki.swipedeck",
+  "versionCode": 8,
+  "versionName": "0.7.0",
+  "sizeBytes": 12345678,
+  "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "releaseNotes": "Improved offline recovery."
+}
+```
+
+The server generates the download path. Removing `release.json` withdraws both authenticated endpoints. The app checks metadata after the deck loads and lets you check again in Settings. It asks before downloading and defers installation while input is at risk. Android may ask you to allow this source before showing its update prompt. No silent installation or signing-key rotation is supported.
 
 ---
 

@@ -12,7 +12,29 @@ fun escapeBuildConfigString(value: String): String {
     return "\"$escaped\""
 }
 
+val selfUpdate = providers.gradleProperty("swipedeckSelfUpdate").orNull == "true"
+val updatePin = providers.gradleProperty("swipedeckUpdateCertSha256").orNull.orEmpty()
+require(updatePin.isEmpty() || updatePin.matches(Regex("[0-9a-f]{64}"))) {
+    "swipedeckUpdateCertSha256 must be lowercase SHA-256 hex"
+}
+
 android {
+    sourceSets {
+        getByName("main").kotlin.directories.add(if (selfUpdate) "src/selfDist/java" else "src/oss/java")
+        // Exercise the same policy tests in OSS without packaging updater code there.
+        getByName(if (selfUpdate) "main" else "test").kotlin.directories.add("src/updateCore/java")
+        if (selfUpdate) {
+            getByName("test").kotlin.directories.add("src/selfDistTest/java")
+            // Overlay main's paths resource without changing variant names.
+            listOf("debug", "release").forEach { name ->
+                getByName(name) {
+                    manifest.srcFile("src/selfDist/AndroidManifest.xml")
+                    res.directories.add("src/selfDist/res")
+                }
+            }
+        }
+    }
+
     namespace = "com.ximanuki.swipedeck"
     compileSdk {
         version = release(36) {
@@ -26,6 +48,9 @@ android {
         targetSdk = 36
         versionCode = providers.gradleProperty("versionCode").orNull?.toIntOrNull()?.takeIf { it > 0 } ?: 7
         versionName = providers.gradleProperty("versionName").orNull?.takeIf { it.isNotBlank() } ?: "0.6.1"
+
+        buildConfigField("boolean", "SWIPEDECK_SELF_UPDATE", selfUpdate.toString())
+        buildConfigField("String", "SWIPEDECK_UPDATE_CERT_SHA256", escapeBuildConfigString(if (selfUpdate) updatePin else ""))
 
         val defaultUrl = providers.gradleProperty("swipedeckDefaultUrl").orNull?.trim().orEmpty()
         buildConfigField("String", "DEFAULT_SERVER_URL", escapeBuildConfigString(defaultUrl))
@@ -72,6 +97,7 @@ android {
 }
 
 dependencies {
+    if (selfUpdate) implementation("androidx.webkit:webkit:1.14.0")
     implementation(platform(libs.compose.bom))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
