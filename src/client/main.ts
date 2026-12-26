@@ -52,6 +52,7 @@ import { clarifyTarget, hasUnsavedClarify, initClarifySheet, openClarifyRecovere
 import { closeHold, holdTarget, initHoldSheet, openHold } from "./sheets/hold";
 import { initLexiconSheet, lexiconEntries, lexOp, loadLexicon, openLexicon } from "./sheets/lexicon";
 import { closeOriginal, initOriginalSheet, openOriginal, originalTarget } from "./sheets/original";
+import { cardsVisible, updateSettingsOpened } from "./android-update";
 import { closeSettings, initSettingsSheet, reconcileWebPush, syncSettingsUi, updateLiveConnectionStatus, webPushDelivering } from "./sheets/settings";
 import { reduced, reveal } from "./motion";
 import { commitMotion, enterCard, returningFrom, selectMotion, showProgress, touchOrigin } from "./choreography";
@@ -1002,6 +1003,7 @@ const settingsBackdrop = initSettingsSheet({
   lexCount: () => lexiconEntries().length || (state.current()?.layers.terms.length ?? 0),
   openLexicon,
   onSettingsOpen: () => {
+    updateSettingsOpened();
     railPrefsUi.render();
     notifyPrefsUi.render();
     agentTokensUi.render();
@@ -2568,6 +2570,7 @@ async function load(opts: { background?: boolean; polled?: boolean } = {}): Prom
       }
     }
     noticeReturnedCards(returned);
+    if (!document.body.dataset.ready) requestAnimationFrame(cardsVisible);
     document.body.dataset.ready = "1";
     document.body.dataset.mode = "live";
     deepLinks.loadSucceeded(deepLinkLoad);

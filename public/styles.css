@@ -23300,3 +23300,81 @@ html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet :is(#set
   border-radius: 0;
   corner-shape: round;
 }
+#openSettings[data-update] { position: relative; }
+#openSettings[data-update]::before {
+  content: "";
+  position: absolute;
+  display: block;
+  top: 6px;
+  right: 6px;
+  left: auto;
+  bottom: auto;
+  width: 7px;
+  height: 7px;
+  background: var(--ink-primary);
+  box-shadow: 0 0 0 2px var(--canvas);
+  border-radius: calc(4px * var(--corner-k));
+  pointer-events: none;
+}
+
+#settingsSheet #androidUpdate {
+  display: grid;
+  gap: 9px;
+  padding: 14px 2px 4px;
+  border-top: 1px solid var(--border);
+  color: var(--panel-ink);
+  font: 450 14px/1.55 var(--panel-type);
+  overflow-wrap: anywhere;
+  min-width: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+#androidUpdate p { margin: 0; white-space: pre-wrap; user-select: text; }
+#androidUpdate output { color: var(--panel-sub); font-variant-numeric: tabular-nums; }
+#androidUpdate[data-phase="failed"] output {
+  color: #ffaaa2;
+  background-color: var(--sheet-bg);
+  font-weight: 600;
+}
+html:is([data-surface="light"], [data-mode="light"]:not([data-surface])) #androidUpdate[data-phase="failed"] output {
+  color: #9f2028;
+}
+#androidUpdate progress {
+  --track: color-mix(in srgb, var(--panel-ink) 18%, var(--sheet-bg));
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 8px;
+  border: 0;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--track);
+}
+#androidUpdate progress::-webkit-progress-bar { background: var(--track); border-radius: inherit; }
+#androidUpdate progress::-webkit-progress-value { background: var(--panel-ink); border-radius: inherit; }
+#androidUpdate progress::-moz-progress-bar { background: var(--panel-ink); border-radius: inherit; }
+#androidUpdate > div { display: flex; gap: 8px; flex-wrap: wrap; }
+#settingsSheet #androidUpdate button {
+  min-height: 44px;
+  min-width: 44px;
+  flex: 1 0 auto;
+  max-width: 100%;
+  padding: 8px 12px;
+  background: transparent;
+  border: 1px solid var(--border-strong);
+  color: inherit;
+  border-radius: var(--panel-radius);
+  corner-shape: var(--corner-curve, round);
+  font: 600 13px/1.4 var(--panel-type);
+  -webkit-tap-highlight-color: transparent;
+  cursor: pointer;
+}
+#settingsSheet #androidUpdate button:first-child:not(:only-child) {
+  background: var(--panel-ink);
+  color: var(--sheet-bg);
+}
+#settingsSheet #androidUpdate button:active { opacity: .72; }
+#settingsSheet #androidUpdate button:focus-visible { outline: 2px solid var(--focus-ring); }
+html:is([data-design="eight"], [data-design="terminal"]) #openSettings[data-update]::before,
+html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet #androidUpdate :is(button, progress) {
+  border-radius: 0;
+}

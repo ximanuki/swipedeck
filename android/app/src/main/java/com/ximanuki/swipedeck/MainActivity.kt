@@ -80,6 +80,21 @@ class MainActivity : ComponentActivity() {
     private val destroyedWebViews = Collections.newSetFromMap(WeakHashMap<WebView, Boolean>())
 
     private var webView: WebView? = null
+    private var updateSession: UpdateSession? = null
+    private var connectionGeneration = 0L
+
+    private fun bindUpdates(view: WebView, server: String) {
+        val generation = ++connectionGeneration
+        updateSession?.close()
+        updateSession = UpdateDistribution.attach(this, view, server,
+            current = {
+                generation == connectionGeneration && webView === view && activeServerUrl == server &&
+                    !isDestroyed && !isFinishing && OriginGuard.isSameOrigin(view.url, server)
+            },
+            foreground = { inFront && !showSetup && !showQrScanner && offlineError == null },
+        )
+    }
+
     /** Notification tap waiting for the main frame to finish loading (survives offline Retry until delivered). */
     internal var pendingOpenTarget: OpenTarget.IntentOpen? = null
     private var activeServerUrl by mutableStateOf<String?>(null)
@@ -360,6 +375,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
 
+        UpdateDistribution.startup(applicationContext)
         recovery = OfflineRecovery(
             getSystemService(ConnectivityManager::class.java),
             recovered = { if (inFront) retryFailedPage() },
@@ -575,6 +591,7 @@ class MainActivity : ComponentActivity() {
                                         offlineError = null
                                         waitingForFrame = true
                                         SwipedeckWebView.resetMainFrameFailure(view)
+                                        bindUpdates(view, targetUrl)
                                         view.loadUrl(targetUrl)
                                     }
                                 },
@@ -755,6 +772,7 @@ class MainActivity : ComponentActivity() {
             // Load the base deck URL; pendingOpenTarget is delivered via __swipedeckOpen
             // once onMainFramePageFinished succeeds (retaining it across offline Retry).
             SwipedeckWebView.resetMainFrameFailure(created)
+            bindUpdates(created, targetUrl)
             created.loadUrl(targetUrl)
         }
     }
@@ -805,6 +823,7 @@ class MainActivity : ComponentActivity() {
         recoverIfNeeded(immediate = true)
         val recoveredPermission = SwipedeckNotifications.onAppForegrounded(applicationContext)
         webView?.onResume()
+        updateSession?.resume()
         refreshNotificationUiState()
         if (recoveredPermission && notificationsEnabled) {
             SwipedeckNotifications.syncBackgroundMonitoring(
@@ -985,6 +1004,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun releaseWebView(view: WebView) {
+        if (webView === view) {
+            connectionGeneration++
+            updateSession?.close()
+            updateSession = null
+        }
         pendingFileChooser.cancel(forOwner = view)
         if (::mediaBridge.isInitialized) {
             mediaBridge.cancelPendingForWebView(view)

@@ -55,6 +55,7 @@ import { parseInboxFields, parseInboxView, projectInboxAsk } from "./inbox-proje
 import { METRICS_WINDOWS, MetricsStore, type MetricsWindow } from "./metrics";
 import { conciseListText } from "../mcp/protocol";
 import { handleMcpHttp, isMcpPath } from "./mcp-http";
+import { androidRelease, isHttps } from "./android-release";
 import { acceptsGzip, gzip, gzipJson, StaticFiles } from "./compress";
 import { bunRunner, ORCA_TIMEOUT_MS, DispatchError, mapBounded, QUEUE_CONCURRENCY, OrcaAdapter, resolveOrcaBin, type AdapterOptions, type Runner } from "./orca-adapter";
 import { inboxGateInput, QuestionGate, QuestionGateError } from "./question-gate";
@@ -299,6 +300,7 @@ export interface AppOptions {
    */
   webPush?: WebPushOptions | null;
   publicDir?: string;
+  androidUpdateDir?: string | null;
   /** Overrides the advertised client bundle hash (tests); defaults to the built ASSET_VERSION. */
   assetVersion?: string;
   runner?: Runner;
@@ -637,6 +639,11 @@ export function createApp(opts: AppOptions = {}): App {
   const token = opts.token ?? mintToken();
   // Independent per-server random browser session cookie minted at startup for authenticated GET/HEAD attachment reads.
   const sessionCookieToken = mintToken();
+  const androidUpdateDir = opts.androidUpdateDir === undefined ? process.env.SWIPEDECK_ANDROID_UPDATE_DIR : opts.androidUpdateDir;
+  const androidDistribution = {
+    directory: androidUpdateDir?.trim() ? androidUpdateDir : null,
+    publicDir, publicOrigin, allowed, sessionCookieToken,
+  };
   /** Web Push enrollment origin: an allowlisted HTTPS origin, or http on a loopback host (secure context). */
   const isPushOrigin = (origin: string | null): boolean => {
     if (!origin || !isAllowedOrigin(origin, allowed)) return false;
@@ -1288,7 +1295,7 @@ export function createApp(opts: AppOptions = {}): App {
         "Content-Type": STATIC_TYPES[".html"]!,
         "Cache-Control": "no-store",
         "Content-Security-Policy": PAGE_CSP,
-        "Set-Cookie": `${SESSION_COOKIE_NAME}=${sessionCookieToken}; HttpOnly; SameSite=Strict; Path=/api/`,
+        "Set-Cookie": `${SESSION_COOKIE_NAME}=${sessionCookieToken}; HttpOnly; SameSite=Strict; Path=/api/${isHttps(req, publicOrigin) ? "; Secure" : ""}`,
         ...SECURITY_HEADERS,
       },
     });
@@ -2699,6 +2706,7 @@ export function createApp(opts: AppOptions = {}): App {
     // /api/inbox/* and /mcp are for programmatic agents: per-agent or legacy Bearer token.
     // Browser admin routes (/api/notify/settings, /api/agent-tokens*) enforce guardBrowserAdminRequest on every method.
     const reqPath = safePathname(req.url);
+    if (reqPath.startsWith("/api/android/")) return androidRelease(req, androidDistribution);
     let principal: InboxPrincipal | null = null;
     if (isInboxPath(reqPath) || isMcpPath(reqPath)) {
       const auth = guardInbox(req);
