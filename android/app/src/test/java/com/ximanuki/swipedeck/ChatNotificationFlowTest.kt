@@ -670,7 +670,8 @@ class ChatNotificationFlowTest {
         client.onReceivedError(deck, mainFrameRequest("$serverOrigin/"), null)
         client.onPageFinished(deck, "$serverOrigin/")
         shadowOf(Looper.getMainLooper()).idle()
-        assertNotNull("target must survive onReceivedError", activity.pendingOpenTarget)
+        client.onPageFinished(deck, "$serverOrigin/")
+        assertNotNull("target must survive duplicate finishes of an error document", activity.pendingOpenTarget)
         assertTrue("must not deliver on network error", openCalls().isEmpty())
 
         // 2) Real Chromium 5xx order: onReceivedHttpError(mainFrame=true, 502) -> onPageStarted -> onPageFinished.
@@ -685,6 +686,11 @@ class ChatNotificationFlowTest {
         assertNotNull("target must survive Chromium 5xx callback order", activity.pendingOpenTarget)
         assertTrue("must not deliver on HTTP 5xx error", openCalls().isEmpty())
 
+        val beforeRetry = deck.loadedUrls.size
+        activity.retryFailedPage()
+        activity.retryFailedPage()
+        assertEquals(beforeRetry + 1, deck.loadedUrls.size)
+        assertNotNull(activity.pendingOpenTarget)
         // 3) Retry succeeds -> delivers via __swipedeckOpen ONCE with trusted=true and never leaks tapToken.
         client.onPageStarted(deck, "$serverOrigin/", null)
         client.onPageFinished(deck, "$serverOrigin/")
@@ -1625,13 +1631,14 @@ class ChatNotificationFlowTest {
         assertTrue(deck.evaluatedScripts[1], deck.evaluatedScripts[1].contains("/?open=cards") && deck.evaluatedScripts[1].contains(",true)"))
         assertTrue("tapToken must never leak into scripts", deck.evaluatedScripts.none { it.contains(token) })
 
-        // 3) Older server without window.__swipedeckOpen falls back to reload() on warm tap.
+        // 3) A warm tap never discards the current page even without the open hook.
         deck.evalResult = "false"
         controller.newIntent(ovIntent)
         controller.newIntent(cardsIntent)
         shadowOf(Looper.getMainLooper()).idle()
-        assertEquals("older server warm taps fall back to reload()", 2, deck.reloadCount)
-        assertTrue("aggregate fallback uses reload(), not loadUrl()", deck.loadedUrls.isEmpty())
+        assertEquals(0, deck.reloadCount)
+        assertEquals(2, deck.evaluatedScripts.count { it.contains("__swipedeckRefresh") })
+        assertTrue(deck.loadedUrls.isEmpty())
 
         // 4) Untrusted external intents for aggregate targets execute neither __swipedeckOpen nor reload().
         val scriptsBefore = deck.evaluatedScripts.size
@@ -1648,6 +1655,45 @@ class ChatNotificationFlowTest {
         assertEquals("untrusted aggregate intent must not invoke __swipedeckOpen", scriptsBefore, deck.evaluatedScripts.size)
         assertEquals("untrusted aggregate intent must not invoke reload()", reloadsBefore, deck.reloadCount)
         assertTrue(deck.loadedUrls.isEmpty())
+    }
+
+    @Test
+    fun foregroundProbeRecoversOnceAndPreservesTheNotificationUntilPageSuccess() {
+        val requests = java.util.concurrent.atomic.AtomicInteger()
+        server.createContext("/api/health") { ex ->
+            requests.incrementAndGet()
+            val body = """{"ok":true}""".toByteArray()
+            ex.sendResponseHeaders(200, body.size.toLong())
+            ex.responseBody.use { it.write(body) }
+        }
+        ServerConfigStore(app).saveUrl(url)
+        val controller = Robolectric.buildActivity(MainActivity::class.java, tapIntent("chat:My Bot:$chA")).setup()
+        shadowOf(Looper.getMainLooper()).idle()
+        controller.pause()
+        val activity = controller.get()
+        lateinit var deck: TrackingWebView
+        activity.createDeckWebView(app, url) { TrackingWebView(it).also { view -> deck = view } }
+        val client = deck.webViewClient
+        client.onPageStarted(deck, "$url/", null)
+        client.onReceivedError(deck, mainFrameRequest("$url/"), null)
+        client.onPageFinished(deck, "$url/")
+        assertEquals(0, requests.get())
+        controller.resume()
+        val main = shadowOf(Looper.getMainLooper())
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (deck.loadedUrls.size < 2 && System.nanoTime() < deadline) {
+            Thread.sleep(10)
+            main.idle()
+        }
+        assertEquals(1, requests.get())
+        assertEquals(listOf(url, url), deck.loadedUrls)
+        assertNotNull(activity.pendingOpenTarget)
+        client.onPageStarted(deck, "$url/", null)
+        client.onPageFinished(deck, "$url/")
+        main.idle()
+        assertNull(activity.pendingOpenTarget)
+        assertEquals(1, deck.evaluatedScripts.count { it.contains("__swipedeckOpen") })
+        controller.pause().stop().destroy()
     }
 
     @Test

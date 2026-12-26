@@ -3,6 +3,8 @@
 // Feature modules: api, i18n, sse, speech, media-card, rail, drag-ui, confirm, pointer, toast, banner,
 // sheets/{settings,lexicon,clarify,history,hold,original}.
 
+import { hasUnsavedInput as inputAtRisk } from "./unsaved-input";
+import { installOverlayBack, overlays } from "./overlay-stack";
 import type { AnswerPick, Card, ClarifyPayload, CommentPayload, DecisionPayload, Direction, MediaAsset, SummaryActiveWork, SummaryResponse } from "../shared/types";
 import { NOTE_MAX } from "../shared/types";
 import { annotateTerms } from "../shared/clarify";
@@ -41,10 +43,10 @@ import { GestureTracker, type EdgeAvailability } from "./gestures";
 import { applyI18n, getLocale, t } from "./i18n";
 import { bindCardDelegates, bindDeckButtons, bindLifecycle, bindSfxWarmup, bindViewportSync, celebrateClear, createCountdownTicker, createLiveSync, stampForChoice, updateAppBadge } from "./live-runtime";
 import { stopInlineAudio as stopInlineAudioIn, toggleInlineAudio } from "./media-card";
-import { bindDownloadLinks } from "./media-jobs";
+import { bindDownloadLinks, mediaWorkPending } from "./media-jobs";
 import { attachDragScroll, bindPointer, SCROLL_EDGE_EPS, type PointerInfo } from "./pointer";
-import { initSheets, hideSheet, onSheetHidden, sheetOpen } from "./sheets/base";
-import { clarifyTarget, closeClarifySheet, initClarifySheet, openClarifyRecovered, refreshClarifyTarget } from "./sheets/clarify";
+import { initSheets, onSheetHidden, sheetOpen } from "./sheets/base";
+import { clarifyTarget, initClarifySheet, openClarifyRecovered, refreshClarifyTarget } from "./sheets/clarify";
 import { closeHold, holdTarget, initHoldSheet, openHold } from "./sheets/hold";
 import { initLexiconSheet, lexiconEntries, lexOp, loadLexicon, openLexicon } from "./sheets/lexicon";
 import { closeOriginal, initOriginalSheet, openOriginal, originalTarget } from "./sheets/original";
@@ -61,7 +63,7 @@ import { initReader } from "./reader";
 import { bindSheetPull, initEvidence } from "./sheets/mobile";
 import { initNavigator } from "./navigator";
 import { showLatestReceipt } from "./codex-receipt";
-import { closeHistoryTextPreview, initHistorySheet, openAgentHistoryDetail, openHistory, updateHistoryReceipts } from "./sheets/history";
+import { initHistorySheet, openAgentHistoryDetail, openHistory, updateHistoryReceipts } from "./sheets/history";
 import { latestUnreadChannelForAgent } from "../shared/chat-unread";
 import {
   DOCK_CHAT_RECENT_STORAGE_KEY,
@@ -169,27 +171,24 @@ function reloadSafe(): boolean {
   // An early SSE handshake can precede the first load event. Wait until
   // the initial document and queue are settled before consuming the marker.
   if (document.readyState !== "complete" || busy || pointerPressed || loading) return false;
-  if (document.querySelector("dialog[open]") || conversations.hasUnsent()) return false;
-  if (sheetOpen() || railPinMenuOpen() || drawer.isOpen || fs.isOpen || navigation.isOpen()) return false;
-  // Inside the undo window, being sent, or being verified after a lost response (never reload then).
-  if (undoQ.activeCount() > 0 || deferredRejections.length > 0) return false;
-  for (const [id, ui] of uiByCard) {
-    // selectedOptionFor also records an automatic first choice. Only a
-    // different selection on a queued ask is input that a reload would lose.
-    const card = state.byId(id);
-    if (card && ui.selected.some((pick, step) =>
-      !!pick && !samePick(pick, listStepOptions(card, step)[0]?.pick))) return false;
-    if (ui.draftNote?.trim() || ui.draftChips?.length || ui.note.trim()) return false;
-    // Unsent multi-question progress: picked answers (incl. per-question comment answers) and drafts.
-    if (
-      ui.picks.some((p) => !!p) ||
-      ui.answerDrafts?.some((d) => !!d?.note?.trim() || !!d?.draftNote?.trim()) ||
-      ui.answerAttachments?.some((a) => !!a?.length)
-    ) return false;
-    // Unsent multi-select checks are owner input too (multi mode alone, with nothing checked, is not).
-    if (ui.checked?.some((c) => !!c?.length)) return false;
-  }
-  return true;
+  return !overlays.hasLayer() && !hasUnsavedInput();
+}
+
+function hasUnsavedInput(): boolean {
+  return inputAtRisk({
+    drawer: drawer.hasUnsavedInput(),
+    chat: conversations.hasUnsent(),
+    clarify: clarifyTarget() ? ($("clarifyNote") as HTMLTextAreaElement).value : "",
+    pending: undoQ.activeCount() > 0 || deferredRejections.length > 0,
+    saving: mediaWorkPending(),
+    cards: uiByCard,
+    changedSelection(id, ui) {
+      // An automatically highlighted first choice is not user input.
+      const card = state.byId(id);
+      return !!card && ui.selected.some((pick, step) =>
+        !!pick && !samePick(pick, listStepOptions(card, step)[0]?.pick));
+    },
+  });
 }
 
 /** Reloads a stale PWA bundle once per server version, deferred until reloadSafe(). */
@@ -571,7 +570,15 @@ const undoQ = new UndoQueue<Pending>({
       }
       if (p.body.requestId) unsentJournal.remove(p.body.requestId);
       state.restore(p.entry);
-      showMessage(t("send.failed", { err: (e as Error).message }), "error");
+      if (e instanceof ApiError && ["unknown_attachment", "bad_attachments"].includes(e.code ?? "") && p.draft) {
+        const ui = uiOf(p.entry.card);
+        ui.draftNote = p.draft.text;
+        ui.draftChips = p.draft.chips.slice();
+        drawer.restoreRejected(p.target, p.draft.attachments ?? []);
+        showMessage(t("drawer.reselect"), "error");
+      } else {
+        showMessage(t("send.failed", { err: (e as Error).message }), "error");
+      }
       render();
       throw e;
     }
@@ -817,7 +824,7 @@ const drawer = new VoiceDrawer(
   (s) =>
     drawer.mode === "answer"
       ? submitAnswerComment(drawer.target, mergeNote(s.chips, s.text), s.attachmentIds, s.attachments)
-      : submitComment(drawer.target, s.text, s.chips, s.attachmentIds),
+      : submitComment(drawer.target, s.text, s.chips, s.attachments),
   () => {},
   (noteText) => {
     // The memo belongs to the snapshotted card, never to whatever card is in view now.
@@ -1001,7 +1008,7 @@ const settingsBackdrop = initSettingsSheet({
     agentTokensUi.clearSecret();
   },
 });
-const historyBackdrop = initHistorySheet({
+initHistorySheet({
   openMedia: openChatMedia,
   getFilterBot: () => state.filterBot,
 });
@@ -1276,7 +1283,7 @@ for (const breakpoint of [shortScreen, widePhone]) breakpoint.addEventListener("
   });
 });
 const holdBackdrop = initHoldSheet({ fx, noteOf: (card) => uiOf(card).note, deliver });
-const lexBackdrop = initLexiconSheet({
+initLexiconSheet({
   onChange: (entries) => {
     const current = state.current();
     const before = JSON.stringify(current?.layers.terms);
@@ -1288,7 +1295,7 @@ const lexBackdrop = initLexiconSheet({
   },
   onOp: () => fx.lockTick(),
 });
-const clarifyBackdrop = initClarifySheet({
+initClarifySheet({
   current: () => state.current(),
   status: statusOf,
   isBusy: () => busy,
@@ -1652,7 +1659,8 @@ function deliver(card: Card, picks: AnswerPick[], dir: Direction, inFs: boolean,
  * Sends the drawer's comment to its snapshotted target only. Returns false (drawer stays open, draft
  * intact, inline notice shown) when that card left the queue or now carries a different ask.
  */
-function submitComment(target: TargetSnapshot | null, text: string, chips: string[], attachmentIds: string[] = []): boolean {
+function submitComment(target: TargetSnapshot | null, text: string, chips: string[], attachments: ChatAttachment[] = []): boolean {
+  const attachmentIds = attachments.map((item) => item.id);
   if (!target) return false;
   const status = statusOf(target);
   if (status !== "live") {
@@ -1686,7 +1694,7 @@ function submitComment(target: TargetSnapshot | null, text: string, chips: strin
     body,
     entry,
     target,
-    draft: { text, chips },
+    draft: { text, chips, attachments },
     label: t("main.commentPending", { bot: target.bot, n: target.itemNumber }),
   }, { delayMs: deadlineUndoWindow(entry.card) });
   {
@@ -2056,21 +2064,11 @@ $("refreshQueue").addEventListener("click", () => {
 document.getElementById("headerSnoozePill")?.addEventListener("click", () => restoreAllSnoozed());
 document.getElementById("queueZeroSnoozePill")?.addEventListener("click", () => restoreAllSnoozed());
 
+Object.defineProperty(window, "__swipedeckHasUnsavedInput", { value: hasUnsavedInput });
+installOverlayBack();
 bindDeckKeys({
   sheetOpen: () => sheetOpen() || railPinMenuOpen() || navigation.isOpen(),
-  closeTopSheet: () => {
-    if (railPinMenuOpen()) return closeRailPinMenu();
-    if (navigation.isOpen()) return navigation.close();
-    if (evidence.active) evidence.close();
-    else if (!holdBackdrop.hidden) closeHold();
-    else if (!clarifyBackdrop.hidden) closeClarifySheet();
-    else if (!lexBackdrop.hidden) hideSheet(lexBackdrop);
-    else if (!historyBackdrop.hidden) {
-      if (!closeHistoryTextPreview()) hideSheet(historyBackdrop);
-    }
-    else if (!settingsBackdrop.hidden) closeSettings();
-    else if (!origBackdrop.hidden) closeOriginal();
-  },
+  closeTopSheet: () => { overlays.back(); },
   drawer,
   fs,
   fx,
@@ -2150,9 +2148,6 @@ function toggleMultiRow(idx: number): void {
   fx.lockTick();
   render();
 }
-
-(window as Window & { __swipedeckAndroidCanClose?: () => boolean }).__swipedeckAndroidCanClose = () =>
-  !!document.querySelector("dialog[open]") || sheetOpen() || railPinMenuOpen() || drawer.isOpen || fs.isOpen || navigation.isOpen();
 
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") {
@@ -2365,14 +2360,17 @@ function stopLivenessTicker(): void {
   livenessTicker = null;
 }
 
+function refreshDeck(): void {
+  liveSync.schedule(0);
+  void chatUnread.refresh({ sync: false });
+}
+Object.defineProperty(window, "__swipedeckRefresh", { value: refreshDeck });
+
 bindLifecycle({
   onPageHide: () => { stopLivenessTicker(); fx.silenceVoice(); void undoQ.flushAll(); },
   onOpenPath: (path) => void deepLinks.open(path),
   // The page's own arrival rules (sound, blink) run on the refreshed queue and unread summary.
-  onArrival: () => {
-    liveSync.schedule(0);
-    void chatUnread.refresh({ sync: false });
-  },
+  onArrival: refreshDeck,
   onOpenInbox: () => {
     // Leave editors, pending confirmations and drafts on their current target.
     // A notification carries no action and no trusted card or bot identity.

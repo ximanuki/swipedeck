@@ -1,6 +1,7 @@
 // Bot rail pinning UI: long-press (500ms, 10px move cancel) / right-click / keyboard menu on rail
 // bots and pin glyph helper. DOM is built with createElement / textContent only.
 
+import { overlays } from "./overlay-stack";
 import { t } from "./i18n";
 import { icon } from "./icons";
 
@@ -82,6 +83,7 @@ export function closeRailPinMenu(returnFocus = true, pinChanged = false): void {
   const els = menuEls;
   if (!els) return;
   menuEls = null;
+  overlays.remove(els.card);
   if (els.hostDialog) {
     els.hostDialog.removeEventListener("close", onHostDialogClose);
     els.hostDialog.removeEventListener("cancel", onHostDialogCancel);
@@ -236,6 +238,7 @@ export function openRailPinMenu(btn: HTMLElement, bot: string, hooks: RailPinMen
   card.style.transformOrigin = `${Math.round(localLeft + r.width / 2 - left)}px ${top >= belowTop ? -8 : ch + 8}px`;
 
   menuEls = { scrim, spot, card, restore: btn, hostDialog };
+  overlays.open(card, () => closeRailPinMenu());
   if (hostDialog) {
     hostDialog.addEventListener("close", onHostDialogClose);
     hostDialog.addEventListener("cancel", onHostDialogCancel);

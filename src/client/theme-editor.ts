@@ -1,5 +1,6 @@
 // Local appearance store. Only raster files and validated theme values are
 // accepted. No original filename, URL, image bytes or color is sent to the server.
+import { showDialog } from "./overlay-stack";
 import { contrastRatio, parseStrictHex } from "../shared/color-engine";
 import { pickerAccept } from "./android-app";
 import { bindBackdropDismiss, markBackdropOpened } from "./backdrop";
@@ -564,7 +565,7 @@ export function initThemeEditor(fx: Fx): void {
     pane.querySelectorAll("details").forEach((d) => { d.open = false; });
     resetTake();
     choosePanel(source.dataset.studio ?? "visual");
-    dialog.showModal();
+    showDialog(dialog);
     playSheet(dialog);
     markBackdropOpened(dialog);
   }

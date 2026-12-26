@@ -1,3 +1,4 @@
+import { showDialog } from "./overlay-stack";
 import { bindBackdropDismiss, markBackdropOpened } from "./backdrop";
 import { playSheet } from "./choreography";
 import { $ } from "./dom";
@@ -77,7 +78,7 @@ export function bindGuide(fx: Pick<Fx, "lockTick" | "sheetOpen">, blocked: () =>
     if (dialog.open) return;
     applyI18n(dialog);
     show();
-    dialog.showModal();
+    showDialog(dialog);
     markBackdropOpened(dialog);
     dialog.querySelector(".guide-body")!.scrollTop = 0;
     playSheet(dialog);

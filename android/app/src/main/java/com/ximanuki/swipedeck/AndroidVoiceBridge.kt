@@ -47,6 +47,7 @@ class AndroidVoiceBridge(
     private val onThemeModeChanged: (isDark: Boolean) -> Unit,
     private val onOpenSettings: () -> Unit = {},
     private val mainHandler: Handler = Handler(Looper.getMainLooper()),
+    private val onOverlayChanged: (Boolean) -> Unit = {},
     private val notificationSettings: NotificationSettingsHost = NotificationSettingsHost.None,
 ) {
 
@@ -95,6 +96,11 @@ class AndroidVoiceBridge(
         runIfSameOrigin {
             onThemeModeChanged(isDark)
         }
+    }
+
+    @JavascriptInterface
+    fun setOverlayOpen(open: Boolean) {
+        runIfSameOrigin { onOverlayChanged(open) }
     }
 
     @JavascriptInterface

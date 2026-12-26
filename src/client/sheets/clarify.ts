@@ -337,7 +337,7 @@ function addTypedTerm(): void {
 
 export function initClarifySheet(d: ClarifyDeps): HTMLElement {
   deps = d;
-  clarifyBackdrop = registerSheet($("clarifyBackdrop"));
+  clarifyBackdrop = registerSheet($("clarifyBackdrop"), "modal", closeClarifySheet);
   $("openClarify").addEventListener("click", () => openClarify());
   clarifySpeech = new SpeechController({
     btn: $("clarifyVoiceBtn") as HTMLButtonElement,

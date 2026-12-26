@@ -88,6 +88,11 @@ class OutOfSightTest {
     private fun answer(id: String, status: String, detail: String) =
         "window.__swipedeckMediaCallback?.(\"$id\",\"$status\",\"$detail\")"
 
+    private fun assertLightweightRefresh() {
+        assertEquals(0, page.reloadInvocations)
+        assertEquals("window.__swipedeckRefresh?.()", page.lastEvaluatedJavascript)
+    }
+
     private fun nextSheet(): Intent? {
         var started = shadowOf(screen.get()).nextStartedActivity
         while (started != null && started.action != Intent.ACTION_CHOOSER) started = shadowOf(screen.get()).nextStartedActivity
@@ -156,12 +161,13 @@ class OutOfSightTest {
         screen.pause()
         tapTheNotification()
         screen.resume()
+        assertTrue(page.lastEvaluatedJavascript?.contains("__swipedeckRefresh") != true)
         assertEquals("a save that waits for its picker", 0, page.reloadInvocations)
 
         bridge.onCreateDocumentResult(Activity.RESULT_CANCELED, null)
         idle()
         tapTheNotification()
-        assertEquals("answered and seen", 1, page.reloadInvocations)
+        assertLightweightRefresh()
     }
 
     @Test
@@ -177,22 +183,23 @@ class OutOfSightTest {
         tapTheNotification()
         screen.resume()
         idle()
+        assertTrue(page.lastEvaluatedJavascript?.contains("__swipedeckRefresh") != true)
         assertEquals("the page has not been shown since the result", 0, page.reloadInvocations)
 
         leave()
         screen.start()
         tapTheNotification()
         screen.resume()
-        assertEquals("seen by now", 1, page.reloadInvocations)
+        assertLightweightRefresh()
     }
 
     @Test
-    fun theNotificationReloadsThePageWhenNothingIsUnderWay() {
+    fun theNotificationRefreshesInPlaceWhenNothingIsUnderWay() {
         leave()
         screen.start()
         tapTheNotification()
         screen.resume()
-        assertEquals(1, page.reloadInvocations)
+        assertLightweightRefresh()
     }
 
     @Test
@@ -205,7 +212,7 @@ class OutOfSightTest {
         screen.start()
         tapTheNotification()
         screen.resume()
-        assertEquals(1, page.reloadInvocations)
+        assertLightweightRefresh()
     }
 
     @Test

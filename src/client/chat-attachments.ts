@@ -2,6 +2,7 @@
 // pre-send thumbnail/chip staging strip, message bubble rendering, fullscreen viewer
 // handoff (images + PDF), and XSS-safe plain-text preview modal.
 
+import { overlays } from "./overlay-stack";
 import {
   CHAT_ATTACH_ACCEPT,
   CHAT_ATTACH_FORBIDDEN_MIMES,
@@ -311,6 +312,7 @@ export class PlainTextPreviewController {
     this.els.downloadEl.textContent = t("chat.attachDownload");
     this.els.downloadEl.setAttribute("download", att.name);
 
+    overlays.open(this.els.previewEl, () => this.close(), () => this.isOpen);
     const demoText = this.els.getDemoText?.(att.id);
     if (demoText !== undefined) {
       const blob = new Blob([demoText], { type: "text/plain;charset=utf-8" });
@@ -360,6 +362,7 @@ export class PlainTextPreviewController {
     ++this.seq;
     this.resetCardStyle();
     this.els.previewEl.hidden = true;
+    overlays.remove(this.els.previewEl);
     delete this.els.bodyEl.dataset.previewState;
     this.els.bodyEl.textContent = "";
     this.els.bodyEl.scrollTop = 0;

@@ -11,7 +11,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import com.ximanuki.swipedeck.LoadFailure
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -38,20 +41,39 @@ import androidx.compose.ui.unit.sp
 @Composable
 fun OfflineOverlay(
     serverUrl: String,
-    errorDetail: String,
+    failure: LoadFailure,
+    japanese: Boolean,
     onRetry: () -> Unit,
     onChangeUrl: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalSmokedSlate.current
+    val (headline, action) = when (failure) {
+        LoadFailure.NETWORK -> if (japanese) "サーバーに接続できません" to
+            "ネット接続と Tailscale を確認してください。接続が戻ると自動で開きます。"
+        else "Can’t reach the server" to "Check your connection and Tailscale. The deck will open when the server is reachable."
+        LoadFailure.SERVER -> if (japanese) "サーバーが応答できません" to
+            "サーバーが起動しているか確認してください。自動で再試行します。"
+        else "Server temporarily unavailable" to "Check that the server is running. We’ll retry automatically."
+        LoadFailure.AUTH -> if (japanese) "アクセスが拒否されました" to
+            "接続先とアクセス権を確認してから、もう一度お試しください。"
+        else "Access denied" to "Check the server address and your access permissions before retrying."
+        LoadFailure.CERTIFICATE -> if (japanese) "安全な接続を確認できません" to
+            "端末の日時とサーバーの証明書を確認してください。"
+        else "Can’t verify this connection" to "Check the device clock and the server certificate."
+        LoadFailure.ADDRESS -> if (japanese) "接続先を確認してください" to
+            "接続先を変更して、正しいサーバーのアドレスを入力してください。"
+        else "Check the server address" to "Choose Change URL and enter the address of your SwipeDuck server."
+    }
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(palette.canvas)
             .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(horizontal = 20.dp, vertical = 20.dp)
-            .testTag("offline-overlay"),
+            .testTag("offline-overlay")
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
         contentAlignment = Alignment.Center,
     ) {
         Surface(
@@ -86,7 +108,7 @@ fun OfflineOverlay(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = "OFFLINE",
+                            text = "SwipeDuck",
                             color = palette.inkPrimary,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -97,13 +119,13 @@ fun OfflineOverlay(
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "サーバーに接続できません",
+                        text = headline,
                         color = palette.inkPrimary,
                         fontSize = 19.sp,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = errorDetail.ifBlank { "ネットワーク接続と SWIPEDECK サーバーの起動状態を確認してください。" },
+                        text = action,
                         color = palette.inkSecondary,
                         fontSize = 13.sp,
                         lineHeight = 19.sp,
@@ -138,11 +160,11 @@ fun OfflineOverlay(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(50.dp)
+                            .heightIn(min = 50.dp)
                             .testTag("offline-retry-btn"),
                     ) {
                         Text(
-                            text = "再読み込み (Retry)",
+                            text = if (japanese) "再読み込み" else "Retry",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
@@ -157,11 +179,11 @@ fun OfflineOverlay(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(46.dp)
+                            .heightIn(min = 46.dp)
                             .testTag("offline-change-url-btn"),
                     ) {
                         Text(
-                            text = "接続先を変更 (Change URL)",
+                            text = if (japanese) "接続先を変更" else "Change URL",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Medium,
                         )

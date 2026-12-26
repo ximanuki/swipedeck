@@ -1,3 +1,4 @@
+import { showDialog } from "./overlay-stack";
 import {
   CHAT_TEXT_MAX,
   nextPollDelayMs,
@@ -378,7 +379,7 @@ export function initAgentDialog(d: DialogOptions) {
     if (!origin || dialog.open) return false;
     dialog.dataset.resuming = "1";
     markBackdropOpened(dialog);
-    dialog.showModal();
+    showDialog(dialog);
     delete dialog.dataset.resuming;
     if (data) {
       // A poll that landed meanwhile drew the composer for a closed chat: "+" off, destination hidden (#567).
@@ -1527,7 +1528,7 @@ export function initAgentDialog(d: DialogOptions) {
     feedSwipe.reset();
     syncHistoryChrome();
     markBackdropOpened(dialog);
-    dialog.showModal();
+    showDialog(dialog);
     d.sound();
     syncCount();
     adjustHeight();
@@ -1792,5 +1793,5 @@ export function initAgentDialog(d: DialogOptions) {
   const close = () => {
     if (dialog.open) dialog.close();
   };
-  return {open, close, isBusy, syncCount, syncUnread, viewingChannel, hasUnsent: () => !!(drafts.size || uncertain.size || optimistic.hasAnyUnsent() || attachments.hasAnyStaged())};
+  return {open, close, isBusy, syncCount, syncUnread, viewingChannel, hasUnsent: () => !!(draft.value.trim() || [...drafts.values()].some((text) => text.trim()) || uncertain.size || optimistic.hasAnyUnsent() || attachments.hasAnyStaged())};
 }

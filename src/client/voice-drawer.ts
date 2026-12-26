@@ -2,6 +2,8 @@
 // through the shared SpeechController (language follows the UI locale). Per-card unsaved drafts
 // survive close / backdrop tap and are cleared only by submit, memo save or 消す.
 
+import { DraftAttachments, invalidAttachments, releaseItems, type AttachmentDraft } from "./draft-attachments";
+import { hideLayer, showLayer } from "./overlay-stack";
 import { CHAT_ATTACH_ACCEPT, CHAT_ATTACH_MAX_COUNT, isRasterImageAttachment, type ChatAttachment } from "../shared/agent-chat";
 import type { Card } from "../shared/types";
 import { pickerAccept } from "./android-app";
@@ -139,8 +141,15 @@ export class VoiceDrawer {
   private status: TargetStatus = "live";
   private answerMode: DrawerAnswerMode | null = null;
   private staleSink: DrawerCardState | null = null;
-  private staged: StagedAttachment[] = [];
-  private attachGen = 0;
+  private readonly drafts = new DraftAttachments();
+  private draft: AttachmentDraft = { items: [] };
+  private get staged(): StagedAttachment[] { return this.draft.items; }
+  private generation = 0;
+
+  hasUnsavedInput(): boolean {
+    return this.drafts.hasStaged() || !!(this.isOpen &&
+      (this.els.input.value.trim() || this.selected.size || this.staged.length || this.submitting));
+  }
   private dragDepth = 0;
   private submitting = false;
   /** Called whenever the drawer hides (close, send, memo save, 消す). */
@@ -363,11 +372,9 @@ export class VoiceDrawer {
   }
 
   private clearAttachments(): void {
-    this.attachGen++;
-    for (const item of this.staged) {
-      if (item.objectUrl) URL.revokeObjectURL(item.objectUrl);
-    }
-    this.staged = [];
+    this.generation++;
+    releaseItems(this.staged);
+    this.draft = { items: [] };
     this.clearDragState();
     this.setAttachStatus("");
     this.renderAttachments();
@@ -411,8 +418,9 @@ export class VoiceDrawer {
 
   async addFiles(files: readonly File[]): Promise<void> {
     if (!this.canAttach()) return;
-    const gen = this.attachGen;
+    const draft = this.draft;
     this.setAttachStatus("");
+    draft.reselect = false;
 
     for (const rawFile of files) {
       if (this.staged.length >= CHAT_ATTACH_MAX_COUNT) {
@@ -453,15 +461,8 @@ export class VoiceDrawer {
 
       void uploadAttachment(checked.file, "/api/comment/attachment")
         .then((uploaded) => {
-          if (gen !== this.attachGen) {
-            if (objectUrl) URL.revokeObjectURL(objectUrl);
-            return;
-          }
-          const slot = this.staged.find((s) => s.localId === localId);
-          if (!slot) {
-            if (objectUrl) URL.revokeObjectURL(objectUrl);
-            return;
-          }
+          const slot = draft.items.find((s) => s.localId === localId);
+          if (!slot) return;
           slot.attachment = uploaded;
           slot.name = uploaded.name;
           slot.size = uploaded.size;
@@ -469,12 +470,16 @@ export class VoiceDrawer {
           if (!slot.previewUrl && isRasterImageAttachment(uploaded)) {
             slot.previewUrl = uploaded.url ?? `/api/comment/attachment/${uploaded.id}`;
           }
+          if (draft !== this.draft) return;
           this.renderAttachments();
           this.refreshSend();
         })
         .catch((err) => {
-          if (gen !== this.attachGen) {
+          if (!draft.items.includes(entry)) return;
+          if (draft !== this.draft) {
+            draft.items.splice(draft.items.indexOf(entry), 1);
             if (objectUrl) URL.revokeObjectURL(objectUrl);
+            draft.reselect = true;
             return;
           }
           this.removeAttachment(localId);
@@ -720,6 +725,7 @@ export class VoiceDrawer {
    * (draftNote / draftChips) wins over the saved memo.
    */
   open(card: Card | TargetSnapshot | undefined, state: DrawerCardState | string = "", opts: DrawerOpenOptions = {}): void {
+    if (this.isOpen) this.close();
     this.snap = !card ? null : "cardId" in card ? card : snapshotOf(card);
     this.status = "live";
     this.submitting = false;
@@ -732,16 +738,10 @@ export class VoiceDrawer {
     this.clearAttachments();
     const st: DrawerCardState = typeof state === "string" ? { note: state } : state;
     this.cardState = typeof state === "string" ? null : state;
-    if (st.attachments?.length) {
-      this.staged = st.attachments.slice(0, CHAT_ATTACH_MAX_COUNT).map((att) => ({
-        localId: newRequestId(),
-        name: att.name,
-        size: att.size,
-        kind: att.kind,
-        status: "ready" as const,
-        attachment: { ...att },
-        previewUrl: isRasterImageAttachment(att) ? (att.url ?? `/api/comment/attachment/${att.id}`) : undefined,
-      }));
+    const restored = this.snap && this.drafts.take(this.snap, this.mode);
+    if (restored) this.draft = restored;
+    else if (st.attachments?.length) {
+      this.draft.items = this.savedItems(st.attachments);
     }
     const valid = this.allLabels();
     this.selected = new Set((st.draftChips ?? []).filter((c) => valid.includes(c)));
@@ -753,6 +753,9 @@ export class VoiceDrawer {
     this.speech.refreshIdle();
     const wasHidden = this.els.backdrop.hidden;
     this.els.backdrop.hidden = false;
+    showLayer(this.els.backdrop, () => this.close());
+    if (this.draft.reselect) this.setAttachStatus(t("drawer.reselect"));
+    if (this.staged.length) void this.checkAttachments();
     markBackdropOpened(this.els.backdrop);
     if (wasHidden) this.onOpen?.();
     document.body.classList.add("sheet-open");
@@ -768,6 +771,7 @@ export class VoiceDrawer {
   private hide(): void {
     this.speech.stop();
     this.els.backdrop.hidden = true;
+    hideLayer(this.els.backdrop);
     document.body.classList.remove("sheet-open");
     this.onComposing?.(false);
     this.onHidden?.();
@@ -801,8 +805,13 @@ export class VoiceDrawer {
     this.saveNote();
   }
 
-  /** Closes without sending; keeps what was typed / picked as this card's draft and clears staged attachments. */
+  /** Detach the live upload list before hiding. Callbacks only paint their own draft. */
   close(): void {
+    if (!this.isOpen) return;
+    if (this.snap && (this.staged.length || this.draft.reselect || this.cardState?.attachments?.length)) {
+      this.drafts.keep(this.snap, this.mode, this.draft);
+      this.draft = { items: [] };
+    }
     this.clearAttachments();
     this.submitting = false;
     if (this.answerMode && this.status !== "live" && this.staleSink) {
@@ -855,8 +864,52 @@ export class VoiceDrawer {
     }
   }
 
-  private submit(): void {
-    if (this.submitting) return;
+  private savedItems(attachments: ChatAttachment[]): StagedAttachment[] {
+    return attachments.slice(0, CHAT_ATTACH_MAX_COUNT).map((att) => ({
+      localId: newRequestId(),
+      name: att.name,
+      size: att.size,
+      kind: att.kind,
+      status: "ready" as const,
+      attachment: { ...att },
+      previewUrl: isRasterImageAttachment(att) ? (att.url ?? `/api/comment/attachment/${att.id}`) : undefined,
+    }));
+  }
+
+  /** A token may expire during the undo window. Check each reference when the owner reopens. */
+  restoreRejected(target: TargetSnapshot, attachments: ChatAttachment[]): void {
+    this.drafts.keep(target, "comment", { items: this.savedItems(attachments), reselect: true });
+  }
+
+  private async checkAttachments(): Promise<boolean> {
+    const generation = this.generation;
+    const invalid = await invalidAttachments(this.staged);
+    if (generation !== this.generation || !this.isOpen) return false;
+    if (!invalid.length) return true;
+    for (const item of invalid) this.removeAttachment(item.localId);
+    this.draft.reselect = true;
+    this.setAttachStatus(t("drawer.reselect"));
+    return false;
+  }
+
+  private async submit(): Promise<void> {
+    if (this.submitting || !this.isOpen || this.isUploadingAttachments()) return;
+    // Existing answer metadata is already part of a saved pick. Keep that edit path synchronous.
+    if (this.staged.some((item) => !this.cardState?.attachments?.some((a) => a.id === item.attachment?.id))) {
+      const generation = this.generation;
+      const items = this.staged.slice();
+      const typed = this.els.input.value;
+      const selected = this.selectedChips();
+      this.submitting = true;
+      this.refreshSend();
+      const valid = await this.checkAttachments();
+      if (generation !== this.generation) return;
+      this.submitting = false;
+      this.refreshSend();
+      if (!valid || items.some((item) => !this.staged.includes(item))) return;
+      if (typed !== this.els.input.value || selected.length !== this.selected.size ||
+          selected.some((chip) => !this.selected.has(chip))) return;
+    }
     const text = this.els.input.value.trim();
     const chips = this.selectedChips();
     const attachments = this.readyAttachments();

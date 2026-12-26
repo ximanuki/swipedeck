@@ -2,6 +2,7 @@
 // Strictly DOM textContent only (zero innerHTML), valid actions only per status, and 300ms/500ms
 // loading discipline to avoid spinner flicker.
 
+import { showDialog } from "./overlay-stack";
 import type { Card, HistoryResponse, OutcomeResponse } from "../shared/types";
 import { avatarImg, resolveAgentDisplayName } from "./avatars";
 import { bindBackdropDismiss, markBackdropOpened } from "./backdrop";
@@ -496,7 +497,7 @@ export function initRecoveryUi(deps: RecoveryUiDeps): RecoveryUiController {
   function openDialog(): void {
     if (dialog.open || deps.blocked() || items.length === 0) return;
     dismissRecoveryBannerIfShowing();
-    dialog.showModal();
+    showDialog(dialog);
     markBackdropOpened(dialog);
     renderDialog();
   }

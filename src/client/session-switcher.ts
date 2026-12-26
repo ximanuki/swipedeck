@@ -1,6 +1,7 @@
 // Option 1 + Destination Bar conversation switcher for #agentDialog.
 // Strictly DOM-only (createElement / textContent / bundled Lucide icons — zero innerHTML).
 
+import { overlays, showDialog } from "./overlay-stack";
 import type { ChatChannel } from "../shared/agent-chat";
 import type { ChatUnreadSummary } from "../shared/chat-unread";
 import { resolveAgentDisplayName } from "./avatars";
@@ -179,6 +180,7 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
       popDim = null;
     }
     if (popCard) {
+      overlays.remove(popCard);
       popCard.remove();
       popCard = null;
     }
@@ -348,6 +350,7 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
     els.sheet.append(dim, pop);
     popDim = dim;
     popCard = pop;
+    overlays.open(pop, () => closePopover(true));
     setSheetBackgroundInert(true);
 
     // Position right below the pressed row, flipping above if it would clip the bottom of the sheet.
@@ -401,7 +404,7 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
     els.deleteConfirm.disabled = false;
 
     markBackdropOpened(els.deleteDialog);
-    if (!els.deleteDialog.open) els.deleteDialog.showModal();
+    if (!els.deleteDialog.open) showDialog(els.deleteDialog);
     opts.haptic?.();
     if (typeof els.deleteCancel.focus === "function") {
       els.deleteCancel.focus({ preventScroll: true });
@@ -1022,7 +1025,7 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
     closedExpanded = Boolean(model.current?.isClosed || model.openCount === 0);
     paintSheet();
     markBackdropOpened(els.sheet);
-    if (!els.sheet.open) els.sheet.showModal();
+    if (!els.sheet.open) showDialog(els.sheet);
     els.destBtn.setAttribute("aria-expanded", "true");
     if (viaKeyboard) {
       const target =
