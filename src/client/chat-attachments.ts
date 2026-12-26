@@ -398,6 +398,39 @@ export interface BubbleAttachmentHandlers {
   onOpenText: (attachment: ChatAttachment) => void;
 }
 
+/** Pictures in bubbles that did not load, each with what to do to ask for it once more. */
+const failedImages = new WeakMap<Element, () => void>();
+
+/**
+ * Shows `img` in `slot`. When it does not load, `slot` is marked and `onFail` runs; `retryFailedImages`
+ * then asks again with a new element, which takes the place of what is shown only once it has loaded.
+ */
+function showBubbleImage(slot: HTMLElement, img: HTMLImageElement, onFail?: () => void): void {
+  const watch = (el: HTMLImageElement) => el.addEventListener("error", () => {
+    slot.dataset.imgFailed = "1";
+    failedImages.set(slot, () => {
+      delete slot.dataset.imgFailed;
+      const again = img.cloneNode() as HTMLImageElement;
+      // It is outside the page until it has loaded: a lazy one would wait for ever.
+      again.loading = "eager";
+      again.addEventListener("load", () => {
+        slot.classList.remove("is-fallback");
+        slot.replaceChildren(again);
+      });
+      watch(again);
+      again.src = img.src;
+    });
+    onFail?.();
+  });
+  watch(img);
+  slot.appendChild(img);
+}
+
+/** Asks again for every picture under `root` that did not load. Everything else in the bubble stays as it is. */
+export function retryFailedImages(root: ParentNode): void {
+  for (const slot of Array.from(root.querySelectorAll("[data-img-failed]"))) failedImages.get(slot)?.();
+}
+
 /** Renders clean, path-free thumbnails and file chips inside a chat message bubble. */
 export function renderBubbleAttachments(
   attachments: readonly ChatAttachment[],
@@ -431,7 +464,7 @@ export function renderBubbleAttachments(
       img.loading = "lazy";
       img.decoding = "async";
       img.draggable = false;
-      btn.appendChild(img);
+      showBubbleImage(btn, img);
       const startIdx = viewerIndexById.get(att.id) ?? 0;
       btn.addEventListener("click", () => handlers.onOpenMedia(viewerAssets, startIdx));
       grid.appendChild(btn);
@@ -466,11 +499,10 @@ export function renderBubbleAttachments(
             img.loading = "lazy";
             img.decoding = "async";
             img.draggable = false;
-            img.addEventListener("error", () => {
+            showBubbleImage(thumb, img, () => {
               thumb.classList.add("is-fallback");
               thumb.replaceChildren(document.createTextNode("PDF"));
             });
-            thumb.appendChild(img);
           } else {
             thumb.classList.add("is-fallback");
             thumb.textContent = "PDF";

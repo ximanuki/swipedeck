@@ -341,20 +341,13 @@ describe("GET /api/summary route", () => {
           stdout: JSON.stringify({ ok: true, result: { bots: [{ id: "b1", name: "ReleaseBot", paused: false }] } }),
         };
       }
-      if (args.includes("needs-you")) {
-        return {
-          code: 0,
-          stderr: "",
-          stdout: JSON.stringify({ ok: true, result: { items: [], counts: { needs_you: 0, in_progress: 1 } } }),
-        };
-      }
-      if (args.includes("in-progress")) {
+      if (args.join(" ").includes("in-progress")) {
         return {
           code: 0,
           stderr: "",
           stdout: JSON.stringify({
             ok: true,
-            result: { items: [{ number: 12, title: "Deploy staging", description: "Uploading artifacts" }] },
+            result: { items: [{ number: 12, status: "in-progress", title: "Deploy staging", description: "Uploading artifacts" }], counts: { needs_you: 0, in_progress: 1 } },
           }),
         };
       }

@@ -448,7 +448,7 @@ async function run(): Promise<void> {
     await page.locator('[data-testid="open-clarify-btn"]').click();
     await page.waitForSelector("#clarifyBackdrop:not([hidden])");
     await sleep(100);
-    await page.locator('[data-testid="clarify-reason-context"]').click();
+    await page.locator('[data-testid="clarify-reason-reframe"]').click();
     await page.fill("#clarifyNote", "補足テスト");
     await page.evaluate(() => {
       const inp = document.getElementById("clarifyNote")!;

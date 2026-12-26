@@ -3,7 +3,7 @@
 // and Orca's automatic resume (Orca's exact prompt) are `user` entries that are nobody's words:
 // a reply sent after one of them still belongs to the owner's message. Orca's `lastSaid` preview is
 // cut at 280 characters with no mark: the preview ends with an ellipsis and never leaves `**` open.
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { createApp } from "../../src/server";
 import { extractAgentTurns, heldReplyCount, type RawAgentReadEntry } from "../../src/server/agent-channels";
@@ -25,6 +25,17 @@ const AGAIN = "途中で英語の一言が混ざってしまいました。す�
   "[抜けのある質問を送る前に Bot へ突き返す機能](item:420)は、了承として受け取りました。".repeat(2) +
   "\n\n## 実装依頼書の感想\n\n**全体として、よくできた依頼書です。** 3 人分の要望の重なりをまとめ、食い違いをはっきり書いています。" +
   "\n\n| | 気づいた点 | どうするか |\n|---|---|---|\n| 1 | 通知 | 3 環境で同じ仕組みにする |\n| 5 | 同じ処理を 5 つの作業が同時にさわる | 順番に入れます |";
+
+/**
+ * The clock stands still and moves a second when the owner sends, the bot speaks or the chat is read. With
+ * the real clock, "when it was said" and "when it was read" were the same or a few ms apart, by chance.
+ */
+function tick(): number {
+  const next = Date.now() + 1_000;
+  setSystemTime(new Date(next));
+  return next;
+}
+afterEach(() => { setSystemTime(); });
 
 function harness() {
   const ok = (result: unknown): RunResult => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "" });
@@ -70,11 +81,15 @@ function harness() {
     journal.state = state;
     const last = [...journal.entries].reverse().find((e) => e.role === "assistant" && e.text !== "NO_REPLY");
     if (last) chat.lastSaid = orcaCut(last.text!);
-    chat.lastActivityAt = Date.now();
+    chat.lastActivityAt = tick();
   };
-  const thread = async () => (await post("/api/agent/thread", { agent: "Studio" })) as AgentThread;
+  const thread = async () => {
+    tick();
+    return (await post("/api/agent/thread", { agent: "Studio" })) as AgentThread;
+  };
   const send = async (text: string) => {
     const first = await thread();
+    tick();
     const receipt = await post("/api/agent/message", { agent: "Studio", channel: first.selected, text, requestId: randomUUID(), confirmSend: true });
     expect(receipt.ok).toBe(true);
   };
@@ -159,7 +174,7 @@ describe("sync: a reply sent again in the same turn becomes a bubble", () => {
     await h.thread();
     await h.thread();
     expect(h.reads.length).toBe(reads);
-    // A further reply after more mail is a bubble of its own, dated when it was said: the earlier
+    // A further reply after more mail is a bubble of its own, dated when it arrived here: the earlier
     // bubbles keep their words and their time.
     const before = t.messages.map((m) => [m.id, m.at]);
     h.botSays([user(MAIL), bot("追記: 表の 5 行目も直しました。")], "done");
@@ -170,7 +185,8 @@ describe("sync: a reply sent again in the same turn becomes a bubble", () => {
       ["agent", "追記: 表の 5 行目も直しました。", "received"],
     ]);
     expect(t.messages.slice(0, 3).map((m) => [m.id, m.at])).toEqual(before);
-    expect(t.messages[3]!.at).toBe(Math.max(h.chat.lastActivityAt, t.messages[2]!.at + 1));
+    expect(t.messages[3]!.at).toBe(Date.now());
+    expect(t.messages[3]!.at).toBe(h.chat.lastActivityAt + 1_000);
   });
 
   test("a first reply over 2000 characters: the reply after mail is still its own bubble", async () => {

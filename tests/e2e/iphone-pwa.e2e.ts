@@ -192,7 +192,7 @@ async function render(p: Page, theme: string) {
   });
   assert.equal(inset, "47px", "the safe-area inset must not animate under reduced motion");
   assert.equal(p.url(), url);
-  assert.match(await p.title(), /swipedeck/i);
+  assert.equal(await p.title(), "SwipeDuck");
 }
 
 try {

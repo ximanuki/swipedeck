@@ -4,13 +4,13 @@ import type { CardUi } from "./card-view";
 export function hasUnsavedInput(work: {
   drawer: boolean;
   chat: boolean;
-  clarify: string;
+  clarify: boolean;
   pending: boolean;
   saving: boolean;
   cards: Iterable<[string, CardUi]>;
   changedSelection: (id: string, ui: CardUi) => boolean;
 }): boolean {
-  if (work.drawer || work.chat || work.clarify.trim() || work.pending || work.saving) return true;
+  if (work.drawer || work.chat || work.clarify || work.pending || work.saving) return true;
   for (const [id, ui] of work.cards) {
     if (ui.draftNote?.trim() || ui.draftChips?.length || ui.note.trim() || work.changedSelection(id, ui)) return true;
     if (ui.picks.some(Boolean) || ui.checked?.some((c) => c?.length) ||

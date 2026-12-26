@@ -65,7 +65,7 @@ describe("Apple continuous curvature corners (public/styles.css build integrity)
       ".card-media",
       ".card-code-block",
       ".l1-terms",
-      ".reason",
+      "#clarifySheet .reason",
       ".target-stale",
     ];
     for (const sel of rectSelectors) {

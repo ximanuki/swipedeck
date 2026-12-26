@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Card } from "../../src/shared/types";
+import { clarifyRow } from "../../src/shared/clarify-reasons";
 import { GenericInbox } from "../../src/server/inbox";
+import { disconnectHorizontalEdgeFades } from "../../src/client/scroll-edge-fade";
 import type { DrawerEls, DrawerSubmit } from "../../src/client/voice-drawer";
 import { installMiniDom, MiniEvent, type InstalledDom } from "./helpers/mini-dom";
 
@@ -53,7 +55,11 @@ describe("Round 5 Part B: Cmd+Enter / Ctrl+Enter submit shortcuts", () => {
     targetMod = await import("../../src/client/target");
   });
 
-  afterAll(() => dom.restore());
+  afterAll(() => {
+    // The sheet watches its chip row for as long as the page lives: let go of it with the page.
+    disconnectHorizontalEdgeFades(document.body);
+    dom.restore();
+  });
 
   test("VoiceDrawer submits via Meta+Enter / Ctrl+Enter in comment, chip, and answer modes; respects IME, stale, empty, and custom-chip guards", () => {
     const doc = document;
@@ -160,23 +166,33 @@ describe("Round 5 Part B: Cmd+Enter / Ctrl+Enter submit shortcuts", () => {
     const target = makeEl(doc, "p", "clarifyTarget");
     const stale = makeEl(doc, "div", "clarifyStale");
     stale.hidden = true;
+    const count = makeEl(doc, "span", "clarifyCount");
     const reasons = makeEl(doc, "div", "clarifyReasons");
+    const visualPick = makeEl(doc, "section", "visualPick");
+    visualPick.append(makeEl(doc, "div", "visualChips"), makeEl(doc, "p", "visualNote"));
     const termPick = makeEl(doc, "section", "termPick");
     termPick.hidden = true;
     const termChips = makeEl(doc, "div", "termChips");
     const termInput = makeEl(doc, "input", "termInput");
     const termAdd = makeEl(doc, "button", "termAdd");
     termPick.append(termChips, termInput, termAdd);
-    const quickChips = makeEl(doc, "div", "clarifyQuickChips");
+    const chipsFrame = makeEl(doc, "div", "clarifyChipsFrame");
+    chipsFrame.append(makeEl(doc, "div", "clarifyQuickChips"));
+    const chipForm = makeEl(doc, "div", "clarifyChipForm");
     const note = makeEl(doc, "textarea", "clarifyNote") as HTMLTextAreaElement;
     const voiceBtn = makeEl(doc, "button", "clarifyVoiceBtn") as HTMLButtonElement;
     const voiceText = makeEl(doc, "span", "clarifyVoiceBtnText");
     voiceBtn.appendChild(voiceText);
     const voiceStatus = makeEl(doc, "span", "clarifyVoiceStatus");
-    body.append(target, stale, reasons, termPick, quickChips, note, voiceBtn, voiceStatus);
+    const panel = makeEl(doc, "div", "clarifyPanel");
+    panel.append(termPick, visualPick);
+    reasons.append(panel);
+    body.append(target, count, stale, reasons, chipsFrame, chipForm, note, voiceBtn, voiceStatus);
     const sendBtn = makeEl(doc, "button", "clarifySend") as HTMLButtonElement;
     sendBtn.disabled = true;
-    sheet.append(head, body, sendBtn);
+    const preview = makeEl(doc, "p", "clarifyPreview");
+    preview.append(makeEl(doc, "b", "clarifyPreviewLabel"), makeEl(doc, "span", "clarifyPreviewText"));
+    sheet.append(head, body, preview, sendBtn);
     backdrop.appendChild(sheet);
     doc.body.append(openBtn, backdrop);
 
@@ -201,8 +217,16 @@ describe("Round 5 Part B: Cmd+Enter / Ctrl+Enter submit shortcuts", () => {
     note.dispatchEvent(keyEvent({ key: "Enter", metaKey: true }) as unknown as Event);
     expect(sent.length).toBe(0);
 
+    // One reason brings its own example for the note; without it the usual one comes back.
+    const remix = reasons.querySelector<HTMLButtonElement>('[data-testid="clarify-reason-remix"]')!;
+    const usual = note.placeholder;
+    for (const want of [clarifyRow("remix").ja.noteExample!, usual]) {
+      remix.dispatchEvent(new MiniEvent("click", { bubbles: true, detail: 0 }) as unknown as Event);
+      expect(note.placeholder).toBe(want);
+    }
+
     // Pick a reason -> IME composing and repeat blocked, then Meta+Enter sends cleanly
-    const reasonBtn = reasons.querySelector<HTMLButtonElement>('[data-testid="clarify-reason-context"]')!;
+    const reasonBtn = reasons.querySelector<HTMLButtonElement>('[data-testid="clarify-reason-reframe"]')!;
     reasonBtn.dispatchEvent(new MiniEvent("click", { bubbles: true, detail: 0 }) as unknown as Event);
     note.dispatchEvent(keyEvent({ key: "Enter", metaKey: true, isComposing: true }) as unknown as Event);
     note.dispatchEvent(keyEvent({ key: "Enter", ctrlKey: true, keyCode: 229 }) as unknown as Event);

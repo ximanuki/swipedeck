@@ -28,6 +28,7 @@ import { createApp, startServer, type App, type AppOptions } from "../../src/ser
 import { mcpHttpRpcWaitCapS } from "../../src/server/mcp-http";
 import { buildAllowedHosts, buildMediaPolicy } from "../../src/server/security";
 import type { Card, QueueResponse } from "../../src/shared/types";
+import { killChildren, track } from "../fixtures/children";
 
 type Json = Record<string, any>;
 const ROOT = resolve(import.meta.dir, "../..");
@@ -41,7 +42,8 @@ beforeAll(() => {
   dir = realpathSync(mkdtempSync(join(tmpdir(), "sd-mcp-final-")));
 });
 
-afterAll(() => {
+afterAll(async () => {
+  await killChildren();
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -333,13 +335,13 @@ class StdioClient {
   private done: Promise<void>;
 
   constructor(env: Record<string, string>) {
-    this.proc = Bun.spawn(["bun", join(ROOT, "src/mcp/index.ts")], {
+    this.proc = track(Bun.spawn(["bun", join(ROOT, "src/mcp/index.ts")], {
       cwd: ROOT,
       stdin: "pipe",
       stdout: "pipe",
       stderr: "pipe",
       env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", SWIPEDECK_DATA_DIR: dir, ...env },
-    });
+    }));
     this.done = this.read();
     void new Response(this.proc.stderr as ReadableStream).text().then((t) => (this.stderr = t));
   }

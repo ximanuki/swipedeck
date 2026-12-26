@@ -7,6 +7,7 @@ const suites = [
   ["on-timeout"],
   ["mobile"],
   ["android-deck"],
+  ["clarify-sheet"],
   ["vertical-swipe"],
   ["themes-v2"],
   ["v2-features"],
@@ -56,6 +57,11 @@ const suites = [
   ["surface-audit"],
   ["viewer-phone"],
   ["chat-attach-after-viewer"],
+  ["unread-dot-cost"],
+  ["chat-feed-reuse"],
+  ["font-cache"],
+  ["hidden-rest"],
+  ["poll-reuse"],
 ] as const;
 
 async function run(...args: string[]) {

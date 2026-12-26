@@ -261,7 +261,7 @@ try {
         finally { await page.mouse.up(); }
       } else if (type === "clarify") {
         await page.click("#openClarify");
-        await page.click('#clarifyReasons [data-reason="context"]');
+        await page.click('#clarifyReasons [data-reason="reframe"]');
         await page.click("#clarifySend");
       } else {
         await page.click("#openNoteDock");

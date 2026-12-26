@@ -1,10 +1,12 @@
-// 分からん (clarify) sheet: reason, unknown words, note -> hand-off to the bot through the undo window.
+// 分からん (clarify) sheet: reasons (any number), how to show it, unknown words, note -> hand-off to the
+// bot through the undo window. The reason buttons are built once; a press only changes their state.
 // Wave 3 adds dictation here through the shared SpeechController (src/client/speech.ts).
 
 import { bindBackdropDismiss } from "../backdrop";
-import type { Card, ClarifyPayload, ClarifyReason } from "../../shared/types";
-import { CLARIFY_REASONS, NOTE_MAX, UNKNOWN_TERMS_MAX } from "../../shared/types";
-import { cleanWord, sameWord, termCandidates } from "../../shared/clarify";
+import type { Card, ClarifyPayload, ClarifyReasonId, ClarifyVisualStyle } from "../../shared/types";
+import { CLARIFY_GROUPS, CLARIFY_REASON_IDS, CLARIFY_ROWS, clarifyRow, type ClarifyPickId } from "../../shared/clarify-reasons";
+import { CLARIFY_VISUAL_STYLES, NOTE_MAX, UNKNOWN_TERMS_MAX } from "../../shared/types";
+import { chatOnly, cleanWord, legacyReason, sameWord, shortTitle, termCandidates } from "../../shared/clarify";
 import { setSheetAvatar } from "../avatars";
 import { addCustomChip, CUSTOM_CHIP_MAX_LEN, CUSTOM_CHIPS_MAX, loadCustomChips, removeCustomChip } from "../custom-chips";
 import { $ } from "../dom";
@@ -12,10 +14,19 @@ import { endDoublePress, guardDoublePress } from "../double-press";
 import { icon } from "../icons";
 import { hideSheet, registerSheet, showSheet } from "./base";
 import { SpeechController } from "../speech";
-import { speechLang, t } from "../i18n";
+import { getLocale, speechLang, t } from "../i18n";
+import { watchHorizontalEdgeFade, type HorizontalEdgeFadeHandle } from "../scroll-edge-fade";
 import { quickChips } from "../voice-drawer";
 import { payloadTarget, snapshotOf, withQuestion, type TargetSnapshot, type TargetStatus } from "../target";
 import { renderStaleNotice, renderTargetPill } from "../target-pill";
+
+/** What the owner had filled in, as handed back after a refusal. */
+export interface ClarifyDraft {
+  note: string;
+  reasons: ClarifyReasonId[];
+  visualStyle: ClarifyVisualStyle;
+  words: string[];
+}
 
 export interface ClarifyDeps {
   current: () => Card | undefined;
@@ -39,15 +50,21 @@ let clarifyCard: Card | null = null;
 /** Immutable destination captured on open: the send button is bound to it, never to "the current card". */
 let clarifySnap: TargetSnapshot | null = null;
 let clarifyStatus: TargetStatus = "live";
-let clarifyReason: ClarifyReason | null = null;
+/** The picked reasons, always read in screen order through `picked()`. */
+let clarifyReasons = new Set<ClarifyReasonId>();
+let clarifyStyle: ClarifyVisualStyle = "auto";
 let clarifyWords: string[] = [];
 let clarifyPicked = new Set<string>();
 let clarifySpeech: SpeechController | null = null;
 let clarifyChipFormOpen = false;
 let clarifyChipError: string | null = null;
+let chipsFade: HorizontalEdgeFadeHandle | null = null;
+
+const picked = (): ClarifyReasonId[] => CLARIFY_REASON_IDS.filter((id) => clarifyReasons.has(id));
+const noteField = () => $("clarifyNote") as HTMLTextAreaElement;
 
 function insertClarifyQuickPhrase(label: string): void {
-  const inp = $("clarifyNote") as HTMLTextAreaElement;
+  const inp = noteField();
   const cur = inp.value.trim();
   const next = cur ? `${cur} / ${label}` : label;
   inp.value = next.slice(0, NOTE_MAX);
@@ -56,8 +73,11 @@ function insertClarifyQuickPhrase(label: string): void {
 
 function renderClarifyQuickChips(): void {
   const box = document.getElementById("clarifyQuickChips");
-  if (!box) return;
+  // The chips scroll sideways on one row, so the form and its message sit outside that row.
+  const formBox = document.getElementById("clarifyChipForm");
+  if (!box || !formBox) return;
   box.replaceChildren();
+  formBox.replaceChildren();
   const builtIn = quickChips();
   const custom = loadCustomChips();
 
@@ -114,7 +134,7 @@ function renderClarifyQuickChips(): void {
     clarifyChipError = null;
     renderClarifyQuickChips();
     if (clarifyChipFormOpen) {
-      box.querySelector<HTMLInputElement>("[data-testid=clarify-chip-input]")?.focus();
+      formBox.querySelector<HTMLInputElement>("[data-testid=clarify-chip-input]")?.focus();
     }
   });
   box.appendChild(addBtn);
@@ -151,7 +171,7 @@ function renderClarifyQuickChips(): void {
         else if (res.reason === "duplicate") clarifyChipError = t("drawer.chipDuplicate");
         else clarifyChipError = null;
         renderClarifyQuickChips();
-        box.querySelector<HTMLInputElement>("[data-testid=clarify-chip-input]")?.focus();
+        formBox.querySelector<HTMLInputElement>("[data-testid=clarify-chip-input]")?.focus();
         return;
       }
       clarifyChipFormOpen = false;
@@ -180,7 +200,7 @@ function renderClarifyQuickChips(): void {
     });
 
     form.append(inp, saveBtn, cancelBtn);
-    box.appendChild(form);
+    formBox.appendChild(form);
   }
 
   if (clarifyChipError) {
@@ -188,68 +208,197 @@ function renderClarifyQuickChips(): void {
     msg.className = "chip-add-msg";
     msg.setAttribute("role", "status");
     msg.textContent = clarifyChipError;
-    box.appendChild(msg);
+    formBox.appendChild(msg);
   }
+  chipsFade?.sync();
+}
+
+/** Only the visible sheet owns a draft. A reason alone is a sendable answer. */
+export function hasUnsavedClarify(): boolean {
+  if (!clarifyTarget()) return false;
+  return !!(clarifyReasons.size || clarifyPicked.size || clarifyStyle !== "auto" || noteField().value.trim() ||
+    ($("termInput") as HTMLInputElement).value.trim() ||
+    $("clarifyChipForm").querySelector<HTMLInputElement>("input")?.value.trim());
 }
 
 export function closeClarifySheet(): void {
   clarifySpeech?.stop();
   clarifySpeech?.refreshIdle();
+  trackKeyboard(false);
   if (clarifyBackdrop) hideSheet(clarifyBackdrop);
 }
 
-const marks = {term:"book", consequence:"split", context:"layers", visual:"images"} as const;
-function renderClarify(): void {
-  const show = document.documentElement.dataset.design === "onair";
-  const box = $("clarifyReasons");
-  box.replaceChildren();
-  for (const r of CLARIFY_REASONS) {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = "reason";
-    b.setAttribute("role", "radio");
-    b.setAttribute("aria-checked", String(clarifyReason === r));
-    b.setAttribute("data-testid", `clarify-reason-${r}`);
-    b.dataset.reason = r;
-    const title = document.createElement("b");
-    title.textContent = show ? t(`show.${r}.title`) : t(`clarify.reason.${r}.title`);
-    const h = document.createElement("small");
-    h.textContent = show ? t(`show.${r}.hint`) : t(`clarify.reason.${r}.hint`);
-    if (show) b.append(icon(marks[r]), icon("check"));
-    b.append(title, h);
-    box.appendChild(b);
+/**
+ * Keeps the send button above an on-screen keyboard. Android shrinks the page itself; iOS lays the
+ * keyboard over it, so the covered height becomes space under the sheet.
+ */
+function fitKeyboard(): void {
+  if (!clarifyBackdrop || clarifyBackdrop.hidden) return;
+  const vp = window.visualViewport;
+  const covered = vp && vp.scale === 1 ? Math.max(0, window.innerHeight - vp.height - vp.offsetTop) : 0;
+  const room = window.innerHeight - covered;
+  clarifyBackdrop.style.setProperty("--clarify-kb", `${covered}px`);
+  clarifyBackdrop.dataset.room = room <= 260 ? "tiny" : room <= 420 ? "tight" : "full";
+  const field = document.activeElement;
+  if (room <= 420 && field && ["clarifyNote", "termInput"].includes(field.id)) field.scrollIntoView({ block: "nearest" });
+}
+
+function trackKeyboard(on: boolean): void {
+  const vp = window.visualViewport;
+  for (const target of [vp, window]) target?.removeEventListener("resize", fitKeyboard);
+  vp?.removeEventListener("scroll", fitKeyboard);
+  if (!on) return;
+  for (const target of [vp, window]) target?.addEventListener("resize", fitKeyboard);
+  vp?.addEventListener("scroll", fitKeyboard);
+  fitKeyboard();
+}
+
+/** One line at rest, three at most; longer notes scroll inside. */
+function fitNote(): void {
+  const inp = noteField();
+  const before = inp.offsetHeight;
+  inp.style.height = "auto";
+  inp.style.height = `${inp.scrollHeight + inp.offsetHeight - inp.clientHeight}px`;
+  if (inp.offsetHeight > before && document.activeElement === inp) inp.scrollIntoView({ block: "nearest" });
+}
+
+const isShow = () => document.documentElement.dataset.design === "onair";
+const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string): HTMLElementTagNameMap[K] => {
+  const node = document.createElement(tag);
+  node.className = cls;
+  return node;
+};
+
+/** A tile: picture, a name on two lines, and a check in the corner that shows once it is picked. */
+function reasonButton(id: ClarifyPickId): HTMLButtonElement {
+  const b = el("button", "reason");
+  b.type = "button";
+  b.setAttribute("role", "checkbox");
+  b.setAttribute("data-testid", `clarify-reason-${id}`);
+  b.dataset.reason = id;
+  const name = document.createElement("b");
+  name.append(document.createElement("span"), document.createElement("span"));
+  const dot = el("span", "reason-dot");
+  dot.setAttribute("aria-hidden", "true");
+  dot.append(icon("check"));
+  b.append(icon(`clarify_${id}`), name, dot);
+  return b;
+}
+
+/** The tiles in table order, grouped for a screen reader. Columns and sizes are the stylesheet's business. */
+function buildReasons(): void {
+  for (const g of CLARIFY_GROUPS) {
+    const group = el("section", "cl-group");
+    group.dataset.group = g.id;
+    group.setAttribute("role", "group");
+    for (const r of CLARIFY_ROWS) {
+      if (r.group !== g.id) continue;
+      group.append(reasonButton(r.id));
+      // Tab goes from the two buttons that open the panel straight into it; the stylesheet draws it under their line.
+      if (r.id === "visual") group.append($("clarifyPanel"));
+    }
+    $("clarifyReasons").append(group);
   }
-  $("termPick").hidden = clarifyReason !== "term";
-  const chips = $("termChips");
-  chips.replaceChildren();
-  clarifyWords.forEach((w, i) => {
-    const c = document.createElement("button");
+  for (const v of CLARIFY_VISUAL_STYLES) {
+    const c = el("button", "cl-way");
     c.type = "button";
-    c.className = "chip";
-    c.textContent = w;
-    c.dataset.word = w;
-    c.setAttribute("aria-pressed", String(clarifyPicked.has(w)));
-    c.setAttribute("data-testid", `term-chip-${i}`);
-    chips.appendChild(c);
-  });
-  if (!clarifyWords.length) {
-    const p = document.createElement("p");
-    p.className = "lex-empty";
-    p.textContent = t("clarify.noCandidates");
-    chips.appendChild(p);
+    c.setAttribute("role", "radio");
+    c.setAttribute("data-testid", `clarify-visual-${v}`);
+    c.dataset.visual = v;
+    c.append(icon(`show_${v}`), document.createElement("span"));
+    $("visualChips").append(c);
   }
-  const note = ($("clarifyNote") as HTMLTextAreaElement).value.trim();
-  const ok = clarifyReason !== null && (clarifyReason !== "term" || clarifyPicked.size > 0 || !!note);
+}
+
+/** What the bot will be told, in a few words per reason. */
+function previewText(ids: ClarifyReasonId[], show: boolean): string {
+  const hints = ids.map((id) => {
+    // On Air asks for "images" by default, which already covers comparing them.
+    if (id === "visual" && clarifyStyle !== "auto" && !(show && clarifyStyle === "compare")) return t(`clarify.visual.${clarifyStyle}.hint`);
+    const words = clarifyRow(id)[getLocale()];
+    return show ? words.show.hint : words.hint;
+  });
+  if (hints.length > 3) hints.splice(3, hints.length, t("clarify.previewMore", { n: ids.length - 3 }));
+  return hints.join(t("clarify.previewSep"));
+}
+
+function showAction(ids: ClarifyReasonId[]): string {
+  if (ids.length > 1) return t("show.multi.action", { n: ids.length });
+  if (ids[0] === "visual" && clarifyStyle !== "auto" && clarifyStyle !== "compare") return t("show.visual.actionOther");
+  return clarifyRow(ids[0]!)[getLocale()].show.action;
+}
+
+/** Rebuilt only when the list itself changed, so a press keeps the focus on the pressed word. */
+function renderTermChips(): void {
+  const chips = $("termChips");
+  const shown = [...chips.querySelectorAll<HTMLElement>("[data-word]")];
+  if (!clarifyWords.length) {
+    const p = el("p", "lex-empty");
+    p.textContent = t("clarify.noCandidates");
+    chips.replaceChildren(p);
+  } else if (shown.length !== clarifyWords.length || shown.some((c, i) => c.dataset.word !== clarifyWords[i])) {
+    chips.replaceChildren(...clarifyWords.map((w, i) => {
+      const c = el("button", "chip");
+      c.type = "button";
+      c.textContent = c.dataset.word = w;
+      c.setAttribute("data-testid", `term-chip-${i}`);
+      return c;
+    }));
+  }
+  for (const c of chips.querySelectorAll<HTMLElement>("[data-word]")) c.setAttribute("aria-pressed", String(clarifyPicked.has(c.dataset.word!)));
+}
+
+function renderClarify(): void {
+  const show = isShow();
+  const ids = picked();
+  const lang = getLocale();
+  for (const group of $("clarifyReasons").querySelectorAll<HTMLElement>("[data-group]")) {
+    const g = CLARIFY_GROUPS.find(({ id }) => id === group.dataset.group)!;
+    group.setAttribute("aria-label", show ? g[lang].show : g[lang].title);
+  }
+  for (const b of $("clarifyReasons").querySelectorAll<HTMLElement>("[data-reason]")) {
+    const id = b.dataset.reason as ClarifyReasonId;
+    const words = clarifyRow(id)[lang];
+    const lines = show ? words.show.lines : words.lines;
+    b.setAttribute("aria-checked", String(clarifyReasons.has(id)));
+    b.querySelectorAll("b > span").forEach((line, i) => (line.textContent = lines[i]!));
+    // Spelled out, so a name on two lines is still read as one.
+    b.setAttribute("aria-label", lines.join(lang === "en" ? " " : ""));
+  }
+  const count = $("clarifyCount");
+  count.hidden = !ids.length;
+  count.textContent = t("clarify.count", { n: ids.length });
+
+  // One panel for both, words first, whichever was pressed first.
+  $("termPick").hidden = !clarifyReasons.has("term");
+  $("visualPick").hidden = !clarifyReasons.has("visual");
+  $("clarifyPanel").hidden = !clarifyReasons.has("term") && !clarifyReasons.has("visual");
+  $("visualNote").textContent = t(`clarify.visual.${clarifyStyle}.note`);
+  for (const c of $("visualChips").querySelectorAll<HTMLElement>("[data-visual]")) {
+    const on = c.dataset.visual === clarifyStyle;
+    c.setAttribute("aria-checked", String(on));
+    c.tabIndex = on ? 0 : -1;
+    c.querySelector("span")!.textContent = t(`clarify.visual.${c.dataset.visual}.name`);
+  }
+
+  noteField().placeholder = ids.map((id) => clarifyRow(id)[lang].noteExample).find(Boolean) ?? t("clarify.notePlaceholder");
+  renderTermChips();
+  const termOnly = ids.length === 1 && ids[0] === "term";
+  const ok = ids.length > 0 && (!termOnly || clarifyPicked.size > 0 || !!noteField().value.trim());
+  $("clarifyPreviewLabel").hidden = !ok;
+  $("clarifyPreviewText").textContent = ok ? previewText(ids, show) : t(ids.length ? "clarify.previewTerm" : "clarify.previewNone");
   const send = $("clarifySend") as HTMLButtonElement;
-  const action = show && clarifyReason ? t(`show.${clarifyReason}.action`) : "";
+  const talkOnly = chatOnly({ reason: "", reasons: ids });
+  const action = ids.length && (show || talkOnly) ? showAction(ids) : "";
   send.textContent = action || t("clarify.send");
   send.setAttribute("aria-label", action || t("clarify.sendAria"));
   send.disabled = !ok || clarifyStatus !== "live";
+  fitNote();
 }
 
 function renderClarifyTarget(): void {
   renderTargetPill($("clarifyTarget"), clarifySnap, clarifyStatus);
-  renderStaleNotice(document.getElementById("clarifyStale"), clarifySnap ? clarifyStatus : "live", () => ($("clarifyNote") as HTMLTextAreaElement).value, "clarify-stale");
+  renderStaleNotice(document.getElementById("clarifyStale"), clarifySnap ? clarifyStatus : "live", () => noteField().value, "clarify-stale");
 }
 
 /** The snapshotted target of the open 分からん sheet (null when closed / never opened). */
@@ -280,48 +429,52 @@ export function openClarify(): void {
   clarifyCard = card;
   clarifySnap = withQuestion(snapshotOf(card), card, d.stepOf(card));
   clarifyStatus = "live";
-  clarifyReason = null;
+  clarifyReasons = new Set();
+  clarifyStyle = "auto";
   clarifyPicked = new Set();
   clarifyWords = termCandidates(card, d.knownWords(), undefined, clarifySnap.question?.index);
   clarifyChipFormOpen = false;
   clarifyChipError = null;
-  ($("clarifyNote") as HTMLTextAreaElement).value = "";
+  noteField().value = "";
   ($("termInput") as HTMLInputElement).value = "";
   setSheetAvatar(document.querySelector("#clarifySheet > .dr-head"), card.botName);
+  presentClarify(d, clarifyBackdrop);
+}
+
+function presentClarify(d: ClarifyDeps, backdrop: HTMLElement): void {
   renderClarifyTarget();
+  d.closeViewer();
+  showSheet(backdrop);
+  // The note's height and the row's fade can only be measured once the sheet is on screen.
   renderClarify();
   renderClarifyQuickChips();
-  d.closeViewer();
-  showSheet(clarifyBackdrop);
+  $("clarifyQuickChips").scrollLeft = 0;
+  trackKeyboard(true);
   $("clarifyBody").scrollTop = 0;
 }
 
 /**
- * Reopens the sheet locked on `snap` after the server refused its 分からん (409): the owner's note and
- * reason come back exactly, the stale notice explains why, 送る stays blocked and the note can be copied.
+ * Reopens the sheet locked on `snap` after the server refused its 分からん (409): the owner's note,
+ * reasons, words and way to show it come back exactly, the stale notice explains why, 送る stays blocked and the note can be copied.
  * `card` is the queued card when it is still known (term candidates), else null.
  */
-export function openClarifyRecovered(snap: TargetSnapshot, card: Card | null, draft: { note: string; reason: ClarifyReason | null; words: string[] }, status: TargetStatus): void {
+export function openClarifyRecovered(snap: TargetSnapshot, card: Card | null, draft: ClarifyDraft, status: TargetStatus): void {
   const d = deps;
   if (!d || !clarifyBackdrop) return;
   clarifyCard = card;
   clarifySnap = snap;
   clarifyStatus = status;
-  clarifyReason = draft.reason;
+  clarifyReasons = new Set(draft.reasons);
+  clarifyStyle = draft.visualStyle;
   clarifyWords = card ? termCandidates(card, d.knownWords(), undefined, snap.question?.index) : [];
   for (const w of draft.words) if (!clarifyWords.some((x) => sameWord(x, w))) clarifyWords.push(w);
   clarifyPicked = new Set(draft.words.slice(0, UNKNOWN_TERMS_MAX));
   clarifyChipFormOpen = false;
   clarifyChipError = null;
-  ($("clarifyNote") as HTMLTextAreaElement).value = draft.note;
+  noteField().value = draft.note;
   ($("termInput") as HTMLInputElement).value = "";
   setSheetAvatar(document.querySelector("#clarifySheet > .dr-head"), snap.bot);
-  renderClarifyTarget();
-  renderClarify();
-  renderClarifyQuickChips();
-  d.closeViewer();
-  showSheet(clarifyBackdrop);
-  $("clarifyBody").scrollTop = 0;
+  presentClarify(d, clarifyBackdrop);
 }
 
 function addTypedTerm(): void {
@@ -335,8 +488,21 @@ function addTypedTerm(): void {
   renderClarify();
 }
 
+/** Scrolls the sheet just enough to show `section`, and never past its first line. */
+function revealInBody(section: Element): void {
+  const area = $("clarifyBody").getBoundingClientRect();
+  const { top, bottom } = section.getBoundingClientRect();
+  if (bottom <= area.bottom - 10) return;
+  $("clarifyBody").scrollBy({
+    top: Math.min(bottom - area.bottom + 22, top - area.top - 10),
+    behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+  });
+}
+
 export function initClarifySheet(d: ClarifyDeps): HTMLElement {
   deps = d;
+  buildReasons();
+  chipsFade = watchHorizontalEdgeFade($("clarifyChipsFrame"), $("clarifyQuickChips"), $("clarifyQuickChips"));
   clarifyBackdrop = registerSheet($("clarifyBackdrop"), "modal", closeClarifySheet);
   $("openClarify").addEventListener("click", () => openClarify());
   clarifySpeech = new SpeechController({
@@ -347,28 +513,33 @@ export function initClarifySheet(d: ClarifyDeps): HTMLElement {
     getLang: speechLang,
     onTranscript: () => renderClarify(),
   });
+  $("clarifyVoiceBtn").hidden = $("clarifyVoiceStatus").hidden = !clarifySpeech.supported;
   $("clarifyClose").addEventListener("click", closeClarifySheet);
   bindBackdropDismiss(clarifyBackdrop, closeClarifySheet);
   $("clarifyReasons").addEventListener("click", (e) => {
-    const b = (e.target as HTMLElement).closest<HTMLElement>("[data-reason]");
-    if (!b) return;
-    clarifyReason = b.dataset.reason as ClarifyReason;
-    const restoreFocus = document.activeElement === b;
+    const id = (e.target as HTMLElement).closest<HTMLElement>("[data-reason]")?.dataset.reason as ClarifyReasonId | undefined;
+    if (!id) return;
+    if (!clarifyReasons.delete(id)) clarifyReasons.add(id);
     renderClarify();
-    if (restoreFocus) $("clarifyReasons").querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus({preventScroll:true});
-    if (clarifyReason === "term") {
-      // A compact phone may have the first suggestions below the scroll fold.
-      const chips = $("termChips");
-      const first = chips.firstElementChild ?? chips;
-      const area = $("clarifyBody").getBoundingClientRect();
-      const bottom = first.getBoundingClientRect().bottom;
-      if (bottom > area.bottom - 10) {
-        $("clarifyBody").scrollBy({
-          top: bottom - area.bottom + 22,
-          behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
-        });
-      }
-    }
+    if (!clarifyReasons.has(id)) return;
+    // A compact phone may have what just opened below the scroll fold.
+    if (id === "term") revealInBody($("termPick"));
+    if (id === "visual") revealInBody($("visualPick"));
+  });
+  $("visualChips").addEventListener("click", (e) => {
+    const style = (e.target as HTMLElement).closest<HTMLElement>("[data-visual]")?.dataset.visual as ClarifyVisualStyle | undefined;
+    if (!style) return;
+    clarifyStyle = style;
+    renderClarify();
+  });
+  $("visualChips").addEventListener("keydown", (e) => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[(e as KeyboardEvent).key];
+    if (!step) return;
+    e.preventDefault();
+    const n = CLARIFY_VISUAL_STYLES.length;
+    clarifyStyle = CLARIFY_VISUAL_STYLES[(CLARIFY_VISUAL_STYLES.indexOf(clarifyStyle) + step + n) % n]!;
+    renderClarify();
+    $("visualChips").querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
   });
   $("termChips").addEventListener("click", (e) => {
     const w = (e.target as HTMLElement).closest<HTMLElement>("[data-word]")?.dataset.word;
@@ -396,7 +567,8 @@ export function initClarifySheet(d: ClarifyDeps): HTMLElement {
   });
   $("clarifySend").addEventListener("click", (e) => {
     const snap = clarifySnap;
-    if (!snap || !clarifyReason) return;
+    const reasons = picked();
+    if (!snap || !reasons.length) return;
     // Bound to the snapshot taken on open; a refresh that slid another card into view changes nothing here.
     const status = d.status(snap);
     if (status !== "live") {
@@ -405,19 +577,21 @@ export function initClarifySheet(d: ClarifyDeps): HTMLElement {
       renderClarify();
       return;
     }
-    const reason = clarifyReason;
-    const words = reason === "term" ? [...clarifyPicked] : [];
-    const note = ($("clarifyNote") as HTMLTextAreaElement).value.trim().slice(0, NOTE_MAX);
+    const words = clarifyReasons.has("term") ? [...clarifyPicked] : [];
+    const note = noteField().value.trim().slice(0, NOTE_MAX);
     const body: ClarifyPayload = {
       ...payloadTarget(snap),
       mode: "live",
       confirmLive: true,
-      reason,
+      reason: legacyReason(reasons, words.length > 0 || !!note),
+      reasons,
+      ...(clarifyReasons.has("visual") ? { visualStyle: clarifyStyle } : {}),
+      lang: getLocale(),
       unknownTerms: words,
       ...(note ? { note } : {}),
     };
     guardDoublePress(e, $("clarifySend"));
-    if (!d.send(snap, body, t(`clarify.reason.${reason}.title`))) {
+    if (!d.send(snap, body, shortTitle(reasons, getLocale()))) {
       endDoublePress();
       clarifyStatus = d.status(snap) === "live" ? "gone" : d.status(snap);
       renderClarifyTarget();
@@ -429,7 +603,9 @@ export function initClarifySheet(d: ClarifyDeps): HTMLElement {
   document.addEventListener("swipedeck:locale", () => {
     clarifySpeech?.refreshIdle();
     renderClarifyQuickChips();
-    if (clarifySnap) renderClarifyTarget();
+    if (!clarifySnap) return;
+    renderClarifyTarget();
+    renderClarify();
   });
   document.addEventListener("swipedeck:custom-chips", () => {
     if (clarifyBackdrop && !clarifyBackdrop.hidden) renderClarifyQuickChips();

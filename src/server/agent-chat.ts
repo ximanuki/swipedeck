@@ -22,6 +22,7 @@ import type { Card, HistoryRecord } from "../shared/types";
 import { type Destination, InboxChats, messageText, normChatText, optionalMessageText, OrcaChats, type RawAgentReadResult, unseenSaidOf } from "./agent-channels";
 import { dropCutLinkTail, localMediaToWords } from "./bot-reply-attachments";
 import { DispatchError } from "./card-core";
+import { stripHistorySnapshot } from "./history-detail";
 import {
   attachmentView,
   buildWireText,
@@ -275,10 +276,8 @@ export class AgentChat {
         };
       }
     }
-    const history = this.registry.historyItems(100, agent, source).map((row) => {
-      const { actionEventId: _action, sentEventId: _sent, ...rest } = this.withReceipt(row);
-      return rest;
-    });
+    // An open chat asks for these rows again and again; the answer's body is read per row (`GET /api/history/:id`).
+    const history = this.registry.historyItems(100, agent, source).map((r) => stripHistorySnapshot(this.withReceipt(r)));
     const enrichedChannels = available.map((r) => {
       const ch = { ...r.channel };
       const rows = this.log.forChannel(ch.key);

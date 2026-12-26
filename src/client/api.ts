@@ -193,8 +193,9 @@ export interface TestCardResponse {
   cardId: string;
 }
 
-export const fetchQueue = async (): Promise<QueueResponse> => {
-  const data = await apiGet<QueueResponse>("/api/queue?mode=live", { signal: AbortSignal.timeout?.(20_000) });
+/** `reuse`: only for a refetch that the server's own poll asked for; it may be answered from that poll. */
+export const fetchQueue = async (opts: { reuse?: boolean } = {}): Promise<QueueResponse> => {
+  const data = await apiGet<QueueResponse>(`/api/queue?mode=live${opts.reuse ? "&reuse=1" : ""}`, { signal: AbortSignal.timeout?.(20_000) });
   if (![data.cards, data.bots, data.errors].every(Array.isArray)) throw new ApiError("Invalid queue", 502);
   return data;
 };

@@ -6,6 +6,7 @@ import { attachmentOnlyCommentText } from "../card-core";
 import { sanitizeAttachmentList, type ResolvedChatAttachment } from "../chat-attachments";
 import { CHAT_ATTACH_MAX_COUNT } from "../../shared/agent-chat";
 import { MAX_ANSWERS } from "../../shared/answer";
+import { clarifySummaryText } from "../../shared/clarify";
 import { expiredRejection, isInboxCardId, type GenericInbox, type InboxAppliedDefault, type InboxAskView } from "../inbox";
 import { clipSummary } from "../history";
 import { compareHistoryNewestFirst } from "../history-media";
@@ -49,7 +50,7 @@ export function inboxHistoryRecord(a: InboxAskView): HistoryRecord | null {
       break;
     }
     case "clarify":
-      summary = `分からん: ${r.clarify?.reasonText ?? ""}${r.clarify?.unknownTerms.length ? `（${r.clarify.unknownTerms.join("、")}）` : ""}`;
+      summary = clarifySummaryText(r.clarify?.reasonText ?? "", r.clarify?.unknownTerms ?? [], r.clarify?.lang);
       break;
     case "comment": {
       const attCount = r.comment?.attachments?.length ?? 0;

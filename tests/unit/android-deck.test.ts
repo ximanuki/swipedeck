@@ -7,14 +7,14 @@ import type { TargetSnapshot } from "../../src/client/target";
 
 test("only work blocks destructive navigation, regardless of the current view", () => {
   const idle = {
-    chat: false, drawer: false, clarify: "  ", pending: false, saving: false,
+    chat: false, drawer: false, clarify: false, pending: false, saving: false,
     cards: [], changedSelection: () => false,
   };
   for (const screen of ["settings", "history", "navigator"]) {
     const state = { ...idle, screen };
     expect(hasUnsavedInput(state)).toBe(false);
   }
-  for (const work of [{ chat: true }, { drawer: true }, { clarify: "why?" }, { pending: true }, { saving: true }]) {
+  for (const work of [{ chat: true }, { drawer: true }, { clarify: true }, { pending: true }, { saving: true }]) {
     expect(hasUnsavedInput({ ...idle, ...work })).toBe(true);
   }
   const card = { step: 0, armedMore: null, note: "", selected: [], picks: [] };

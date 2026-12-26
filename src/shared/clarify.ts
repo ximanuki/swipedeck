@@ -1,29 +1,110 @@
 // "分からん" (clarify) and lexicon helpers shared by server and client. Pure: no DOM, no Node.
 
-import { allChoices, type Card, type ClarifyReason, type LexiconEntry, type Term } from "./types";
+import { CLARIFY_KNOWN_IDS, clarifyRow } from "./clarify-reasons";
+import { allChoices, CLARIFY_REASONS, type Card, type ClarifyLang, type ClarifyReason, type ClarifyReasonId, type ClarifyVisualStyle, type LexiconEntry, type Term } from "./types";
 
-export const REASON_JA: Record<ClarifyReason, { title: string; hint: string; ask: string }> = {
-  term: {
-    title: "言葉が分からない",
-    hint: "知らない言葉を選ぶと、辞書にも残ります",
-    ask: "分からなかった言葉を平易に言い換えるか注を付けて、問いを出し直してください。",
+/** How to show it: the name, and the sentence added to the "visual" step. */
+export const CLARIFY_VISUAL_TEXT: Record<ClarifyLang, Record<ClarifyVisualStyle, { name: string; step: string }>> = {
+  ja: {
+    auto: { name: "おまかせ", step: "おまかせ: まず原寸の画像（仕組みや流れの話なら図解）を付けて、すぐ問いを出し直す。動画や触れる試作の方が伝わると考えたら、続けて作り、画像と一緒に付けて同じ問いを出し直す。画像で答えが出たら、作るのをやめる。" },
+    compare: { name: "比較画像", step: "比較画像: 1 案 1 枚・原寸。" },
+    illustration: { name: "漫画・図解", step: "漫画・図解: たとえ話と図解ボード。" },
+    video: { name: "短い動画", step: "短い動画: 動き・操作感・画面の移り変わり。" },
+    prototype: { name: "触れる試作", step: "触れる試作: スマホで直接押せる試作。" },
   },
-  consequence: {
-    title: "選ぶと何が起きるか分からない",
-    hint: "選択肢ごとのよい点・悪い点・手間の違いを書き直してもらう",
-    ask: "選択肢ごとに、選ぶと何が起きるか（よい点・悪い点・オーナーの手間の違い）を書き直して、問いを出し直してください。detail に `変わること: <誰の何がどう変わるか> ／ よい点: … ／ 悪い点: … ／ 手間: …` と書くと、カードに比較表で出ます。",
-  },
-  context: {
-    title: "前提・背景が見えない",
-    hint: "なぜ今決めるのか・何が止まっているのかを書き直してもらう",
-    ask: "なぜ今決めるのか、決まらないと何が止まるのかを書き直して、問いを出し直してください。",
-  },
-  visual: {
-    title: "画面や実物を見ないと決められない",
-    hint: "スクリーンショットや比べる画像を添えて出し直してもらう",
-    ask: "今の画面のスクリーンショットや比べる画像を添えて、問いを出し直してください。",
+  en: {
+    auto: { name: "Your choice", step: "Attach full-size images first (a diagram if it is about how something works) and ask again right away. If a video or a prototype would explain it better, make it next and ask the same question again with the images and the new file together. Stop making it once the owner has answered." },
+    compare: { name: "Compare images", step: "One full-size image per option." },
+    illustration: { name: "Comic or diagram", step: "An analogy and a diagram board." },
+    video: { name: "Short video", step: "Motion, feel and transitions." },
+    prototype: { name: "Prototype", step: "A prototype to tap on the phone." },
   },
 };
+
+/** The picked reasons and how to word them. Requests and records without `reasons` read as `[reason]`, in Japanese. */
+export interface ClarifyDetail {
+  reason: ClarifyReason;
+  reasons?: readonly ClarifyReasonId[];
+  visualStyle?: ClarifyVisualStyle;
+  lang?: ClarifyLang;
+}
+
+export const clarifyReasons = (r: ClarifyDetail): readonly ClarifyReasonId[] => (r.reasons?.length ? r.reasons : [r.reason]);
+
+const isOldReason = (id: ClarifyReasonId): id is ClarifyReason => (CLARIFY_REASONS as readonly string[]).includes(id);
+
+/**
+ * The one old reason that stands for `reasons`. "term" counts only with a word or a note, because older servers
+ * refuse it without one.
+ */
+export function legacyReason(reasons: readonly ClarifyReasonId[], hasWordsOrNote: boolean): ClarifyReason {
+  const usable = CLARIFY_KNOWN_IDS.filter((id) => reasons.includes(id) && (id !== "term" || hasWordsOrNote));
+  const old = usable.find(isOldReason);
+  if (old) return old;
+  return usable[0] ? clarifyRow(usable[0]).legacy : "term";
+}
+
+/** Every title on one line, with the picked way to show it: `画面・図で見たい（比較画像）、本当に大丈夫？ 調べ直して`. */
+export function reasonTitles(r: ClarifyDetail): string {
+  const lang = r.lang ?? "ja";
+  const style = r.visualStyle && r.visualStyle !== "auto" ? CLARIFY_VISUAL_TEXT[lang][r.visualStyle].name : "";
+  return clarifyReasons(r)
+    .map((id) => {
+      const title = clarifyRow(id)[lang].title;
+      if (id !== "visual" || !style) return title;
+      return lang === "en" ? `${title} (${style})` : `${title}（${style}）`;
+    })
+    .join(lang === "en" ? ", " : "、");
+}
+
+/** For tight places (subject, undo chip): the first title and how many more. */
+export function shortTitle(reasons: readonly ClarifyReasonId[], lang: ClarifyLang = "ja"): string {
+  const first = reasons[0] ? clarifyRow(reasons[0])[lang].title : "";
+  const more = reasons.length - 1;
+  if (more < 1) return first;
+  return lang === "en" ? `${first} +${more}` : `${first} ほか${more}件`;
+}
+
+/** The history line: every title, then the unknown words. */
+export function clarifySummaryText(titles: string, unknownTerms: readonly string[], lang: ClarifyLang = "ja"): string {
+  if (lang === "en") return `Clarify: ${titles}${unknownTerms.length ? ` (${unknownTerms.join(", ")})` : ""}`;
+  return `分からん: ${titles}${unknownTerms.length ? `（${unknownTerms.join("、")}）` : ""}`;
+}
+
+/** What to do, one step per picked reason. */
+export function clarifySteps(r: ClarifyDetail): string[] {
+  const lang = r.lang ?? "ja";
+  return clarifyReasons(r).map((id) => {
+    const { step } = clarifyRow(id)[lang];
+    if (id !== "visual") return step;
+    return step + (lang === "en" ? " " : "") + CLARIFY_VISUAL_TEXT[lang][r.visualStyle ?? "auto"].step;
+  });
+}
+
+type ReasonsOnly = { reason: string; reasons?: readonly string[] };
+const wantsChat = (r: ReasonsOnly) => (r.reasons?.length ? r.reasons : [r.reason]).map((id) => !!clarifyRow(id as ClarifyReasonId)?.chatFirst);
+
+/** True when the agent should reply in chat before it sends the card again. */
+export const chatFirst = (r: ReasonsOnly): boolean => wantsChat(r).includes(true);
+
+/** True when a reply in chat is all that was asked for. */
+export const chatOnly = (r: ReasonsOnly): boolean => !wantsChat(r).includes(false);
+
+/** The sentence above the steps; "" when the one step already says everything. */
+export function clarifyLead(r: ClarifyDetail): string {
+  const en = r.lang === "en";
+  if (clarifyReasons(r).every((id) => clarifyRow(id).oldOnly)) return "";
+  if (chatOnly(r)) return en ? "First, reply in chat with what you think." : "まずチャットで考えを返してください。";
+  if (chatFirst(r)) return en ? "First, reply in chat with what you think; then fix it as follows and ask again." : "まずチャットで考えを返し、次のとおり直して、問いを出し直してください。";
+  return en ? "Please fix it as follows and ask again." : "次のとおり直して、問いを出し直してください。";
+}
+
+/** `request` for agents that read fields instead of the message: the steps, led by "reply in chat first" when that applies. */
+export function clarifyRequestText(r: ClarifyDetail): string {
+  const steps = clarifySteps(r);
+  const lines = steps.length > 1 ? steps.map((step, i) => `${i + 1}. ${step}`) : steps;
+  return (chatFirst(r) ? [clarifyLead(r), ...lines] : lines).join("\n");
+}
 
 /** Max length of one lexicon word / its note. */
 export const WORD_MAX = 40;

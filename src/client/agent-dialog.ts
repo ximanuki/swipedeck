@@ -30,7 +30,8 @@ import { AgentThreadCache } from "./agent-thread-cache";
 import { AmbiguousSendError, ApiError, apiGet, apiPost, newRequestId } from "./api";
 import { avatarImg, resolveAgentDisplayName } from "./avatars";
 import { bindBackdropDismiss, markBackdropOpened } from "./backdrop";
-import { ChatAttachmentsController, renderBubbleAttachments, type BubbleAttachmentHandlers } from "./chat-attachments";
+import { ChatAttachmentsController, renderBubbleAttachments, retryFailedImages, type BubbleAttachmentHandlers } from "./chat-attachments";
+import { holdReadingPlace, patchFeed, type FeedRow } from "./chat-feed";
 import { createMessageMenu, type MenuAction } from "./chat-message-menu";
 import { createQuoteJumper, paintReplyBar, renderQuoteFrame, type QuoteLabels } from "./chat-quote-view";
 import { bindFeedBotSwipe } from "./chat-swipe";
@@ -42,7 +43,7 @@ import {
 import { copyText } from "./clipboard";
 import { reduced } from "./motion";
 import { $ } from "./dom";
-import { t } from "./i18n";
+import { getLocale, t } from "./i18n";
 import { formatThreadLiveness, type FormattedAgentLiveness } from "./liveness";
 import { renderMarkdownBlock } from "./markdown";
 import { disconnectHorizontalEdgeFades } from "./scroll-edge-fade";
@@ -86,46 +87,6 @@ const sameIds = (a: readonly string[] | undefined, b: readonly string[] | undefi
   const y = b ?? [];
   return x.length === y.length && x.every((v, i) => v === y[i]);
 };
-
-/** What the reader changed inside one reply bubble: each fold's open state and each scroller's offset. */
-interface ReplyViewState {
-  open: boolean[];
-  scroll: number[];
-}
-
-/**
- * Reads, per message id, which folds the reader opened or closed and how far each table or code
- * block was scrolled sideways, so a redraw (the next poll) can put them back.
- */
-function keepReplyViews(feed: HTMLElement): Map<string, ReplyViewState> {
-  const kept = new Map<string, ReplyViewState>();
-  for (const row of Array.from(feed.querySelectorAll<HTMLElement>(".thread-line[data-msg-id]"))) {
-    const open = Array.from(row.querySelectorAll("details"), (d) => d.open);
-    const scroll = Array.from(row.querySelectorAll<HTMLElement>(".md-scroll"), (el) => el.scrollLeft);
-    if (open.length || scroll.some((x) => x !== 0)) kept.set(row.dataset.msgId!, { open, scroll });
-  }
-  return kept;
-}
-
-/** Puts back what `keepReplyViews` read, by message id and by each fold's and scroller's position. */
-function restoreReplyViews(feed: HTMLElement, kept: Map<string, ReplyViewState>): void {
-  if (!kept.size) return;
-  for (const row of Array.from(feed.querySelectorAll<HTMLElement>(".thread-line[data-msg-id]"))) {
-    const state = kept.get(row.dataset.msgId!);
-    if (!state) continue;
-    Array.from(row.querySelectorAll("details")).forEach((d, i) => {
-      const open = state.open[i];
-      if (open !== undefined && d.open !== open) d.open = open;
-    });
-    Array.from(row.querySelectorAll<HTMLElement>(".md-scroll")).forEach((el, i) => {
-      const left = state.scroll[i];
-      if (!left) return;
-      el.scrollLeft = left;
-      // The frame's edge fade follows the restored offset.
-      el.dispatchEvent(new Event("scroll"));
-    });
-  }
-}
 
 interface FailedBubbleHandlers {
   onResend: (message: RenderChatMessage) => void;
@@ -778,6 +739,20 @@ export function initAgentDialog(d: DialogOptions) {
       return !(sameText && sameAtts && sameQ);
     },
   };
+  /**
+   * Everything a message's row shows or acts on, for `patchFeed`: the message itself and what its
+   * drawing reads from elsewhere (language, chat, names, the day that decides "09:00" or "12/23 09:00").
+   */
+  const rowKey = (m: RenderChatMessage) => JSON.stringify([
+    getLocale(), viewing, data?.agent, data?.selected, m,
+    m.role === "owner" ? channel()?.source : null,
+    speakerOf(m.role), formatAnsweredAt(m.at),
+    m.arrivedAt === undefined ? null : formatAnsweredAt(m.arrivedAt),
+    m.quote ? [speakerOf(m.quote.role), formatAnsweredAt(m.quote.at)] : null,
+    m.status === "failed" ? failedHandlers.showRestore(m) : null,
+    // A row without words has its menu button only while it can be replied to.
+    m.text ? null : canReply(m),
+  ]);
   const paintFeed = (follow = false) => {
     if (!data) return;
     // Selection mode owns the DOM of the selected row until it ends (polls would wipe the range).
@@ -809,9 +784,8 @@ export function initAgentDialog(d: DialogOptions) {
     lastFeed = key;
     const top = feed.scrollTop;
     const atEnd = feed.scrollHeight - feed.clientHeight - top < 32;
-    // Folds the reader opened and tables or code they scrolled stay so across the redraw.
-    const replyViews = history ? null : keepReplyViews(feed);
-    const content = document.createDocumentFragment();
+    const keepPlace = !history && !follow && !atEnd ? holdReadingPlace(feed) : null;
+    const content: Array<HTMLElement | FeedRow> = [];
     if (history) {
       for (const item of data.history) {
         const record = document.createElement("article");
@@ -847,7 +821,7 @@ export function initAgentDialog(d: DialogOptions) {
           record.classList.add("has-media");
           record.append(media);
         }
-        content.append(record);
+        content.push(record);
       }
     } else {
       const recent = data.recent;
@@ -874,7 +848,7 @@ export function initAgentDialog(d: DialogOptions) {
             onToggle: (open) => { recentOpenKey = open ? openKey : ""; },
           }));
         }
-        if (latest.childElementCount > 1) content.append(latest);
+        if (latest.childElementCount > 1) content.push(latest);
       };
       const showFirst = !!recent && shouldShowRecentFirst(recent.at, messages);
       if (showFirst) showRecent();
@@ -891,21 +865,28 @@ export function initAgentDialog(d: DialogOptions) {
           const sepLabel = document.createElement("span");
           sepLabel.textContent = t("chat.switcher.newDivider", { n: dividerCount });
           sep.appendChild(sepLabel);
-          content.append(sep);
+          content.push(sep);
         }
-        const row = bubble(m, bubbleHandlers, failedHandlers, quoteView, { channelSource: channel()?.source });
-        menu.decorate(row, m.id);
-        content.append(row);
+        content.push({
+          id: m.id,
+          key: rowKey(m),
+          build: () => {
+            const row = bubble(m, bubbleHandlers, failedHandlers, quoteView, { channelSource: channel()?.source });
+            menu.decorate(row, m.id);
+            return row;
+          },
+        });
       }
       if (!showFirst) showRecent();
     }
-    if (!content.childElementCount) content.append(note(t(history ? "chat.noHistory" : "chat.empty")));
+    if (!content.length) content.push(note(t(history ? "chat.noHistory" : "chat.empty")));
     if (history) paintedMessages.clear();
-    disconnectHorizontalEdgeFades(feed);
-    feed.replaceChildren(content);
+    // Folds the reader opened and tables or code they scrolled stay so across the redraw.
+    patchFeed(feed, content);
+    // Rows that stay keep their pictures: one that did not load is asked for again with every redraw.
+    retryFailedImages(feed);
     settleRecentFold(feed);
-    if (replyViews) restoreReplyViews(feed, replyViews);
-    feed.scrollTop = follow ? (history ? 0 : feed.scrollHeight) : !history && atEnd ? feed.scrollHeight : top;
+    if (!keepPlace?.()) feed.scrollTop = follow ? (history ? 0 : feed.scrollHeight) : !history && atEnd ? feed.scrollHeight : top;
     if (pendingFeedSlideStep !== 0) {
       const slideStep = pendingFeedSlideStep;
       pendingFeedSlideStep = 0;

@@ -3,6 +3,7 @@
 
 import type { ChatAttachment } from "./agent-chat";
 import type { AgentLiveness } from "./agent-liveness";
+import type { ClarifyReasonId } from "./clarify-reasons";
 import type { RailPrefs } from "./rail-prefs";
 
 /** How a card's 4 edges are assigned. */
@@ -552,6 +553,16 @@ export interface ApiError {
 export type ClarifyReason = "term" | "consequence" | "context" | "visual";
 export const CLARIFY_REASONS: readonly ClarifyReason[] = ["term", "consequence", "context", "visual"] as const;
 
+/** Every reason the owner can pick (src/shared/clarify-reasons.ts). `ClarifyReason` stays as the one-value summary older readers use. */
+export type { ClarifyReasonId };
+
+/** How the owner wants to be shown it (reason "visual" only). */
+export type ClarifyVisualStyle = "auto" | "compare" | "illustration" | "video" | "prototype";
+export const CLARIFY_VISUAL_STYLES: readonly ClarifyVisualStyle[] = ["auto", "compare", "illustration", "video", "prototype"] as const;
+
+/** Language of the message the agent receives. */
+export type ClarifyLang = "ja" | "en";
+
 /** Max words per "分からん" request. */
 export const UNKNOWN_TERMS_MAX = 20;
 
@@ -561,7 +572,14 @@ export interface ClarifyPayload extends TargetExpectation {
   itemNumber: number;
   mode: RunMode;
   confirmLive?: boolean;
+  /** One-value summary for servers and agents that do not know `reasons` (see `legacyReason`). */
   reason: ClarifyReason;
+  /** Every picked reason (at least one). Without it, `[reason]`. The server recomputes `reason` from it. */
+  reasons?: ClarifyReasonId[];
+  /** Only used with reason "visual"; default "auto". */
+  visualStyle?: ClarifyVisualStyle;
+  /** Default "ja". */
+  lang?: ClarifyLang;
   /** Words the owner did not know (reason "term"; allowed with other reasons too). */
   unknownTerms?: string[];
   note?: string;
