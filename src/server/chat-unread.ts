@@ -28,7 +28,7 @@ import {
 } from "../shared/chat-unread";
 import { clipNotifyText } from "../shared/notify";
 import { isValidBotName } from "../shared/bot-name";
-import { saidPreviews } from "../shared/agent-chat";
+import { AWAITING_REPLY_MS, saidPreviews } from "../shared/agent-chat";
 import {
   AGENT_READ_LIMIT,
   newReplies,
@@ -45,6 +45,25 @@ import { checkStatePath } from "./security";
 import { notifyPlainText } from "./summary";
 
 export const DEFAULT_UNREAD_SYNC_COOLDOWN_MS = 2_500;
+/**
+ * How often a chat is checked while it waits for a reply, by the age of the newest message still
+ * waiting there: every poll in the first hour (AWAITING_REPLY_MS), then once a minute, and after a day
+ * every 10 minutes. News Orca reports for the chat (`OrcaAdapter.chatMark`) is checked at once at any age.
+ */
+export const OLD_PENDING_AFTER_MS = 24 * 60 * 60_000;
+export const LATE_PENDING_INTERVAL_MS = 60_000;
+export const OLD_PENDING_INTERVAL_MS = 10 * 60_000;
+
+/** A check that failed is tried again on the next polls this many times before the slower pace applies. */
+export const PENDING_QUICK_RETRIES = 3;
+
+/** What the last check of a waiting chat left: when, Orca's mark just before it, and how many failed in a row. */
+interface PendingCheck {
+  at: number;
+  chatId?: string;
+  mark?: string;
+  fails: number;
+}
 
 /**
  * How long a bot's chats stay watched after a card answer was handed to it. The bot first has to pick
@@ -389,6 +408,8 @@ export class ChatUnreadService {
   private readonly now: () => number;
   private inFlight: Promise<boolean> | null = null;
   private lastSyncAt = 0;
+  /** Chats waiting for a reply (channel key). Memory only: after a restart each is checked once, then by its age. */
+  private readonly pendingChecks = new Map<string, PendingCheck>();
   private readonly watches = new Map<string, AnswerWatch>();
   /** Per watched chat (channel key): what the last check saw (kept across a restart). */
   private readonly looks: WatchLookStore;
@@ -718,15 +739,25 @@ export class ChatUnreadService {
 
   /**
    * Lightweight background sync: checks ONLY Orca channels that currently hold an owner row
-   * with `status === "accepted"`. Idle channels trigger zero CLI calls.
+   * with `status === "accepted"`. Idle channels trigger zero CLI calls, and one that has waited for
+   * over an hour is only checked when it is due (`OLD_PENDING_AFTER_MS`) or Orca reports news in it.
    * Concurrent calls share one in-flight promise and respect a short cooldown window.
    */
   async syncPendingOrca(opts: { force?: boolean } = {}): Promise<boolean> {
     if (!this.orca) return false;
-    const pendingByAgent = this.pendingAcceptedOrcaChannels();
-    if (pendingByAgent.size === 0) return false;
+    const pending = this.pendingAcceptedOrcaChannels();
+    for (const key of [...this.pendingChecks.keys()]) if (!pending.has(key)) this.pendingChecks.delete(key);
+    if (pending.size === 0) return false;
     if (this.inFlight) return this.inFlight;
     const currentNow = this.now();
+    const pendingByAgent = new Map<string, Set<string>>();
+    for (const [key, { agent, sentAt }] of pending) {
+      if (!opts.force && !this.pendingCheckDue(key, currentNow - sentAt, currentNow)) continue;
+      const set = pendingByAgent.get(agent);
+      if (set) set.add(key);
+      else pendingByAgent.set(agent, new Set([key]));
+    }
+    if (pendingByAgent.size === 0) return false;
     if (!opts.force && this.syncCooldownMs > 0 && currentNow - this.lastSyncAt < this.syncCooldownMs) {
       return false;
     }
@@ -739,16 +770,27 @@ export class ChatUnreadService {
           try {
             routes = await this.orca!.list(agent);
           } catch {
+            for (const key of channelKeys) this.notePendingCheck(key, true);
             continue;
           }
+          const unlisted = new Set(channelKeys);
           for (const route of routes) {
-            if (!channelKeys.has(route.channel.key) || !route.chatId) continue;
+            const key = route.channel.key;
+            if (!channelKeys.has(key) || !route.chatId) continue;
+            unlisted.delete(key);
+            // Taken before the journal is read: news that comes meanwhile is still news the next time.
+            const mark = this.orca!.adapter.chatMark(route.chatId);
+            let failed = false;
             try {
-              await this.orca!.sync(agent, route, this.log);
+              failed = (await this.orca!.sync(agent, route, this.log)).read === null;
             } catch {
               /* Best-effort sync: unread check never fails on transient CLI error. */
+              failed = true;
             }
+            this.notePendingCheck(key, failed, { chatId: route.chatId, mark });
           }
+          // A closed chat has nothing to read; it may be opened again.
+          for (const key of unlisted) this.notePendingCheck(key, false);
         }
       } finally {
         this.lastSyncAt = this.now();
@@ -840,17 +882,30 @@ export class ChatUnreadService {
     return saved.changed;
   }
 
-  private pendingAcceptedOrcaChannels(): Map<string, Set<string>> {
-    const byAgent = new Map<string, Set<string>>();
+  /** Whether a chat whose newest waiting message is `age` old is checked now. */
+  private pendingCheckDue(key: string, age: number, now: number): boolean {
+    if (age <= AWAITING_REPLY_MS) return true;
+    const last = this.pendingChecks.get(key);
+    if (!last) return true;
+    const mark = last.chatId === undefined ? undefined : this.orca!.adapter.chatMark(last.chatId);
+    if (mark !== undefined && mark !== last.mark) return true;
+    if (last.fails > 0 && last.fails <= PENDING_QUICK_RETRIES) return true;
+    const gap = age <= OLD_PENDING_AFTER_MS || last.fails ? LATE_PENDING_INTERVAL_MS : OLD_PENDING_INTERVAL_MS;
+    return now - last.at >= gap;
+  }
+
+  private notePendingCheck(key: string, failed: boolean, seen: Pick<PendingCheck, "chatId" | "mark"> = {}): void {
+    const last = this.pendingChecks.get(key);
+    this.pendingChecks.set(key, { ...last, ...seen, at: this.now(), fails: failed ? (last?.fails ?? 0) + 1 : 0 });
+  }
+
+  /** Channels with an owner message still waiting for its reply, with the send time of the newest one. */
+  private pendingAcceptedOrcaChannels(): Map<string, { agent: string; sentAt: number }> {
+    const byChannel = new Map<string, { agent: string; sentAt: number }>();
     for (const row of this.log.all()) {
       if (row.source !== "orca" || row.role !== "owner" || row.status !== "accepted") continue;
-      let set = byAgent.get(row.agent);
-      if (!set) {
-        set = new Set<string>();
-        byAgent.set(row.agent, set);
-      }
-      set.add(row.channel);
+      byChannel.set(row.channel, { agent: row.agent, sentAt: Math.max(row.at, byChannel.get(row.channel)?.sentAt ?? 0) });
     }
-    return byAgent;
+    return byChannel;
   }
 }

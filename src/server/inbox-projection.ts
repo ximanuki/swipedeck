@@ -3,7 +3,8 @@
 // GET /api/inbox/asks/:id and GET /api/inbox/asks by ~90%.
 
 import { DispatchError } from "./card-core";
-import type { InboxAnswer, InboxAskView } from "./inbox";
+import type { InboxAnswer, InboxAskView, InboxResolution } from "./inbox";
+import { clarifyReasons } from "../shared/clarify";
 import {
   INBOX_FIELDS_MAX,
   INBOX_PROJECTABLE_FIELDS,
@@ -84,6 +85,18 @@ export function compactAnswer(a: InboxAnswer): CompactInboxAnswer {
   };
 }
 
+/** Keeps `request`: it is the only place the small views say how to fix the question. */
+function compactClarify(c: NonNullable<InboxResolution["clarify"]>) {
+  return {
+    reason: c.reason,
+    ...(c.reasons ? { reasons: c.reasons } : {}),
+    ...(c.visualStyle ? { visualStyle: c.visualStyle } : {}),
+    request: c.request,
+    unknownTerms: c.unknownTerms,
+    note: c.note,
+  };
+}
+
 function compactSummary(ask: InboxAskView): string | null {
   const r = ask.resolution;
   if (!r || ask.status === "pending") return null;
@@ -93,7 +106,7 @@ function compactSummary(ask: InboxAskView): string | null {
     text = r.note ? `${labels || r.summary} — ${r.note}` : labels || r.summary;
   } else if (ask.status === "clarify") {
     const c = r.clarify;
-    text = c ? `clarify (${c.reason}${c.unknownTerms.length ? `: ${c.unknownTerms.join(", ")}` : ""})` : r.summary;
+    text = c ? `clarify (${clarifyReasons(c).join("+")}${c.unknownTerms.length ? `: ${c.unknownTerms.join(", ")}` : ""})` : r.summary;
   } else if (ask.status === "comment") {
     const c = r.comment;
     text = [...(c?.chips ?? []), c?.text ?? ""].filter(Boolean).join(" / ") || r.summary;
@@ -155,7 +168,7 @@ function resolveField(ask: InboxAskView, field: InboxProjectableField, compact: 
     case "clarify":
       if (!r?.clarify) return undefined;
       return compact
-        ? { reason: r.clarify.reason, unknownTerms: r.clarify.unknownTerms, note: r.clarify.note }
+        ? compactClarify(r.clarify)
         : r.clarify;
     case "comment":
       if (!r?.comment) return undefined;
@@ -269,7 +282,7 @@ export function projectInboxAsk(
     id: ask.id,
     status: ask.status,
     ...(r.answers ? { answers: r.answers.map(compactAnswer) } : {}),
-    ...(r.clarify ? { clarify: { reason: r.clarify.reason, unknownTerms: r.clarify.unknownTerms, note: r.clarify.note } } : {}),
+    ...(r.clarify ? { clarify: compactClarify(r.clarify) } : {}),
     ...(r.comment
       ? {
           comment: {

@@ -317,7 +317,7 @@ export async function runTargetLockE2E(): Promise<void> {
     await goTo(A_ID);
     await p2.locator("[data-testid=open-clarify-btn]").click();
     await p2.waitForSelector("#clarifyBackdrop:not([hidden])");
-    await p2.locator("[data-testid=clarify-reason-context]").click();
+    await p2.locator("[data-testid=clarify-reason-reframe]").click();
     await p2.locator("[data-testid=clarify-note]").fill(NOTE);
     await p2.locator("[data-testid=clarify-send-btn]").click();
     await p2.waitForSelector("#undoToast:not([hidden])");
@@ -327,7 +327,7 @@ export async function runTargetLockE2E(): Promise<void> {
     await p2.waitForSelector("#clarifyBackdrop:not([hidden])", { timeout: 6000 });
     expect((await p2.getAttribute("#clarifyTarget", "data-card-id")) === A_ID, "recovered 分からん locked on A");
     expect((await p2.inputValue("[data-testid=clarify-note]")) === NOTE, "refused 分からん note intact");
-    expect((await p2.getAttribute("[data-testid=clarify-reason-context]", "aria-checked")) === "true", "refused reason restored");
+    expect((await p2.getAttribute("[data-testid=clarify-reason-reframe]", "aria-checked")) === "true", "refused reason restored");
     expect(await p2.locator("#clarifyStale").isVisible(), "stale notice shown");
     expect(await p2.locator("[data-testid=clarify-stale-copy]").isVisible(), "Copy offered for the note");
     expect(await p2.locator("[data-testid=clarify-send-btn]").isDisabled(), "clarify send blocked");

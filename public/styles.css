@@ -3123,32 +3123,6 @@ body[data-own-cta] .hold-sheet .hold-btn { background: var(--personal-cta); colo
 .history-sheet { min-height: min(60dvh, 360px); }
 .history-sheet .cv-sheet-body { flex: 1 1 auto; }
 .cv-sheet h3 { margin: 4px 0 0; font-size: 12px; font-weight: 750; }
-.reasons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-.reason {
-  min-height: 60px;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: center;
-  gap: 2px;
-  padding: 8px 10px;
-  border-radius: calc(var(--r-opt) * var(--corner-k));
-  corner-shape: var(--corner-curve, round);
-  border: 1px solid var(--border);
-  background: var(--sheet-well-bg);
-  color: var(--ink-primary);
-  text-align: left;
-}
-.reason b {
-  font-size: calc(11.5px * var(--font-scale));
-  line-height: 1.38;
-  text-wrap: balance;
-  word-break: auto-phrase;
-}
-.reason small { font-size: calc(10px * var(--font-scale)); line-height: 1.35; color: var(--ink-secondary); }
-.reason[aria-checked="true"] { background: var(--cta-bg); color: var(--cta-ink); border-color: var(--cta-bg); }
-.reason[aria-checked="true"] small { color: var(--cta-ink); opacity: 0.85; }
-
 .term-pick { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px solid var(--border); }
 .term-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .term-chips .chip { max-width: 100%; min-height: 36px; white-space: normal; overflow-wrap: anywhere; text-align: start; }
@@ -6316,8 +6290,8 @@ html[data-design] {
   .st-item-title,.st-label,.st-seg-btn,.st-style-name { font-size: 13px; font-weight: 450; }
   .st-style-name { font-size: 12px; }
   .st-item { min-height: 42px; }
-  .cv-sheet .reason b,.hist-title { font-size: 14px; font-weight: 500; }
-  .cv-sheet .reason small,.hist-summary,.hold-list .why { font-size: 12px; line-height: 1.5; }
+  .hist-title { font-size: 14px; font-weight: 500; }
+  .hist-summary,.hold-list .why { font-size: 12px; line-height: 1.5; }
   .or-text { font-size: 14px; line-height: 1.75; }
   .cv-sheet input[type="text"],.cv-sheet textarea,.drawer textarea { font-size: 16px; }
   .settings-sheet .st-eyebrow { display: none; }
@@ -9065,11 +9039,20 @@ body[data-user-motion="off"] #app #undoToast { animation:none; }
 #undoToast .ut-row { gap: 8px; }
 #undoLabel {
   text-align: start; align-items: stretch; justify-content: center;
-  background: transparent; border: 0; height: 42px; min-width: 0; padding: 0; gap: 2px;
+  background: transparent; border: 0; height: 42px; min-width: 0; padding: 0; gap: 0;
   font-family: inherit; border-radius: 6px;
 }
-#undoToast .ut-label b { font-size: 12.5px; line-height: 1.3; font-weight: 590; letter-spacing: -.01em; }
-#undoToast .ut-label small { font-size: 11px; line-height: 1.45; font-weight: 440; opacity: .84; }
+#undoToast .ut-label b { flex: none; font-size: 12.5px; line-height: 1.3; font-weight: 590; letter-spacing: -.01em; }
+/* What is being sent: one line, or two when it needs them. The bar keeps its height: the space above and
+   below the words (the two empty boxes) gives way to the second line. */
+#undoToast .ut-label small {
+  flex: none; order: 1; font-size: 11px; line-height: 1.2; font-weight: 440; opacity: .84;
+  white-space: normal; overflow-wrap: anywhere; line-break: strict;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+}
+#undoLabel::before, #undoLabel::after { content: ""; flex: 0 1 3.1px; min-height: 0; }
+#undoLabel::before { order: 1; }
+#undoLabel::after { order: 2; flex-basis: 1.7px; }
 #undoToast .ut-secs { font: 520 12px var(--panel-type); font-variant-numeric: tabular-nums; }
 #undoToast .ut-actions { gap: 4px; }
 #undoToast .ut-actions button, #undoToast #pendingMore {
@@ -9095,6 +9078,13 @@ body[data-user-motion="off"] #app #undoToast { animation:none; }
   #undoToast .ut-secs::after { content: attr(data-short); font-size: 12px; font-variant-numeric: tabular-nums; }
   #undoToast .ut-actions button { padding-inline: 10px; }
 }
+/* The two buttons still have their full size here: the reason gets the room around itself instead. */
+@media (min-width: 375px) and (max-width: 399px) {
+  #undoToast { padding-inline-start: 7px; column-gap: 4px; }
+  html body #app #undoToast[data-source] .ut-row { gap: 4px; }
+  html[data-design=onair] body #app #undoToast .bot-av-mini { width: 26px; height: 26px; }
+  #undoToast .ut-label small { letter-spacing: -.05em; }
+}
 @media (max-width: 374px) {
   #undoToast { padding-inline: 9px 4px; gap: 3px 6px; }
   #undoToast .ut-row { gap: 5px; }
@@ -9103,6 +9093,10 @@ body[data-user-motion="off"] #app #undoToast { animation:none; }
 }
 @media (max-height: 520px) {
   #undoToast :is(.ut-actions button,#undoLabel,#pendingMore) { height: 36px; min-height: 36px; }
+  #undoToast .ut-label b { line-height: 1.14; }
+  #undoToast .ut-label small { line-height: 1.02; }
+  #undoLabel::before { flex-basis: 5.4px; }
+  #undoLabel::after { flex-basis: 1.4px; }
   #undoToast { padding-block: 3px; }
 }
 @media (hover:hover) {
@@ -9459,24 +9453,22 @@ html[data-design=onair] {
   #app #undoToast .ut-bar i {background:#ffe374}
   #app #undoToast .bot-av-mini {width:29px;height:29px;border-radius:50%;box-shadow:0 0 0 1px #fff8;}
   #app .card-scroll .evidence-tools, #clarifySheet .dr-target {background:var(--panel-well);border:1px solid var(--panel-line);border-radius:13px}
-  #clarifySheet {gap:12px; padding:16px 17px calc(18px + var(--sab));max-width:498px;}
+  #clarifySheet {gap:9px; padding:13px 17px calc(14px + var(--sab));max-width:498px;}
   #clarifySheet .dr-head > .bot-av {display:none}
   #clarifySheet #clarifyTitle {font-size:17px; font-weight:650; letter-spacing:0;}
   #clarifyClose {font-size:12.5px; min-height:34px; border-radius:18px; padding-inline:13px;}
-  #clarifySheet #clarifyBody {gap:10px; padding:1px 1px 4px;display:flex;flex-direction:column;}
-  #clarifyReasons {gap:9px; padding-bottom:2px;}
-  #clarifyReasons .reason {position:relative; align-items:flex-start; justify-content:flex-start; margin:0;
-    padding:12px 13px 10px;gap:2px; background:var(--card);color:var(--ink-primary);border-radius:14px;
-    border:1px solid color-mix(in srgb,var(--ink-primary) 23%,var(--option-bg));}
-  #clarifyReasons .reason b {font:620 calc(14.5px * var(--font-scale))/1.45 var(--panel-type); letter-spacing:0; text-wrap:pretty;}
-  #clarifyReasons .reason small {font:440 calc(12.5px * var(--font-scale))/1.55 var(--panel-type);color:var(--ink-secondary);text-wrap:pretty;}
-  #clarifyReasons .reason .line-icon {width:20px;height:20px;stroke-width:1.95;margin-bottom:7px}
-  #clarifyReasons .reason .line-icon + .line-icon {position:absolute;top:11px;right:12px;width:17px;height:17px;stroke-width:2.35;opacity:0}
-  #clarifyReasons .reason[aria-checked=true] {background:var(--option-selected-bg);border-color:var(--ink-primary);box-shadow:0 2px var(--ink-primary);}
-  #clarifyReasons .reason[aria-checked=true] :is(small,.line-icon) {opacity:1;color:inherit}
+  #clarifySheet #clarifyBody {gap:8px; padding:1px 2px 4px;display:flex;flex-direction:column;}
+  #clarifyReasons .reason {background:var(--card);border:1.5px solid color-mix(in srgb,var(--ink-primary) 23%,var(--option-bg));border-radius:14px;}
+  #clarifyReasons .reason b {font:620 calc(13.5px * var(--font-scale))/1.3 var(--panel-type);font-synthesis:none;}
+  #clarifyReasons .reason[aria-checked=true] {background:var(--option-selected-bg);border:2px solid var(--ink-primary);box-shadow:0 2px var(--ink-primary);}
+  #clarifyReasons .reason[aria-checked=true] .reason-dot {background:var(--ink-primary);border-color:var(--ink-primary);color:var(--option-selected-bg);}
+  #clarifySheet .cl-panel {background:var(--option-selected-bg);border-color:var(--ink-primary);border-radius:14px;}
+  #clarifySheet .cl-way {background:var(--card);border-color:var(--panel-line);border-radius:11px;}
+  #clarifySheet .cl-way[aria-checked=true] {background:var(--ink-primary);border-color:var(--ink-primary);color:var(--card);}
+  #clarifySheet .cl-preview {background:var(--panel-well);border-color:var(--panel-line);border-radius:13px;}
   #clarifySheet .chip {background-color:var(--card);border-color:var(--panel-line);border-radius:11px;font-weight:510;}
-  #clarifySheet .chip[aria-pressed=true] {background-color:var(--ink-primary);color:var(--card)}
-  #clarifySheet textarea {border-radius:13px; background:var(--card);border-color:var(--panel-line);padding:10px 12px;}
+  #clarifySheet .chip:is([aria-pressed=true],[aria-checked=true]) {background-color:var(--ink-primary);color:var(--card)}
+  #clarifySheet textarea {border-radius:13px; background:var(--card);border-color:var(--panel-line);padding:13px 12px;}
   #clarifySheet .dr-target .bot-av {width:39px;height:39px;object-fit:cover;}
   #clarifySheet #clarifySend, #themeEditor #themeSave {border-radius:13px; min-height:46px; background:var(--cta-bg);color:var(--cta-ink);font-weight:630;border:1px solid var(--ink-primary);box-shadow:0 2px var(--ink-primary);}
   #clarifySheet #clarifySend:disabled {color:var(--ink-muted);background:var(--panel-hit);border-color:transparent;box-shadow:none;opacity:.88;}
@@ -9494,12 +9486,7 @@ html[data-design=onair] {
   html[data-design=onair] #app .card .card-head .bot-chip {font-size:16px}
 }
 @media(max-width:373px),(max-height:713px) {
-  html[data-design=onair] #clarifySheet {max-height:94dvh; padding:12px;gap:7px;}
-  html[data-design=onair] #clarifyReasons {gap:6px;}
-  html[data-design=onair] #clarifyReasons .reason {padding:8px 7px;}
-  html[data-design=onair] #clarifyReasons .reason b {font-size:calc(13px * var(--font-scale))}
-  html[data-design=onair] #clarifyReasons .reason small {font-size:calc(11.5px * var(--font-scale))}
-  html[data-design=onair] #clarifyReasons .reason .line-icon {margin-bottom:1px; width:16px;height:16px;}
+  html[data-design=onair] #clarifySheet {padding:12px;gap:7px;}
   html[data-design=onair] #clarifySheet .dr-target .bot-av {width:30px;height:30px;}
   html[data-design=onair] #themeEditor #edit-sound .te-voice {padding:6px; margin-block:8px;}
   html[data-design=onair] #themeEditor #edit-sound .te-voice label {gap:3px;}
@@ -9507,7 +9494,7 @@ html[data-design=onair] {
   html[data-design=onair] #themeEditor #voiceRole {padding-inline:5px;font-size:12px;}
 }
 @media (prefers-reduced-motion:no-preference) {
-  html[data-design=onair] body:not([data-user-motion]) #clarifyReasons .reason[aria-checked=true] .line-icon + .line-icon {animation:ticket-check .38s cubic-bezier(.26,1.16,.39,1) both;}
+  html[data-design=onair] body:not([data-user-motion]) #clarifyReasons .reason[aria-checked=true] .reason-dot .line-icon {animation:ticket-check .38s cubic-bezier(.26,1.16,.39,1) both;}
   @keyframes ticket-check {from{opacity:0;transform:translateY(-2px) scale(.76)} to{opacity:1;transform:none}}
 }
 
@@ -16531,10 +16518,27 @@ html:is([data-design="eight"], [data-design="terminal"]) .dock-btn.dock-chat[dat
   animation: unread-dot-retro var(--unread-retro-period) steps(2, end) infinite;
 }
 
+/* The retro ring is drawn on the wrap, next to the dot, not inside it (#568). A blinking ring inside a
+   blinking dot made the browser recompute styles 60 times a second for as long as a reply was unread. */
 html:is([data-design="eight"], [data-design="terminal"]) .dock-btn.dock-chat[data-unread="true"] .dock-chat-unread-dot::after {
+  content: none;
+}
+
+html:is([data-design="eight"], [data-design="terminal"]) .dock-btn.dock-chat[data-unread="true"] .dock-chat-ico-wrap::after {
+  content: "";
+  position: absolute;
+  /* The dot's box (61-dock-chat.css) grown by 1px on every side. */
+  top: -3px;
+  right: -4px;
+  width: 8px;
+  height: 8px;
+  box-sizing: border-box;
+  border: 1.25px solid var(--unread-blink-ring);
   border-radius: 0;
   corner-shape: round;
-  animation: unread-dot-ring-retro var(--unread-retro-period) steps(2, end) infinite;
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: unread-dot-ring-retro var(--unread-retro-period) step-end infinite;
 }
 
 /* -------------------------------------------------------------------------
@@ -16606,14 +16610,24 @@ html:is([data-design="eight"], [data-design="terminal"]) .dock-btn.dock-chat[dat
   }
 }
 
+/* The four frames the ring showed inside the dot: its own scale, and its own opacity times the dot's
+   (1, 0.7, 0.4, 0.7), which no longer dims it from outside. */
 @keyframes unread-dot-ring-retro {
   0% {
     transform: scale(1.35);
     opacity: var(--unread-blink-ring-opacity);
   }
+  25% {
+    transform: scale(1.4);
+    opacity: calc(var(--unread-blink-ring-opacity) * 0.35);
+  }
   50% {
     transform: scale(1.45);
     opacity: 0;
+  }
+  75%, 100% {
+    transform: scale(1.225);
+    opacity: 0.35;
   }
 }
 
@@ -16625,6 +16639,7 @@ html:is([data-design="eight"], [data-design="terminal"]) .dock-btn.dock-chat[dat
   .dock-btn.dock-chat[data-unread="true"] .dock-chat-ico,
   .dock-btn.dock-chat[data-unread="true"] .dock-chat-unread-dot,
   .dock-btn.dock-chat[data-unread="true"] .dock-chat-unread-dot::after,
+  .dock-btn.dock-chat[data-unread="true"] .dock-chat-ico-wrap::after,
   .led[data-unread="true"] .led-unread-bubble {
     animation: none !important;
   }
@@ -16634,7 +16649,7 @@ html:is([data-design="eight"], [data-design="terminal"]) .dock-btn.dock-chat[dat
     opacity: 1 !important;
     transform: none !important;
   }
-  .dock-btn.dock-chat[data-unread="true"] .dock-chat-unread-dot::after {
+  .dock-btn.dock-chat[data-unread="true"] :is(.dock-chat-unread-dot, .dock-chat-ico-wrap)::after {
     opacity: 0 !important;
   }
 }
@@ -16642,6 +16657,7 @@ html:is([data-design="eight"], [data-design="terminal"]) .dock-btn.dock-chat[dat
 body[data-user-motion="off"] .dock-btn.dock-chat[data-unread="true"] .dock-chat-ico,
 body[data-user-motion="off"] .dock-btn.dock-chat[data-unread="true"] .dock-chat-unread-dot,
 body[data-user-motion="off"] .dock-btn.dock-chat[data-unread="true"] .dock-chat-unread-dot::after,
+body[data-user-motion="off"] .dock-btn.dock-chat[data-unread="true"] .dock-chat-ico-wrap::after,
 body[data-user-motion="off"] .led[data-unread="true"] .led-unread-bubble {
   animation: none !important;
 }
@@ -16653,7 +16669,7 @@ body[data-user-motion="off"] .led[data-unread="true"] .led-unread-bubble {
   transform: none !important;
 }
 
-body[data-user-motion="off"] .dock-btn.dock-chat[data-unread="true"] .dock-chat-unread-dot::after {
+body[data-user-motion="off"] .dock-btn.dock-chat[data-unread="true"] :is(.dock-chat-unread-dot, .dock-chat-ico-wrap)::after {
   opacity: 0 !important;
 }
 /* Agent replies only. The feed uses fit-content rows, including flex rows with attachments. */
@@ -22295,6 +22311,212 @@ html[data-lite="true"] #app #arena .risk-hard .risk-band .line-icon {
 #settingsSheet #notifyOpenApp:not([hidden]) ~ #notifyPrefsPanel {
   margin-top: 0;
 }
+/* The 分からん sheet, laid out from src/shared/clarify-reasons.ts. Only the middle scrolls; the title, the line that
+   says what the bot will be told, and the send button always stay on screen. */
+#clarifyBackdrop { padding-bottom: var(--clarify-kb, 0px); }
+#clarifySheet { max-height: min(92dvh, calc(100dvh - var(--clarify-kb, 0px) - 8px)); padding: 9px 15px calc(10px + var(--sab, 0px)); }
+#clarifySheet :is(button, input, textarea) { -webkit-tap-highlight-color: transparent; }
+#clarifySheet :is(h4, p) { margin: 0; }
+#clarifySheet ::placeholder { color: var(--ink-secondary); opacity: 1; }
+#clarifyBody { flex: 0 1 auto; gap: 8px; padding: 2px; margin-inline: -2px; }
+#clarifyBody > * { flex: none; }
+#clarifySheet .cl-sr,
+#clarifyVoiceStatus:not([data-state="listening"], [data-state="error"]) {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+
+/* The title breaks after the dash or not at all. */
+#clarifySheet .cl-title > span { display: inline-block; max-width: 100%; }
+
+/* Where it goes, and how many reasons are picked. */
+#clarifySheet .cl-target-row { display: flex; align-items: center; gap: 8px; }
+#clarifySheet .cl-target-row .dr-target { flex: 1 1 auto; min-width: 0; padding-block: 4px; }
+#clarifySheet :is(.tp-kicker, .tp-lock, .tp-step) { font-size: max(11px, calc(10.5px * var(--font-scale))); }
+#clarifySheet .dr-target { font-size: max(11px, calc(12px * var(--font-scale))); }
+#clarifySheet :is(.tp-title, .tp-prompt) { font-size: max(11px, calc(11.5px * var(--font-scale))); }
+#clarifySheet .btn.sm { flex: none; min-width: 52px; white-space: nowrap; }
+#clarifySheet .cl-count {
+  flex: none; padding: 3px 8px; border-radius: var(--r-pill); corner-shape: var(--corner-curve-pill, round);
+  background: var(--option-selected-bg); color: var(--ink-primary);
+  font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+
+/* Reasons: tiles, three to a line, or two where the longest name would not fit (further down). The layout is these two
+   numbers: the panel goes under the first line and points at the first two tiles whatever they are. */
+#clarifySheet { --cl-cols: 3; --cl-ways: 5; }
+#clarifyReasons { position: relative; display: grid; grid-template-columns: repeat(var(--cl-cols), minmax(0, 1fr)); gap: 7px; }
+#clarifySheet .cl-group { display: contents; }
+#clarifySheet .reason {
+  position: relative; min-width: 0; min-height: 94px; padding: 13px 4px 9px;
+  display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;
+  border: 1px solid var(--border); background: var(--sheet-well-bg); color: var(--ink-primary);
+  border-radius: calc(var(--r-opt) * var(--corner-k)); corner-shape: var(--corner-curve, round);
+}
+#clarifySheet .reason > .line-icon { width: 32px; height: 32px; stroke-width: 2; overflow: visible; }
+#clarifySheet .reason b {
+  min-width: 0; font-size: max(11px, calc(12.5px * var(--font-scale))); font-weight: 700; line-height: 1.3;
+  word-break: keep-all; overflow-wrap: anywhere;
+  font-synthesis: weight; /* buttons switch it off, and the text face has no bold */
+}
+#clarifySheet .reason b > span { display: block; }
+#clarifySheet .reason-dot {
+  position: absolute; top: 6px; right: 6px; width: 18px; height: 18px; display: grid; place-items: center;
+  border-radius: 50%; corner-shape: round; background: var(--cta-bg); color: var(--cta-ink);
+  opacity: 0; scale: .6; transition: scale 160ms cubic-bezier(.22, 1, .36, 1);
+}
+#clarifySheet .reason-dot .line-icon { width: 12px; height: 12px; stroke-width: 3.2; }
+/* Picked: a thick edge and the check, so it does not hang on the color. The padding gives the edge its extra pixel. */
+#clarifySheet .reason[aria-checked="true"] {
+  padding: 12px 3px 8px; border: 2px solid var(--selected-accent-bar); background: var(--option-selected-bg);
+}
+#clarifySheet .reason[aria-checked="true"] .reason-dot { opacity: 1; scale: 1; }
+body[data-variant] #clarifySheet .reason[aria-checked="true"],
+body[data-variant] #clarifySheet :is(.cl-panel, .cl-count) { color: var(--personal-selection-ink); }
+
+/* What "言葉が難しい" and "画面・図で見たい" ask next: one panel for both. */
+#clarifySheet .cl-panel {
+  position: relative; grid-column: 1 / -1; grid-row: 2; min-width: 0; margin: 1px 0 3px; padding: 8px;
+  display: flex; flex-direction: column; gap: 12px;
+  border: 1px solid var(--selected-accent-bar); background: var(--option-selected-bg); color: var(--ink-primary);
+  border-radius: calc(var(--r-opt) * var(--corner-k)); corner-shape: var(--corner-curve, round);
+}
+/* The middle of the first and the second tile: a tile and its 7px gap repeat every (width + 7px) / columns. */
+#clarifySheet .cl-panel::before, #clarifySheet .cl-panel::after {
+  content: ""; position: absolute; top: -8px; left: calc((100% + 9px) / var(--cl-cols) * .5 - 4.5px); width: 14px; height: 14px;
+  background: inherit; border: inherit; border-width: 1px 0 0 1px; transform: translateX(-50%) rotate(45deg);
+}
+#clarifySheet .cl-panel::after { left: calc((100% + 9px) / var(--cl-cols) * 1.5 - 4.5px); }
+#clarifySheet .cl-panel:has(> .term-pick[hidden])::before, #clarifySheet .cl-panel:has(> .visual-pick[hidden])::after { display: none; }
+#clarifySheet .cl-panel > section { position: relative; z-index: 1; min-width: 0; padding: 0; border: 0; }
+#clarifySheet .cl-panel h4 { margin: 0 2px 6px; font-size: max(11px, calc(12px * var(--font-scale))); font-weight: 700; line-height: 1.4; }
+#clarifySheet .term-pick { gap: 0; }
+#clarifySheet .term-chips { gap: 6px; margin-bottom: 6px; }
+#clarifySheet .cl-ways { display: grid; grid-template-columns: repeat(var(--cl-ways), minmax(0, 1fr)); gap: 5px; }
+#clarifySheet :is(.cl-way, .term-chips .chip) {
+  min-width: 52px; min-height: 52px; border: 1px solid var(--border); background: var(--sheet-well-bg); color: var(--ink-primary);
+  border-radius: calc(9px * var(--corner-k)); corner-shape: var(--corner-curve, round);
+  font-size: max(11px, calc(11.5px * var(--font-scale))); font-weight: 700; font-synthesis: weight; line-height: 1.2;
+}
+#clarifySheet .cl-way {
+  padding: 6px 0 5px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  letter-spacing: -.01em; white-space: nowrap;
+}
+#clarifySheet .cl-way .line-icon { width: 20px; height: 20px; stroke-width: 2; }
+#clarifySheet .term-chips .chip { height: auto; padding: 6px 14px; text-align: center; }
+#clarifySheet :is(.cl-way[aria-checked="true"], .term-chips .chip[aria-pressed="true"]) {
+  background: var(--cta-bg); border-color: var(--cta-bg); color: var(--cta-ink);
+}
+#clarifySheet .term-chips .lex-empty { margin-inline: 2px; color: inherit; }
+#clarifySheet .term-add > * { min-height: 52px; }
+
+/* Quick phrases: one row that scrolls sideways, faded on the side with more. */
+#clarifySheet .clarify-chips {
+  flex-wrap: nowrap; margin: -8px -2px; padding: 8px 2px;
+  overflow-x: auto; overscroll-behavior-x: contain; touch-action: pan-x pan-y;
+}
+#clarifySheet .clarify-chips > * { flex: none; }
+/* 52px to press, however small it is drawn. */
+#clarifySheet :is(.dr-chips .chip, #clarifyClose, #clarifySend) { position: relative; }
+#clarifySheet :is(.dr-chips .chip, #clarifyClose, #clarifySend)::after {
+  content: ""; position: absolute; inset: 50% 0 auto; height: max(100%, 52px); transform: translateY(-50%);
+}
+#clarifySheet .cl-chips-frame[data-overflow="end"] > .clarify-chips { mask-image: linear-gradient(to left, rgb(0 0 0 / .2), #000 36px); }
+#clarifySheet .cl-chips-frame[data-overflow="start"] > .clarify-chips { mask-image: linear-gradient(to right, rgb(0 0 0 / .2), #000 36px); }
+#clarifySheet .cl-chips-frame[data-overflow="both"] > .clarify-chips {
+  mask-image: linear-gradient(to right, rgb(0 0 0 / .2), #000 36px calc(100% - 36px), rgb(0 0 0 / .2));
+}
+#clarifySheet .cl-chip-form:empty { display: none; }
+
+/* Note and dictation */
+#clarifySheet .cl-note-row { display: flex; align-items: flex-end; gap: 7px; }
+#clarifySheet textarea { flex: 1 1 auto; min-height: 52px; max-height: 98px; padding: 13px 11px; line-height: 1.5; }
+#clarifySheet .voice-btn {
+  width: 52px; height: 52px; padding: 0; justify-content: center;
+  border-radius: calc(var(--r-input) * var(--corner-k)); corner-shape: var(--corner-curve, round);
+}
+#clarifySheet .voice-btn .line-icon { width: 19px; height: 19px; }
+
+/* What the bot will be told */
+#clarifySheet .cl-preview {
+  flex: none; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+  padding: 6px 11px; border: 1px solid var(--border); background: var(--sheet-well-bg);
+  border-radius: calc(var(--r-opt) * var(--corner-k)); corner-shape: var(--corner-curve, round);
+  font-size: max(11px, calc(11.5px * var(--font-scale))); line-height: 1.45; color: var(--ink-primary);
+}
+#clarifySheet .cl-preview b { font-weight: 750; }
+#clarifySheet #clarifySend { flex: none; min-height: 46px; }
+
+/* Reaction: the state itself changes at once, only its color eases. */
+#clarifySheet :is(.reason, .chip, .cl-way, .voice-btn, #clarifySend, #clarifyClose) {
+  transition: scale 140ms cubic-bezier(.22, 1, .36, 1), background-color 140ms, border-color 140ms;
+}
+#clarifySheet :is(.reason, .chip, .cl-way, .voice-btn, #clarifySend, #clarifyClose):active:not(:disabled) { scale: .97; transition-duration: 80ms; }
+#clarifySheet #clarifySend:active:not(:disabled) { scale: .985; }
+#clarifySheet :is(.reason, .chip, .cl-way, .voice-btn):focus-visible { outline: 2px solid var(--focus-ring, var(--selected-accent-bar)); outline-offset: 1px; }
+@media (hover: hover) and (pointer: fine) {
+  #clarifySheet :is(.reason[aria-checked="false"], .cl-way[aria-checked="false"], .voice-btn):hover { border-color: var(--border-strong); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  body:not([data-user-motion="off"]) #clarifySheet .cl-panel { animation: clarify-open 160ms cubic-bezier(.22, 1, .36, 1); }
+  body:not([data-user-motion="off"]) #clarifySheet .reason[aria-checked="true"] > .line-icon { animation: clarify-pick 200ms cubic-bezier(.22, 1, .36, 1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #clarifySheet :is(.reason, .chip, .cl-way, .voice-btn, #clarifySend, #clarifyClose):active { scale: none !important; }
+  #clarifySheet .reason-dot { transition: none; }
+}
+body[data-user-motion="off"] #clarifySheet :is(.reason, .chip, .cl-way, .voice-btn, #clarifySend, #clarifyClose):active { scale: none; }
+body[data-user-motion="off"] #clarifySheet .reason-dot { transition: none; }
+@keyframes clarify-open { from { opacity: 0; transform: translateY(-4px); } }
+@keyframes clarify-pick { from { transform: scale(.84); } }
+
+/* Windows' high contrast drops backgrounds: what is chosen in the panel takes the system's own highlight. */
+@media (forced-colors: active) {
+  #clarifySheet :is(.cl-way[aria-checked="true"], .term-chips .chip[aria-pressed="true"]) {
+    forced-color-adjust: none; background: Highlight; border-color: Highlight; color: HighlightText;
+  }
+}
+
+/* Square machines: the same shape as their settings sheet. */
+html:is([data-design="eight"], [data-design="terminal"]) #clarifySheet {
+  border-radius: 0; corner-shape: round;
+}
+html:is([data-design="eight"], [data-design="terminal"]) #clarifySheet :is(
+  .reason, .reason-dot, .chip, .cl-way, .cl-count, .cl-panel, .cl-preview, .btn, .voice-btn, .dr-target, .tp-lock, .target-stale, textarea, input
+) {
+  border-radius: 0; corner-shape: round;
+}
+
+/* Where the longest names would not fit: two tiles to a line, three ways to show it. */
+html[data-font-scale="xl"] #clarifySheet { --cl-ways: 3; }
+@media (max-width: 429px) {
+  html[data-font-scale="lg"] #clarifySheet { --cl-ways: 3; }
+  html[data-font-scale="xl"] #clarifySheet { --cl-cols: 2; }
+}
+@media (max-width: 379px) {
+  html[data-font-scale="lg"] #clarifySheet { --cl-cols: 2; }
+  #clarifySheet .cl-panel { padding-inline: 6px; }
+  #clarifySheet .cl-ways { gap: 4px; }
+  #clarifySheet .cl-ways .cl-way { font-size: max(11px, calc(11px * var(--font-scale))); }
+}
+@media (max-width: 350px) {
+  #clarifySheet { --cl-cols: 2; --cl-ways: 3; }
+  #clarifySheet #clarifyTitle { font-size: 16px; }
+}
+
+/* Low screens: landscape, or a keyboard. The note and the send button come first. */
+@media (max-height: 500px) {
+  #clarifySheet { max-width: 640px; gap: 6px; padding-block: 8px calc(8px + var(--sab, 0px)); }
+}
+/* Landscape: the picture beside the name, so three lines of tiles stay in reach. */
+@media (max-height: 500px) and (min-width: 560px) {
+  #clarifySheet .reason { min-height: 52px; padding: 5px 24px 5px 14px; flex-direction: row; gap: 12px; text-align: start; }
+  #clarifySheet .reason[aria-checked="true"] { padding: 4px 23px 4px 13px; }
+  #clarifySheet .reason > .line-icon { width: 28px; height: 28px; }
+}
+@media (max-height: 500px) { #clarifySheet .cl-preview { -webkit-line-clamp: 1; padding-block: 4px; } }
+#clarifyBackdrop:is([data-room="tight"], [data-room="tiny"]) #clarifySheet { gap: 6px; padding-block: 8px; }
+#clarifyBackdrop[data-room="tight"] .cl-preview { -webkit-line-clamp: 1; padding-block: 4px; }
+#clarifyBackdrop[data-room="tiny"] .cl-preview { display: none; }
 /* The settings sheet, the fullscreen viewer and the comment sheet opened from it (#542):
    the file name on a phone, the mark of a save or share in progress, square corners on 8-Bit and
    Terminal, focus rings on the viewer's dark ground, and 44px to press on touch devices. */

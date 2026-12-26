@@ -188,10 +188,12 @@ export class SpeechController {
     this.o.textEl.textContent = t("voice.label");
     this.o.btn.setAttribute("aria-label", t("voice.ariaStart"));
     this.o.statusEl.textContent = t("voice.idle");
+    this.o.statusEl.dataset.state = "idle";
   }
 
   private setListening(on: boolean): void {
     this.listening = on;
+    this.o.statusEl.dataset.state = on ? "listening" : "idle";
     this.o.btn.setAttribute("aria-pressed", String(on));
     this.o.textEl.textContent = on ? t("voice.listening") : this.supported ? t("voice.label") : t("voice.unsupportedLabel");
     this.o.btn.setAttribute("aria-label", on ? t("voice.ariaStop") : t("voice.ariaStart"));
@@ -232,6 +234,7 @@ export class SpeechController {
         if (this.rec !== rec) return;
         this.o.statusEl.textContent = speechErrorText(e.error);
         this.setListening(false);
+        this.o.statusEl.dataset.state = "error";
       };
       rec.onend = () => {
         if (this.rec !== rec) return;
@@ -246,6 +249,7 @@ export class SpeechController {
       this.rec = null;
       this.o.statusEl.textContent = t("voice.cannotStart", { msg: (e as Error).message });
       this.setListening(false);
+      this.o.statusEl.dataset.state = "error";
     }
   }
 

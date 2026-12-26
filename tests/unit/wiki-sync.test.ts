@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { atomicWrite, Lexicon, resolveLexiconPath, type LexiconMutationEvent } from "../../src/server/lexicon";
 import { LexiconSyncScheduler, loadLexiconSyncConfig } from "../../src/server/wiki-sync";
 import { startServer } from "../../src/server/index";
+import { EXIT_WITH_PARENT, track } from "../fixtures/children";
 
 let dir: string;
 let path: string;
@@ -288,12 +289,12 @@ for (const action of ["timeout", "dispose"] as const) {
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
   test.skipIf(process.platform === "win32")(`server cleans up active sync and exits by ${signal}`, async () => {
     const file = join(dir, "sleep.pid");
-    const server = Bun.spawn([process.execPath, "-e", `
+    const server = track(Bun.spawn([process.execPath, ...EXIT_WITH_PARENT, "-e", `
       import { startServer } from "./src/server/index";
       const { app } = startServer({ port: 0, providers: "inbox", inboxToken: "a".repeat(44), inboxStorePath: null });
       app.lexiconSync.schedule("edit");
       setInterval(() => {}, 1000);
-    `], { env: { ...process.env, ...shellWrapper(file), SWIPEDECK_LEXICON_PATH: path } });
+    `], { env: { ...process.env, ...shellWrapper(file), SWIPEDECK_LEXICON_PATH: path } }));
     const watchdog = setTimeout(() => server.kill("SIGKILL"), 4000);
     try {
       await waitForFile(file);

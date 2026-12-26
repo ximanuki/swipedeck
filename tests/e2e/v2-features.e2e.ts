@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import { encodePng } from "../../scripts/build";
 import { startServer } from "../../src/server/index";
 import { buildAllowedHosts, buildMediaPolicy } from "../../src/server/security";
+import { EXIT_WITH_PARENT, track } from "../fixtures/children";
 
 const ROOT = resolve(import.meta.dir, "../..");
 const SHOTS = join(ROOT, "tmp", "v2-refresh-shots");
@@ -561,7 +562,7 @@ export async function runTargetLock(): Promise<void> {
     ["target-lock.e2e.ts", "target-lock"],
     ["scotoma-fixes.e2e.ts", "scotoma-fixes"],
   ] as const) {
-    const proc = Bun.spawn([process.execPath, join(import.meta.dir, file), ...process.argv.slice(2)], { stdout: "inherit", stderr: "inherit" });
+    const proc = track(Bun.spawn([process.execPath, ...EXIT_WITH_PARENT, join(import.meta.dir, file), ...process.argv.slice(2)], { stdout: "inherit", stderr: "inherit" }));
     const code = await proc.exited;
     if (code !== 0) throw new Error(`${name} E2E failed (exit ${code})`);
   }

@@ -139,7 +139,9 @@ test("test:e2e builds first and forwards explicit arguments to every suite", () 
   const { commands, code, err } = launches(runner);
   expect(code, err).toBe(0);
   expect(commands.shift()).toEqual(["run", "build"]);
-  expect(commands).toHaveLength(53);
+  expect(commands).toHaveLength(59);
+  for (const name of ["clarify-sheet", "unread-dot-cost", "chat-feed-reuse", "font-cache", "hidden-rest", "poll-reuse"])
+    expect(commands.map(args => args[0])).toContain(`tests/e2e/${name}.e2e.ts`);
   expect(commands.map(args => args[0])).toContain("tests/e2e/android-notify-settings.e2e.ts");
   expect(new Set(commands.map(args => args[0])).size).toBe(commands.length);
   for (const args of commands) {
@@ -158,7 +160,7 @@ test("v2-features passes explicit arguments to both follow-up suites in order", 
   const { commands, code, err } = launches('await (await import("./tests/e2e/v2-features.e2e.ts")).runTargetLock()');
   expect(code, err).toBe(0);
   expect(commands).toEqual(["target-lock", "scotoma-fixes"].map(name =>
-    [join(root, "tests/e2e", name + ".e2e.ts"), chromeFlag, "--SWIPEDECK_ONLY=two words"]));
+    ["--preload", join(root, "tests/fixtures/exit-with-parent.ts"), join(root, "tests/e2e", name + ".e2e.ts"), chromeFlag, "--SWIPEDECK_ONLY=two words"]));
 });
 
 for (const [signal, status] of [["SIGINT", 130], ["SIGTERM", 143]] as const) {

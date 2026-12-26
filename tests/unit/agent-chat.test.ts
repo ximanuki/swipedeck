@@ -571,6 +571,21 @@ describe("direct agent messages",()=>{
     app.inbox?.dispose();
   });
 
+  test("the thread's answers come without their bodies; opening one still returns the whole answer (#568)",async()=>{
+    const {read,call,app}=local();
+    const original="決めること\n"+"本文".repeat(500);
+    const row={agent:"Forge",source:"orca" as const,kind:"decide" as const,cardId:"orca:Forge:10",itemNumber:10,title:"前の問い",summary:"A案",handling:"action_required" as const};
+    const kept=app.providerRegistry.history.add({...row,snapshot:{question:"どちら？",original,options:[{label:"A案",recommended:true}]}});
+    const listed=(await read()).history[0]!;
+    expect(listed).toMatchObject({...row,id:kept.id,hasDetail:true});
+    expect(listed).not.toHaveProperty("snapshot");
+    // The same row as the history sheet lists, so both open the same entry.
+    expect(listed).toEqual((await call("/api/history?agent=Forge")).data.items[0]);
+    const detail=(await call("/api/history/"+encodeURIComponent(kept.id))).data;
+    expect(detail.snapshot).toMatchObject({question:"どちら？",original,options:[{label:"A案"}]});
+    app.inbox?.dispose();
+  });
+
   test("demo and disabled servers never accept live chat requests",async()=>{
     for(const opts of [{demo:true},{off:true}]){
       const t=local(opts);
@@ -608,7 +623,7 @@ describe("agent-chat pure helpers (preview dedup, ordering, polling, turn extrac
     const orcaChannel = { key: "a".repeat(32), source: "orca" as const, title: "Home", state: "open" as const };
     const inboxChannel = { key: "b".repeat(32), source: "inbox" as const, title: "Desk", state: "open" as const };
     expect(nextPollDelayMs({ channels: [orcaChannel], selected: orcaChannel.key, messages: [] })).toBe(POLL_IDLE_MS);
-    expect(nextPollDelayMs({ channels: [orcaChannel], selected: orcaChannel.key, messages: [{ id: "1", role: "owner", text: "hi", at: 1, status: "accepted" }] })).toBe(POLL_ACTIVE_MS);
+    expect(nextPollDelayMs({ channels: [orcaChannel], selected: orcaChannel.key, messages: [{ id: "1", role: "owner", text: "hi", at: 1, status: "accepted" }] }, 2)).toBe(POLL_ACTIVE_MS);
     expect(nextPollDelayMs({ channels: [orcaChannel], selected: orcaChannel.key, messages: [{ id: "1", role: "owner", text: "hi", at: 1, status: "received" }], working: true })).toBe(POLL_ACTIVE_MS);
     expect(nextPollDelayMs({ channels: [orcaChannel], selected: orcaChannel.key, messages: [{ id: "1", role: "owner", text: "hi", at: 1, status: "received" }] })).toBe(POLL_IDLE_MS);
     expect(nextPollDelayMs({ channels: [inboxChannel], selected: inboxChannel.key, messages: [] })).toBe(POLL_ACTIVE_MS);

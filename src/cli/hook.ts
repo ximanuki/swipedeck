@@ -14,6 +14,8 @@ export const DEFAULT_HOOK_TIMEOUT_SEC = 120;
 export const HOOK_TIMEOUT_MIN_SEC = 5;
 export const HOOK_TIMEOUT_MAX_SEC = 3600;
 const SINGLE_WAIT_CAP_MS = 60_000;
+/** A server or proxy that says "pending" at once, instead of holding the request, is asked again this much later. */
+const PENDING_RETRY_MS = 1_000;
 const SNIPPET_MAX_CHARS = 4000;
 
 export const OPTION_ALLOW = "許可する";
@@ -617,6 +619,7 @@ async function requestSwipedeckApproval(opts: {
         break;
       }
       const serverWaitMs = Math.max(1, Math.min(SINGLE_WAIT_CAP_MS, remainingMs));
+      const sentAt = opts.now();
       const waitResult = await withDeadline(deadlineMs, opts.now, async (signal) => {
         const waitRes = await opts.doFetch(
           `${opts.baseUrl}/api/inbox/asks/${encodeURIComponent(askId)}/wait?timeoutMs=${serverWaitMs}`,
@@ -664,6 +667,9 @@ async function requestSwipedeckApproval(opts: {
         }
         return { ...mapResolutionToDecision(resolution as unknown as InboxResolution, opts.fallback), askId };
       }
+      // Never past the time this wait was to take, so the deadline stays where it was.
+      const pauseMs = Math.min(PENDING_RETRY_MS, serverWaitMs - (opts.now() - sentAt));
+      if (pauseMs > 0) await new Promise((r) => setTimeout(r, pauseMs));
     }
     timedOut = true;
   } catch (e) {
