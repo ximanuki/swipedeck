@@ -29,7 +29,7 @@ const executablePath = [
   Bun.which("google-chrome"),
   Bun.which("chrome"),
 ].find((p): p is string => !!p && existsSync(p));
-if (!executablePath) throw new Error("Set SWIPEDECK_CHROME to a local browser");
+if (!executablePath) throw new Error("Chrome/Chromium not found. After the script or 'bun run test:e2e --', pass --SWIPEDECK_CHROME=/path/to/chrome");
 
 const SHOTS_DIR = process.env.SWIPEDECK_U4_SHOTS_DIR?.trim() || "";
 const SHOTS_R2_DIR = SHOTS_DIR ? join(SHOTS_DIR, "after-r2") : "";

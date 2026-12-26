@@ -26,7 +26,7 @@ const executablePath = [
   Bun.which("chromium"),
   Bun.which("chrome"),
 ].find((c) => c && existsSync(c));
-if (!executablePath) throw new Error("Chrome/Chromium executable not found; set SWIPEDECK_CHROME.");
+if (!executablePath) throw new Error("Chrome/Chromium not found. After the script or 'bun run test:e2e --', pass --SWIPEDECK_CHROME=/path/to/chrome");
 
 const tmp = mkdtempSync(join(tmpdir(), "sd-attach-viewer-"));
 const photo = { name: "photo.png", mimeType: "image/png", buffer: Buffer.from(encodePng(32, 32, new Uint8Array(32 * 32 * 4).fill(200))) };

@@ -34,7 +34,7 @@ const executablePath = [
   Bun.which("chromium"),
   Bun.which("chrome"),
 ].find((c): c is string => !!c && existsSync(c));
-if (!executablePath) throw new Error("Set SWIPEDECK_CHROME to your Chrome/Chromium executable.");
+if (!executablePath) throw new Error("Chrome/Chromium not found. After the script or 'bun run test:e2e --', pass --SWIPEDECK_CHROME=/path/to/chrome");
 
 const { server } = startServer({
   host: "127.0.0.1",

@@ -14,7 +14,13 @@ import { inflateSync } from "node:zlib";
 import { COLOR_SCHEMES, contrastRatio, DEFAULT_CUSTOM_THEME, paletteToCssVars as paletteVars, deriveCustomPalette, presetToCustomPalette, PRESET_SCHEME_IDS, rgbToOklch, sanitizeCustomStore, THEME_MODES, type ColorSchemeId, type CustomModePalette, type ThemeMode } from "../../src/shared/themes";
 
 const ROOT = resolve(import.meta.dir, "../..");
-const CHROME = process.env.SWIPEDECK_CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const CHROME = [
+  process.env.SWIPEDECK_CHROME,
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "/Applications/Chromium.app/Contents/MacOS/Chromium",
+  Bun.which("google-chrome"), Bun.which("google-chrome-stable"),
+  Bun.which("chromium"), Bun.which("chromium-browser"), Bun.which("chrome"),
+].find((path): path is string => !!path && existsSync(path));
 const SHOTS_DIR = join(ROOT, "tmp", "round11-shots");
 const R12B_SHOTS_DIR = join(ROOT, "tmp", "design-research", "round12b");
 const R12C_SHOTS_DIR = join(ROOT, "tmp", "design-research", "round12c");
@@ -214,7 +220,7 @@ async function setPresetViaSettings(page: Page, scheme: ColorSchemeId, mode: The
 }
 
 async function run() {
-  assert(existsSync(CHROME), `Chrome not found at ${CHROME}`);
+  assert(CHROME && existsSync(CHROME), "Chrome/Chromium not found. After the script or 'bun run test:e2e --', pass --SWIPEDECK_CHROME=/path/to/chrome");
 
   // Print programmatic WCAG/OKLCH summary across all 12 presets
   console.log("=== Programmatic 10-Preset WCAG 2.1 & OKLCH Audit (6 color schemes × Light/Dark) ===");

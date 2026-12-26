@@ -132,7 +132,14 @@ bun run mcp        # Start the stdio MCP server
 
 E2E and unit tests use a temporary home and data directory. They ignore inherited `SWIPEDECK_*`, `ORCA_*` and `CODEX_*` settings, including server URLs and test filters. Browser tests use local Chrome/Chromium via `playwright-core`, ephemeral loopback servers or intercepted requests, and synthetic agents. Unit tests preload `tests/setup.ts` via `bunfig.toml`.
 
-Pass test options explicitly after a standalone script, e.g. `bun tests/e2e/mobile.e2e.ts --SWIPEDECK_CHROME=/path/to/chrome`. Use the same `--NAME=value` form for capture options such as `--SWIPEDECK_SHOTS=0` or the mobile element-bounds adapter `--SWIPEDECK_ELEMENTS_ADAPTER=/path/to/adapter.ts`. Application settings such as `SWIPEDECK_URL` cannot override the test server.
+If Chrome or Chromium is outside the usual locations and PATH, pass its path explicitly. The runner forwards options to every suite, including child suites, and stops at the first failure.
+
+```sh
+bun tests/e2e/mobile.e2e.ts --SWIPEDECK_CHROME=/path/to/chrome
+bun run test:e2e -- --SWIPEDECK_CHROME=/path/to/chrome
+```
+
+Use the same `--NAME=value` form for capture options such as `--SWIPEDECK_SHOTS=0` or the mobile element-bounds adapter `--SWIPEDECK_ELEMENTS_ADAPTER=/path/to/adapter.ts`. Application settings such as `SWIPEDECK_URL` cannot override the test server.
 
 ---
 

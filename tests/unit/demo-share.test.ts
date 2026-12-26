@@ -1,6 +1,6 @@
 // Unit tests for strictly isolated 30-minute LAN Guest Demo Share (DemoShareManager, detectLanIpv4,
 // /api/demo-share/* live-server endpoints, isolation invariants, and `swipedeck demo-share` CLI).
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import type { NetworkInterfaceInfo } from "node:os";
 import { runDemoShare } from "../../src/cli";
 import {
@@ -91,6 +91,22 @@ describe("detectLanIpv4 & duration clamping", () => {
 });
 
 describe("DemoShareManager isolation & lifecycle", () => {
+  for (const options of [{}, { loopbackOnly: false }]) {
+    test(`guest sharing requests the default LAN listener with ${JSON.stringify(options)}`, () => {
+      const serve = spyOn(Bun, "serve").mockReturnValue({ port: 4179, stop() {} } as ReturnType<typeof Bun.serve>);
+      try {
+        const mgr = track(new DemoShareManager({
+          ...options, getInterfaces: () => ({ en0: [v4("192.168.10.24")] }), registerSignals: false,
+        }));
+        mgr.start();
+        expect(serve).toHaveBeenCalledTimes(1);
+        expect(serve.mock.calls[0]![0]).toMatchObject({ hostname: "0.0.0.0", port: 4179 });
+      } finally {
+        serve.mockRestore();
+      }
+    });
+  }
+
   test("starts isolated listener with zero Orca/Inbox/Lexicon/Media/demo-share access, falls back if port occupied, and auto-stops on expiry", async () => {
     let fakeNow = 1_700_000_000_000;
     let scheduledFn: (() => void) | null = null;

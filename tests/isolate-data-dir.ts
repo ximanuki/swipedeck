@@ -5,7 +5,10 @@ import os from "node:os";
 import { join } from "node:path";
 
 const home = realpathSync(mkdtempSync(join(os.tmpdir(), "swipedeck-test-home-")));
-process.on("exit", () => rmSync(home, { recursive: true, force: true }));
+// Explicit exits run the same synchronous cleanup, even when interrupted.
+process.once("exit", () => rmSync(home, { recursive: true, force: true }));
+process.once("SIGINT", () => process.exit(130));
+process.once("SIGTERM", () => process.exit(143));
 for (const key of Object.keys(process.env)) {
   if (/^(SWIPEDECK_|ORCA_|FAKE_ORCA_|CODEX_|PANEL_|ACTION_TEST_LOG$)/i.test(key)) delete process.env[key];
 }

@@ -28,7 +28,7 @@ const chrome = [
   Bun.which("google-chrome"),
   Bun.which("chrome"),
 ].find((p): p is string => !!p && existsSync(p));
-assert(chrome, "Set SWIPEDECK_CHROME to a local Chrome or Chromium executable");
+assert(chrome, "Chrome/Chromium not found. After the script or 'bun run test:e2e --', pass --SWIPEDECK_CHROME=/path/to/chrome");
 
 const tmp = realpathSync(mkdtempSync(join(tmpdir(), "scrollbar-edge-fade-")));
 process.env.SWIPEDECK_DATA_DIR = tmp;

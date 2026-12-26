@@ -17,7 +17,7 @@ const brand = resolve(assets, "brand");
 mkdirSync(brand, { recursive: true });
 const executablePath = [process.env.SWIPEDECK_CHROME, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   Bun.which("chromium"), Bun.which("google-chrome"), Bun.which("chrome")].find((f): f is string => !!f && existsSync(f));
-if (!executablePath) throw Error("Set SWIPEDECK_CHROME to a local Chrome or Chromium executable.");
+if (!executablePath) throw Error("Chrome/Chromium not found. Pass --SWIPEDECK_CHROME=/path/to/chrome after the script.");
 const browser = await chromium.launch({
   executablePath,
   headless: true,

@@ -55,7 +55,7 @@ function detectChrome(): string {
   for (const c of candidates) {
     if (c && existsSync(c)) return c;
   }
-  throw new Error("Chrome/Chromium executable not found. Set SWIPEDECK_CHROME to specify its path.");
+  throw new Error("Chrome/Chromium not found. After the script or 'bun run test:e2e --', pass --SWIPEDECK_CHROME=/path/to/chrome");
 }
 
 async function builtinCaptureWithElements(page: Page, imagePath: string): Promise<CaptureResult> {

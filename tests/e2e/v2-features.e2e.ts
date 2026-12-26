@@ -27,7 +27,7 @@ function chromePath(): string {
     Bun.which("chrome"),
   ];
   const found = candidates.find((candidate) => candidate && existsSync(candidate));
-  if (!found) throw new Error("Chrome/Chromium executable not found; set SWIPEDECK_CHROME.");
+  if (!found) throw new Error("Chrome/Chromium not found. After the script or 'bun run test:e2e --', pass --SWIPEDECK_CHROME=/path/to/chrome");
   return found;
 }
 
@@ -555,21 +555,23 @@ async function main(): Promise<void> {
 
 // The cross-item misdelivery regression (target lock) runs as part of this suite.
 /** The misdelivery target-lock regression, in its own process (own server + browser). */
-async function runTargetLock(): Promise<void> {
+export async function runTargetLock(): Promise<void> {
   // Each follow-up suite runs in its own process (its own server + browser).
   for (const [file, name] of [
     ["target-lock.e2e.ts", "target-lock"],
     ["scotoma-fixes.e2e.ts", "scotoma-fixes"],
   ] as const) {
-    const proc = Bun.spawn(["bun", join(import.meta.dir, file)], { stdout: "inherit", stderr: "inherit" });
+    const proc = Bun.spawn([process.execPath, join(import.meta.dir, file), ...process.argv.slice(2)], { stdout: "inherit", stderr: "inherit" });
     const code = await proc.exited;
     if (code !== 0) throw new Error(`${name} E2E failed (exit ${code})`);
   }
 }
 
-main()
-  .then(() => (process.exitCode ? undefined : runTargetLock()))
-  .catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+if (import.meta.main) {
+  main()
+    .then(() => (process.exitCode ? undefined : runTargetLock()))
+    .catch((error) => {
+      console.error(error);
+      process.exitCode = 1;
+    });
+}
