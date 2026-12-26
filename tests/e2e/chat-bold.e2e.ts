@@ -5,6 +5,7 @@
 //      reports and mail replies that never become bubbles.
 // It also measures how much darker/brighter bold text is than the same words in regular weight.
 // SWIPEDECK_BOLD_PHASE=before only captures screenshots (no assertions), for before/after evidence.
+import "../isolate-data-dir";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -26,7 +27,6 @@ const chrome = [
 assert(chrome, "Set SWIPEDECK_CHROME to a local Chrome or Chromium executable");
 const tmp = realpathSync(mkdtempSync(join(tmpdir(), "chat-bold-")));
 process.env.SWIPEDECK_DATA_DIR = tmp;
-process.env.SWIPEDECK_ORCA_BIN = "/nonexistent-orca";
 
 const SAMPLE = "太字の見本";
 const reply = [

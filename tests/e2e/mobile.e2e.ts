@@ -5,7 +5,7 @@
 import "../isolate-data-dir";
 import { chromium, type Browser, type BrowserContext, type CDPSession, type Page } from "playwright-core";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { BotAvatars } from "../../src/server/bot-avatars";
 import { startServer } from "../../src/server/index";
@@ -30,8 +30,8 @@ const SKINS = [
   { scheme: "plum", mode: "dark", theme: "#201C28" },
 ] as const;
 const UNDO_MS = 8000;
-// The owner's real lexicon: the e2e must never create or change it.
-const REAL_LEXICON = join(homedir(), ".agents", "owner-lexicon", "LEXICON.md");
+// Stand-in for the owner lexicon under the isolated home.
+const HOME_LEXICON = join(homedir(), ".agents", "owner-lexicon", "LEXICON.md");
 const VIEW = { width: 412, height: 915 };
 const DSF = 2.625;
 
@@ -393,10 +393,10 @@ async function main(): Promise<number> {
   mkdirSync(SHOTS, { recursive: true });
   rmSync(CLARIFY_SHOTS, { recursive: true, force: true });
   mkdirSync(CLARIFY_SHOTS, { recursive: true });
-  const realLexiconBefore = existsSync(REAL_LEXICON) ? statSync(REAL_LEXICON).mtimeMs : null;
+  const homeLexiconBefore = existsSync(HOME_LEXICON) ? statSync(HOME_LEXICON).mtimeMs : null;
 
   // Fake Orca + a landscape PNG for LIVE media.
-  const tmp = realpathSync(mkdtempSync(join(tmpdir(), "swipedeck-e2e-")));
+  const tmp = realpathSync(mkdtempSync(join(homedir(), "swipedeck-e2e-")));
   const orcaLog = join(tmp, "orca.log");
   const mediaPath = join(tmp, "cut09-compare.png");
   const oldMediaPath = join(tmp, "cut08-history.png");
@@ -416,10 +416,7 @@ async function main(): Promise<number> {
   writeFileSync(oldMediaPath, encodePng(W, H, px.map((v, i) => (i % 4 === 3 ? 255 : 255 - v))));
   writeFileSync(orcaLog, "");
   const lexPath = join(tmp, "owner-lexicon", "LEXICON.md");
-  process.env.FAKE_ORCA_LOG = orcaLog;
-  process.env.FAKE_ORCA_MEDIA = mediaPath;
-  process.env.FAKE_ORCA_OLD_MEDIA = oldMediaPath;
-  const fakeOrca = join(ROOT, "tests/fixtures/fake-orca.ts");
+  const runFakeOrca = bunRunner(join(ROOT, "tests/fixtures/fake-orca.ts"));
   const orcaCalls = () =>
     readFileSync(orcaLog, "utf8")
       .split("\n")
@@ -429,7 +426,7 @@ async function main(): Promise<number> {
   const serverOpts = {
     host: "127.0.0.1",
     port: 0,
-    runner: bunRunner(fakeOrca),
+    runner: (args: string[]) => runFakeOrca([tmp, ...args]),
     mediaPolicy: buildMediaPolicy({ roots: [tmp] }),
     allowedHosts: buildAllowedHosts(""),
     liveEnabled: true,
@@ -1968,8 +1965,8 @@ async function main(): Promise<number> {
       const sw = await (await fetch(`${base}/sw.js`)).text();
       assert(sw.includes('url.pathname.startsWith("/api/")'), "sw.js skips /api/*");
       assert(pageErrors.length === 0, `page errors: ${pageErrors.join(" | ")}`);
-      const realAfter = existsSync(REAL_LEXICON) ? statSync(REAL_LEXICON).mtimeMs : null;
-      assert(realAfter === realLexiconBefore, `the owner's real LEXICON.md was not touched (${realLexiconBefore} → ${realAfter})`);
+      const homeAfter = existsSync(HOME_LEXICON) ? statSync(HOME_LEXICON).mtimeMs : null;
+      assert(homeAfter === homeLexiconBefore, `the home LEXICON.md was not touched (${homeLexiconBefore} → ${homeAfter})`);
     });
 
     report.screens = shots;

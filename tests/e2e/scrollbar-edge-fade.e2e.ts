@@ -2,6 +2,7 @@
 // edge-fade cues on wide tables and code blocks across chat, cards, original/reader, and history.
 // Runs against ephemeral 127.0.0.1:0 servers with zero real Orca access.
 
+import "../isolate-data-dir";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -31,7 +32,6 @@ assert(chrome, "Set SWIPEDECK_CHROME to a local Chrome or Chromium executable");
 
 const tmp = realpathSync(mkdtempSync(join(tmpdir(), "scrollbar-edge-fade-")));
 process.env.SWIPEDECK_DATA_DIR = tmp;
-process.env.SWIPEDECK_ORCA_BIN = "/nonexistent-orca";
 
 function stripPngToCoreChunks(png: Buffer): Buffer {
   const sig = png.subarray(0, 8);

@@ -103,11 +103,12 @@ describe("DemoShareManager isolation & lifecycle", () => {
       en0: [v4("192.168.10.24")],
     };
 
-    // Occupy an ephemeral port on 0.0.0.0 first to verify fallback to port 0
-    const blocker = Bun.serve({ hostname: "0.0.0.0", port: 0, fetch: () => new Response("busy") });
+    // Occupy an ephemeral port on loopback first to verify fallback to port 0
+    const blocker = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("busy") });
     try {
       const mgr = track(
         new DemoShareManager({
+          loopbackOnly: true,
           getInterfaces: () => lanIfaces,
           now: () => fakeNow,
           setTimer: (fn, ms) => {
@@ -239,6 +240,7 @@ describe("DemoShareManager isolation & lifecycle", () => {
     try {
       const mgr = track(
         new DemoShareManager({
+          loopbackOnly: true,
           getInterfaces: () => lanIfaces,
           registerSignals: true,
           reSignal: (sig) => reSignaled.push(sig),
@@ -294,7 +296,7 @@ describe("Live server /api/demo-share/* endpoints & swipedeck demo-share CLI", (
       historyStorePath: null,
       lexiconPath: null,
       allowedHosts: buildAllowedHosts(""),
-      demoShareOptions: { getInterfaces: () => lanIfaces, registerSignals: false },
+      demoShareOptions: { loopbackOnly: true, getInterfaces: () => lanIfaces, registerSignals: false },
     });
 
     try {
@@ -394,7 +396,7 @@ describe("Live server /api/demo-share/* endpoints & swipedeck demo-share CLI", (
       historyStorePath: null,
       lexiconPath: null,
       allowedHosts: buildAllowedHosts(""),
-      demoShareOptions: { getInterfaces: () => ({ lo0: [v4("127.0.0.1", true)], utun0: [v4("100.64.1.2")] }), registerSignals: false },
+      demoShareOptions: { loopbackOnly: true, getInterfaces: () => ({ lo0: [v4("127.0.0.1", true)], utun0: [v4("100.64.1.2")] }), registerSignals: false },
     });
     const noLanStatus = await noLanApp.fetch(
       new Request("http://127.0.0.1:4177/api/demo-share/status", { headers: { host: "127.0.0.1:4177" } }),
@@ -426,6 +428,7 @@ describe("Live server /api/demo-share/* endpoints & swipedeck demo-share CLI", (
       (l) => errs.push(l),
       {
         managerOptions: {
+          loopbackOnly: true,
           getInterfaces: () => ({ en0: [v4("192.168.10.24")] }),
           registerSignals: false,
         },

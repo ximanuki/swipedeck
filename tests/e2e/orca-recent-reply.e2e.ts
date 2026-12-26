@@ -12,6 +12,7 @@
 // and the cut note (square in 8-Bit and Terminal), the button's own ground, and the cut said in
 // words. In Standard dark a real poll redraws the feed and the opened reply stays open. Screenshots go to .jade/recent-shots/ for Standard dark and light,
 // Terminal and On Air.
+import "../isolate-data-dir";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -32,7 +33,6 @@ const chrome = [
 assert(chrome, "Set SWIPEDECK_CHROME to a local Chrome or Chromium executable");
 const tmp = realpathSync(mkdtempSync(join(tmpdir(), "orca-recent-")));
 process.env.SWIPEDECK_DATA_DIR = tmp;
-process.env.SWIPEDECK_ORCA_BIN = "/nonexistent-orca";
 
 const SHORT = "確かめました。\n\n- 一覧の並び順は直っています\n- 検索の速さはまだ見ています";
 const LONG = [

@@ -166,7 +166,7 @@ async function main(): Promise<void> {
     lexiconPath: join(tmp, "lexicon.md"),
     mediaPolicy: buildMediaPolicy({ roots: [tmp] }),
     allowedHosts: buildAllowedHosts(""),
-    demoShareOptions: { getInterfaces: syntheticLanInterfaces, registerSignals: false },
+    demoShareOptions: { loopbackOnly: true, getInterfaces: syntheticLanInterfaces, registerSignals: false },
   });
   const tsLiveSrv = startServer({
     host: "127.0.0.1",
@@ -179,7 +179,7 @@ async function main(): Promise<void> {
     mediaPolicy: buildMediaPolicy({ roots: [tmp] }),
     allowedHosts: buildAllowedHosts(""),
     publicUrl: "https://swipedeck-demo.tail-example.ts.net:7443",
-    demoShareOptions: { getInterfaces: syntheticLanInterfaces, registerSignals: false },
+    demoShareOptions: { loopbackOnly: true, getInterfaces: syntheticLanInterfaces, registerSignals: false },
   });
   const demoSrv = startServer({
     host: "127.0.0.1",

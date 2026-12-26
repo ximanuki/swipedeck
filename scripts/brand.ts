@@ -3,6 +3,7 @@
 // NOTE: Current README hero banners (`assets/hero-banner-{light,dark}.png`) use custom
 // SwipeDuck artwork and are preserved by default. Pass `--legacy` explicitly if you want
 // to overwrite them with the legacy phone-stack composite banner.
+import "../tests/isolate-data-dir";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";

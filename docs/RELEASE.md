@@ -36,7 +36,7 @@ bun test          # bunfig.toml で tests/unit を実行（bun run test と同�
 bun run test:e2e
 ```
 
-ブラウザテストは Chrome または Chromium を使います。検出されない場合は `SWIPEDECK_CHROME` に実行ファイルのパスを設定します。テストでは一時的なループバックサーバーとサンプルデータを使います。Orca 連携のテストはテスト用の代替実装で実行します。
+ブラウザテストは Chrome または Chromium を使います。単独実行でブラウザを指定するときは `bun tests/e2e/mobile.e2e.ts --SWIPEDECK_CHROME=/path/to/chrome` のように引数で渡します。端末の `SWIPEDECK_*` や `ORCA_*` は引き継ぎません。テストでは一時的なループバックサーバーとサンプルデータを使います。Orca 連携のテストはテスト用の代替実装で実行します。
 
 | 確認したい操作 | 主なテスト |
 | --- | --- |

@@ -1,6 +1,7 @@
 // One card with every kind of attachment (photo, SVG, PDF, video, audio, a second photo, a long name and a
 // PDF that cannot be shown), for the checks that go through the fullscreen viewer. Made-up data only.
 
+import "../isolate-data-dir";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";

@@ -3,6 +3,7 @@
 // Checks heading steps, GFM task lists, the code block (language label + contained scroll with a
 // fade), and the one HTML form we draw (<details><summary>), on all 16 theme variants.
 // SWIPEDECK_MD_POLISH_PHASE=before only captures screenshots (no assertions), for before/after evidence.
+import "../isolate-data-dir";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -25,7 +26,6 @@ const chrome = [
 assert(chrome, "Set SWIPEDECK_CHROME to a local Chrome or Chromium executable");
 const tmp = realpathSync(mkdtempSync(join(tmpdir(), "chat-md-polish-")));
 process.env.SWIPEDECK_DATA_DIR = tmp;
-process.env.SWIPEDECK_ORCA_BIN = "/nonexistent-orca";
 
 const showcase = [
   "# ✨ 文字装飾ショーケース ✨",
