@@ -418,7 +418,7 @@ private fun CameraPermissionFallback(
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    text = "PC 側に表示された SWIPEDECK 接続 QR コードを読み取るにはカメラへのアクセスを許可してください。権限なしでも URL の手入力で接続できます。",
+                    text = "PC 側に表示された SwipeDuck 接続 QR コードを読み取るにはカメラへのアクセスを許可してください。権限なしでも URL の手入力で接続できます。",
                     color = palette.inkSecondary,
                     fontSize = 13.sp,
                     lineHeight = 19.sp,

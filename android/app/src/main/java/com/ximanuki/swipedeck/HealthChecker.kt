@@ -58,13 +58,13 @@ object HealthChecker {
                 JSONObject(body)
             } catch (_: Exception) {
                 return HealthCheckResult.Unhealthy(
-                    "SWIPEDECK の /api/health 応答ではありません / Invalid JSON from /api/health",
+                    "SwipeDuck の /api/health 応答ではありません / Invalid JSON from /api/health",
                 )
             }
 
             if (!json.has("ok") && !json.has("version") && !json.has("providers")) {
                 return HealthCheckResult.Unhealthy(
-                    "SWIPEDECK サーバーの応答形式と一致しません / Unexpected /api/health payload",
+                    "SwipeDuck サーバーの応答形式と一致しません / Unexpected /api/health payload",
                 )
             }
 

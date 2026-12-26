@@ -395,7 +395,7 @@ class NotificationDeduperTest {
             now,
         ).alert!!
         assertEquals("確認待ち 2 件", multiOff.title)
-        assertEquals("Forge ほか — SWIPEDECK で確認してください", multiOff.body)
+        assertEquals("Forge ほか — SwipeDuck で確認してください", multiOff.body)
         assertFalse(multiOff.body.contains(secretAsk))
 
         val multiOffNoBot = NotificationDeduper.evaluate(
@@ -408,7 +408,7 @@ class NotificationDeduperTest {
             emptySet(),
             now,
         ).alert!!
-        assertEquals("SWIPEDECK で確認してください", multiOffNoBot.body)
+        assertEquals("SwipeDuck で確認してください", multiOffNoBot.body)
         assertFalse(multiOffNoBot.body.contains(secretAsk))
     }
 
@@ -445,7 +445,7 @@ class NotificationDeduperTest {
                 emptySet(),
                 now,
             ).alert!!
-            assertEquals("Forge ほか — SWIPEDECK で確認してください", multi.body)
+            assertEquals("Forge ほか — SwipeDuck で確認してください", multi.body)
             assertFalse("Must never produce broken empty prefix", multi.body.contains("Forge: （ほか"))
             assertFalse(multi.body.contains(secretAsk))
         }

@@ -101,7 +101,7 @@ class SetupUiRenderTest {
             filename = "setup-dark.png",
             darkTheme = true,
             assertions = {
-                compose.onNodeWithText("SWIPEDECK").assertIsDisplayed()
+                compose.onNodeWithText("SwipeDuck").assertIsDisplayed()
                 compose.onNodeWithText("接続先サーバーを設定").assertIsDisplayed()
                 compose.onNodeWithTag("server-url-input").assertIsDisplayed()
                 compose.onNodeWithTag("connect-btn").assertIsDisplayed()
@@ -125,7 +125,7 @@ class SetupUiRenderTest {
             filename = "setup-light.png",
             darkTheme = false,
             assertions = {
-                compose.onNodeWithText("SWIPEDECK").assertIsDisplayed()
+                compose.onNodeWithText("SwipeDuck").assertIsDisplayed()
                 compose.onNodeWithText("接続先サーバーを設定").assertIsDisplayed()
                 compose.onNodeWithTag("connect-btn").assertIsDisplayed()
                 compose.onNodeWithTag("cancel-setup-btn").assertIsDisplayed()
@@ -163,6 +163,21 @@ class SetupUiRenderTest {
                 onCancel = {},
             )
         }
+    }
+
+    @Test
+    fun offlineFallbackNamesTheServer() {
+        compose.setContent {
+            SwipedeckTheme(darkTheme = true) {
+                OfflineOverlay(
+                    serverUrl = "https://demo.example.org",
+                    errorDetail = "",
+                    onRetry = {},
+                    onChangeUrl = {},
+                )
+            }
+        }
+        compose.onNodeWithText("SwipeDuck サーバー", substring = true).assertIsDisplayed()
     }
 
     @Test

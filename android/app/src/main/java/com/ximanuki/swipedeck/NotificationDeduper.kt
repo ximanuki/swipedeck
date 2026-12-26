@@ -207,7 +207,7 @@ object NotificationDeduper {
             val more = count - 1
             if (more > 0) "$botPrefix$safeTitle（ほか ${more} 件）" else "$botPrefix$safeTitle"
         } else {
-            if (safeBot.isNotEmpty()) "$safeBot ほか — SWIPEDECK で確認してください" else "SWIPEDECK で確認してください"
+            if (safeBot.isNotEmpty()) "$safeBot ほか — SwipeDuck で確認してください" else "SwipeDuck で確認してください"
         }
         return title to body
     }

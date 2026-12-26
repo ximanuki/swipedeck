@@ -103,7 +103,7 @@ fun OfflineOverlay(
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = errorDetail.ifBlank { "ネットワーク接続と SWIPEDECK サーバーの起動状態を確認してください。" },
+                        text = errorDetail.ifBlank { "ネットワーク接続と SwipeDuck サーバーの起動状態を確認してください。" },
                         color = palette.inkSecondary,
                         fontSize = 13.sp,
                         lineHeight = 19.sp,
