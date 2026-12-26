@@ -45,13 +45,17 @@ class DeckSnapshotTest {
         DeckSnapshot.reportCards("{broken")
         DeckSnapshot.reportCards("[" + "\"a\",".repeat(40_000) + "]")
         assertEquals(listOf("inbox:1", "orca:Forge:2"), DeckSnapshot.cards?.ids)
+    }
 
-        // Bounded to MAX_NOTIFIED_IDS.
-        val many = JSONObject()
-            .put("ids", JSONArray((1..250).map { "inbox:$it" }))
-            .put("complete", false)
-            .toString()
-        DeckSnapshot.reportCards(many)
+    @Test
+    fun completeCardReportBecomesPartialOnlyWhenTruncated() {
+        fun report(count: Int) {
+            val ids = JSONArray((1..count).map { "inbox:$it" })
+            DeckSnapshot.reportCards(JSONObject().put("ids", ids).put("complete", true).toString())
+        }
+        report(NotificationPrefsStore.MAX_NOTIFIED_IDS)
+        assertTrue(DeckSnapshot.cards!!.complete)
+        report(250)
         assertEquals(NotificationPrefsStore.MAX_NOTIFIED_IDS, DeckSnapshot.cards?.ids?.size)
         assertFalse(DeckSnapshot.cards!!.complete)
     }

@@ -378,8 +378,16 @@ object SwipedeckNotifications {
             val merged = LinkedHashSet<String>(existing.size + seenCards.ids.size)
             merged.addAll(existing)
             merged.addAll(seenCards.ids)
+            if (!seenCards.complete && merged.size == existing.size) return@let
             val bounded = if (merged.size > NotificationPrefsStore.MAX_NOTIFIED_IDS) {
                 val keep = LinkedHashSet<String>(seenCards.ids)
+                // A partial deck cannot retire IDs still listed in the last server summary.
+                // Like NotificationDeduper, bound only the extras beyond the current list.
+                if (!seenCards.complete) {
+                    prefs.getLastSummaryPayload()?.pending?.cards?.forEach { card ->
+                        if (card.id in existing) keep.add(card.id)
+                    }
+                }
                 val extras = existing.filter { it !in keep }
                 val room = (NotificationPrefsStore.MAX_NOTIFIED_IDS - keep.size).coerceAtLeast(0)
                 LinkedHashSet<String>(extras.takeLast(room) + keep)
@@ -430,7 +438,7 @@ object SwipedeckNotifications {
         prefs.clearNotifiedCardIds(sync = sync)
         prefs.clearChatDedupState(sync = sync)
         prefs.clearLastSummary(sync = sync)
-        prefs.setCardsNeedRebaseline(false, sync = sync)
+        prefs.setCardsNeedRebaseline(true, sync = sync)
     }
 
     fun cancelChatAlert(context: Context) = synchronized(stateLock) {
@@ -455,7 +463,8 @@ object SwipedeckNotifications {
                 prefs.setCardsNeedRebaseline(true, sync = false)
             }
             prefs.setNotificationsEnabled(enabled, sync = false)
-            prefs.setLastEffectivePermission(hasEffectiveNotificationPermission(appContext), sync = false)
+            // The permission result can arrive before onResume observes the recovery.
+            syncEffectivePermissionLocked(appContext, prefs, sync = false)
         }
         syncBackgroundMonitoring(appContext, triggerImmediateCheck = enabled)
     }

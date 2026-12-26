@@ -326,6 +326,64 @@ class ForegroundNotificationFlowTest {
     }
 
     @Test
+    fun serverSwitchSilentlyBaselinesExistingCardsThenNotifiesNewCards() {
+        val prefs = NotificationPrefsStore(app)
+        check()
+        assertFalse(prefs.isCardsNeedRebaseline())
+        val urlB = "http://localhost:${server.address.port}"
+        ServerConfigStore(app).saveUrl(urlB)
+        SwipedeckNotifications.onServerUrlChanged(app)
+        val existing = listOf(cardObj("inbox:b1"), cardObj("inbox:b2"))
+        summaryBody = summaryJson(cards = existing)
+        assertTrue(SwipedeckNotifications.checkAndNotify(app, urlB) is SummaryFetchResult.Success)
+        assertNull("Existing cards on B must not alert", shownDecision())
+        assertEquals(setOf("inbox:b1", "inbox:b2"), prefs.getNotifiedCardIds())
+        assertFalse(prefs.isCardsNeedRebaseline())
+
+        summaryBody = summaryJson(cards = existing + cardObj("inbox:b3", title = "Fresh on B"))
+        SwipedeckNotifications.checkAndNotify(app, urlB)
+        assertTrue(shownDecision()!!.extras.getCharSequence(Notification.EXTRA_TEXT).toString().contains("Fresh on B"))
+    }
+
+    @Test
+    fun serverSwitchPreservesPendingRebaselineAfterReenable() {
+        val prefs = NotificationPrefsStore(app)
+        check()
+        SwipedeckNotifications.applyNotificationsEnabled(app, false)
+        SwipedeckNotifications.applyNotificationsEnabled(app, true)
+        assertTrue(prefs.isCardsNeedRebaseline())
+        ServerConfigStore(app).saveUrl("http://localhost:${server.address.port}")
+        SwipedeckNotifications.onServerUrlChanged(app)
+        assertTrue(prefs.isCardsNeedRebaseline())
+    }
+
+    @Test
+    fun truncatedDeckDoesNotForgetPendingCardsOnPause() {
+        val prefs = NotificationPrefsStore(app)
+        val ids = (1..250).map { "inbox:n$it" }
+        summaryBody = summaryJson(cards = ids.map { cardObj(it) })
+        check()
+        assertEquals(ids.toSet(), prefs.getNotifiedCardIds())
+        fun pauseWith(visible: List<String>) {
+            SwipedeckNotifications.onAppForegrounded(app)
+            DeckSnapshot.reportCards(JSONObject().put("ids", JSONArray(visible)).put("complete", true).toString())
+            SwipedeckNotifications.onAppBackgrounded(app, deckVisible = true)
+        }
+        pauseWith(ids)
+        assertEquals(ids.toSet(), prefs.getNotifiedCardIds())
+        check()
+        assertNull(shownDecision())
+
+        // A new ID can be displayed before the next poll. Remember it and the unseen tail.
+        val updated = listOf("inbox:seen") + ids
+        pauseWith(updated)
+        assertEquals(updated.toSet(), prefs.getNotifiedCardIds())
+        summaryBody = summaryJson(cards = updated.map { cardObj(it) })
+        check()
+        assertNull(shownDecision())
+    }
+
+    @Test
     fun offToOnRebaselinesBothCardsAndChatWithZeroBurstAndSlowFetchDisableReturnsFast() {
         // Baseline empty, then turn OFF.
         check()
@@ -388,6 +446,15 @@ class ForegroundNotificationFlowTest {
 
     @Test
     fun osNotificationSettingsOffToOnRecoveryRebaselinesWithoutBurstingOfflineUnread() {
+        verifyPermissionRecovery(resultBeforeResume = false)
+    }
+
+    @Test
+    fun permissionResultBeforeResumeRebaselinesCardsAndReplies() {
+        verifyPermissionRecovery(resultBeforeResume = true)
+    }
+
+    private fun verifyPermissionRecovery(resultBeforeResume: Boolean) {
         // Start with notifications ON and effective OS permission granted -> baseline empty.
         check()
 
@@ -403,10 +470,17 @@ class ForegroundNotificationFlowTest {
             serverSeq = 10L,
         )
 
-        // User re-enables Android OS notifications and returns to the app -> onResume triggers silent re-baseline.
+        // Whichever callback sees the grant first must handle the transition exactly once.
         SwipedeckNotifications.osNotificationsEnabledProvider = { true }
+        if (resultBeforeResume) {
+            SwipedeckNotifications.applyNotificationsEnabled(app, true)
+            val prefs = NotificationPrefsStore(app)
+            assertTrue(prefs.isCardsNeedRebaseline())
+            assertNull(prefs.getChatDedupState().baselineSeq)
+            assertEquals(true, prefs.getLastEffectivePermission())
+        }
         val recovered = SwipedeckNotifications.onAppForegrounded(app)
-        assertTrue("Recovering from OS notification block must signal recovery", recovered)
+        assertEquals(!resultBeforeResume, recovered)
         SwipedeckNotifications.onAppBackgrounded(app, deckVisible = false)
 
         // Next check baselines silently -> ZERO burst of accumulated offline cards or replies!

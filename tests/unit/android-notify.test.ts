@@ -1,6 +1,6 @@
 // Unit tests for the Android native notification bridge controller, seen-state reporter,
 // and WebView OS-notification suppression.
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import {
   createAndroidNotifySwitch,
   createAndroidSeenReporter,
@@ -12,6 +12,7 @@ import {
   type AndroidNotifySwitchElements,
 } from "../../src/client/android-notify";
 import { createArrivalAnnouncer } from "../../src/client/arrival";
+import { createChatUnreadController } from "../../src/client/chat-unread";
 import { setNotificationPreference } from "../../src/client/feature-utils";
 import { resetLocaleForTests, setLocale } from "../../src/client/i18n";
 import type { ChatUnreadSummary } from "../../src/shared/chat-unread";
@@ -213,6 +214,42 @@ describe("native notification switch controller", () => {
 });
 
 describe("seen-state reporter and WebView notification suppression", () => {
+  test("opening a channel preserves server and remaining reply sequences in the optimistic report", async () => {
+    const { bridge, calls } = makeFakeBridge();
+    const reporter = createAndroidSeenReporter({ SwipedeckAndroid: bridge });
+    const controller = createChatUnreadController({ isDemo: () => false, onChange: reporter.replies });
+    const a = "a".repeat(32);
+    const b = "b".repeat(32);
+    const summary: ChatUnreadSummary = {
+      ok: true,
+      totalUnread: 2,
+      serverSeq: 42,
+      latestSeqByChannel: { [a]: 41, [b]: 40 },
+      byAgent: { Forge: { unreadCount: 2, unreadChannels: [a, b], latestChannelKey: a, latestAt: 5001 } },
+      byChannel: {
+        [a]: { unreadCount: 1, latestAt: 5001 },
+        [b]: { unreadCount: 1, latestAt: 5000 },
+      },
+      latest: { agent: "Forge", channelKey: a, at: 5001 },
+    };
+    const requests = spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json(summary))
+      .mockResolvedValue(Response.error());
+    try {
+      const initial = await controller.refresh();
+      controller.noteChannelViewed(a);
+      expect(calls.seenReplies).toHaveLength(2);
+      expect(JSON.parse(calls.seenReplies[1]!)).toEqual({
+        serverSeq: 42,
+        channels: { [b]: { at: 5000, seq: 40 } },
+      });
+      expect(controller.getSummary().latestSeqByChannel).toEqual({ [b]: 40 });
+      expect(initial.latestSeqByChannel).toEqual({ [a]: 41, [b]: 40 });
+    } finally {
+      requests.mockRestore();
+    }
+  });
+
   test("reports bounded seen cards and unread replies with serverSeq, and no-ops on legacy hosts", () => {
     const { bridge, calls } = makeFakeBridge();
     const reporter = createAndroidSeenReporter({ SwipedeckAndroid: bridge });

@@ -61,7 +61,10 @@ object DeckSnapshot {
             if (id.isNullOrEmpty() || id.length > MAX_CARD_ID_LENGTH || id.any(::isUnsafeChar)) continue
             ids += id
         }
-        cards = SeenCards(ids = ids.toList(), complete = complete)
+        cards = SeenCards(
+            ids = ids.toList(),
+            complete = complete && array.length() <= NotificationPrefsStore.MAX_NOTIFIED_IDS,
+        )
     }
 
     /**
