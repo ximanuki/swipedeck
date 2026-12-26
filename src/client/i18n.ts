@@ -1283,7 +1283,7 @@ export const JA = {
   "agentTokens.legacyTurningOff": "オフにしています…",
   "agentTokens.legacyConfirmNo": "やめる",
   "agentTokens.legacyForcedEnv": "起動時の設定（SWIPEDUCK_ALLOW_LEGACY_TOKEN）で、共通の鍵が常にオンになっています。この画面から変えるには、その設定を外して再起動してください。",
-  "agentTokens.legacyDisabledEnv": "起動時の設定（SWIPEDUCK_DISABLE_LEGACY_TOKEN）で、共通の鍵が常にオフになっています。この画面から変えるには、その設定を外して再起動してください。",
+  "agentTokens.legacyDisabledEnv": "起動時の設定（SWIPEDUCK_DISABLE_LEGACY_TOKEN）で共通の鍵が常にオフになっています。この画面から変えるには、その設定を外して再起動してください。",
   "agentTokens.legacyUnknown": "今の設定を確認できません。",
   "agentTokens.errAgentRequired": "エージェント名を入力してください。",
   "agentTokens.errAgentInvalid": "この名前は使えません。使えるのは、文字、数字、空白と、記号の「_」「.」「-」だけです。先頭は文字か数字にして、「..」は入れないでください。",
