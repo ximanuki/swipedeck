@@ -33,6 +33,7 @@ export interface SettingsDeps {
   openLexicon: () => void;
   onSettingsOpen?: () => void;
   onSettingsSync?: () => void;
+  onSettingsClose?: () => void;
 }
 
 let deps: SettingsDeps = { fx: null as unknown as Fx, lexCount: () => 0, openLexicon: () => {} };
@@ -604,6 +605,7 @@ export function reconcileWebPush(health: HealthResponse): void {
 export function closeSettings(): void {
   stopDemoCountdownTimer();
   hideSheet(settingsBackdrop);
+  deps.onSettingsClose?.();
 }
 
 export function initSettingsSheet(d: SettingsDeps): HTMLElement {

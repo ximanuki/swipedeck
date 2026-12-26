@@ -23,6 +23,7 @@ import {
   SUPPORTED_PROTOCOL_VERSIONS,
   type JsonRpcResponse,
 } from "../mcp/protocol";
+import { bearerToken } from "./security";
 
 export const MCP_PATH = "/mcp";
 
@@ -33,7 +34,10 @@ export function isMcpPath(path: string): boolean {
 export interface McpHttpOptions {
   /** The app's own request handler (guards included). */
   appFetch: (req: Request) => Promise<Response>;
+  /** Fallback token reader when the caller did not send an Authorization header (legacy callers/tests). */
   inboxToken: () => string | null;
+  /** Caller's raw Authorization header forwarded verbatim into internal appFetch (preserves per-agent tokens). */
+  authorization?: string | null;
   version: string;
   agentName?: string;
   maxBodyBytes: number;
@@ -111,10 +115,13 @@ export async function handleMcpHttp(req: Request, opts: McpHttpOptions, server?:
     server?.timeout?.(req, Math.ceil(rpcWaitCapS) + 30);
   }
 
+  const callerAuth = opts.authorization !== undefined ? opts.authorization : req.headers.get("authorization");
+  const callerBearer = bearerToken(callerAuth);
+
   const handler = createMcpHandler({
     // Never contacted over the network: the fetch below routes straight into the app.
     baseUrl: "http://127.0.0.1",
-    readToken: opts.inboxToken,
+    readToken: () => callerBearer ?? opts.inboxToken(),
     agentName: opts.agentName,
     version: opts.version,
     maxRpcWaitSeconds: rpcWaitCapS,
@@ -123,6 +130,7 @@ export async function handleMcpHttp(req: Request, opts: McpHttpOptions, server?:
       const inner = new Request(input, init);
       const headers = new Headers(inner.headers);
       if (host) headers.set("host", host);
+      if (callerAuth) headers.set("authorization", callerAuth);
       return opts.appFetch(new Request(inner, { headers }));
     }) as typeof fetch,
   });

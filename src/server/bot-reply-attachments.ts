@@ -143,6 +143,7 @@ const DENIED_EXACT_SEGMENTS = new Set([
   "chat-watch-looks.json",
   "inbox-channels.json",
   "inbox-token",
+  "agent-tokens.json",
   "vapid.json",
   "push-subscriptions.json",
   "linear-workspaces.json",

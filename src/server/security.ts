@@ -10,6 +10,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, extname, isAbsolute, join, normalize, sep } from "node:path";
+import { ALL_AGENT_TOKEN_SCOPES, type AgentTokenScope } from "../shared/agent-tokens";
 import type { ConnectQrReachability } from "../shared/types";
 
 export const CSRF_HEADER = "x-swipedeck-token";
@@ -188,6 +189,74 @@ export function tokensEqual(expected: string, given: string | null | undefined):
 
 export type GuardFailure = { status: number; code: string; error: string };
 
+export const TOKEN_DEPRECATED_HEADER = "X-SwipeDeck-Token-Deprecated";
+
+export type InboxPrincipal =
+  | {
+      kind: "agent_token";
+      tokenId: string;
+      agent: string;
+      agentKey: string;
+      scopes: ReadonlySet<AgentTokenScope>;
+      isLegacyShared: false;
+      viaGracePeriod: boolean;
+    }
+  | {
+      kind: "legacy_shared";
+      tokenId: null;
+      agent: null;
+      agentKey: null;
+      scopes: ReadonlySet<AgentTokenScope>;
+      isLegacyShared: true;
+      viaGracePeriod: false;
+    };
+
+export type InboxGuardResult =
+  | { ok: true; principal: InboxPrincipal }
+  | { ok: false; failure: GuardFailure };
+
+export interface AgentTokenVerifier {
+  verify(rawToken: string): {
+    tokenId: string;
+    agent: string;
+    agentKey: string;
+    scopes: ReadonlySet<AgentTokenScope>;
+    viaGracePeriod: boolean;
+  } | null;
+  isLegacySharedAllowed(): boolean;
+}
+
+const LEGACY_ALL_SCOPES: ReadonlySet<AgentTokenScope> = new Set(ALL_AGENT_TOKEN_SCOPES);
+
+/**
+ * Strict browser-only admin route guard (all methods including GET):
+ * - Host allowlist (blocks DNS rebinding)
+ * - Unconditionally refuses any `Authorization` header (`403 forbidden_auth`) so programmatic agent
+ *   tokens can never read or mutate browser-only admin settings/tokens
+ * - Requires allowlisted `Origin` or `Sec-Fetch-Site: same-origin`
+ * - Requires the per-session CSRF token in `X-SwipeDeck-Token`
+ */
+export function guardBrowserAdminRequest(req: Request, allowed: Set<string>, sessionToken: string): GuardFailure | null {
+  if (!isAllowedHost(req.headers.get("host"), allowed)) {
+    return { status: 403, code: "bad_host", error: "Host is not allowed" };
+  }
+  if (req.headers.has("authorization")) {
+    return { status: 403, code: "forbidden_auth", error: "Authorization header is not allowed on browser admin routes" };
+  }
+  const origin = req.headers.get("origin");
+  if (origin !== null) {
+    if (!isAllowedOrigin(origin, allowed)) {
+      return { status: 403, code: "bad_origin", error: "Origin is not allowed" };
+    }
+  } else if (req.headers.get("sec-fetch-site") !== "same-origin") {
+    return { status: 403, code: "bad_origin", error: "Browser admin requests require a same-origin Origin or Sec-Fetch-Site" };
+  }
+  if (!tokensEqual(sessionToken, req.headers.get(CSRF_HEADER))) {
+    return { status: 403, code: "csrf", error: "Missing or invalid X-SwipeDeck-Token" };
+  }
+  return null;
+}
+
 /**
  * Request guard applied to every request:
  * - Host header must be allowlisted (blocks DNS rebinding).
@@ -240,17 +309,82 @@ export function bearerToken(header: string | null): string | null {
  *   private context), compared in constant time. 401 for missing and wrong tokens alike.
  */
 export function guardInboxRequest(req: Request, allowed: Set<string>, inboxToken: string): GuardFailure | null {
+  const res = authenticateInboxRequest(req, allowed, { inboxToken });
+  return res.ok ? null : res.failure;
+}
+
+/**
+ * Authenticates `/api/inbox/*` and `/mcp` requests into an `InboxPrincipal`:
+ * 1. Host allowlist (`403 bad_host`).
+ * 2. Origin allowlist when present (`403 bad_origin`).
+ * 3. `Authorization: Bearer <token>` extraction (`401 unauthorized`).
+ * 4. Per-agent token verification first (constant-time full scan across stored hashes & active grace hashes).
+ * 5. Legacy shared inbox token fallback only when allowed by policy (`allowLegacyShared`).
+ * All rejection cases return the same `401 unauthorized` message (no token-existence oracle).
+ */
+export function authenticateInboxRequest(
+  req: Request,
+  allowed: Set<string>,
+  opts: { inboxToken: string; agentTokens?: AgentTokenVerifier | null },
+): InboxGuardResult {
   if (!isAllowedHost(req.headers.get("host"), allowed)) {
-    return { status: 403, code: "bad_host", error: "Host is not allowed" };
+    return { ok: false, failure: { status: 403, code: "bad_host", error: "Host is not allowed" } };
   }
   const origin = req.headers.get("origin");
   if (origin !== null && !isAllowedOrigin(origin, allowed)) {
-    return { status: 403, code: "bad_origin", error: "Origin is not allowed" };
+    return { ok: false, failure: { status: 403, code: "bad_origin", error: "Origin is not allowed" } };
   }
-  if (!inboxToken || !tokensEqual(inboxToken, bearerToken(req.headers.get("authorization")))) {
-    return { status: 401, code: "unauthorized", error: "Missing or invalid Authorization: Bearer <inbox token> (see ~/.swipedeck/inbox-token)" };
+  const raw = bearerToken(req.headers.get("authorization"));
+  if (!raw) {
+    return {
+      ok: false,
+      failure: {
+        status: 401,
+        code: "unauthorized",
+        error: "Missing or invalid Authorization: Bearer <token>",
+      },
+    };
   }
-  return null;
+  if (opts.agentTokens) {
+    const match = opts.agentTokens.verify(raw);
+    if (match) {
+      return {
+        ok: true,
+        principal: {
+          kind: "agent_token",
+          tokenId: match.tokenId,
+          agent: match.agent,
+          agentKey: match.agentKey,
+          scopes: match.scopes,
+          isLegacyShared: false,
+          viaGracePeriod: match.viaGracePeriod,
+        },
+      };
+    }
+  }
+  const legacyAllowed = opts.agentTokens ? opts.agentTokens.isLegacySharedAllowed() : true;
+  if (legacyAllowed && opts.inboxToken && tokensEqual(opts.inboxToken, raw)) {
+    return {
+      ok: true,
+      principal: {
+        kind: "legacy_shared",
+        tokenId: null,
+        agent: null,
+        agentKey: null,
+        scopes: LEGACY_ALL_SCOPES,
+        isLegacyShared: true,
+        viaGracePeriod: false,
+      },
+    };
+  }
+  return {
+    ok: false,
+    failure: {
+      status: 401,
+      code: "unauthorized",
+      error: "Missing or invalid Authorization: Bearer <token>",
+    },
+  };
 }
 
 /**
