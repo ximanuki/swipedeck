@@ -54,15 +54,15 @@ describe("app version", () => {
     const el = new MiniElement("p") as unknown as HTMLElement;
     setLocale("ja", { persist: false });
     renderVersionLine(el);
-    expect(el.textContent).toBe(`SwipeDeck Androidアプリ（版数を確認中） · Web版 ${ASSET_VERSION}`);
+    expect(el.textContent).toBe(`SwipeDuck Androidアプリ（版数を確認中） · Web版 ${ASSET_VERSION}`);
     renderVersionLine(el);
-    expect(el.textContent).toBe(`SwipeDeck Androidアプリ v0.6.1 · Web版 ${ASSET_VERSION}`);
+    expect(el.textContent).toBe(`SwipeDuck Androidアプリ v0.6.1 · Web版 ${ASSET_VERSION}`);
     setLocale("en", { persist: false });
     renderVersionLine(el);
-    expect(el.textContent).toBe(`SwipeDeck Android app v0.6.1 · Web ${ASSET_VERSION}`);
+    expect(el.textContent).toBe(`SwipeDuck Android app v0.6.1 · Web ${ASSET_VERSION}`);
     expect(calls).toBe(2);
     // Two unbroken pieces: a narrow sheet can only break between the app and the page.
-    expect(Array.from(el.children, (piece) => piece.textContent)).toEqual(["SwipeDeck Android app v0.6.1 ·", `Web ${ASSET_VERSION}`]);
+    expect(Array.from(el.children, (piece) => piece.textContent)).toEqual(["SwipeDuck Android app v0.6.1 ·", `Web ${ASSET_VERSION}`]);
   });
 
   test("the version is the last thing in the settings sheet, whatever sections are added", () => {

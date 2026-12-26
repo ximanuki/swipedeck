@@ -155,10 +155,10 @@ async function pool(jobs: Array<() => Promise<void>>, width = process.env.SWIPED
 }
 
 const JA: Record<Host, string> = {
-  "v0.6.1": `SwipeDeck Androidアプリ v0.6.1 · Web版 ${ASSET_VERSION}`,
-  "v0.6.0": `SwipeDeck Androidアプリ v0.6.0 · Web版 ${ASSET_VERSION}`,
-  legacy: `SwipeDeck Androidアプリ v0.5.0 以前 · Web版 ${ASSET_VERSION}`,
-  browser: `SwipeDeck Web版 ${ASSET_VERSION}`,
+  "v0.6.1": `SwipeDuck Androidアプリ v0.6.1 · Web版 ${ASSET_VERSION}`,
+  "v0.6.0": `SwipeDuck Androidアプリ v0.6.0 · Web版 ${ASSET_VERSION}`,
+  legacy: `SwipeDuck Androidアプリ v0.5.0 以前 · Web版 ${ASSET_VERSION}`,
+  browser: `SwipeDuck Web版 ${ASSET_VERSION}`,
 };
 
 try {

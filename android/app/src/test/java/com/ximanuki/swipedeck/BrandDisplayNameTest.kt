@@ -16,7 +16,10 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.util.Locale
+import kotlin.concurrent.thread
 import kotlin.math.roundToInt
 
 @RunWith(RobolectricTestRunner::class)
@@ -34,6 +37,26 @@ class BrandDisplayNameTest {
             assertEquals("SwipeDuck 確認待ち", context.getString(R.string.widget_name))
             assertEquals("SwipeDuck のカードを読み込み中", context.getString(R.string.loading_deck))
         }
+    }
+
+    @Test
+    fun healthErrorsUseTheDisplayName() {
+        fun errorFor(body: String): String {
+            ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+                thread(isDaemon = true) {
+                    server.accept().use { client ->
+                        val request = client.getInputStream().bufferedReader()
+                        while (!request.readLine().isNullOrEmpty()) continue
+                        val response = "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n$body"
+                        client.getOutputStream().write(response.toByteArray())
+                    }
+                }
+                val result = HealthChecker.check("http://127.0.0.1:${server.localPort}")
+                return (result as HealthCheckResult.Unhealthy).message
+            }
+        }
+        assertEquals("SwipeDuck の /api/health 応答ではありません / Invalid JSON from /api/health", errorFor("invalid"))
+        assertEquals("SwipeDuck サーバーの応答形式と一致しません / Unexpected /api/health payload", errorFor("{}"))
     }
 
     @Test

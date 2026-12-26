@@ -1,4 +1,4 @@
-// SWIPEDECK service worker (asset version __ASSET_VER__).
+// SwipeDuck service worker (asset version __ASSET_VER__).
 // Store one version-matched, credential-free app shell. Requests for live
 // data, private media and unrelated pages must always go to their server.
 const CACHE = "swipedeck-__ASSET_VER__";
@@ -111,12 +111,28 @@ self.addEventListener("activate", (event) => {
   })());
 });
 
+// Normally the cached shell renders the localized queue error. A browser may evict
+// the shell while keeping the worker registration, leaving no script to render it.
+function offlineDocument() {
+  const ja = self.navigator.language?.toLowerCase().startsWith("ja");
+  const heading = ja ? "SwipeDuck に接続できません" : "Can’t reach SwipeDuck";
+  const hint = ja ? "通信環境と、SwipeDuck を起動した端末の状態を確認してください。"
+    : "Check your network and the computer running SwipeDuck.";
+  return new Response(`<!doctype html><html lang="${ja ? "ja" : "en"}"><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark"><title>SwipeDuck</title>
+    <main><h1>${heading}</h1><p>${hint}</p><a href="/">${ja ? "再試行" : "Retry"}</a></main></html>`, {
+    status: 503,
+    headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
+  });
+}
+
 async function networkFirst(req, key) {
   try {
     return await fetch(new Request(req, { cache: "no-cache" }));
   } catch {
     const cache = await caches.open(CACHE);
-    return await cache.match(key) || new Response("offline", { status: 503 });
+    return await cache.match(key) || (key === "/" ? offlineDocument() : new Response("offline", { status: 503 }));
   }
 }
 
@@ -312,8 +328,8 @@ function buildNotification(msg, language) {
   const text = PUSH_TEXT[isJa ? "ja" : "en"];
   // Versioned like SHELL, so the cached copies are the ones the notification uses.
   const base = { icon: "/icons/icon-192.png?v=__ASSET_VER__", badge: "/icons/badge-96.png?v=__ASSET_VER__", renotify: false };
-  if (!msg) return { title: "SwipeDeck", options: { ...base, body: text.fixed, tag: "swipedeck-inbox", data: {} } };
-  if (msg.kind === "test") return { title: "SwipeDeck", options: { ...base, body: text.test, tag: "test", data: {} } };
+  if (!msg) return { title: "SwipeDuck", options: { ...base, body: text.fixed, tag: "swipedeck-inbox", data: {} } };
+  if (msg.kind === "test") return { title: "SwipeDuck", options: { ...base, body: text.test, tag: "test", data: {} } };
   if (msg.kind === "card") {
     const isReminder = msg.reminder === true;
     const options = { ...base, renotify: isReminder, requireInteraction: msg.urgent === true || isReminder };
