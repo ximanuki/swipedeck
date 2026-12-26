@@ -25,6 +25,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.FileOutputStream
@@ -125,6 +126,8 @@ class MediaSaveSafetyTest {
     private val executor = Executors.newSingleThreadExecutor()
     private val feedback = mutableListOf<Pair<String?, String>>()
 
+    private var chooserOpened = 0
+
     @Volatile
     private var status = 200
 
@@ -132,8 +135,8 @@ class MediaSaveSafetyTest {
     fun setUp() {
         server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/api/media/$hexId") { ex ->
-            ex.sendResponseHeaders(status, received.size.toLong())
-            ex.responseBody.use { it.write(received) }
+            ex.sendResponseHeaders(status, if (status == 204) -1 else received.size.toLong())
+            ex.responseBody.use { if (status != 204) it.write(received) }
         }
         server.start()
         activity = Robolectric.buildActivity(Activity::class.java).setup().get()
@@ -167,7 +170,7 @@ class MediaSaveSafetyTest {
         webViewProvider = { webView },
         configuredServerUrlProvider = { origin },
         onLaunchCreateDocument = { true },
-        onLaunchShareChooser = { true },
+        onLaunchShareChooser = { chooserOpened++; true },
         onDownloadListenerFeedback = { name, code -> feedback += name to code },
         cookieProvider = { null },
         ioExecutor = executor,
@@ -253,6 +256,32 @@ class MediaSaveSafetyTest {
             status = code
             assertEquals("\"error\",\"http-$code\"", save { pickExisting() })
             assertOldFileUntouched("HTTP $code")
+        }
+    }
+
+    /** 206 is a part of the file, whatever its own length says, and 204 has nothing in it. */
+    @Test
+    fun onlyA200IsTheWholeFile() {
+        for (code in listOf(206, 204, 203)) {
+            status = code
+            assertEquals("\"error\",\"http-$code\"", save { pickExisting() })
+            assertOldFileUntouched("HTTP $code")
+
+            var opened = 0
+            val result = AndroidMediaBridge.fetchMediaToStream(
+                rawUrl = "$origin/api/media/$hexId",
+                configuredServerUrl = origin,
+                outputStreamProvider = { opened++; ByteArrayOutputStream() },
+                cookieProvider = { null },
+            )
+            assertEquals(FetchMediaResult.Error("http-$code"), result)
+            assertEquals("HTTP $code opens no destination", 0, opened)
+
+            bridge().shareMedia("req2", "/api/media/$hexId", "a.png", "image/png")
+            settle()
+            assertEquals("no share sheet for HTTP $code", 0, chooserOpened)
+            assertTrue(shadowOf(webView).lastEvaluatedJavascript.contains("\"req2\",\"error\",\"http-$code\""))
+            assertNoTempFiles("shared, HTTP $code")
         }
     }
 

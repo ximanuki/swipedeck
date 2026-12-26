@@ -13,16 +13,23 @@ import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Optional lightweight foreground service (`dataSync`) that holds an SSE connection to
+ * Optional lightweight foreground service (`specialUse`) that holds an SSE connection to
  * `<serverUrl>/api/events` with exponential backoff and syncs `/api/summary` so new decision cards
  * trigger instant Android notifications and home-screen widget updates.
+ *
+ * Should the system refuse to let it run in the foreground, it gives up without a crash: the periodic
+ * check goes on, and one check is made at once.
  */
 class LiveMonitorService : Service() {
 
+    private val lifecycleLock = Any()
     private val running = AtomicBoolean(false)
+    private val workerGeneration = AtomicLong(0L)
+    private val activeServerUrl = AtomicReference<String?>(null)
     private val activeConnection = AtomicReference<HttpURLConnection?>(null)
     private var workerThread: Thread? = null
 
@@ -34,30 +41,72 @@ class LiveMonitorService : Service() {
             return START_NOT_STICKY
         }
 
-        promoteToForeground("サーバーへ接続中…")
-
-        val prefs = NotificationPrefsStore(applicationContext)
-        val serverUrl = ServerConfigStore(applicationContext).getEffectiveUrl()
-        if (!prefs.isNotificationsEnabled() || !prefs.isLiveMonitorEnabled() || serverUrl == null) {
+        if (runCatching { promoteToForeground("サーバーへ接続中…") }.isFailure) {
+            checkOnceInstead(applicationContext)
             stopSelf()
             return START_NOT_STICKY
         }
 
-        if (running.compareAndSet(false, true)) {
-            workerThread = Thread(::runMonitorLoop, "swipedeck-live-monitor").apply {
-                isDaemon = true
-                start()
+        val prefs = NotificationPrefsStore(applicationContext)
+        val targetUrl = currentConfiguredNormalizedUrl()
+        if (!prefs.isNotificationsEnabled() || !prefs.isLiveMonitorEnabled() || targetUrl == null) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        var connToDisconnect: HttpURLConnection? = null
+        var threadToInterrupt: Thread? = null
+        synchronized(lifecycleLock) {
+            val currentThread = workerThread
+            val sameUrlRunning = running.get() &&
+                currentThread?.isAlive == true &&
+                activeServerUrl.get() == targetUrl
+            if (!sameUrlRunning) {
+                connToDisconnect = activeConnection.getAndSet(null)
+                threadToInterrupt = currentThread
+                activeServerUrl.set(targetUrl)
+                running.set(true)
+                val generation = workerGeneration.incrementAndGet()
+                workerThread = Thread({ runMonitorLoop(generation, targetUrl) }, "swipedeck-live-monitor").apply {
+                    isDaemon = true
+                    start()
+                }
             }
         }
+        connToDisconnect?.disconnect()
+        threadToInterrupt?.interrupt()
         return START_STICKY
     }
 
+    /** The system's time limit for the service is over: unless it stops itself, the app crashes. */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        stopSelf()
+    }
+
     override fun onDestroy() {
-        running.set(false)
-        activeConnection.getAndSet(null)?.disconnect()
-        workerThread?.interrupt()
-        workerThread = null
+        val oldConn: HttpURLConnection?
+        val oldThread: Thread?
+        synchronized(lifecycleLock) {
+            running.set(false)
+            workerGeneration.incrementAndGet()
+            activeServerUrl.set(null)
+            oldConn = activeConnection.getAndSet(null)
+            oldThread = workerThread
+            workerThread = null
+        }
+        oldConn?.disconnect()
+        oldThread?.interrupt()
         super.onDestroy()
+    }
+
+    private fun currentConfiguredNormalizedUrl(): String? {
+        val raw = ServerConfigStore(applicationContext).getEffectiveUrl() ?: return null
+        return (ServerUrlValidator.validate(raw) as? ServerUrlResult.Valid)?.normalizedUrl
+    }
+
+    private fun isActiveGeneration(generation: Long, expectedUrl: String): Boolean {
+        if (!running.get() || workerGeneration.get() != generation) return false
+        return activeServerUrl.get() == expectedUrl && currentConfiguredNormalizedUrl() == expectedUrl
     }
 
     private fun promoteToForeground(statusText: String) {
@@ -65,8 +114,8 @@ class LiveMonitorService : Service() {
             applicationContext,
             statusText,
         )
-        val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
         } else {
             0
         }
@@ -78,8 +127,8 @@ class LiveMonitorService : Service() {
         )
     }
 
-    private fun updateForegroundStatus(statusText: String) {
-        if (!running.get()) return
+    private fun updateForegroundStatus(generation: Long, expectedUrl: String, statusText: String) {
+        if (!isActiveGeneration(generation, expectedUrl)) return
         runCatching {
             promoteToForeground(statusText)
         }
@@ -90,38 +139,37 @@ class LiveMonitorService : Service() {
         val openDurationMs: Long,
     )
 
-    private fun runMonitorLoop() {
+    private fun runMonitorLoop(generation: Long, expectedUrl: String) {
         var backoffMs = 0L
         var lastSyncMs = 0L
 
-        while (running.get()) {
+        while (running.get() && workerGeneration.get() == generation) {
             val prefs = NotificationPrefsStore(applicationContext)
-            val serverUrl = ServerConfigStore(applicationContext).getEffectiveUrl()
-            if (!prefs.isNotificationsEnabled() || !prefs.isLiveMonitorEnabled() || serverUrl == null) {
-                stopSelf()
+            val configuredUrl = currentConfiguredNormalizedUrl()
+            if (!prefs.isNotificationsEnabled() || !prefs.isLiveMonitorEnabled() || configuredUrl == null) {
+                if (workerGeneration.get() == generation) stopSelf()
                 return
             }
-
-            val validated = ServerUrlValidator.validate(serverUrl)
-            if (validated !is ServerUrlResult.Valid) {
-                stopSelf()
+            if (activeServerUrl.get() != expectedUrl || configuredUrl != expectedUrl) {
                 return
             }
 
             // Always sync summary at connect/reconnect boundary.
-            syncSummaryThrottled(validated.normalizedUrl, force = true).also { syncedAt ->
+            syncSummaryThrottled(generation, expectedUrl, force = true).also { syncedAt ->
                 if (syncedAt > 0L) lastSyncMs = syncedAt
             }
+            if (!isActiveGeneration(generation, expectedUrl)) return
 
-            val attempt = streamEvents(validated.normalizedUrl) {
+            val attempt = streamEvents(generation, expectedUrl) {
                 // Too soon after the last check means later, not never: the event may be a new card.
                 val sinceLast = System.currentTimeMillis() - lastSyncMs
                 if (sinceLast in 0 until EVENT_SYNC_DEBOUNCE_MS) Thread.sleep(EVENT_SYNC_DEBOUNCE_MS - sinceLast)
-                val syncedAt = syncSummaryThrottled(validated.normalizedUrl, force = false)
+                if (!isActiveGeneration(generation, expectedUrl)) return@streamEvents
+                val syncedAt = syncSummaryThrottled(generation, expectedUrl, force = false)
                 if (syncedAt > 0L) lastSyncMs = syncedAt
             }
 
-            if (!running.get()) break
+            if (!isActiveGeneration(generation, expectedUrl)) return
 
             backoffMs = computeNextBackoffMs(
                 currentBackoffMs = backoffMs,
@@ -129,16 +177,17 @@ class LiveMonitorService : Service() {
                 connected = attempt.connected,
             )
 
-            updateForegroundStatus("再接続待機中 (${backoffMs / 1000}秒)…")
+            updateForegroundStatus(generation, expectedUrl, "再接続待機中 (${backoffMs / 1000}秒)…")
             try {
                 Thread.sleep(backoffMs)
             } catch (_: InterruptedException) {
-                break
+                return
             }
         }
     }
 
     private fun streamEvents(
+        generation: Long,
         normalizedUrl: String,
         onEventReceived: () -> Unit,
     ): StreamAttemptResult {
@@ -146,6 +195,9 @@ class LiveMonitorService : Service() {
         var conn: HttpURLConnection? = null
         var openedAtNs = 0L
         return try {
+            if (!isActiveGeneration(generation, normalizedUrl)) {
+                return StreamAttemptResult(connected = false, openDurationMs = 0L)
+            }
             conn = (URL(eventsUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = CONNECT_TIMEOUT_MS
@@ -156,21 +208,32 @@ class LiveMonitorService : Service() {
                 setRequestProperty("Cache-Control", "no-cache")
                 setRequestProperty("User-Agent", "SWIPEDECK-Android/${BuildConfig.VERSION_NAME}")
             }
-            activeConnection.set(conn)
+            val registered = synchronized(lifecycleLock) {
+                if (isActiveGeneration(generation, normalizedUrl)) {
+                    activeConnection.set(conn)
+                    true
+                } else {
+                    false
+                }
+            }
+            if (!registered) {
+                return StreamAttemptResult(connected = false, openDurationMs = 0L)
+            }
 
             val code = conn.responseCode
-            if (code != HttpURLConnection.HTTP_OK) {
+            if (code != HttpURLConnection.HTTP_OK || !isActiveGeneration(generation, normalizedUrl)) {
                 return StreamAttemptResult(connected = false, openDurationMs = 0L)
             }
 
             openedAtNs = System.nanoTime()
-            updateForegroundStatus("接続中 — 新着カードを即時通知")
+            updateForegroundStatus(generation, normalizedUrl, "接続中 — 新着カードを即時通知")
 
             var sawDataLine = false
             var checkDue = false
             BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { reader ->
-                while (running.get()) {
+                while (isActiveGeneration(generation, normalizedUrl)) {
                     val line = reader.readLine() ?: break
+                    if (!isActiveGeneration(generation, normalizedUrl)) break
                     when {
                         line.isEmpty() -> {
                             checkDue = checkDue || sawDataLine
@@ -183,6 +246,7 @@ class LiveMonitorService : Service() {
                     // One check covers every event that has already arrived.
                     if (checkDue && !reader.ready()) {
                         checkDue = false
+                        if (!isActiveGeneration(generation, normalizedUrl)) break
                         onEventReceived()
                     }
                 }
@@ -202,14 +266,16 @@ class LiveMonitorService : Service() {
         }
     }
 
-    private fun syncSummaryThrottled(normalizedUrl: String, force: Boolean): Long {
+    private fun syncSummaryThrottled(generation: Long, normalizedUrl: String, force: Boolean): Long {
+        if (!isActiveGeneration(generation, normalizedUrl)) return 0L
         if (!running.get() && !force) return 0L
         val result = SwipedeckNotifications.checkAndNotify(applicationContext, normalizedUrl)
+        if (!isActiveGeneration(generation, normalizedUrl)) return 0L
         val now = System.currentTimeMillis()
         if (result is SummaryFetchResult.Success) {
             val count = result.payload.pendingCount
             val label = if (count > 0) "接続中 — 確認待ち $count 件" else "接続中 — 確認待ちなし"
-            updateForegroundStatus(label)
+            updateForegroundStatus(generation, normalizedUrl, label)
         }
         return now
     }
@@ -250,7 +316,12 @@ class LiveMonitorService : Service() {
             val intent = Intent(context, LiveMonitorService::class.java)
             runCatching {
                 ContextCompat.startForegroundService(context, intent)
-            }
+            }.onFailure { checkOnceInstead(context) }
+        }
+
+        /** For a monitor that may not run: what it would have announced now is checked once. */
+        private fun checkOnceInstead(context: Context) {
+            runCatching { PendingCheckWorker.enqueueImmediate(context) }
         }
 
         fun stop(context: Context) {

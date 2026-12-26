@@ -531,6 +531,18 @@ export interface OutcomeResponse {
   message?: string;
 }
 
+/** Outcome of a `requestId` that is not (or not only) a history row: inbox answers, unknown sends. */
+export interface RequestReceipt {
+  requestId: string;
+  cardId: string;
+  action: ActionKind;
+  state: "sent" | "unknown_after_send";
+  at: number;
+  result?: DispatchResult;
+  /** The Orca ask event id for an unconfirmed send, for restart-safe SENT_TTL_MS suppression. */
+  sentEventId?: string;
+}
+
 export interface ApiError {
   ok: false;
   error: string;
@@ -662,6 +674,8 @@ export type HistoryDetailSource = "snapshot" | "orca-live" | "summary-only";
 export interface HistoryRecord {
   /** The Orca question settled locally, for restart-safe suppression. */
   actionEventId?: string;
+  /** The Orca ask event id answered via handoff, for restart-safe SENT_TTL_MS suppression. */
+  sentEventId?: string;
   codexReceipt?: CodexReceipt;
   id: string;
   cardId: string;
@@ -771,13 +785,37 @@ export interface SummaryActiveWork {
   detail?: string;
 }
 
-/** Unified lightweight snapshot for Android widgets/notifications and Web UI status views (`GET /api/summary`). */
+/** One unread chat channel entry in `GET /api/summary`. `channelLabel` / `text` are omitted when previews are off. */
+export interface SummaryChatItem {
+  agent: string;
+  channelKey: string;
+  channelLabel?: string;
+  /** Opening of that channel's newest agent reply, plain text, at most 80 characters. */
+  text?: string;
+  at: number;
+  /** Monotonic server-assigned sequence number of this channel's newest eligible unread reply (0 for legacy rows). */
+  seq?: number;
+}
+
 /** `GET /api/summary` chat block (#411, for the Android app). Older servers omit it. */
 export interface SummaryChat {
   totalUnread: number;
-  latest: { agent: string; channelKey: string; channelLabel?: string; at: number } | null;
+  /** Eligible unread channel count (distinct from `totalUnread`, which counts messages). Older servers omit it. */
+  totalChannels?: number;
+  latest: SummaryChatItem | null;
+  /** Unread channels (newest first), bounded so `pending` keeps its 64 KiB budget. Older servers omit it. */
+  channels?: SummaryChatItem[];
+  /** True when every eligible unread channel is included in `channels` (false if truncated). */
+  complete?: boolean;
+  /** Newest reply timestamp among channels omitted when `complete` is false. Older servers omit it. */
+  overflowLatestAt?: number;
+  /** Current monotonic server reply sequence counter (`>= 0`, included even when `totalUnread === 0`). Older servers omit it. */
+  serverSeq?: number;
+  /** Highest `seq` among eligible unread channels omitted when `complete` is false. Older servers omit it. */
+  overflowLatestSeq?: number;
 }
 
+/** Unified lightweight snapshot for Android widgets/notifications and Web UI status views (`GET /api/summary`). */
 export interface SummaryResponse {
   latestCodex?: { itemNumber: number; title: string; receipt: CodexReceipt };
   chat?: SummaryChat;

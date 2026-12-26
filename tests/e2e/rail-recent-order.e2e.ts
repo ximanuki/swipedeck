@@ -17,6 +17,7 @@
 //   R14 a mouse moving and scrolling over the rail holds the order until it has been still
 //   R15 Safari's way of pressing (the press moves no focus; the focused bot just loses it): a
 //      message arriving while the mouse is down moves nothing, and the pressed bot opens
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -34,10 +35,9 @@ const chrome = [
   process.env.SWIPEDECK_CHROME, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   "/Applications/Chromium.app/Contents/MacOS/Chromium", Bun.which("chromium"), Bun.which("google-chrome"),
 ].find((p): p is string => !!p && existsSync(p));
-assert(chrome, "Set SWIPEDECK_CHROME to a local Chrome or Chromium executable");
+assert(chrome, "Chrome/Chromium not found. After the script or 'bun run test:e2e --', pass --SWIPEDECK_CHROME=/path/to/chrome");
 const tmp = realpathSync(mkdtempSync(join(tmpdir(), "rail-recent-order-")));
 process.env.SWIPEDECK_DATA_DIR = tmp;
-process.env.SWIPEDECK_ORCA_BIN = "/nonexistent-orca";
 const shots = resolve(process.env.SWIPEDECK_RAIL_SORT_SHOTS_DIR || join(import.meta.dir, "../../.jade/rail-sort-shots"));
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const digest = (...parts: string[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32);

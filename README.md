@@ -1,11 +1,11 @@
 <a href="https://swipedeck-demo.ximanuki-qota.workers.dev/?theme=onair&tour=1">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/hero-banner-dark.png">
-    <img src="assets/hero-banner-light.png" width="100%" alt="SwipeDeck｜複数のAIからの質問を、ひとつの窓口に。On Airのデモを開く">
+    <img src="assets/hero-banner-light.png" width="100%" alt="SwipeDuck｜複数のAIからの質問を、ひとつの窓口に。On Airのデモを開く">
   </picture>
 </a>
 
-# SwipeDeck
+# SwipeDuck
 
 **[ブラウザで試す](https://swipedeck-demo.ximanuki-qota.workers.dev/?theme=onair&tour=1)　·　[ローカルで起動](#ローカルデモ)　·　[エージェントを接続](#接続する)　·　[開発者向け資料](docs/REFERENCE.md)　·　[English](#english)**
 
@@ -146,14 +146,14 @@ bun src/cli.ts hook snippet claude
 
 - `GET /api/inbox/lexicon/sync-status` で同期の有効状態、実行中・再実行待ち、最終結果、エラーや競合の件数を確認できます。
 - 用語辞書は `GET /api/inbox/lexicon` で読み、オーナーが依頼した新規語1件は説明付きで `POST /api/inbox/lexicon`（MCP `add_lexicon_word`）から追加できます。既存語は変更せず、pending の説明補完には `PATCH /api/inbox/lexicon` を使います。
-- `GET /api/inbox/clarify-events?status=open&reason=context&limit=50` は `enabled`、新しい順の `events`、絞り込み後の総数 `total` を返します。条件はすべて任意です。`reason` は `term`、`visual`、`dense`、`access`、`consequence`、`verify`、`discuss`、`remix`、`reframe` と、古い画面から届く `context` で、選ばれた理由（`reasons`）のどれかに当たれば返します。件数は既定50件、範囲は1〜200件です。
-- `PATCH /api/inbox/clarify-events/:id` に `{"status":"promoted","promotedRecordPath":"records/example.md"}` のようなJSONを送ると、転記先を記録できます。`status` は `open`、`promoted`、`dismissed`。転記先は任意です。半角英数字と `.`、`_`、`-`、`/` のみで構成した相対パスを指定します。`..`、空の区間、単独の `.` は使えません。
+- `GET /api/inbox/clarify-events?status=open&reason=context&limit=50` は `enabled`、新しい順の `events`、絞り込み後の総数 `total` を返します。条件はすべて任意です。`reason` は `term`、`visual`、`dense`、`access`、`consequence`、`verify`、`discuss`、`remix`、`reframe` と、古い画面から届く `context` で、選ばれた理由（`reasons`）のどれかに当たれば返します。件数は既定50件、範囲は1〜200件です。エージェントごとの個別トークンでは自分宛ての記録だけが対象です。
+- `PATCH /api/inbox/clarify-events/:id` に `{"status":"promoted","promotedRecordPath":"records/example.md"}` のようなJSONを送ると、転記先を記録できます。`status` は `open`、`promoted`、`dismissed`。転記先は任意です。半角英数字と `.`、`_`、`-`、`/` のみで構成した相対パスを指定します。`..`、空の区間、単独の `.` は使えません。個別トークンでほかのエージェントの記録を指定すると `404` になります。
 
 </details>
 
 ## English
 
-SwipeDeck brings approval prompts and questions from **Claude Code, Codex, Cursor, Gemini CLI, OpenCode, Zed, and any MCP / HTTP AI agent** into one mobile-first inbox — **no external orchestrator required** (if you also use Orca, a local multi-agent workspace tool, its queues integrate automatically).
+SwipeDuck brings approval prompts and questions from **Claude Code, Codex, Cursor, Gemini CLI, OpenCode, Zed, and any MCP / HTTP AI agent** into one mobile-first inbox — **no external orchestrator required** (if you also use Orca, a local multi-agent workspace tool, its queues integrate automatically).
 
 Swipe in one of four directions on your phone, or review the original request side-by-side on desktop (`Terminal` opens the original pane automatically; other themes toggle it with `I` or the top-right document icon at `≥ 1,200 px`). Highlights include the **Claude Code approval hook (`swipedeck hook claude`)** with automatic red hold-to-confirm guards on dangerous commands and `<REDACTED>` secret masking, bidirectional image/PDF/text attachments, instant cached chat & optimistic send, native fullscreen + 90° video rotation + Before/After image compare, 15 designs (14 themes + Standard) with 65 palettes, and a source-buildable Android wrapper under `android/` (no prebuilt signed APK is distributed yet).
 
@@ -183,7 +183,7 @@ Open `http://127.0.0.1:4177/` on that computer. Then connect your agent from a s
 # 1. Print Claude Code approval-hook JSON for ~/.claude/settings.json (no raw token embedded)
 bun src/cli.ts hook snippet claude
 
-# 2. Or register SwipeDeck as a local stdio MCP server (reads ~/.swipedeck/inbox-token automatically)
+# 2. Or register SwipeDuck as a local stdio MCP server (reads ~/.swipedeck/inbox-token automatically)
 claude mcp add swipedeck -e SWIPEDECK_AGENT_NAME="Claude Code" -- bun "$(pwd)/src/cli.ts" mcp
 
 # 3. Inspect setup & print Codex / Cursor MCP snippets

@@ -33,7 +33,7 @@ import {
   OPEN_CHOICES,
   type ClarifyRequest,
 } from "./card-core";
-import { isValidBotName } from "../shared/bot-name";
+import { AGENT_IDENTITY_KEY_MAX, agentIdentityKey, isValidBotName } from "../shared/bot-name";
 import { mergeBotWorkers } from "../shared/rail-motion";
 import { clarifyRequestText, reasonTitles } from "../shared/clarify";
 import { fromErabo } from "./erabo";
@@ -141,6 +141,8 @@ export interface InboxListOptions {
   session?: string;
   /** Substring match after folding case, compatibility characters and whitespace. */
   agent?: string;
+  /** Exact agent identity (`normalizeAgentKey`) match against the ask's `agent` (used for per-agent token isolation). */
+  exactAgent?: string;
   /** Maximum items to return (clamped to 1..100 when supplied). */
   limit?: number;
   /** Result order: "newest" (default for HTTP/MCP queries) or "oldest" (default for internal list()). */
@@ -218,6 +220,8 @@ interface StoredAsk {
   gateNotice?: GateRule[];
   itemNumber: number;
   agent: string;
+  /** Normalized agent key authenticated via per-agent token when created (undefined for legacy shared token). */
+  authAgentKey?: string;
   title: string;
   /** Composed context: structured lines (決めること: …) first, then the agent's raw context. */
   context: string;
@@ -274,6 +278,8 @@ export interface InboxAskView {
   cardId: string;
   itemNumber: number;
   agent: string;
+  /** Normalized agent key authenticated via per-agent token when created (undefined for legacy shared token). */
+  authAgentKey?: string;
   title: string;
   status: InboxStatus;
   createdAt: number;
@@ -370,7 +376,7 @@ function optString(v: unknown, field: string): string | undefined {
 
 /** Inbox lookup only. Keep the validated display name for storage and delivery. */
 export function normalizeAgentKey(name: string): string {
-  return name.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
+  return agentIdentityKey(name);
 }
 
 /**
@@ -382,7 +388,8 @@ export function sanitizeAgentName(raw: unknown, fallback = DEFAULT_AGENT_NAME): 
   const valid = (s: string): boolean => isValidBotName(s);
   const fb = valid(fallback) ? fallback : DEFAULT_AGENT_NAME;
   if (typeof raw !== "string") return fb;
-  const trimmed = raw.trim();
+  // Compose first: a decomposed "カ" + U+3099 would lose its mark below and turn into another agent's name.
+  const trimmed = raw.normalize("NFC").trim();
   if (valid(trimmed)) return trimmed;
   const cleaned = trimmed
     .replace(/[^\p{L}\p{N} _.-]+/gu, " ")
@@ -1426,6 +1433,7 @@ export class GenericInbox {
       const fixed: StoredAsk = {
         ...rec,
         agent: sanitizeAgentName(rec.agent),
+        authAgentKey: typeof rec.authAgentKey === "string" ? normalizeAgentKey(rec.authAgentKey).slice(0, AGENT_IDENTITY_KEY_MAX) || undefined : undefined,
         terms: Array.isArray(rec.terms) ? rec.terms : [],
         // `multi` survives only as `true` (never trust the file more than a request).
         questions: Array.isArray(rec.questions)
@@ -1663,18 +1671,32 @@ export class GenericInbox {
     return this.query({ status, order: "oldest" });
   }
 
+  /** Pending ask count scoped strictly to one normalized agentKey (used by U5+U7 GET /api/inbox/health). */
+  pendingCountForAgent(agentKey: string): number {
+    this.sweepExpired();
+    const norm = normalizeAgentKey(agentKey);
+    if (!norm) return 0;
+    let n = 0;
+    for (const a of this.asks.values()) {
+      if (a.status === "pending" && normalizeAgentKey(a.agent) === norm) n++;
+    }
+    return n;
+  }
+
   /** Filtered list of asks for GET /api/inbox/asks and MCP list_asks. */
   query(opts: InboxListOptions = {}): InboxAskView[] {
     this.sweepExpired();
     const status = opts.status ?? "pending";
     const sessionNeedle = typeof opts.session === "string" ? opts.session.trim().toLowerCase() : "";
     const agentNeedle = typeof opts.agent === "string" ? normalizeAgentKey(opts.agent) : "";
+    const exactAgentKey = typeof opts.exactAgent === "string" ? normalizeAgentKey(opts.exactAgent) : "";
     const order = opts.order ?? "newest";
     const matched = [...this.asks.values()].filter((a) => {
       if (status === "pending" && a.status !== "pending") return false;
       if (status === "answered" && a.status !== "answered" && a.status !== "clarify" && a.status !== "comment") return false;
       if (status === "cancelled" && a.status !== "cancelled") return false;
       if (sessionNeedle && !(a.session ?? "").toLowerCase().includes(sessionNeedle)) return false;
+      if (exactAgentKey && normalizeAgentKey(a.agent) !== exactAgentKey) return false;
       if (agentNeedle && !normalizeAgentKey(a.agent).includes(agentNeedle)) return false;
       return true;
     });
@@ -1690,13 +1712,13 @@ export class GenericInbox {
     return sliced.map((a) => this.view(a));
   }
 
-  /** Finds the newest non-cancelled ask matching `(idempotencyKey, agent)` (case-insensitive agent; cancelled asks never block re-creation). */
+  /** Finds the newest non-cancelled ask matching `(idempotencyKey, agent)` (same agent identity; cancelled asks never block re-creation). */
   private findActiveByIdempotencyKey(key: string, agent: string): StoredAsk | undefined {
     this.sweepExpired();
-    const normAgent = agent.trim().toLowerCase();
+    const normAgent = normalizeAgentKey(agent);
     let found: StoredAsk | undefined;
     for (const a of this.asks.values()) {
-      if (a.idempotencyKey === key && a.agent.trim().toLowerCase() === normAgent && a.status !== "cancelled") {
+      if (a.idempotencyKey === key && normalizeAgentKey(a.agent) === normAgent && a.status !== "cancelled") {
         if (!found || a.itemNumber > found.itemNumber) found = a;
       }
     }
@@ -1746,7 +1768,13 @@ export class GenericInbox {
    * `check` runs on a valid, new ask right before it is stored (never for an idempotent replay). It may
    * throw to refuse the ask, or return the question-gate rules to show as a notice on the card.
    */
-  create(raw: unknown, defaultAgent?: string, practice = false, check?: (ask: NormalizedAsk) => GateRule[] | undefined): { ask: InboxAskView; warnings: string[]; deduplicated: boolean } {
+  create(
+    raw: unknown,
+    defaultAgent?: string,
+    practice = false,
+    check?: (ask: NormalizedAsk) => GateRule[] | undefined,
+    authAgentKey?: string,
+  ): { ask: InboxAskView; warnings: string[]; deduplicated: boolean } {
     const n = normalizeAskInput(raw, defaultAgent, this.now());
     if (n.idempotencyKey) {
       const existing = this.findActiveByIdempotencyKey(n.idempotencyKey, n.agent);
@@ -1774,6 +1802,7 @@ export class GenericInbox {
       ...(gateNotice?.length ? { gateNotice: [...gateNotice] } : {}),
       itemNumber: this.nextItemNumber++,
       agent: n.agent,
+      ...(authAgentKey ? { authAgentKey } : {}),
       title: n.title,
       context: n.context,
       ...(n.erabo ? {erabo:n.erabo} : {}),

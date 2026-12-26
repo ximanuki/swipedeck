@@ -17,7 +17,7 @@ const executablePath = [
   Bun.which("google-chrome"),
   Bun.which("chrome"),
 ].find((f): f is string => !!f && existsSync(f));
-if (!executablePath) throw new Error("Set SWIPEDECK_CHROME");
+if (!executablePath) throw new Error("Chrome/Chromium not found. After the script or 'bun run test:e2e --', pass --SWIPEDECK_CHROME=/path/to/chrome");
 const browser = await chromium.launch({ executablePath, headless: true });
 const origin = "https://inbox.example.test";
 const errors: string[] = [];
@@ -192,7 +192,7 @@ async function render(p: Page, theme: string) {
   });
   assert.equal(inset, "47px", "the safe-area inset must not animate under reduced motion");
   assert.equal(p.url(), url);
-  assert.match(await p.title(), /swipedeck/i);
+  assert.equal(await p.title(), "SwipeDuck");
 }
 
 try {

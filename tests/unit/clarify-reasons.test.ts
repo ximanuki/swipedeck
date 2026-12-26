@@ -271,10 +271,10 @@ describe("summaries", () => {
   test("over HTTP: inbox, small views, history and the log carry every reason", async () => {
     const logs: string[] = [];
     const token = "t".repeat(44);
-    const app = createApp({ providers: "inbox", inboxToken: token, inboxStorePath: null, log: (m) => logs.push(m) });
-    const origin = "http://127.0.0.1:4177";
+    const app = createApp({ allowedHosts: ["clarify.test"], providers: "inbox", inboxToken: token, inboxStorePath: null, log: (m) => logs.push(m) });
+    const origin = "http://clarify.test";
     const call = async (path: string, body?: unknown) => {
-      const headers = { host: "127.0.0.1:4177", origin, "content-type": "application/json", ...(path.startsWith("/api/inbox/") ? { authorization: `Bearer ${token}` } : { "x-swipedeck-token": app.token }) };
+      const headers = { host: "clarify.test", origin, "content-type": "application/json", ...(path.startsWith("/api/inbox/") ? { authorization: `Bearer ${token}` } : { "x-swipedeck-token": app.token }) };
       const res = await app.fetch(new Request(origin + path, { method: body ? "POST" : "GET", headers, ...(body ? { body: JSON.stringify(body) } : {}) }));
       return { status: res.status, json: (await res.json()) as Json };
     };

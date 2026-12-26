@@ -277,7 +277,7 @@ export class AgentChat {
       }
     }
     // An open chat asks for these rows again and again; the answer's body is read per row (`GET /api/history/:id`).
-    const history = this.registry.historyItems(100,agent,source).map((r) => stripHistorySnapshot(this.withReceipt(r)));
+    const history = this.registry.historyItems(100, agent, source).map((r) => stripHistorySnapshot(this.withReceipt(r)));
     const enrichedChannels = available.map((r) => {
       const ch = { ...r.channel };
       const rows = this.log.forChannel(ch.key);

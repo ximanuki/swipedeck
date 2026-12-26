@@ -2,6 +2,7 @@ package com.ximanuki.swipedeck
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color as AndroidColor
@@ -9,6 +10,7 @@ import android.os.Build
 import android.os.Bundle
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.webkit.ValueCallback
 import android.speech.RecognizerIntent
 import android.webkit.WebView
@@ -52,6 +54,7 @@ import com.ximanuki.swipedeck.ui.SetupStatus
 import com.ximanuki.swipedeck.ui.SmokedSlateDark
 import com.ximanuki.swipedeck.ui.SmokedSlateLight
 import com.ximanuki.swipedeck.ui.SwipedeckTheme
+import org.json.JSONObject
 import java.util.Collections
 import java.util.Locale
 import java.util.WeakHashMap
@@ -62,7 +65,7 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var configStore: ServerConfigStore
     private lateinit var notificationPrefs: NotificationPrefsStore
-    private lateinit var voiceBridge: AndroidVoiceBridge
+    internal lateinit var voiceBridge: AndroidVoiceBridge
     private lateinit var mediaBridge: AndroidMediaBridge
     private lateinit var fullscreenController: WebFullscreenController
     private val ioExecutor = Executors.newSingleThreadExecutor()
@@ -70,6 +73,8 @@ class MainActivity : ComponentActivity() {
     private val destroyedWebViews = Collections.newSetFromMap(WeakHashMap<WebView, Boolean>())
 
     private var webView: WebView? = null
+    /** Notification tap waiting for the main frame to finish loading (survives offline Retry until delivered). */
+    internal var pendingOpenTarget: OpenTarget.IntentOpen? = null
     private var activeServerUrl by mutableStateOf<String?>(null)
     private var showSetup by mutableStateOf(false)
     private var showQrScanner by mutableStateOf(false)
@@ -79,10 +84,17 @@ class MainActivity : ComponentActivity() {
     private var liveMonitorEnabled by mutableStateOf(false)
     private var notificationPermissionDenied by mutableStateOf(false)
     private var offlineError by mutableStateOf<String?>(null)
-    private var waitingForFrame by mutableStateOf(true)
+    internal var waitingForFrame by mutableStateOf(true)
     private var isDarkChrome by mutableStateOf(true)
     private var chromeCanvasColor by mutableStateOf<Color?>(null)
     private var lastLoadedUrl: String? = null
+    private var lastDeliveredNotificationState: String? = null
+
+    /** Between `onResume` and `onPause`: only then may the app open a screen, or count as looked at. */
+    private var inFront = false
+
+    /** Words about a chat file's save (text and length) that came while the app was not in front. */
+    private val waitingToasts = mutableListOf<Pair<String, Int>>()
 
     // Request explicit user-selected documents via Android SAF (`ACTION_OPEN_DOCUMENT`).
     // No storage permissions, no file:// URIs and no persisted document grants.
@@ -190,6 +202,7 @@ class MainActivity : ComponentActivity() {
             notificationPermissionDenied = true
             applyNotificationsEnabled(false)
         }
+        deliverNotificationState(force = true)
     }
 
     private val backCallback = object : OnBackPressedCallback(true) {
@@ -205,6 +218,7 @@ class MainActivity : ComponentActivity() {
                 healthCheckSeq.incrementAndGet()
                 showSetup = false
                 setupStatus = SetupStatus.Idle
+                deliverNotificationState()
                 return
             }
             if (offlineError != null) {
@@ -261,14 +275,19 @@ class MainActivity : ComponentActivity() {
         activeServerUrl = initialUrl
         setupUrlInput = initialUrl.orEmpty()
         showSetup = initialUrl == null || isOpenSetupIntent(intent)
+        if (savedInstanceState == null && !isOpenSetupIntent(intent)) {
+            pendingOpenTarget = OpenTarget.fromIntentWithTrust(intent, notificationPrefs.getOrCreateTapToken())
+                ?.takeUnless { it.target.isAggregate && !it.trusted }
+        }
 
         notificationsEnabled = notificationPrefs.isNotificationsEnabled()
         liveMonitorEnabled = notificationPrefs.isLiveMonitorEnabled()
+        lastDeliveredNotificationState = buildNotificationStateJson()
 
         // Ensure notification channels exist and keep previously opted-in background checks synced
         // without ever prompting for POST_NOTIFICATIONS on cold start.
         SwipedeckNotifications.ensureChannels(applicationContext)
-        if (notificationsEnabled && SwipedeckNotifications.hasNotificationPermission(applicationContext)) {
+        if (notificationsEnabled && SwipedeckNotifications.hasEffectiveNotificationPermission(applicationContext)) {
             SwipedeckNotifications.syncBackgroundMonitoring(applicationContext, triggerImmediateCheck = false)
         }
 
@@ -297,6 +316,14 @@ class MainActivity : ComponentActivity() {
                 setupStatus = SetupStatus.Idle
                 showQrScanner = false
                 showSetup = true
+            },
+            notificationSettings = object : NotificationSettingsHost {
+                override fun stateJson(): String = buildNotificationStateJson()
+                override fun setNotificationsEnabled(enabled: Boolean) = handleNotificationsToggle(enabled)
+                override fun setLiveMonitorEnabled(enabled: Boolean) = handleLiveMonitorToggle(enabled)
+                override fun openOsNotificationSettings() = launchOsNotificationSettings()
+                override fun reportSeenCards(json: String) = DeckSnapshot.reportCards(json)
+                override fun reportSeenReplies(json: String) = DeckSnapshot.reportReplies(json)
             },
         )
 
@@ -344,9 +371,11 @@ class MainActivity : ComponentActivity() {
                     }
                     // The page is loading again at that moment: leave time to notice the words.
                     val length = if (interrupted) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
-                    Toast.makeText(this@MainActivity, msg, length).show()
+                    waitingToasts += msg to length
+                    if (inFront) showWaitingToasts()
                 }
             },
+            isInFront = { inFront },
         )
         mediaBridge.pickerOpenedAt = savedInstanceState?.getLong(STATE_PICKER_OPENED_AT)?.takeIf { it > 0L }
 
@@ -407,6 +436,7 @@ class MainActivity : ComponentActivity() {
                                 healthCheckSeq.incrementAndGet()
                                 setupStatus = SetupStatus.Idle
                                 showSetup = false
+                                deliverNotificationState()
                             },
                             onScanQr = {
                                 healthCheckSeq.incrementAndGet()
@@ -436,62 +466,13 @@ class MainActivity : ComponentActivity() {
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets.ime)),
-                                factory = { ctx ->
-                                    var createdRef: WebView? = null
-                                    SwipedeckWebView.create(
-                                        context = ctx,
-                                        voiceBridge = voiceBridge,
-                                        configuredServerUrlProvider = { activeServerUrl },
-                                        mediaBridge = mediaBridge,
-                                        callbacks = WebViewCallbacks(
-                                            onShowFileChooser = ::launchFileChooser,
-                                            onShowCustomView = { customView, customCallback ->
-                                                if (createdRef != null && webView === createdRef && !isFinishing && !isDestroyed) {
-                                                    fullscreenController.onShowCustomView(customView, customCallback)
-                                                } else {
-                                                    customCallback?.onCustomViewHidden()
-                                                }
-                                            },
-                                            onHideCustomView = {
-                                                if (::fullscreenController.isInitialized) {
-                                                    fullscreenController.onHideCustomView()
-                                                }
-                                            },
-                                            onOpenExternalUrl = { uri ->
-                                                if (createdRef != null && webView === createdRef) {
-                                                    SwipedeckWebView.openExternally(this@MainActivity, uri)
-                                                }
-                                            },
-                                            onMainFrameError = { detail ->
-                                                if (createdRef != null && webView === createdRef) {
-                                                    offlineError = detail
-                                                }
-                                            },
-                                            onMainFrameReady = {
-                                                if (createdRef != null && webView === createdRef) {
-                                                    waitingForFrame = false
-                                                }
-                                            },
-                                            onThemeDetected = { isDark, hex ->
-                                                if (createdRef != null && webView === createdRef) {
-                                                    useDeckColor(isDark, hex)
-                                                }
-                                            },
-                                        ),
-                                    ).also { created ->
-                                        createdRef = created
-                                        webView = created
-                                        lastLoadedUrl = targetUrl
-                                        offlineError = null
-                                        waitingForFrame = true
-                                        created.loadUrl(targetUrl)
-                                    }
-                                },
+                                factory = { ctx -> createDeckWebView(ctx, targetUrl) },
                                 update = { view ->
                                     if (lastLoadedUrl != targetUrl) {
                                         lastLoadedUrl = targetUrl
                                         offlineError = null
                                         waitingForFrame = true
+                                        SwipedeckWebView.resetMainFrameFailure(view)
                                         view.loadUrl(targetUrl)
                                     }
                                 },
@@ -525,6 +506,7 @@ class MainActivity : ComponentActivity() {
                                     onRetry = {
                                         offlineError = null
                                         waitingForFrame = true
+                                        SwipedeckWebView.resetMainFrameFailure(webView)
                                         webView?.loadUrl(targetUrl)
                                     },
                                     onChangeUrl = {
@@ -559,19 +541,169 @@ class MainActivity : ComponentActivity() {
             showSetup = true
             return
         }
+        val open = OpenTarget.fromIntentWithTrust(intent, notificationPrefs.getOrCreateTapToken())
+        if (open != null) {
+            if (open.target.isAggregate && !open.trusted) return
+            if (openTarget(open)) return
+        }
         if (intent.getBooleanExtra(EXTRA_REFRESH_WEBVIEW, false)) {
             val targetUrl = activeServerUrl
             if (targetUrl != null) {
                 showQrScanner = false
                 showSetup = false
+                val pageFailed = offlineError != null
                 offlineError = null
                 webView?.let { wv ->
-                    if (lastLoadedUrl == targetUrl) {
-                        wv.reload()
-                    } else {
+                    if (lastLoadedUrl != targetUrl) {
                         lastLoadedUrl = targetUrl
+                        SwipedeckWebView.resetMainFrameFailure(wv)
                         wv.loadUrl(targetUrl)
+                    } else if (pageFailed || !mediaBridge.pageAwaitsResult()) {
+                        // Not while a save or a share is under way or unseen: loading again would drop it.
+                        // The page reads the list again by itself when it is shown.
+                        SwipedeckWebView.resetMainFrameFailure(wv)
+                        wv.reload()
                     }
+                }
+            }
+        }
+    }
+
+    /**
+     * Shows a validated notification target. A loaded deck handles it in place via `__swipedeckOpen`
+     * (preserving trust and unsent drafts); while loading or offline it stays queued until the main
+     * frame finishes cleanly so Retry does not lose it.
+     */
+    private fun openTarget(open: OpenTarget.IntentOpen): Boolean {
+        val serverUrl = activeServerUrl ?: return false
+        if (open.target.buildUrl(serverUrl) == null) return false
+        healthCheckSeq.incrementAndGet()
+        setupStatus = SetupStatus.Idle
+        showQrScanner = false
+        showSetup = false
+        val hadError = offlineError != null
+        offlineError = null
+        val current = webView
+        if (current == null) {
+            pendingOpenTarget = open
+            return true
+        }
+        if (hadError || lastLoadedUrl != serverUrl || !OriginGuard.isSameOrigin(current.url, serverUrl)) {
+            pendingOpenTarget = open
+            lastLoadedUrl = serverUrl
+            waitingForFrame = true
+            SwipedeckWebView.resetMainFrameFailure(current)
+            current.loadUrl(serverUrl)
+            return true
+        }
+        if (waitingForFrame) {
+            pendingOpenTarget = open
+            return true
+        }
+        pendingOpenTarget = null
+        deliverOpenTargetToWebView(current, open, serverUrl)
+        return true
+    }
+
+    /** Builds and wires the production deck WebView (shared with Compose `AndroidView` and unit tests). */
+    internal fun createDeckWebView(
+        context: Context,
+        targetUrl: String,
+        webViewFactory: (Context) -> WebView = ::WebView,
+    ): WebView {
+        var createdRef: WebView? = null
+        return SwipedeckWebView.create(
+            context = context,
+            voiceBridge = voiceBridge,
+            configuredServerUrlProvider = { activeServerUrl },
+            mediaBridge = mediaBridge,
+            webViewFactory = webViewFactory,
+            callbacks = WebViewCallbacks(
+                onShowFileChooser = ::launchFileChooser,
+                onShowCustomView = { customView, customCallback ->
+                    if (createdRef != null && webView === createdRef && !isFinishing && !isDestroyed) {
+                        fullscreenController.onShowCustomView(customView, customCallback)
+                    } else {
+                        customCallback?.onCustomViewHidden()
+                    }
+                },
+                onHideCustomView = {
+                    if (::fullscreenController.isInitialized) {
+                        fullscreenController.onHideCustomView()
+                    }
+                },
+                onOpenExternalUrl = { uri ->
+                    if (createdRef != null && webView === createdRef) {
+                        SwipedeckWebView.openExternally(this@MainActivity, uri)
+                    }
+                },
+                onMainFrameError = { detail ->
+                    if (createdRef != null && webView === createdRef) {
+                        offlineError = detail
+                    }
+                },
+                onMainFrameReady = {
+                    if (createdRef != null && webView === createdRef) {
+                        waitingForFrame = false
+                    }
+                },
+                onMainFramePageFinished = { view, url, succeeded ->
+                    if (createdRef != null && webView === createdRef) {
+                        onMainFramePageFinished(view, url, succeeded)
+                    }
+                },
+                onThemeDetected = { isDark, hex ->
+                    if (createdRef != null && webView === createdRef) {
+                        useDeckColor(isDark, hex)
+                    }
+                },
+            ),
+        ).also { created ->
+            createdRef = created
+            webView = created
+            lastLoadedUrl = targetUrl
+            offlineError = null
+            waitingForFrame = true
+            // Load the base deck URL; pendingOpenTarget is delivered via __swipedeckOpen
+            // once onMainFramePageFinished succeeds (retaining it across offline Retry).
+            SwipedeckWebView.resetMainFrameFailure(created)
+            created.loadUrl(targetUrl)
+        }
+    }
+
+    /** Delivers a queued cold-start/retry target once the main frame has loaded cleanly on the configured origin. */
+    internal fun onMainFramePageFinished(view: WebView, url: String?, succeeded: Boolean) {
+        if (!succeeded || webView !== view || isFinishing || isDestroyed) return
+        val serverUrl = activeServerUrl ?: return
+        if (!OriginGuard.isSameOrigin(url, serverUrl)) return
+        val open = pendingOpenTarget ?: return
+        pendingOpenTarget = null
+        deliverOpenTargetToWebView(view, open, serverUrl, fromColdLoad = true)
+    }
+
+    private fun deliverOpenTargetToWebView(
+        view: WebView,
+        open: OpenTarget.IntentOpen,
+        serverUrl: String,
+        fromColdLoad: Boolean = false,
+    ) {
+        val fallbackUrl = open.target.buildUrl(serverUrl) ?: return
+        val quoted = JSONObject.quote(open.target.webPath())
+        val trustedLit = if (open.trusted) "true" else "false"
+        val script = "(function(){try{return typeof window.__swipedeckOpen==='function'" +
+            "&&window.__swipedeckOpen($quoted,$trustedLit)===true}catch(e){return false}})()"
+        view.evaluateJavascript(script) { handled ->
+            if (handled == "true" || webView !== view || isFinishing || isDestroyed) {
+                return@evaluateJavascript
+            }
+            if (!::mediaBridge.isInitialized || !mediaBridge.pageAwaitsResult()) {
+                if (open.target.isAggregate) {
+                    if (!fromColdLoad) {
+                        SwipedeckWebView.resetMainFrameFailure(view)
+                        view.reload()
+                    }
+                } else {
+                    view.loadUrl(fallbackUrl)
                 }
             }
         }
@@ -579,18 +711,57 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        inFront = true
+        val recoveredPermission = SwipedeckNotifications.onAppForegrounded(applicationContext)
         webView?.onResume()
-        if (notificationPermissionDenied && SwipedeckNotifications.hasNotificationPermission(applicationContext)) {
-            notificationPermissionDenied = false
+        refreshNotificationUiState()
+        if (recoveredPermission && notificationsEnabled) {
+            SwipedeckNotifications.syncBackgroundMonitoring(
+                applicationContext,
+                triggerImmediateCheck = false,
+            )
+        }
+        deliverNotificationState()
+        showWaitingToasts()
+        // After `onNewIntent`, which has to know what was not seen yet.
+        if (::mediaBridge.isInitialized) mediaBridge.onInFront()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && inFront) {
+            val recoveredPermission = SwipedeckNotifications.onAppForegrounded(applicationContext)
+            refreshNotificationUiState()
+            if (recoveredPermission && notificationsEnabled) {
+                SwipedeckNotifications.syncBackgroundMonitoring(
+                    applicationContext,
+                    triggerImmediateCheck = false,
+                )
+            }
+            deliverNotificationState()
         }
     }
 
     override fun onPause() {
+        inFront = false
+        val deckVisible = !showSetup &&
+            !showQrScanner &&
+            offlineError == null &&
+            !waitingForFrame &&
+            activeServerUrl != null
+        SwipedeckNotifications.onAppBackgrounded(applicationContext, deckVisible = deckVisible)
         webView?.onPause()
         super.onPause()
     }
 
+    private fun showWaitingToasts() {
+        waitingToasts.forEach { (text, length) -> Toast.makeText(applicationContext, text, length).show() }
+        waitingToasts.clear()
+    }
+
     override fun onDestroy() {
+        // Better said over another app than not at all.
+        showWaitingToasts()
         healthCheckSeq.incrementAndGet()
         ioExecutor.shutdownNow()
         if (::mediaBridge.isInitialized) {
@@ -604,42 +775,121 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
+    private fun refreshNotificationUiState() {
+        if (!::notificationPrefs.isInitialized) return
+        notificationsEnabled = notificationPrefs.isNotificationsEnabled()
+        liveMonitorEnabled = notificationPrefs.isLiveMonitorEnabled()
+        if (notificationPermissionDenied && SwipedeckNotifications.hasEffectiveNotificationPermission(applicationContext)) {
+            notificationPermissionDenied = false
+        }
+    }
+
+    internal fun buildNotificationStateJson(): String {
+        val effectivePermission = SwipedeckNotifications.hasEffectiveNotificationPermission(applicationContext)
+        val enabled = notificationPrefs.isNotificationsEnabled() && effectivePermission
+        val live = enabled && notificationPrefs.isLiveMonitorEnabled()
+        val permission = when {
+            effectivePermission -> "granted"
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                !SwipedeckNotifications.hasNotificationPermission(applicationContext) -> {
+                val canPrompt = !notificationPrefs.hasRequestedNotificationPermission() ||
+                    shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
+                if (canPrompt && !notificationPermissionDenied) "default" else "denied"
+            }
+            else -> "denied"
+        }
+        return JSONObject()
+            .put("enabled", enabled)
+            .put("live", live)
+            .put("permission", permission)
+            .put("canOpenOsSettings", true)
+            .toString()
+    }
+
+    private fun deliverNotificationState(force: Boolean = false) {
+        if (!::voiceBridge.isInitialized || !::notificationPrefs.isInitialized) return
+        val json = buildNotificationStateJson()
+        if (!force && json == lastDeliveredNotificationState) return
+        lastDeliveredNotificationState = json
+        voiceBridge.deliverNotificationState(json)
+    }
+
+    private fun launchOsNotificationSettings() {
+        val appNotifyIntent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        }
+        val appDetailsIntent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", packageName, null),
+        )
+        val launched = runCatching {
+            startActivity(appNotifyIntent)
+            true
+        }.getOrElse {
+            runCatching {
+                startActivity(appDetailsIntent)
+                true
+            }.getOrDefault(false)
+        }
+        if (!launched) {
+            healthCheckSeq.incrementAndGet()
+            setupUrlInput = activeServerUrl.orEmpty()
+            setupStatus = SetupStatus.Idle
+            showQrScanner = false
+            showSetup = true
+        }
+    }
+
     private fun handleNotificationsToggle(enabled: Boolean) {
         if (!enabled) {
             notificationPermissionDenied = false
             applyNotificationsEnabled(false)
+            deliverNotificationState(force = true)
+            return
+        }
+
+        if (SwipedeckNotifications.hasEffectiveNotificationPermission(applicationContext)) {
+            notificationPermissionDenied = false
+            applyNotificationsEnabled(true)
+            deliverNotificationState(force = true)
             return
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !SwipedeckNotifications.hasNotificationPermission(applicationContext)
         ) {
-            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            return
+            val canPrompt = !notificationPrefs.hasRequestedNotificationPermission() ||
+                shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
+            if (canPrompt) {
+                notificationPrefs.setRequestedNotificationPermission(true)
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                return
+            }
         }
 
-        notificationPermissionDenied = false
-        applyNotificationsEnabled(true)
+        notificationPermissionDenied = true
+        applyNotificationsEnabled(false)
+        deliverNotificationState(force = true)
     }
 
     private fun applyNotificationsEnabled(enabled: Boolean) {
-        notificationPrefs.setNotificationsEnabled(enabled)
+        SwipedeckNotifications.applyNotificationsEnabled(applicationContext, enabled)
         notificationsEnabled = notificationPrefs.isNotificationsEnabled()
         liveMonitorEnabled = notificationPrefs.isLiveMonitorEnabled()
-        SwipedeckNotifications.syncBackgroundMonitoring(
-            applicationContext,
-            triggerImmediateCheck = enabled,
-        )
     }
 
     private fun handleLiveMonitorToggle(enabled: Boolean) {
-        if (!notificationsEnabled) return
+        if (!notificationsEnabled || !SwipedeckNotifications.hasEffectiveNotificationPermission(applicationContext)) {
+            deliverNotificationState(force = true)
+            return
+        }
         notificationPrefs.setLiveMonitorEnabled(enabled)
         liveMonitorEnabled = notificationPrefs.isLiveMonitorEnabled()
         SwipedeckNotifications.syncBackgroundMonitoring(
             applicationContext,
             triggerImmediateCheck = false,
         )
+        deliverNotificationState(force = true)
     }
 
     private fun releaseWebView(view: WebView) {
@@ -663,7 +913,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun verifyAndConnect(rawInput: String) {
+    internal fun verifyAndConnect(rawInput: String) {
         val seq = healthCheckSeq.incrementAndGet()
         val trimmed = rawInput.trim()
         when (val validation = ServerUrlValidator.validate(trimmed)) {
@@ -685,13 +935,19 @@ class MainActivity : ComponentActivity() {
                 }
                 when (result) {
                     is HealthCheckResult.Healthy -> {
+                        val previousUrl = configStore.getEffectiveUrl()
                         configStore.saveUrl(result.normalizedUrl)
+                        if (previousUrl != null && previousUrl != result.normalizedUrl) {
+                            SwipedeckNotifications.onServerUrlChanged(applicationContext)
+                        }
                         activeServerUrl = result.normalizedUrl
                         setupUrlInput = result.normalizedUrl
+                        pendingOpenTarget = null
                         offlineError = null
                         lastLoadedUrl = null
                         setupStatus = SetupStatus.Idle
                         showSetup = false
+                        deliverNotificationState()
                         SwipedeckNotifications.syncBackgroundMonitoring(
                             applicationContext,
                             triggerImmediateCheck = notificationsEnabled,

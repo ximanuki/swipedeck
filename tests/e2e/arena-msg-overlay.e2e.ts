@@ -11,8 +11,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, type Page } from "playwright-core";
 import { BotAvatars } from "../../src/server/bot-avatars";
+import { INBOX_TIMEOUT_GRACE_MS } from "../../src/server/inbox";
 import { startServer } from "../../src/server/index";
 import { buildAllowedHosts, buildMediaPolicy } from "../../src/server/security";
+import { surfaces as designSurfaces } from "../../src/client/surfaces";
 import { browserKeys } from "../unit/helpers/web-push";
 
 const executablePath = [
@@ -23,7 +25,7 @@ const executablePath = [
   Bun.which("google-chrome"),
   Bun.which("chrome"),
 ].find((f): f is string => !!f && existsSync(f));
-if (!executablePath) throw new Error("Set SWIPEDECK_CHROME");
+if (!executablePath) throw new Error("Chrome/Chromium not found. After the script or 'bun run test:e2e --', pass --SWIPEDECK_CHROME=/path/to/chrome");
 
 const tmp = mkdtempSync(join(tmpdir(), "sd-arena-msg-e2e-"));
 const { app, server } = startServer({
@@ -238,6 +240,134 @@ try {
     return document.elementFromPoint(r.left + 4, r.top + r.height / 2) === el;
   }), "the not-allowed hint is in front");
   console.log("PASS settings, permission denied: no test button, the not-allowed hint is in front");
+
+  // Long bot names on the expired-card error banner must never crush the message text or overflow the banner.
+  {
+    const longPage = await ctx.newPage();
+    longPage.setDefaultTimeout(12_000);
+    longPage.on("pageerror", (e) => errors.push(e.message));
+
+    const triggerExpiredNotice = async (agent: string, width: number, height: number) => {
+      await longPage.setViewportSize({ width, height });
+      const created = app.inbox!.create({
+        agent,
+        title: `期限テスト (${agent.slice(0, 12)})`,
+        session: "timeout-layout",
+        question: "週報をいつ出しますか？",
+        stopped: "回答待ちです。",
+        timeoutSeconds: 600,
+        onTimeout: "recommended",
+        recommended: 0,
+        options: [
+          { label: "月曜の朝", effect: "月曜に送ります。" },
+          { label: "金曜の夕方", effect: "金曜に送ります。" },
+        ],
+      }) as { id?: string; ask?: { id: string } };
+      const askId = created.id ?? created.ask?.id;
+      assert(askId, "created expired-test ask");
+
+      await longPage.goto(origin + "/", { waitUntil: "domcontentloaded" });
+      await longPage.waitForSelector("body[data-ready] #card");
+      await longPage.locator('#card [data-testid^="opt-"]', { hasText: "金曜の夕方" }).first().click();
+      await longPage.locator('#card [data-testid="card-confirm-btn"]').click();
+      await longPage.locator("#undoSecs").waitFor({ timeout: 4_000 });
+      const swept = app.inbox!.sweepExpired(Date.now() + 600_000 + INBOX_TIMEOUT_GRACE_MS);
+      assert(swept >= 1, `expected expired ask to sweep for ${agent}`);
+      await longPage.locator("#sendNowBtn").evaluate((el) => (el as HTMLButtonElement).click());
+      const msg = longPage.locator("#arenaMsg");
+      await msg.filter({ hasText: "届いていません" }).waitFor({ timeout: 8_000 });
+      const btn = longPage.locator("#arenaMsg .arena-msg-action");
+      await btn.waitFor({ state: "visible", timeout: 4_000 });
+      return await longPage.evaluate(() => {
+        const banner = document.getElementById("arenaMsg")!;
+        const text = banner.querySelector<HTMLElement>(".msg-text")!;
+        const action = banner.querySelector<HTMLElement>(".arena-msg-action")!;
+        const br = banner.getBoundingClientRect();
+        const tr = text.getBoundingClientRect();
+        const ar = action.getBoundingClientRect();
+        const doc = document.documentElement;
+        return {
+          bannerHeight: Math.round(br.height),
+          bannerLeft: Math.round(br.left),
+          bannerRight: Math.round(br.right),
+          textWidth: Math.round(tr.width),
+          actionLeft: Math.round(ar.left),
+          actionRight: Math.round(ar.right),
+          actionHeight: Math.round(ar.height),
+          actionLabel: action.textContent ?? "",
+          horizontalOverflow: doc.scrollWidth > doc.clientWidth + 1,
+          buttonOverflowsBanner: ar.right > br.right + 1 || ar.left < br.left - 1,
+          buttonOutOfViewport: ar.right > window.innerWidth + 1 || ar.left < -1,
+        };
+      });
+    };
+
+    const jpLong = "週報とりまとめ担当エージェント";
+    const jpMetrics = await triggerExpiredNotice(jpLong, 360, 800);
+    assert.equal(jpMetrics.actionLabel, `${jpLong} に伝える`);
+    assert.equal(jpMetrics.horizontalOverflow, false, `360px JA long bot overflow: ${JSON.stringify(jpMetrics)}`);
+    assert.equal(jpMetrics.buttonOverflowsBanner, false, `360px JA long bot button overflow: ${JSON.stringify(jpMetrics)}`);
+    assert(jpMetrics.textWidth >= 220, `360px JA long bot crushed textWidth=${jpMetrics.textWidth} (< 220)`);
+    assert(jpMetrics.bannerHeight <= 185, `360px JA long bot tall bannerHeight=${jpMetrics.bannerHeight} (> 185)`);
+    assert(jpMetrics.actionHeight >= 44, `360px JA long bot button height=${jpMetrics.actionHeight} (< 44)`);
+    console.log(`PASS 360px long JA bot banner: height=${jpMetrics.bannerHeight}px, textWidth=${jpMetrics.textWidth}px`);
+
+    const enLong = "Quarterly Report Review Assistant";
+    const enMetrics = await triggerExpiredNotice(enLong, 393, 852);
+    assert.equal(enMetrics.actionLabel, `${enLong} に伝える`);
+    assert.equal(enMetrics.horizontalOverflow, false, `393px EN long bot overflow: ${JSON.stringify(enMetrics)}`);
+    assert.equal(enMetrics.buttonOverflowsBanner, false, `393px EN long bot button overflow: ${JSON.stringify(enMetrics)}`);
+    assert(enMetrics.textWidth >= 220, `393px EN long bot crushed textWidth=${enMetrics.textWidth} (< 220)`);
+    assert(enMetrics.bannerHeight <= 185, `393px EN long bot tall bannerHeight=${enMetrics.bannerHeight} (> 185)`);
+    console.log(`PASS 393px long EN bot banner: height=${enMetrics.bannerHeight}px, textWidth=${enMetrics.textWidth}px`);
+
+    const extremeBot = "QuarterlyReportReviewAndReleaseVerificationAutomationAssistant64";
+    assert.equal(extremeBot.length, 64);
+    const extremeMetrics = await triggerExpiredNotice(extremeBot, 320, 640);
+    assert.equal(extremeMetrics.actionLabel, `${extremeBot} に伝える`);
+    assert.equal(extremeMetrics.horizontalOverflow, false, `320px 64-char bot overflow: ${JSON.stringify(extremeMetrics)}`);
+    assert.equal(extremeMetrics.buttonOverflowsBanner, false, `320px 64-char bot button overflow: ${JSON.stringify(extremeMetrics)}`);
+    assert.equal(extremeMetrics.buttonOutOfViewport, false, `320px 64-char bot viewport overflow: ${JSON.stringify(extremeMetrics)}`);
+    assert(extremeMetrics.textWidth >= 200, `320px 64-char bot crushed textWidth=${extremeMetrics.textWidth} (< 200)`);
+    assert(extremeMetrics.actionHeight >= 44, `320px 64-char bot button height=${extremeMetrics.actionHeight} (< 44)`);
+    console.log(`PASS 320px 64-char bot banner: height=${extremeMetrics.bannerHeight}px, textWidth=${extremeMetrics.textWidth}px, actionHeight=${extremeMetrics.actionHeight}px`);
+
+    // Verify no overflow across standard Light/Dark and all 14 themes at 320px/360px/412px/1280px.
+    const themeConfigs: Array<{ design: string | null; mode: "light" | "dark" }> = [
+      { design: null, mode: "light" },
+      { design: null, mode: "dark" },
+      ...designSurfaces.map((s) => ({ design: s.id, mode: s.mode as "light" | "dark" })),
+    ];
+    for (const width of [320, 360, 412, 1280]) {
+      await longPage.setViewportSize({ width, height: 800 });
+      for (const cfg of themeConfigs) {
+        const res = await longPage.evaluate(({ design, mode }) => {
+          const root = document.documentElement;
+          if (design === null) root.removeAttribute("data-design");
+          else root.setAttribute("data-design", design);
+          root.setAttribute("data-mode", mode);
+          const banner = document.getElementById("arenaMsg")!;
+          const text = banner.querySelector<HTMLElement>(".msg-text")!;
+          const action = banner.querySelector<HTMLElement>(".arena-msg-action")!;
+          const br = banner.getBoundingClientRect();
+          const tr = text.getBoundingClientRect();
+          const ar = action.getBoundingClientRect();
+          return {
+            horizontalOverflow: root.scrollWidth > root.clientWidth + 1,
+            buttonOverflowsBanner: ar.right > br.right + 1 || ar.left < br.left - 1,
+            textWidth: Math.round(tr.width),
+            actionHeight: Math.round(ar.height),
+          };
+        }, cfg);
+        assert.equal(res.horizontalOverflow, false, `${cfg.design ?? "standard"}/${cfg.mode} @${width}px horizontalOverflow`);
+        assert.equal(res.buttonOverflowsBanner, false, `${cfg.design ?? "standard"}/${cfg.mode} @${width}px buttonOverflowsBanner`);
+        assert(res.textWidth >= 150, `${cfg.design ?? "standard"}/${cfg.mode} @${width}px textWidth=${res.textWidth}`);
+        assert(res.actionHeight >= 44, `${cfg.design ?? "standard"}/${cfg.mode} @${width}px actionHeight=${res.actionHeight}`);
+      }
+    }
+    console.log("PASS 64-char bot banner verified across standard Light/Dark and all 14 themes at 320/360/412/1280px");
+    await longPage.close();
+  }
 
   assert.deepEqual(errors, []);
   console.log("PASS arena-msg overlay e2e");

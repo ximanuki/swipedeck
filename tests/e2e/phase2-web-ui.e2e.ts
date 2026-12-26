@@ -31,7 +31,7 @@ function chromePath(): string {
     Bun.which("chrome"),
   ];
   const found = candidates.find((c) => c && existsSync(c));
-  if (!found) throw new Error("Chrome/Chromium executable not found; set SWIPEDECK_CHROME.");
+  if (!found) throw new Error("Chrome/Chromium not found. After the script or 'bun run test:e2e --', pass --SWIPEDECK_CHROME=/path/to/chrome");
   return found;
 }
 
@@ -167,7 +167,7 @@ async function main(): Promise<void> {
     lexiconPath: join(tmp, "lexicon.md"),
     mediaPolicy: buildMediaPolicy({ roots: [tmp] }),
     allowedHosts: buildAllowedHosts(""),
-    demoShareOptions: { getInterfaces: syntheticLanInterfaces, registerSignals: false },
+    demoShareOptions: { loopbackOnly: true, getInterfaces: syntheticLanInterfaces, registerSignals: false },
   });
   const tsLiveSrv = startServer({
     host: "127.0.0.1",
@@ -180,7 +180,7 @@ async function main(): Promise<void> {
     mediaPolicy: buildMediaPolicy({ roots: [tmp] }),
     allowedHosts: buildAllowedHosts(""),
     publicUrl: "https://swipedeck-demo.tail-example.ts.net:7443",
-    demoShareOptions: { getInterfaces: syntheticLanInterfaces, registerSignals: false },
+    demoShareOptions: { loopbackOnly: true, getInterfaces: syntheticLanInterfaces, registerSignals: false },
   });
   const demoSrv = startServer({
     host: "127.0.0.1",

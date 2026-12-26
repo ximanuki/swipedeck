@@ -1,11 +1,13 @@
-// Render repository marks/lockups from the actual demo. Never read a live queue or a
-// personal browser profile. Run "bun run brand" with a local Chromium browser.
+// Render repository marks/lockups (SwipeDuck Option C: Two-Tone / Weight Contrast).
+// Never read a live queue or a personal browser profile. Run "bun run brand" with a local Chromium browser.
 // NOTE: Current README hero banners (`assets/hero-banner-{light,dark}.png`) use custom
 // SwipeDuck artwork and are preserved by default. Pass `--legacy` explicitly if you want
 // to overwrite them with the legacy phone-stack composite banner.
+import "../tests/isolate-data-dir";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
+import { decodePngRgba } from "./build";
 import { startPreview } from "./demo";
 
 const overwriteLegacyBanners = Bun.argv.includes("--legacy");
@@ -15,45 +17,89 @@ const brand = resolve(assets, "brand");
 mkdirSync(brand, { recursive: true });
 const executablePath = [process.env.SWIPEDECK_CHROME, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   Bun.which("chromium"), Bun.which("google-chrome"), Bun.which("chrome")].find((f): f is string => !!f && existsSync(f));
-if (!executablePath) throw Error("Set SWIPEDECK_CHROME to a local Chrome or Chromium executable.");
-const browser = await chromium.launch({ executablePath, headless: true });
-const { server } = startPreview(0);
-const origin = "http://127.0.0.1:" + server.port;
+if (!executablePath) throw Error("Chrome/Chromium not found. Pass --SWIPEDECK_CHROME=/path/to/chrome after the script.");
+const browser = await chromium.launch({
+  executablePath,
+  headless: true,
+  args: ["--no-sandbox", "--force-color-profile=srgb", "--disable-lcd-text"],
+});
+const preview = overwriteLegacyBanners ? startPreview(0) : null;
+const origin = preview ? "http://127.0.0.1:" + preview.server.port : "";
 const font = (name: string) => "data:font/woff2;base64," + readFileSync(resolve(root, "public/brand", name + ".woff2")).toString("base64");
-const symbol = readFileSync(resolve(root, "public/favicon.svg"), "utf8")
-  .replace(/\s*<style>[\s\S]*?<\/style>/, "").replace('width="32" height="32"', 'width="128" height="128"');
+
+/** Convert a crisp Kid Duckie 01 pixel-art PNG into a self-contained crispEdges SVG (integer scale: 18 * 7 = 126). */
+function pixelPngToSvg(pngPath: string, size = 126): string {
+  const { width, height, rgba } = decodePngRgba(readFileSync(pngPath));
+  const rects: string[] = [];
+  for (let y = 0; y < height; y++) {
+    let x = 0;
+    while (x < width) {
+      const o = (y * width + x) * 4;
+      const a = rgba[o + 3]!;
+      if (a === 0) { x++; continue; }
+      const r = rgba[o]!, g = rgba[o + 1]!, b = rgba[o + 2]!;
+      let run = 1;
+      while (x + run < width) {
+        const no = (y * width + x + run) * 4;
+        if (rgba[no] === r && rgba[no + 1] === g && rgba[no + 2] === b && rgba[no + 3] === a) run++;
+        else break;
+      }
+      const hex = `#${[r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("").toUpperCase()}`;
+      rects.push(`<rect x="${x}" y="${y}" width="${run}" height="1" fill="${hex}"/>`);
+      x += run;
+    }
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${width} ${height}" shape-rendering="crispEdges">${rects.join("")}</svg>\n`;
+}
+
+// Option C Display lockup: SD Inter Variable (w490 Swipe + w780 Duck with #C84B12 Light / #FF9248 Dark),
+// paired with 90x90 CSS px Kid Duckie 01 (18 * 5; at 2x DPR = 180x180 = 18 * 10 exact integer scale).
 const styles = `
-  @font-face{font-family:Deck;src:url("${font("mist")}") format("woff2");font-weight:530}
+  @font-face{font-family:"SD Inter";src:url("${font("inter")}") format("woff2");font-weight:100 900;font-style:normal}
   @font-face{font-family:Copy;src:url("${font("zen")}") format("woff2");font-weight:400}
   *{box-sizing:border-box}
-  html,body{margin:0;overflow:hidden}
-  .logo{color:var(--ink);display:inline-flex;align-items:center;gap:24px;font:530 120px/1 Deck,sans-serif;letter-spacing:-.065em;padding-right:12px}
-  .logo svg{width:112px;height:112px;margin-top:4px}
-  .logo span{padding-bottom:5px}
+  html,body{margin:0;overflow:hidden;background:transparent;-webkit-font-smoothing:antialiased}
+  .logo-wrap{display:inline-flex;align-items:center;justify-content:center;width:580px;height:122px}
+  .logo{color:var(--ink);display:inline-flex;align-items:center;gap:24px;font:490 80px/1 "SD Inter",sans-serif;letter-spacing:-.038em;font-synthesis:none;white-space:nowrap}
+  .logo svg{display:block;width:90px;height:90px;flex:none;transform:translateY(-2px);shape-rendering:crispEdges}
+  .logo .wm-text{display:inline-flex;align-items:baseline}
+  .logo .wm-swipe{font-weight:490;letter-spacing:-.038em}
+  .logo .wm-duck{font-weight:780;letter-spacing:-.044em;padding-left:.018em;color:var(--accent)}
 `;
 
 try {
   for (const tone of ["dark", "light"] as const) {
     const dark = tone === "dark";
-    const ink = dark ? "#F7F8FE" : "#15171C";
-    const dot = dark ? "#FF685B" : "#D93626";
-    const mark = symbol.replaceAll('class="bar"', `fill="${ink}"`).replace('class="dot"', `fill="${dot}"`);
+    const ink = dark ? "#F4F1EA" : "#181614";
+    const accent = dark ? "#FF9248" : "#C84B12";
+    const mark = pixelPngToSvg(resolve(root, `public/icons/01-yellow-duckie-header-18-${tone}.png`), 126);
     const use = dark ? "on-dark" : "on-light";
     await Bun.write(resolve(brand, "mark-" + use + ".svg"), mark);
-    const p = await browser.newPage({ viewport: { width: 393, height: 852 }, hasTouch: true,
-      isMobile: true, deviceScaleFactor: 2, reducedMotion: "reduce", locale: "ja-JP", serviceWorkers: "block" });
-    await p.goto(origin + (dark ? "/?theme=mist&variant=Iris" : "/?theme=bloom"), { waitUntil: "domcontentloaded" });
-    await p.waitForSelector("body[data-ready] #card .card-confirm-bar");
-    await p.evaluate(() => document.fonts.ready);
-    if (!(await p.locator("#sampleTag").isVisible())) throw Error("Only the synthetic deck may be captured.");
-    const screen = "data:image/png;base64," + (await p.screenshot()).toString("base64");
-    await p.context().close();
 
-    const art = await browser.newPage({ viewport: { width: 1600, height: 800 }, deviceScaleFactor: 1.5, colorScheme: tone });
-    const wordmark = `<div class="logo">${mark}<span>SwipeDeck</span></div>`;
-    await art.setContent(`<style>${styles}body{--ink:${ink}}</style>${wordmark}`);
-    await art.evaluate(() => document.fonts.ready);
-    await art.locator(".logo").screenshot({ path: resolve(brand,"lockup-" + use + ".png"), omitBackground: true });
+    let screen = "";
+    if (overwriteLegacyBanners) {
+      const p = await browser.newPage({ viewport: { width: 393, height: 852 }, hasTouch: true,
+        isMobile: true, deviceScaleFactor: 2, reducedMotion: "reduce", locale: "ja-JP", serviceWorkers: "block" });
+      await p.goto(origin + (dark ? "/?theme=mist&variant=Iris" : "/?theme=bloom"), { waitUntil: "domcontentloaded" });
+      await p.waitForSelector("body[data-ready] #card .card-confirm-bar");
+      await p.evaluate(() => document.fonts.ready);
+      if (!(await p.locator("#sampleTag").isVisible())) throw Error("Only the synthetic deck may be captured.");
+      screen = "data:image/png;base64," + (await p.screenshot()).toString("base64");
+      await p.context().close();
+    }
+
+    const art = await browser.newPage({ viewport: { width: 1600, height: 800 }, deviceScaleFactor: 2, colorScheme: tone });
+    const wordmark = `<div class="logo">${mark}<span class="wm-text"><span class="wm-swipe">Swipe</span><b class="wm-duck">Duck</b></span></div>`;
+    await art.setContent(`<style>${styles}body{--ink:${ink};--accent:${accent}}</style><div class="logo-wrap">${wordmark}</div>`);
+    await art.evaluate(async () => {
+      await document.fonts.ready;
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    });
+    await art.screenshot({
+      path: resolve(brand, "lockup-" + use + ".png"),
+      omitBackground: true,
+      clip: { x: 0, y: 0, width: 580, height: 122 },
+    });
     if (!overwriteLegacyBanners) {
       await art.context().close();
       console.log("Rendered", tone, "mark & lockup (preserved assets/hero-banner-" + tone + ".png; pass --legacy to overwrite)");
@@ -68,11 +114,11 @@ try {
     };
     const glass = [0,1,2].map((i) => `<div class="layer l${i}"></div>`).join("");
     await art.setContent(`<!DOCTYPE html><html lang="ja"><meta charset="utf-8"><style>${styles}
-      body{--ink:${ink};position:relative;color:var(--ink);width:1600px;height:800px;
+      body{--ink:${ink};--accent:${accent};position:relative;color:var(--ink);width:1600px;height:800px;
         background:radial-gradient(ellipse 530px 680px at 83% 82%,${design.haze},transparent),
                    radial-gradient(ellipse 830px 790px at 76% 26%,${design.aura},transparent),${design.base}}
       .identity{position:absolute;left:111px;top:312px;z-index:4}
-      p{margin:36px 0 0 143px;font:400 29px/1.6 Copy,sans-serif;letter-spacing:.03em;opacity:.84}
+      p{margin:36px 0 0 114px;font:400 29px/1.6 Copy,sans-serif;letter-spacing:.03em;opacity:.84}
       .spectrum{position:absolute;top:102px;left:882px;width:520px;height:590px;transform:rotate(21deg);
         background:radial-gradient(ellipse closest-side,${design.glow},transparent)}
       .stack{position:absolute;top:61px;left:984px;height:678px;width:313px;isolation:isolate}
@@ -98,5 +144,5 @@ try {
   }
 } finally {
   await browser.close();
-  server.stop(true);
+  preview?.server.stop(true);
 }

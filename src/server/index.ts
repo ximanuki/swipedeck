@@ -49,7 +49,7 @@ import { EventHub } from "./events";
 import { HistoryStore, parseHistoryLimit } from "./history";
 import { HISTORY_ORCA_TIMEOUT_MS, HistoryDetailResolver, isValidHistoryId, stripHistorySnapshot } from "./history-detail";
 import { HISTORY_MEDIA_DIR_NAME, HISTORY_MEDIA_URL_PREFIX, HistoryMediaStore, serveHistoryMedia, type HistoryMediaSource } from "./history-media";
-import { formatDisplayPath, isPendingNote, Lexicon, LexiconError, resolveLexiconPath } from "./lexicon";
+import { formatDisplayPath, isPendingNote, Lexicon, LexiconError, resolveLexiconPath, validateAddWordInput } from "./lexicon";
 import { GenericInbox, INBOX_LIST_STATUSES, normalizeAgentKey, parseInboxListLimit, parseWaitTimeout, type InboxAskView, type InboxListStatus, type NormalizedAsk } from "./inbox";
 import { parseInboxFields, parseInboxView, projectInboxAsk } from "./inbox-projection";
 import { METRICS_WINDOWS, MetricsStore, type MetricsWindow } from "./metrics";
@@ -64,10 +64,11 @@ import { ProviderRegistry } from "./providers/registry";
 import { SandboxProvider } from "./providers/sandbox-provider";
 import { SANDBOX_BOTS } from "./sandbox-deck";
 import { serveSandboxMedia } from "./sandbox-media";
-import { buildDemoSummary, buildSummary, isCardUrgent, notifyPlainText } from "./summary";
+import { buildDemoSummary, buildSummary, buildSummaryChat, isCardUrgent, notifyPlainText, SUMMARY_CHAT_CHANNELS_MAX, type SummaryChatCandidate } from "./summary";
 import { NotificationHub, type ChatSource, type NotifySink } from "./notify/hub";
 import { NotifySettingsStore } from "./notify/settings";
 import {
+  authenticateInboxRequest,
   BodyTooLargeError,
   buildAllowedHosts,
   buildMediaPolicy,
@@ -76,7 +77,7 @@ import {
   checkStatePath,
   classifyConnectReachability,
   CSRF_HEADER,
-  guardInboxRequest,
+  guardBrowserAdminRequest,
   guardRequest,
   hostnameFromHostHeader,
   isAllowedHost,
@@ -93,17 +94,23 @@ import {
   resolveInboxToken,
   resolveDataDir,
   SECURITY_HEADERS,
+  TOKEN_DEPRECATED_HEADER,
+  type InboxGuardResult,
+  type InboxPrincipal,
   SESSION_COOKIE_NAME,
   tokensEqual,
   type MediaPolicy,
 } from "./security";
 
-import { EMPTY_CHAT_UNREAD } from "../shared/chat-unread";
+import { arrivedAt, EMPTY_CHAT_UNREAD, isReplyUnread } from "../shared/chat-unread";
+import type { AgentTokenScope } from "../shared/agent-tokens";
+import { inboxRouteAccess } from "./inbox-access";
 import { isValidBotName } from "../shared/bot-name";
 import { latestActivityAt, type InboxHealthResponse } from "../shared/agent-liveness";
 import { isExternalBot, normalizeAgentKey as normalizeRailAgentKey } from "../shared/rail-prefs";
-import { isAgentMuted, isNotifyTargetId, NOTIFY_SETTINGS_MAX_BYTES } from "../shared/notify";
+import { clipNotifyText, isAgentMuted, isNotifyTargetId, NOTIFY_SETTINGS_MAX_BYTES, NOTIFY_TITLE_MAX } from "../shared/notify";
 import { AgentActivityTracker } from "./agent-activity";
+import { AgentTokenError, AgentTokenStore, type RotateAgentTokenInput } from "./agent-tokens";
 import { AgentChat } from "./agent-chat";
 import { InboxChats, OrcaChats } from "./agent-channels";
 import { BotReplyAttachmentRegistry } from "./bot-reply-attachments";
@@ -150,6 +157,11 @@ export function safePathname(url: string): string {
 /** `/api/inbox` and everything below it (exact segment match: `/api/inboxes` is not an inbox route). */
 function isInboxPath(path: string): boolean {
   return path === "/api/inbox" || path.startsWith("/api/inbox/");
+}
+
+/** Browser-only admin endpoints guarded by `guardBrowserAdminRequest` on every method including GET. */
+function isBrowserAdminPath(path: string): boolean {
+  return path === "/api/notify/settings" || path === "/api/agent-tokens" || path.startsWith("/api/agent-tokens/");
 }
 
 export const CONNECT_QR_NOTE = "URL only — never contains tokens or credentials";
@@ -382,6 +394,14 @@ export interface AppOptions {
   agentActivityFlushIntervalMs?: number;
   /** Active liveness threshold in ms (default AGENT_ACTIVE_WINDOW_MS = 15 min; tests). */
   agentActivityWindowMs?: number;
+  /** Persistent per-agent token store path (default SWIPEDECK_AGENT_TOKENS_PATH or `<dataDir>/agent-tokens.json`; null = memory only). */
+  agentTokensPath?: string | null;
+  /** Clock for per-agent token expiry, rotation grace, and lastUsedAt (tests). */
+  agentTokensNow?: () => number;
+  /** Throttle interval for per-agent token `lastUsedAt` writes in ms (default 60,000 ms; tests). */
+  agentTokensLastUsedFlushMs?: number;
+  /** Env override for per-agent token store (`SWIPEDECK_ALLOW_LEGACY_TOKEN` / `SWIPEDECK_DISABLE_LEGACY_TOKEN`; tests). */
+  agentTokensEnv?: NodeJS.ProcessEnv;
   /** Cooldown between background Orca unread sync passes in ms (default 2500). */
   chatUnreadSyncCooldownMs?: number;
   /** Short TTL cache window for Orca bot chats list in ms (default 8000; 0 disables). */
@@ -491,6 +511,8 @@ export interface App {
   inboxChats: InboxChats | null;
   /** Per-agent last-activity tracker for liveness and GET /api/inbox/health. */
   agentActivity: AgentActivityTracker;
+  /** Per-agent access token store (SHA-256 hashes only, 0600, fail-closed). */
+  agentTokens: AgentTokenStore;
   /** Background notification hub (null in demo / LIVE off / no sender). */
   notifyHub: NotificationHub | null;
   notifySettings: NotifySettingsStore;
@@ -713,6 +735,12 @@ export function createApp(opts: AppOptions = {}): App {
   for (const row of history.list(Number.MAX_SAFE_INTEGER).reverse()) {
     if (row.source === "orca" && row.actionEventId && row.actionOutcome?.status === "executed")
       adapter.restoreAction(row.cardId, row.actionEventId, row.answeredAt);
+    if (row.source === "orca" && row.sentEventId)
+      adapter.restoreSent(row.cardId, row.sentEventId, row.answeredAt);
+  }
+  for (const receipt of history.listReceipts(Number.MAX_SAFE_INTEGER).reverse()) {
+    if (receipt.state === "unknown_after_send" && receipt.sentEventId && receipt.cardId.startsWith(ORCA_CARD_PREFIX))
+      adapter.restoreSent(receipt.cardId, receipt.sentEventId, receipt.at);
   }
   const railPrefsPath = opts.railPrefsPath !== undefined ? opts.railPrefsPath : demoMode || opts.inboxStorePath === null ? null : undefined;
   let railPrefs: RailPrefsStore;
@@ -922,6 +950,25 @@ export function createApp(opts: AppOptions = {}): App {
     activeWindowMs: opts.agentActivityWindowMs,
     log,
   });
+  const agentTokensPath =
+    demoMode || !liveEnabled
+      ? null
+      : opts.agentTokensPath !== undefined
+        ? opts.agentTokensPath
+        : opts.inboxStorePath === null
+          ? null
+          : opts.historyStorePath
+            ? join(dirname(opts.historyStorePath), "agent-tokens.json")
+            : opts.inboxStorePath
+              ? join(dirname(opts.inboxStorePath), "agent-tokens.json")
+              : undefined; // the store resolves it exactly like `swipedeck token recovery` and `doctor`
+  const agentTokens = new AgentTokenStore({
+    path: agentTokensPath,
+    env: opts.agentTokensEnv,
+    now: opts.agentTokensNow,
+    lastUsedFlushMs: opts.agentTokensLastUsedFlushMs,
+    log,
+  });
   const metricsNow = opts.metricsNow ?? Date.now;
   const envMetricsPath = process.env.SWIPEDECK_METRICS_PATH?.trim() || undefined;
   const metricsPath =
@@ -1120,12 +1167,16 @@ export function createApp(opts: AppOptions = {}): App {
       );
     }
   }
+  const notifySettingsPath = demoMode ? null : opts.notifySettingsPath;
+  const currentChatSeq = (): number => messageLog.currentSeq();
+  const isChatLogCorrupt = (): boolean =>
+    messageLog.isCorrupt() || !liveEnabled || demoMode || (messageLogPath === null && notifySettingsPath !== null);
   let notifySettings: NotifySettingsStore;
   try {
-    notifySettings = new NotifySettingsStore({ path: demoMode ? null : opts.notifySettingsPath, log });
+    notifySettings = new NotifySettingsStore({ path: notifySettingsPath, log, currentChatSeq, isChatLogCorrupt });
   } catch (e) {
     log(`[notify-settings] ${(e as Error).message}; using in-memory defaults`);
-    notifySettings = new NotifySettingsStore({ path: null, log });
+    notifySettings = new NotifySettingsStore({ path: null, log, currentChatSeq, isChatLogCorrupt });
   }
   const notifySink: NotifySink | null = opts.notifySink ?? webPush;
   // Notifications (#411 / #421 U3): only for a LIVE, non-demo server with a sender and a card source.
@@ -1245,24 +1296,25 @@ export function createApp(opts: AppOptions = {}): App {
 
   /**
    * Enforces authentication on GET/HEAD /api/comment/attachment/:id and /api/agent/attachment/:id:
-   * - If an Authorization header is present, it MUST match Bearer <inboxToken> (constant-time);
+   * - If an Authorization header is present, it MUST be a token `/api/inbox/*` would accept right now
+   *   (a per-agent token, limited to that agent's files, or the shared one while it is still allowed);
    *   a wrong Bearer returns 401 + Cache-Control: no-store even when a valid session cookie is sent.
    * - Otherwise requires EITHER a valid X-SwipeDeck-Token header OR the valid HttpOnly session cookie.
    */
-  function authorizeAttachmentRead(req: Request): Response | null {
-    const authHeader = req.headers.get("authorization");
-    if (authHeader !== null) {
-      const m = /^Bearer\s+(\S+)$/i.exec(authHeader.trim());
-      if (!m || !inboxToken || !tokensEqual(m[1]!, inboxToken)) {
-        return fail(401, "unauthorized", "invalid bearer token");
-      }
-      return null;
+  function authorizeAttachmentRead(req: Request, attId: string): { denied: Response } | { principal: InboxPrincipal | null } {
+    if (req.headers.has("authorization")) {
+      const auth = guardInbox(req);
+      if (!auth.ok) return { denied: fail(401, "unauthorized", "invalid bearer token") };
+      requireScope(auth.principal, "asks", "chat");
+      const refused = refuseForeignAttachment(attId, auth.principal);
+      return refused ? { denied: withPrincipalHeaders(refused, auth.principal) } : { principal: auth.principal };
     }
+    const signedIn = { principal: null };
     const csrfHeader = req.headers.get(CSRF_HEADER) ?? "";
-    if (csrfHeader && tokensEqual(csrfHeader, token)) return null;
+    if (csrfHeader && tokensEqual(csrfHeader, token)) return signedIn;
     const cookieVal = parseCookie(req.headers.get("cookie"), SESSION_COOKIE_NAME);
-    if (cookieVal && tokensEqual(cookieVal, sessionCookieToken)) return null;
-    return fail(401, "unauthorized", "authentication required");
+    if (cookieVal && tokensEqual(cookieVal, sessionCookieToken)) return signedIn;
+    return { denied: fail(401, "unauthorized", "authentication required") };
   }
 
   async function serveStatic(pathname: string, req: Request): Promise<Response> {
@@ -1391,18 +1443,57 @@ export function createApp(opts: AppOptions = {}): App {
   /** Lexicon as the API shows it: display path (`~/…`), never an absolute home path. */
   const lexiconBody = (lex: Lexicon): LexiconResponse => ({ ok: true, mode: "live", persistent: lex.persistent, path: lex.path ? formatDisplayPath(lex.path, home) : null, entries: lex.entries() });
 
-  /** `/api/inbox/*` (already past guardInboxRequest). */
-  async function inboxRoute(req: Request, url: URL, server: ServerHandle | undefined): Promise<Response> {
+  function requireScope(principal: InboxPrincipal, ...allowedScopes: AgentTokenScope[]): void {
+    if (principal.kind !== "agent_token") return;
+    if (!allowedScopes.some((s) => principal.scopes.has(s))) {
+      throw new DispatchError("insufficient_scope", `token lacks required scope (${allowedScopes.join(" or ")})`, 403);
+    }
+  }
+
+  /** 404 / 403 when a per-agent token asks for a file that is not its own; null when it may have it. */
+  function refuseForeignAttachment(attId: string, principal: InboxPrincipal): Response | null {
+    if (principal.kind !== "agent_token") return null;
+    if (!commentAttachments?.resolve(attId)) return fail(404, "not_found", "unknown attachment id");
+    if (inboxChats?.mayReadAttachment(attId, principal.agentKey)) return null;
+    return fail(403, "agent_mismatch", "attachment does not belong to authenticated agent");
+  }
+
+  function withPrincipalHeaders(res: Response, principal: InboxPrincipal | null): Response {
+    if (!principal?.viaGracePeriod) return res;
+    const headers = new Headers(res.headers);
+    headers.set(TOKEN_DEPRECATED_HEADER, "grace");
+    return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+  }
+
+  /** `/api/inbox/*` (already past authenticateInboxRequest). */
+  async function inboxRoute(req: Request, url: URL, server: ServerHandle | undefined, principal: InboxPrincipal): Promise<Response> {
     const path = url.pathname;
     const method = req.method.toUpperCase();
+    const isAgentToken = principal.kind === "agent_token";
+    if (isAgentToken) {
+      const access = inboxRouteAccess(path);
+      if (!access) return fail(404, "not_found", "unknown inbox route");
+      requireScope(principal, ...access.scopes);
+      if (!Object.hasOwn(access.methods, method)) {
+        return fail(405, "method", "method not allowed", { Allow: Object.keys(access.methods).join(", ") });
+      }
+    }
     if (path === "/api/inbox/lexicon" && method === "POST") {
       const obj = await readJson<Record<string, unknown>>(req);
       if (Object.keys(obj).some((key) => !["word", "note", "source"].includes(key))) {
         throw new DispatchError("bad_body", "body may contain only word, note, and optional source");
       }
       const lex = lexiconFor(demoMode ? "sandbox" : "live");
-      const { word, note, source } = obj;
-      const result = await lex.addWord({ word, note, source }, inboxDefaultAgent);
+      const { word, note } = obj;
+      let { source } = obj;
+      if (isAgentToken && typeof source === "string") {
+        // The source is shown to the owner as who brought the word: `<name>` or `<name>#<card>`. A
+        // per-agent token can only sign as itself (a malformed source is still refused as before).
+        validateAddWordInput({ word, note, source });
+        if (normalizeAgentKey(source.replace(/#\d+\s*$/, "")) !== principal.agentKey) source = undefined;
+      }
+      const defaultSource = isAgentToken ? principal.agent : inboxDefaultAgent;
+      const result = await lex.addWord({ word, note, source }, defaultSource);
       if (result.added) {
         const { persistent, path, entries } = lexiconBody(lex);
         return json({
@@ -1433,14 +1524,19 @@ export function createApp(opts: AppOptions = {}): App {
     if (path === "/api/inbox/health") {
       if (method !== "GET") return fail(405, "method", "method not allowed", { Allow: "GET" });
       const nowMs = Math.floor(agentActivityNow());
+      const allAgents = agentActivity.snapshot(nowMs, activityFallbacks());
+      const scopedAgents = isAgentToken
+        ? allAgents.filter((entry) => normalizeAgentKey(entry.agent) === principal.agentKey)
+        : allAgents;
       const healthBody: InboxHealthResponse = {
         ok: true,
         version: VERSION,
-        inboxPending: box.pendingCount,
+        inboxPending: isAgentToken ? box.pendingCountForAgent(principal.agentKey) : box.pendingCount,
         serverTime: nowMs,
         activeThresholdMs: agentActivity.activeWindowMs,
         webhooks: { configured: 0, failing: 0 },
-        agents: agentActivity.snapshot(nowMs, activityFallbacks()),
+        agents: scopedAgents,
+        ...(isAgentToken ? { authenticatedAgent: principal.agent } : {}),
       };
       return json(healthBody);
     }
@@ -1451,7 +1547,10 @@ export function createApp(opts: AppOptions = {}): App {
         return fail(400, "bad_window", `window must be one of ${METRICS_WINDOWS.join(", ")}`);
       }
       const agentFilter = url.searchParams.get("agent");
-      return json(metrics.summarize({ window: rawWindow as MetricsWindow, agent: agentFilter }));
+      if (isAgentToken && agentFilter?.trim() && normalizeAgentKey(agentFilter) !== principal.agentKey) {
+        return fail(403, "agent_mismatch", "agent filter does not match authenticated token");
+      }
+      return json(metrics.summarize({ window: rawWindow as MetricsWindow, agent: isAgentToken ? principal.agent : agentFilter }));
     }
     if (path === "/api/inbox/chat") {
       if (method !== "POST") return fail(405, "method", "method not allowed");
@@ -1459,18 +1558,26 @@ export function createApp(opts: AppOptions = {}): App {
       const result = await agentChat.inbox!.handleAsync(raw, {
         signal: req.signal,
         onWait: (ms) => server?.timeout?.(req, Math.ceil(ms / 1000) + 5),
+        authenticatedAgent: isAgentToken ? principal.agent : null,
+        strictAgentBinding: agentTokens.isStrictAgentBinding(),
       });
-      if (!req.signal.aborted && raw.action === "poll" && typeof raw.agent === "string") agentActivity.touch(raw.agent);
+      if (!req.signal.aborted && raw.action === "poll") {
+        const touchAgent = isAgentToken ? principal.agent : typeof raw.agent === "string" ? raw.agent : null;
+        if (touchAgent) agentActivity.touch(touchAgent);
+      }
       if (raw.action === "reply") chatUnreadChanged("inbox_reply");
       return json(result);
     }
     if (path === "/api/inbox/attachment") {
       if (method !== "POST") return fail(405, "method", "method not allowed");
       if (demoMode || !liveEnabled || !chatAttachments) return fail(403, "live_disabled", "agent messaging is disabled");
-      return await handleAttachmentUpload(req, chatAttachments);
+      return await handleAttachmentUpload(req, chatAttachments, "/api/agent/attachment", {
+        ownerAgentKey: isAgentToken ? principal.agentKey : null,
+      });
     }
     if (path === "/api/inbox/lexicon/sync-status") {
-      return method === "GET" ? json(lexiconSync.getStatus()) : fail(405, "method", "method not allowed", { Allow: "GET" });
+      if (method !== "GET") return fail(405, "method", "method not allowed", { Allow: "GET" });
+      return json(lexiconSync.getStatus());
     }
     if (path === "/api/inbox/clarify-events") {
       if (method !== "GET") return fail(405, "method", "method not allowed", { Allow: "GET" });
@@ -1480,7 +1587,7 @@ export function createApp(opts: AppOptions = {}): App {
       if (status !== undefined && !isCaptureStatus(status)) return fail(400, "bad_status", "invalid event status");
       if (reason !== undefined && !CLARIFY_KNOWN_IDS.some((r) => r === reason)) return fail(400, "bad_reason", "invalid event reason");
       try {
-        return json(captures.list({ status, reason, limit }));
+        return json(captures.list({ status, reason, limit, agentKey: isAgentToken ? principal.agentKey : undefined }));
       } catch {
         return fail(500, "capture_unavailable", "cannot read clarify events");
       }
@@ -1492,7 +1599,8 @@ export function createApp(opts: AppOptions = {}): App {
       if (!isCaptureStatus(status)) return fail(400, "bad_status", "invalid event status");
       if (promotedRecordPath !== undefined && !validRecordPath(promotedRecordPath)) return fail(400, "bad_path", "invalid record path");
       try {
-        const event = await captures.update(captureId, status, promotedRecordPath);
+        // Another agent's record answers exactly like an id that does not exist.
+        const event = await captures.update(captureId, status, promotedRecordPath, isAgentToken ? principal.agentKey : undefined);
         return event ? json({ ok: true, event }) : fail(404, "not_found", "clarify event not found");
       } catch {
         return fail(500, "capture_unavailable", "cannot update clarify events");
@@ -1546,7 +1654,23 @@ export function createApp(opts: AppOptions = {}): App {
     }
     if (path === "/api/inbox/asks") {
       if (method === "POST") {
-        const body = await readJson<unknown>(req);
+        const rawBody = await readJson<Record<string, unknown>>(req);
+        let effectiveBody: Record<string, unknown> = rawBody;
+        const extraWarnings: string[] = [];
+        if (isAgentToken) {
+          const rawAgent = rawBody.agent;
+          if (rawAgent !== undefined && rawAgent !== null && !(typeof rawAgent === "string" && rawAgent.trim() === "")) {
+            if (typeof rawAgent === "string" && normalizeAgentKey(rawAgent) !== principal.agentKey) {
+              if (agentTokens.isStrictAgentBinding()) {
+                return fail(403, "agent_mismatch", "ask agent does not match authenticated token");
+              }
+              effectiveBody = { ...rawBody, agent: principal.agent };
+              extraWarnings.push("agent was overridden to match the authenticated agent token");
+            } else if (typeof rawAgent === "string") {
+              effectiveBody = { ...rawBody, agent: principal.agent };
+            }
+          }
+        }
         // Permission requests from the CLI hook are not questions about a choice: they are never held back.
         const approval = req.headers.get("x-swipedeck-ask-kind") === "approval";
         let created;
@@ -1564,7 +1688,7 @@ export function createApp(opts: AppOptions = {}): App {
         const cardCharsOf = (n: NormalizedAsk): number =>
           n.title.length + n.context.length + n.doneMeans.length + n.questions.reduce((s, q) => s + (q.prompt?.length ?? 0), 0) + optionCharsOf(n);
         try {
-          created = box.create(body, inboxDefaultAgent, false, (normalized) => {
+          created = box.create(effectiveBody, isAgentToken ? principal.agent : inboxDefaultAgent, false, (normalized) => {
             normalizedForMetrics = normalized;
             if (approval) return undefined;
             const input = inboxGateInput(normalized);
@@ -1575,7 +1699,7 @@ export function createApp(opts: AppOptions = {}): App {
             }
             if (verdict.notice?.length) gateOutcome = "notice";
             return verdict.notice;
-          });
+          }, isAgentToken ? principal.agentKey : undefined);
         } catch (e) {
           if (!(e instanceof QuestionGateError)) throw e;
           if (normalizedForMetrics) {
@@ -1589,8 +1713,9 @@ export function createApp(opts: AppOptions = {}): App {
           }
           return json({ ok: false, code: e.code, error: e.message, gate: e.gate }, e.status);
         }
-        const { ask, warnings, deduplicated } = created;
-        agentActivity.touch(ask.agent);
+        const { ask, warnings: baseWarnings, deduplicated } = created;
+        const warnings = extraWarnings.length ? [...extraWarnings, ...baseWarnings] : baseWarnings;
+        agentActivity.touch(isAgentToken ? principal.agent : ask.agent);
         if (deduplicated) {
           log(`[inbox] deduplicated ask #${ask.itemNumber} (${ask.status}) from ${sanitizeLogValue(ask.agent)}`);
           return json({ ok: true, id: ask.id, cardId: ask.cardId, itemNumber: ask.itemNumber, ask, warnings, deduplicated: true }, 200);
@@ -1624,10 +1749,21 @@ export function createApp(opts: AppOptions = {}): App {
         const view = parseInboxView(url.searchParams.get("view"));
         const fields = parseInboxFields(url.searchParams.get("fields"));
         const order = orderParam ?? "newest";
-        const rawAsks = box.query({ status: status as InboxListStatus, session, agent, limit, order });
+        if (isAgentToken && agent && agent.trim() !== "" && normalizeAgentKey(agent) !== principal.agentKey) {
+          return fail(403, "agent_mismatch", "agent filter does not match authenticated token");
+        }
+        // A per-agent token is always scoped to its own agent, with or without `?agent=`.
+        const scopedAgent = isAgentToken ? principal.agent : agent;
+        const rawAsks = box.query({
+          status: status as InboxListStatus,
+          session,
+          ...(isAgentToken ? { exactAgent: principal.agentKey } : { agent }),
+          limit,
+          order,
+        });
         const exposesResolution = !fields || fields.some((f) => RESOLUTION_EXPOSING_FIELDS.has(f));
-        const trimmedAgent = typeof agent === "string" ? agent.trim() : "";
-        const normAgent = normalizeAgentKey(agent ?? "");
+        const trimmedAgent = typeof scopedAgent === "string" ? scopedAgent.trim() : "";
+        const normAgent = normalizeAgentKey(scopedAgent ?? "");
         const exactAsks = normAgent ? rawAsks.filter((a) => normalizeAgentKey(a.agent) === normAgent) : [];
         const exactAgent = exactAsks[0]?.agent;
         // Only stamp readBackAt when the caller explicitly scoped to an agent AND requested resolution/answer data.
@@ -1638,7 +1774,9 @@ export function createApp(opts: AppOptions = {}): App {
             : { newlyRead: 0, newlyReadRecordOnly: 0, newlyReadAsks: [] as InboxAskView[] };
         const refreshed = new Map(readBack.newlyReadAsks.map((a) => [a.id, a]));
         const asks = rawAsks.map((a) => projectInboxAsk(refreshed.get(a.id) ?? a, { view, fields }));
-        if (trimmedAgent) {
+        if (isAgentToken) {
+          agentActivity.touch(principal.agent);
+        } else if (trimmedAgent) {
           if (exactAgent) agentActivity.touch(exactAgent);
           else if (rawAsks.length === 0 && isValidBotName(trimmedAgent)) agentActivity.touch(trimmedAgent);
         }
@@ -1677,6 +1815,8 @@ export function createApp(opts: AppOptions = {}): App {
       if (method !== "GET" && method !== "HEAD") return fail(405, "method", "method not allowed", { Allow: "GET, HEAD" });
       if (!commentAttachments) return fail(404, "not_found", "unknown attachment id");
       const attId = path.slice("/api/inbox/attachments/".length);
+      const refused = refuseForeignAttachment(attId, principal);
+      if (refused) return refused;
       return serveChatAttachment(attId, req, commentAttachments, { cacheControl: "no-store" });
     }
     const m = /^\/api\/inbox\/asks\/([^/]+)(\/wait)?$/.exec(path);
@@ -1690,11 +1830,19 @@ export function createApp(opts: AppOptions = {}): App {
       // Bun closes idle connections after 10 s by default; give this long-poll its own bounded window.
       server?.timeout?.(req, Math.ceil(timeoutMs / 1000) + 5);
       const existing = box.get(id);
-      if (existing) agentActivity.touch(existing.agent);
+      if (isAgentToken) {
+        if (!existing) return fail(404, "not_found", "unknown ask id");
+        if (normalizeAgentKey(existing.agent) !== principal.agentKey) {
+          return fail(403, "agent_mismatch", "ask does not belong to authenticated agent");
+        }
+        agentActivity.touch(principal.agent);
+      } else if (existing) {
+        agentActivity.touch(existing.agent);
+      }
       const r = await box.waitForResolution(id, timeoutMs, req.signal);
       if (!r) return fail(404, "not_found", "unknown ask id");
       if (!req.signal.aborted) {
-        agentActivity.touch(r.ask.agent);
+        agentActivity.touch(isAgentToken ? principal.agent : r.ask.agent);
         let fullAsk: InboxAskView = r.ask;
         const exposesResolution = !fields || fields.some((f) => RESOLUTION_EXPOSING_FIELDS.has(f));
         let readBack = { newlyRead: 0, newlyReadRecordOnly: 0, newlyReadAsks: [] as InboxAskView[] };
@@ -1733,7 +1881,10 @@ export function createApp(opts: AppOptions = {}): App {
       const fields = parseInboxFields(url.searchParams.get("fields"));
       let ask = box.get(id);
       if (!ask) return fail(404, "not_found", "unknown ask id");
-      agentActivity.touch(ask.agent);
+      if (isAgentToken && normalizeAgentKey(ask.agent) !== principal.agentKey) {
+        return fail(403, "agent_mismatch", "ask does not belong to authenticated agent");
+      }
+      agentActivity.touch(isAgentToken ? principal.agent : ask.agent);
       const exposesResolution = !fields || fields.some((f) => RESOLUTION_EXPOSING_FIELDS.has(f));
       let readBack = { newlyRead: 0, newlyReadRecordOnly: 0, newlyReadAsks: [] as InboxAskView[] };
       if (ask.status !== "pending" && exposesResolution) {
@@ -1767,30 +1918,37 @@ export function createApp(opts: AppOptions = {}): App {
     if (method === "DELETE") {
       const reason = url.searchParams.get("reason");
       if (reason !== null && reason !== "expired") return fail(400, "bad_reason", 'reason must be "expired" (or omitted)');
+      const existing = box.get(id);
+      if (!existing) return fail(404, "not_found", "unknown ask id");
+      if (isAgentToken && normalizeAgentKey(existing.agent) !== principal.agentKey) {
+        return fail(403, "agent_mismatch", "ask does not belong to authenticated agent");
+      }
       const ask = box.cancel(id, reason === "expired" ? { reason: "expired" } : {});
       if (!ask) return fail(404, "not_found", "unknown ask id");
-      agentActivity.touch(ask.agent);
+      agentActivity.touch(isAgentToken ? principal.agent : ask.agent);
       log(`[inbox] cancel #${ask.itemNumber} -> ${ask.status}`);
       return json({ ok: true, ask });
     }
     return fail(405, "method", "method not allowed");
   }
 
-  async function route(req: Request, server?: ServerHandle): Promise<Response> {
+  async function route(req: Request, server?: ServerHandle, principal: InboxPrincipal | null = null): Promise<Response> {
     const url = new URL(req.url);
     const path = url.pathname;
     const method = req.method.toUpperCase();
 
-    if (isInboxPath(path)) return inboxRoute(req, url, server);
+    if (isInboxPath(path)) return withPrincipalHeaders(await inboxRoute(req, url, server, principal!), principal);
     if (isMcpPath(path)) {
       if (!inbox) throw new DispatchError("inbox_disabled", "the inbox is not enabled on this server", 403);
-      return handleMcpHttp(
+      const isAgentToken = principal?.kind === "agent_token";
+      const mcpRes = await handleMcpHttp(
         req,
         {
           appFetch: (r) => fetch(r),
-          inboxToken: () => inboxToken || null,
+          authorization: req.headers.get("authorization"),
+          inboxToken: () => (principal?.kind === "legacy_shared" ? inboxToken || null : null),
           version: VERSION,
-          agentName: inboxDefaultAgent,
+          agentName: isAgentToken ? principal.agent : inboxDefaultAgent,
           maxBodyBytes: MAX_BODY_BYTES,
           headers: SECURITY_HEADERS,
           log,
@@ -1798,6 +1956,7 @@ export function createApp(opts: AppOptions = {}): App {
         },
         server,
       );
+      return withPrincipalHeaders(mcpRes, principal);
     }
     if (path.startsWith("/api/")) {
       if (method === "GET" && path === "/api/health") {
@@ -1860,18 +2019,7 @@ export function createApp(opts: AppOptions = {}): App {
         }
       }
       if (path === "/api/notify/settings") {
-        // Strictly browser-only (GET and PUT): refuse agent Authorization headers and enforce
-        // same-origin Origin / Sec-Fetch-Site plus the browser CSRF session token.
-        if (req.headers.has("authorization")) {
-          return fail(403, "forbidden_auth", "Authorization header is not allowed on notification settings");
-        }
-        const origin = req.headers.get("origin");
-        if (origin === null && req.headers.get("sec-fetch-site") !== "same-origin") {
-          return fail(403, "bad_origin", "Notification settings require a same-origin Origin or Sec-Fetch-Site");
-        }
-        if (!tokensEqual(token, req.headers.get(CSRF_HEADER))) {
-          return fail(403, "csrf", "Missing or invalid X-SwipeDeck-Token");
-        }
+        // Guarded by guardBrowserAdminRequest in fetch() for all methods (GET and PUT).
         if (method === "GET") return json({ ok: true, settings: notifySettings.get() });
         if (method === "PUT") {
           if (!liveEnabled && !demoMode) return fail(403, "live_disabled", "LIVE mode is disabled");
@@ -1881,6 +2029,76 @@ export function createApp(opts: AppOptions = {}): App {
           return json({ ok: true, settings: saved });
         }
         return fail(405, "method", "method not allowed", { Allow: "GET, PUT" });
+      }
+      if (path === "/api/agent-tokens" || path.startsWith("/api/agent-tokens/")) {
+        // Guarded by guardBrowserAdminRequest in fetch() for all methods (GET/POST/PUT/DELETE).
+        if (demoMode || !liveEnabled) {
+          return fail(403, "live_disabled", "Per-agent token management is disabled in demo or non-LIVE mode");
+        }
+        if (path === "/api/agent-tokens") {
+          if (method === "GET") {
+            const nowMs = Math.floor((opts.agentTokensNow ?? Date.now)());
+            return json({
+              ok: true,
+              tokens: agentTokens.list(nowMs),
+              policy: agentTokens.getPolicy(),
+              legacyConfigured: inboxToken.length >= 32,
+              legacyForcedByEnv: agentTokens.legacyForcedByEnv,
+              legacyDisabledByEnv: agentTokens.legacyDisabledByEnv,
+              readOnly: agentTokens.readOnly,
+              corrupt: agentTokens.corrupt,
+              serverTime: nowMs,
+            });
+          }
+          if (method === "POST") {
+            const body = await readJson<Record<string, unknown>>(req);
+            const created = agentTokens.create({
+              agent: body.agent,
+              label: body.label,
+              scopes: body.scopes,
+              expiresInDays: body.expiresInDays,
+            });
+            return json({ ok: true, token: created.token, record: created.record }, 201);
+          }
+          return fail(405, "method", "method not allowed", { Allow: "GET, POST" });
+        }
+        if (path === "/api/agent-tokens/policy") {
+          if (method !== "PUT") return fail(405, "method", "method not allowed", { Allow: "PUT" });
+          const body = await readJson<Record<string, unknown>>(req);
+          const policy = agentTokens.updatePolicy({
+            allowLegacyShared: body.allowLegacyShared,
+            strictAgentBinding: body.strictAgentBinding,
+          });
+          return json({ ok: true, policy });
+        }
+        const rotateMatch = /^\/api\/agent-tokens\/([^/]+)\/rotate$/.exec(path);
+        if (rotateMatch) {
+          if (method !== "POST") return fail(405, "method", "method not allowed", { Allow: "POST" });
+          let input: RotateAgentTokenInput = {};
+          const ct = (req.headers.get("content-type") ?? "").toLowerCase();
+          if (ct.startsWith("application/json")) {
+            const body = await readJson<Record<string, unknown>>(req, true);
+            if (body) input = { graceHours: body.graceHours, expiresInDays: body.expiresInDays, expectedPrefix: body.expectedPrefix };
+          } else {
+            const buf = await req.arrayBuffer();
+            if (buf.byteLength > 0) throw new DispatchError("content_type", "Content-Type must be application/json", 415);
+          }
+          const rotated = agentTokens.rotate(rotateMatch[1]!, input);
+          return json({ ok: true, token: rotated.token, record: rotated.record }, 200);
+        }
+        const revokeMatch = /^\/api\/agent-tokens\/([^/]+)\/revoke$/.exec(path);
+        if (revokeMatch) {
+          if (method !== "POST") return fail(405, "method", "method not allowed", { Allow: "POST" });
+          const record = agentTokens.revoke(revokeMatch[1]!);
+          return json({ ok: true, record }, 200);
+        }
+        const deleteMatch = /^\/api\/agent-tokens\/([^/]+)$/.exec(path);
+        if (deleteMatch) {
+          if (method !== "DELETE") return fail(405, "method", "method not allowed", { Allow: "DELETE" });
+          agentTokens.delete(deleteMatch[1]!);
+          return json({ ok: true }, 200);
+        }
+        return fail(404, "not_found", "unknown agent token route");
       }
       if (path === "/api/notify/test") {
         if (method !== "POST") return fail(405, "method", "method not allowed", { Allow: "POST" });
@@ -2081,14 +2299,14 @@ export function createApp(opts: AppOptions = {}): App {
       if (path.startsWith("/api/agent/attachment/")) {
         if (method !== "GET" && method !== "HEAD") return fail(405, "method", "method not allowed");
         if (demoMode || !liveEnabled || !attachmentResolver) return fail(403, "live_disabled", "agent messaging is disabled");
-        const authErr = authorizeAttachmentRead(req);
-        if (authErr) return authErr;
         const rest = path.slice("/api/agent/attachment/".length);
+        const auth = authorizeAttachmentRead(req, rest.split("/", 1)[0]!);
+        if ("denied" in auth) return auth.denied;
         const pdfInfoMatch = /^([0-9a-f]{32})\/pdf$/.exec(rest);
-        if (pdfInfoMatch) return await serveChatAttachmentPdfInfo(pdfInfoMatch[1]!, req, attachmentResolver, pdfRenderer);
+        if (pdfInfoMatch) return withPrincipalHeaders(await serveChatAttachmentPdfInfo(pdfInfoMatch[1]!, req, attachmentResolver, pdfRenderer), auth.principal);
         const pdfPageMatch = /^([0-9a-f]{32})\/pdf\/page\/([^/]+)$/.exec(rest);
-        if (pdfPageMatch) return await serveChatAttachmentPdfPage(pdfPageMatch[1]!, pdfPageMatch[2]!, url, req, attachmentResolver, pdfRenderer);
-        return serveChatAttachment(rest, req, attachmentResolver);
+        if (pdfPageMatch) return withPrincipalHeaders(await serveChatAttachmentPdfPage(pdfPageMatch[1]!, pdfPageMatch[2]!, url, req, attachmentResolver, pdfRenderer), auth.principal);
+        return withPrincipalHeaders(serveChatAttachment(rest, req, attachmentResolver), auth.principal);
       }
       if (path === "/api/comment/attachment") {
         if (method !== "POST") return fail(405, "method", "method not allowed");
@@ -2098,14 +2316,14 @@ export function createApp(opts: AppOptions = {}): App {
       if (path.startsWith("/api/comment/attachment/")) {
         if (method !== "GET" && method !== "HEAD") return fail(405, "method", "method not allowed");
         if ((!liveEnabled && !demoMode) || !commentAttachments) return fail(403, "live_disabled", "attachments are disabled");
-        const authErr = authorizeAttachmentRead(req);
-        if (authErr) return authErr;
         const rest = path.slice("/api/comment/attachment/".length);
+        const auth = authorizeAttachmentRead(req, rest.split("/", 1)[0]!);
+        if ("denied" in auth) return auth.denied;
         const pdfInfoMatch = /^([0-9a-f]{32})\/pdf$/.exec(rest);
-        if (pdfInfoMatch) return await serveChatAttachmentPdfInfo(pdfInfoMatch[1]!, req, commentAttachments, pdfRenderer);
+        if (pdfInfoMatch) return withPrincipalHeaders(await serveChatAttachmentPdfInfo(pdfInfoMatch[1]!, req, commentAttachments, pdfRenderer), auth.principal);
         const pdfPageMatch = /^([0-9a-f]{32})\/pdf\/page\/([^/]+)$/.exec(rest);
-        if (pdfPageMatch) return await serveChatAttachmentPdfPage(pdfPageMatch[1]!, pdfPageMatch[2]!, url, req, commentAttachments, pdfRenderer);
-        return serveChatAttachment(rest, req, commentAttachments);
+        if (pdfPageMatch) return withPrincipalHeaders(await serveChatAttachmentPdfPage(pdfPageMatch[1]!, pdfPageMatch[2]!, url, req, commentAttachments, pdfRenderer), auth.principal);
+        return withPrincipalHeaders(serveChatAttachment(rest, req, commentAttachments), auth.principal);
       }
       if (method === "GET" && path === "/api/history") {
         if (!liveEnabled && !demoMode) return fail(403, "live_disabled", "LIVE mode is disabled");
@@ -2169,55 +2387,88 @@ export function createApp(opts: AppOptions = {}): App {
           for (const ask of inbox.list("pending")) updatedAtByCardId.set(ask.cardId, ask.updatedAt);
         }
         const activeWork: SummaryActiveWork[] = providers.orca ? await adapter.fetchActiveWork() : [];
+        const unread = await chatUnread.getUnread().catch(() => chatUnread.summary());
+        // Read notification settings AFTER all async fetches so a showPreview=false or mute update
+        // made while waiting takes effect immediately on this response.
         const settings = notifySettings.get();
         // U3 Q6/Q8/Q9: Android notifications & widget consume /api/summary, so exclude priority:"low"
         // and mutedAgents from pendingCount/urgentCount/topCards/pending, and hide title/ask when showPreview=false.
         const audibleCards = cards.filter((c) => c.priority !== "low" && !isAgentMuted(c.botName, settings.mutedAgents));
+        const serverTime = Date.now();
         const summary: SummaryResponse = buildSummary({
           cards: audibleCards,
           complete,
           activeWork,
           updatedAtByCardId,
-          serverTime: Date.now(),
+          serverTime,
           showPreview: settings.showPreview,
         });
-        // Chat replies for the Android app (#411 / #421 U3). Exclude mutedAgents and omit channelLabel
-        // when showPreview is off so lock-screen notifications / widgets stay private.
-        const unread = await chatUnread.getUnread().catch(() => chatUnread.summary());
-        let totalUnread = 0;
-        let latestChat: NonNullable<SummaryResponse["chat"]>["latest"] = null;
+        // Chat replies for the Android app. Exclude mutedAgents, suppress replies at or before
+        // unmutedSeq, order strictly by monotonic seq (desc), and omit channelLabel/text when showPreview is off.
+        const rowsByChannel = new Map<string, ReturnType<typeof messageLog.all>[number][]>();
+        for (const row of messageLog.all()) {
+          let list = rowsByChannel.get(row.channel);
+          if (!list) {
+            list = [];
+            rowsByChannel.set(row.channel, list);
+          }
+          list.push(row);
+        }
+        const eligibleChannels: Array<SummaryChatCandidate & { bestText?: string }> = [];
         for (const [agent, entry] of Object.entries(unread.byAgent)) {
           if (isAgentMuted(agent, settings.mutedAgents)) continue;
-          totalUnread += entry.unreadCount;
-          if (
-            !latestChat ||
-            entry.latestAt > latestChat.at ||
-            (entry.latestAt === latestChat.at && entry.latestChannelKey.localeCompare(latestChat.channelKey, "en") < 0)
-          ) {
-            let channelLabel: string | undefined;
-            if (settings.showPreview) {
-              if (unread.latest && unread.latest.channelKey === entry.latestChannelKey) {
-                channelLabel = unread.latest.channelLabel;
-              } else {
-                const rows = messageLog.forChannel(entry.latestChannelKey);
-                for (let i = rows.length - 1; i >= 0; i--) {
-                  const title = rows[i]?.title?.trim();
-                  if (title) {
-                    channelLabel = title;
-                    break;
-                  }
+          for (const chKey of entry.unreadChannels) {
+            const ch = unread.byChannel[chKey];
+            if (!ch) continue;
+            const readAt = chatUnread.readStore.get(chKey);
+            const readSeq = chatUnread.readStore.getSeq(chKey);
+            const rows = rowsByChannel.get(chKey) ?? [];
+            let eligibleCount = 0;
+            let bestSeq = -1;
+            let bestAt = 0;
+            let bestText: string | undefined;
+            for (const row of rows) {
+              if (row.role !== "agent") continue;
+              if (!isReplyUnread(row, readAt, readSeq)) continue;
+              const at = arrivedAt(row);
+              const seq = row.seq ?? 0;
+              if (notifySettings.isSuppressedByUnmute(agent, seq)) continue;
+              eligibleCount++;
+              if (seq > bestSeq || (seq === bestSeq && at > bestAt)) {
+                bestSeq = seq;
+                bestAt = at;
+                bestText = row.text;
+              }
+            }
+            if (eligibleCount <= 0) continue;
+            eligibleChannels.push({ agent, channelKey: chKey, at: bestAt, seq: bestSeq, unreadCount: eligibleCount, bestText });
+          }
+        }
+        eligibleChannels.sort(
+          (a, b) => ((b.seq ?? 0) - (a.seq ?? 0)) || (b.at - a.at) || a.channelKey.localeCompare(b.channelKey, "en"),
+        );
+        if (settings.showPreview) {
+          for (let idx = 0; idx < Math.min(eligibleChannels.length, SUMMARY_CHAT_CHANNELS_MAX); idx++) {
+            const item = eligibleChannels[idx]!;
+            const rows = rowsByChannel.get(item.channelKey) ?? [];
+            let rawLabel = unread.latest && unread.latest.channelKey === item.channelKey ? unread.latest.channelLabel : undefined;
+            if (!rawLabel) {
+              for (let i = rows.length - 1; i >= 0; i--) {
+                const title = rows[i]!.title?.trim();
+                if (title) {
+                  rawLabel = title;
+                  break;
                 }
               }
             }
-            latestChat = {
-              agent,
-              channelKey: entry.latestChannelKey,
-              ...(channelLabel ? { channelLabel } : {}),
-              at: entry.latestAt,
-            };
+            item.channelLabel = clipNotifyText(rawLabel, NOTIFY_TITLE_MAX) || undefined;
+            item.text = item.bestText ? clipNotifyText(notifyPlainText(item.bestText), NOTIFY_TITLE_MAX) || undefined : undefined;
           }
         }
-        summary.chat = { totalUnread, latest: latestChat };
+        summary.chat = buildSummaryChat(eligibleChannels, {
+          showPreview: settings.showPreview,
+          ...(messageLog.isCorrupt() ? {} : { serverSeq: messageLog.currentSeq() }),
+        });
         // Web UI Queue Zero receipt (never rendered by Android notifications/widgets).
         if (opts.codexReceipt) {
           const latest = providerRegistry.historyItems(1)[0];
@@ -2445,34 +2696,53 @@ export function createApp(opts: AppOptions = {}): App {
   const logSource = (providerId: string, runMode: RunMode): string => (providerId === "inbox" ? "inbox" : demoMode ? "demo" : runMode);
 
   async function fetch(req: Request, server?: ServerHandle): Promise<Response> {
-    // /api/inbox/* and /mcp are for programmatic agents: Bearer inbox token instead of the browser CSRF token.
+    // /api/inbox/* and /mcp are for programmatic agents: per-agent or legacy Bearer token.
+    // Browser admin routes (/api/notify/settings, /api/agent-tokens*) enforce guardBrowserAdminRequest on every method.
     const reqPath = safePathname(req.url);
-    const denied = isInboxPath(reqPath) || isMcpPath(reqPath) ? guardInbox(req) : guardRequest(req, allowed, token);
-    if (denied) {
-      log(`[guard] ${req.method} ${safePathname(req.url)} -> ${denied.status} ${denied.code}: ${denied.error}`);
-      return fail(denied.status, denied.code, denied.error);
+    let principal: InboxPrincipal | null = null;
+    if (isInboxPath(reqPath) || isMcpPath(reqPath)) {
+      const auth = guardInbox(req);
+      if (!auth.ok) {
+        log(`[guard] ${req.method} ${safePathname(req.url)} -> ${auth.failure.status} ${auth.failure.code}: ${auth.failure.error}`);
+        return fail(auth.failure.status, auth.failure.code, auth.failure.error);
+      }
+      principal = auth.principal;
+    } else if (isBrowserAdminPath(reqPath)) {
+      const denied = guardBrowserAdminRequest(req, allowed, token);
+      if (denied) {
+        log(`[guard] ${req.method} ${safePathname(req.url)} -> ${denied.status} ${denied.code}: ${denied.error}`);
+        return fail(denied.status, denied.code, denied.error);
+      }
+    } else {
+      const denied = guardRequest(req, allowed, token);
+      if (denied) {
+        log(`[guard] ${req.method} ${safePathname(req.url)} -> ${denied.status} ${denied.code}: ${denied.error}`);
+        return fail(denied.status, denied.code, denied.error);
+      }
     }
     try {
-      return await gzipJson(req, reqPath, await route(req, server));
+      return await gzipJson(req, reqPath, await route(req, server, principal));
     } catch (e) {
-      if (e instanceof DispatchError || e instanceof LexiconError) {
+      if (e instanceof DispatchError || e instanceof LexiconError || e instanceof AgentTokenError) {
         log(`[dispatch] ${req.method} ${safePathname(req.url)} -> ${e.status} ${e.code}: ${e.message}`);
-        return fail(e.status, e.code, e.message);
+        return withPrincipalHeaders(fail(e.status, e.code, e.message), principal);
       }
       log(`[error] ${(e as Error).stack ?? e}`);
       return fail(500, "internal", "internal error");
     }
   }
 
-  function guardInbox(req: Request) {
+  function guardInbox(req: Request): InboxGuardResult {
     if (!inbox) {
-      if (!isAllowedHost(req.headers.get("host"), allowed)) return { status: 403, code: "bad_host", error: "Host is not allowed" };
-      return { status: 403, code: "inbox_disabled", error: "the inbox is not enabled on this server" };
+      if (!isAllowedHost(req.headers.get("host"), allowed)) {
+        return { ok: false, failure: { status: 403, code: "bad_host", error: "Host is not allowed" } };
+      }
+      return { ok: false, failure: { status: 403, code: "inbox_disabled", error: "the inbox is not enabled on this server" } };
     }
-    return guardInboxRequest(req, allowed, inboxToken);
+    return authenticateInboxRequest(req, allowed, { inboxToken, agentTokens });
   }
 
-  return { fetch, token, adapter, questionGate, registry, selfTest, demoMode, sandboxLog, lexicon, lexiconSync, sandboxLexicon, avatars, providers, inbox, providerRegistry, events, webPush, history, railPrefs, demoShare, chatUnread, inboxChats, agentActivity, notifyHub, notifySettings, metrics, invalidateChatCache };
+  return { fetch, token, adapter, questionGate, registry, selfTest, demoMode, sandboxLog, lexicon, lexiconSync, sandboxLexicon, avatars, providers, inbox, providerRegistry, events, webPush, history, railPrefs, demoShare, chatUnread, inboxChats, agentActivity, agentTokens, notifyHub, notifySettings, metrics, invalidateChatCache };
 }
 
 export function startServer(opts: AppOptions & { host?: string; port?: number } = {}) {
@@ -2498,6 +2768,7 @@ export function startServer(opts: AppOptions & { host?: string; port?: number } 
       app.chatUnread.dispose();
       app.inboxChats?.dispose();
       app.agentActivity.dispose();
+      app.agentTokens.dispose();
       await stopServer(force);
     };
     Object.defineProperty(server, Symbol.dispose, {
@@ -2510,11 +2781,12 @@ export function startServer(opts: AppOptions & { host?: string; port?: number } 
         app.chatUnread.dispose();
         app.inboxChats?.dispose();
         app.agentActivity.dispose();
+        app.agentTokens.dispose();
         disposeServer();
       },
     });
   }
-  if (app.webPush || app.notifyHub || app.lexiconSync.getStatus().enabled || app.agentActivity.path !== null) {
+  if (app.webPush || app.notifyHub || app.lexiconSync.getStatus().enabled || app.agentActivity.path !== null || app.agentTokens.path !== null) {
     // Bun exposes stop() and Symbol.dispose, with no close event.
     const stop = server.stop.bind(server);
     const dispose = server[Symbol.dispose].bind(server);

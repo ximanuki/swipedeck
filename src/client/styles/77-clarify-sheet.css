@@ -165,7 +165,7 @@ body[data-user-motion="off"] #clarifySheet .reason-dot { transition: none; }
 
 /* Square machines: the same shape as their settings sheet. */
 html:is([data-design="eight"], [data-design="terminal"]) #clarifySheet {
-  border-radius: var(--panel-cap) var(--panel-cap) 0 0; corner-shape: var(--corner-curve, round);
+  border-radius: 0; corner-shape: round;
 }
 html:is([data-design="eight"], [data-design="terminal"]) #clarifySheet :is(
   .reason, .reason-dot, .chip, .cl-way, .cl-count, .cl-panel, .cl-preview, .btn, .voice-btn, .dr-target, .tp-lock, .target-stale, textarea, input

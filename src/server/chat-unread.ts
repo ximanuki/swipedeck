@@ -12,6 +12,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import {
+  arrivedAt,
   CHAT_READ_STATE_MAX_BYTES,
   CHAT_READ_STATE_MAX_ENTRIES,
   CHAT_READ_STATE_VERSION,
@@ -21,6 +22,7 @@ import {
   isValidChannelKey,
   latestMessageAt,
   type ChatReadResponse,
+  type ChatReadState,
   type ChatUnreadRow,
   type ChatUnreadSummary,
 } from "../shared/chat-unread";
@@ -123,7 +125,7 @@ const previewOf = (route: Destination) =>
   createHash("sha256").update(`${route.recent?.at ?? ""}\u0000${route.recent?.said ?? ""}`).digest("hex").slice(0, 32);
 const MAX_FUTURE_READ_AT_SKEW_MS = 86_400_000;
 
-function parseReadState(raw: string): Record<string, number> | null {
+function parseReadState(raw: string): { readAt: Record<string, number>; readSeq: Record<string, number> } | null {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -137,13 +139,24 @@ function parseReadState(raw: string): Record<string, number> | null {
   if (!map || typeof map !== "object" || Array.isArray(map)) return null;
   const entries = Object.entries(map as Record<string, unknown>);
   if (entries.length > CHAT_READ_STATE_MAX_ENTRIES * 2) return null;
-  const clean: Record<string, number> = {};
+  const cleanAt: Record<string, number> = {};
   for (const [key, val] of entries) {
     if (!isValidChannelKey(key)) return null;
     if (typeof val !== "number" || !Number.isFinite(val) || val < 0) return null;
-    clean[key] = Math.floor(val);
+    cleanAt[key] = Math.floor(val);
   }
-  return pruneReadMap(clean);
+  const cleanSeq: Record<string, number> = {};
+  if (obj.readSeq !== undefined) {
+    if (!obj.readSeq || typeof obj.readSeq !== "object" || Array.isArray(obj.readSeq)) return null;
+    const seqEntries = Object.entries(obj.readSeq as Record<string, unknown>);
+    if (seqEntries.length > CHAT_READ_STATE_MAX_ENTRIES * 2) return null;
+    for (const [key, val] of seqEntries) {
+      if (!isValidChannelKey(key)) return null;
+      if (typeof val !== "number" || !Number.isSafeInteger(val) || val < 0) return null;
+      cleanSeq[key] = val;
+    }
+  }
+  return pruneReadMaps(cleanAt, cleanSeq);
 }
 
 function pruneReadMap(map: Record<string, number>): Record<string, number> {
@@ -155,9 +168,22 @@ function pruneReadMap(map: Record<string, number>): Record<string, number> {
   return next;
 }
 
+function pruneReadMaps(
+  readAt: Record<string, number>,
+  readSeq: Record<string, number>,
+): { readAt: Record<string, number>; readSeq: Record<string, number> } {
+  const prunedAt = pruneReadMap(readAt);
+  const prunedSeq: Record<string, number> = {};
+  for (const k of Object.keys(prunedAt)) {
+    if (readSeq[k] !== undefined) prunedSeq[k] = readSeq[k]!;
+  }
+  return { readAt: prunedAt, readSeq: prunedSeq };
+}
+
 export class ChatReadStore {
   readonly path: string | null;
   private readAt: Record<string, number> = {};
+  private readSeq: Record<string, number> = {};
   private writeBlocked = false;
 
   constructor(path: string | null, private readonly log: (msg: string) => void = () => {}) {
@@ -181,7 +207,8 @@ export class ChatReadStore {
         this.log("[chat-unread] corrupt read state ignored; starting clean");
         return;
       }
-      this.readAt = parsed;
+      this.readAt = parsed.readAt;
+      this.readSeq = parsed.readSeq;
     } catch {
       this.writeBlocked = true;
       this.log("[chat-unread] read state path unavailable; keeping state in memory");
@@ -192,26 +219,67 @@ export class ChatReadStore {
     return this.readAt[channelKey] ?? 0;
   }
 
+  getSeq(channelKey: string): number | undefined {
+    return this.readSeq[channelKey];
+  }
+
   snapshot(): Readonly<Record<string, number>> {
     return { ...this.readAt };
   }
 
-  markRead(channelKey: string, at: number): { changed: boolean; readAt: number } {
-    if (!isValidChannelKey(channelKey)) throw new DispatchError("bad_channel", "invalid channelKey", 400);
-    const normalized = Math.max(0, Math.floor(at));
-    const prev = this.readAt[channelKey];
-    const next = prev !== undefined ? Math.max(prev, normalized) : normalized;
-    if (prev !== undefined && prev === next) return { changed: false, readAt: prev };
-    const updated = pruneReadMap({ ...this.readAt, [channelKey]: next });
-    if (this.path && !this.writeBlocked) {
-      try {
-        writeFileAtomic(this.path, JSON.stringify({ v: CHAT_READ_STATE_VERSION, readAt: updated }) + "\n");
-      } catch {
-        this.log("[chat-unread] failed to persist read state; keeping state in memory");
+  seqSnapshot(): Readonly<Record<string, number>> {
+    return { ...this.readSeq };
+  }
+
+  private persist(readAt: Record<string, number>, readSeq: Record<string, number>): void {
+    if (!this.path || this.writeBlocked) return;
+    const payload: ChatReadState = Object.keys(readSeq).length > 0
+      ? { v: CHAT_READ_STATE_VERSION, readAt, readSeq }
+      : { v: CHAT_READ_STATE_VERSION, readAt };
+    try {
+      writeFileAtomic(this.path, JSON.stringify(payload) + "\n");
+    } catch {
+      this.log("[chat-unread] failed to persist read state; keeping state in memory");
+    }
+  }
+
+  /**
+   * Shrinks any persisted `readSeq` higher than a healthy ledger's `currentSeq` (e.g. after ledger
+   * deletion or v0.6.1 rotation) so new replies starting from `currentSeq + 1` are never silenced.
+   */
+  reconcileSeq(currentSeq: number): boolean {
+    const ceiling = Math.max(0, Math.floor(currentSeq));
+    let changed = false;
+    const nextSeq: Record<string, number> = { ...this.readSeq };
+    for (const [key, val] of Object.entries(nextSeq)) {
+      if (val > ceiling) {
+        nextSeq[key] = ceiling;
+        changed = true;
       }
     }
-    this.readAt = updated;
-    return { changed: true, readAt: next };
+    if (!changed) return false;
+    this.persist(this.readAt, nextSeq);
+    this.readSeq = nextSeq;
+    return true;
+  }
+
+  markRead(channelKey: string, at: number, seq?: number): { changed: boolean; readAt: number } {
+    if (!isValidChannelKey(channelKey)) throw new DispatchError("bad_channel", "invalid channelKey", 400);
+    const normalizedAt = Math.max(0, Math.floor(at));
+    const prevAt = this.readAt[channelKey];
+    const nextAt = prevAt !== undefined ? Math.max(prevAt, normalizedAt) : normalizedAt;
+    const prevSeq = this.readSeq[channelKey];
+    const hasSeq = typeof seq === "number" && Number.isSafeInteger(seq) && seq >= 0;
+    const nextSeq = hasSeq ? (prevSeq !== undefined ? Math.max(prevSeq, seq) : seq) : prevSeq;
+    const atChanged = prevAt === undefined || prevAt !== nextAt;
+    const seqChanged = hasSeq && (prevSeq === undefined || prevSeq !== nextSeq);
+    if (!atChanged && !seqChanged) return { changed: false, readAt: nextAt };
+    const nextSeqMap = nextSeq !== undefined ? { ...this.readSeq, [channelKey]: nextSeq } : { ...this.readSeq };
+    const updated = pruneReadMaps({ ...this.readAt, [channelKey]: nextAt }, nextSeqMap);
+    this.persist(updated.readAt, updated.readSeq);
+    this.readAt = updated.readAt;
+    this.readSeq = updated.readSeq;
+    return { changed: true, readAt: nextAt };
   }
 }
 
@@ -375,6 +443,9 @@ export class ChatUnreadService {
     this.setTimer = w.setTimer ?? defaultSetTimer;
     this.clearTimer = w.clearTimer ?? defaultClearTimer;
     this.looks = opts.watchLooks ?? new WatchLookStore(null);
+    if (!this.log.isCorrupt()) {
+      this.readStore.reconcileSeq(this.log.currentSeq());
+    }
   }
 
   /**
@@ -638,16 +709,22 @@ export class ChatUnreadService {
     this.shownSaid.delete(key);
     const only = rows.length === 1 ? rows[0]! : null;
     const seen = !!shown && route.recent?.at === shown.at && saidPreviews(only?.wireText ?? only?.text ?? "", shown.said);
-    if (only && seen && !wasUnread) this.readStore.markRead(key, only.at);
+    if (only && seen && !wasUnread) {
+      const targetSeq = this.log.isCorrupt() ? undefined : (only.seq ?? this.log.currentSeq());
+      this.readStore.markRead(key, only.at, targetSeq);
+    }
   }
 
   summary(): ChatUnreadSummary {
     const rows = this.log.all();
-    const summary = computeChatUnread(rows, this.readStore.snapshot());
+    const summary = computeChatUnread(rows, this.readStore.snapshot(), this.readStore.seqSnapshot());
+    if (!this.log.isCorrupt()) {
+      summary.serverSeq = this.log.currentSeq();
+    }
     for (const row of rows) {
       const entry = summary.byChannel[row.channel];
       if (!entry || row.role !== "agent" || row.at !== entry.latestAt) continue;
-      // Lock-screen text (#411): code and images become placeholders, invisible characters go.
+      // Lock-screen text: code and images become placeholders, invisible characters go.
       const excerpt = clipNotifyText(notifyPlainText(row.text));
       if (excerpt) entry.excerpt = excerpt;
       else delete entry.excerpt;
@@ -657,7 +734,7 @@ export class ChatUnreadService {
 
   /** Change detector: counts and times only, so the excerpt formatting is skipped. */
   signature(): string {
-    return chatUnreadSignature(computeChatUnread(this.log.all(), this.readStore.snapshot()));
+    return chatUnreadSignature(computeChatUnread(this.log.all(), this.readStore.snapshot(), this.readStore.seqSnapshot()));
   }
 
   /**
@@ -748,7 +825,10 @@ export class ChatUnreadService {
     }
     const channelKey = body.channelKey;
     const nowTs = this.now();
+    const channelRows = this.log.forChannel(channelKey);
+    const channelLatestAt = latestMessageAt(channelRows);
     let targetAt: number;
+    let targetSeq: number | undefined;
     if (body.readAt !== undefined) {
       if (
         typeof body.readAt !== "number" ||
@@ -759,11 +839,31 @@ export class ChatUnreadService {
         throw new DispatchError("bad_read_at", "invalid readAt timestamp", 400);
       }
       targetAt = Math.floor(body.readAt);
+      if (!this.log.isCorrupt()) {
+        if (targetAt >= channelLatestAt) {
+          targetSeq = this.log.currentSeq();
+        } else {
+          // Explicit past watermark: cover only agent rows at or before targetAt so concurrently
+          // arrived newer replies stay unread (and leave readSeq unset if an unread legacy row remains).
+          let hasUnreadLegacy = false;
+          let maxSeq = 0;
+          for (const r of channelRows) {
+            if (r.role !== "agent") continue;
+            if (arrivedAt(r) <= targetAt) {
+              if (typeof r.seq === "number" && r.seq > maxSeq) maxSeq = r.seq;
+            } else if (typeof r.seq !== "number" || r.seq < 1) {
+              hasUnreadLegacy = true;
+            }
+          }
+          if (!hasUnreadLegacy) targetSeq = maxSeq;
+        }
+      }
     } else {
-      targetAt = Math.max(nowTs, latestMessageAt(this.log.forChannel(channelKey)));
+      targetAt = Math.max(nowTs, channelLatestAt);
+      if (!this.log.isCorrupt()) targetSeq = this.log.currentSeq();
     }
     const beforeSig = chatUnreadSignature(this.summary());
-    const saved = this.readStore.markRead(channelKey, targetAt);
+    const saved = this.readStore.markRead(channelKey, targetAt, targetSeq);
     const unread = this.summary();
     if (saved.changed || chatUnreadSignature(unread) !== beforeSig) {
       this.onChanged?.("read");
@@ -776,7 +876,8 @@ export class ChatUnreadService {
     if (!isValidChannelKey(channelKey)) return false;
     if (!isChannelUnread(this.summary(), channelKey)) return false;
     const targetAt = Math.max(this.now(), latestMessageAt(messages), latestMessageAt(this.log.forChannel(channelKey)));
-    const saved = this.readStore.markRead(channelKey, targetAt);
+    const targetSeq = this.log.isCorrupt() ? undefined : this.log.currentSeq();
+    const saved = this.readStore.markRead(channelKey, targetAt, targetSeq);
     if (saved.changed) this.onChanged?.("read");
     return saved.changed;
   }

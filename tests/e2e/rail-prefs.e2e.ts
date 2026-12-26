@@ -35,7 +35,7 @@ function findChrome(): string {
     Bun.which("chrome"),
   ];
   const found = candidates.find((c) => c && existsSync(c));
-  if (!found) throw new Error("Chrome/Chromium executable not found; set SWIPEDECK_CHROME.");
+  if (!found) throw new Error("Chrome/Chromium not found. After the script or 'bun run test:e2e --', pass --SWIPEDECK_CHROME=/path/to/chrome");
   return found;
 }
 
@@ -637,7 +637,9 @@ try {
 
   await page.locator('[data-testid="rail-pref-edit-BotA"]').tap();
   await page.waitForSelector('[data-testid="rail-pref-editor-BotA"]');
-  await page.locator('[data-testid="rail-pref-avatar-input-BotA"]').setInputFiles(customAvatarFileA);
+  // By the button, as a person does it: the field itself is out of sight and out of the Tab order.
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.locator('[data-testid="rail-pref-avatar-pick-BotA"]').tap()]);
+  await chooser.setFiles(customAvatarFileA);
   await page.waitForFunction(
     () => document.querySelector<HTMLImageElement>('[data-testid="rail-pref-avatar-preview-BotA"]')?.dataset.kind === "custom",
   );

@@ -152,13 +152,15 @@ function withoutChannel(summary: ChatUnreadSummary, channelKey: string): ChatUnr
       };
     }
   }
+  const latestSeqByChannel = summary.latestSeqByChannel && { ...summary.latestSeqByChannel };
+  if (latestSeqByChannel) delete latestSeqByChannel[channelKey];
   return {
-    ok: true,
+    ...summary,
     totalUnread,
     byAgent,
     byChannel,
     latest,
-    ...(summary.lastAtByAgent ? { lastAtByAgent: summary.lastAtByAgent } : {}),
+    ...(latestSeqByChannel ? { latestSeqByChannel } : {}),
   };
 }
 

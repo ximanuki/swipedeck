@@ -1,10 +1,13 @@
 // Unified lightweight summary builder for `GET /api/summary`.
 // Consumed by the Android app (notifications / widget) and the Web UI live monitor.
 
+import { clipNotifyText, NOTIFY_TITLE_MAX } from "../shared/notify";
 import type {
   Card,
   SummaryActiveWork,
   SummaryCardSource,
+  SummaryChat,
+  SummaryChatItem,
   SummaryPending,
   SummaryPendingCard,
   SummaryResponse,
@@ -21,6 +24,12 @@ export const SUMMARY_URGENT_WINDOW_MS = 60_000;
  * this response and drop a longer one, notifications with it; half is left for everything else.
  */
 export const SUMMARY_PENDING_MAX_BYTES = 64 * 1024;
+/**
+ * Bounds on `GET /api/summary` `chat.channels`. Keeping `chat.channels` within 32 items and 16 KiB
+ * preserves `pending`'s 64 KiB budget and leaves >= 48 KiB headroom inside Android's 128 KiB limit.
+ */
+export const SUMMARY_CHAT_CHANNELS_MAX = 32;
+export const SUMMARY_CHAT_MAX_BYTES = 16 * 1024;
 
 /** Synthetic active-work entries returned in demo mode using existing demo bots. */
 export const DEMO_ACTIVE_WORK: readonly SummaryActiveWork[] = [
@@ -215,7 +224,7 @@ export function toSummaryTopCard(
     id: card.id,
     source: cardSummarySource(card, opts.demo),
     bot: card.botName,
-    title: showPreview ? clipSummaryAsk(card.title, 200) : "",
+    title: showPreview ? clipNotifyText(notifyPlainText(card.title), NOTIFY_TITLE_MAX) : "",
     ask: showPreview ? clipSummaryAsk(askText, SUMMARY_ASK_MAX) : "",
     irreversible: card.risk?.irreversible === true,
     expiresAt,
@@ -253,6 +262,108 @@ export function buildSummaryPending(cards: readonly Card[], opts: { complete?: b
     }
   }
   return { cards: kept.map((k) => k.entry).reverse(), complete };
+}
+
+export interface SummaryChatCandidate {
+  agent: string;
+  channelKey: string;
+  at: number;
+  seq?: number;
+  unreadCount: number;
+  channelLabel?: string;
+  text?: string;
+}
+
+/**
+ * Builds the `GET /api/summary` `chat` block within `maxChannels` and `maxBytes`.
+ * Keeps skeletons (`agent`, `channelKey`, `at`, `seq`) for up to `maxChannels` newest channels first,
+ * then adds `channelLabel` before `text` when `showPreview` is on so tight payloads shed `text`
+ * first, then `channelLabel`, before dropping channels.
+ */
+export function buildSummaryChat(
+  candidates: readonly SummaryChatCandidate[],
+  opts: { showPreview?: boolean; serverSeq?: number; maxChannels?: number; maxBytes?: number } = {},
+): SummaryChat {
+  if (candidates.length === 0) {
+    return {
+      totalUnread: 0,
+      latest: null,
+      ...(opts.serverSeq !== undefined ? { serverSeq: opts.serverSeq } : {}),
+    };
+  }
+  const maxChannels = opts.maxChannels ?? SUMMARY_CHAT_CHANNELS_MAX;
+  const maxBytes = opts.maxBytes ?? SUMMARY_CHAT_MAX_BYTES;
+  const byteLen = (v: unknown) => Buffer.byteLength(JSON.stringify(v), "utf8");
+  let totalUnread = 0;
+  for (const c of candidates) totalUnread += c.unreadCount;
+
+  const kept: { cand: SummaryChatCandidate; entry: SummaryChatItem }[] = [];
+  let room = maxBytes - 2; // '[' + ']'
+  for (const cand of candidates) {
+    if (kept.length >= maxChannels) break;
+    const entry: SummaryChatItem = {
+      agent: cand.agent,
+      channelKey: cand.channelKey,
+      at: cand.at,
+      ...(cand.seq !== undefined ? { seq: cand.seq } : {}),
+    };
+    const size = byteLen(entry) + (kept.length > 0 ? 1 : 0);
+    if (kept.length > 0 && room - size < 0) break;
+    room -= size;
+    kept.push({ cand, entry });
+  }
+
+  if (opts.showPreview !== false) {
+    let allLabelsFit = true;
+    for (const { cand, entry } of kept) {
+      if (!cand.channelLabel) continue;
+      const before = byteLen(entry);
+      entry.channelLabel = cand.channelLabel;
+      const delta = byteLen(entry) - before;
+      if (delta > room) {
+        delete entry.channelLabel;
+        allLabelsFit = false;
+        break;
+      }
+      room -= delta;
+    }
+    if (allLabelsFit) {
+      for (const { cand, entry } of kept) {
+        if (!cand.text) continue;
+        const before = byteLen(entry);
+        entry.text = cand.text;
+        const delta = byteLen(entry) - before;
+        if (delta > room) {
+          delete entry.text;
+          break;
+        }
+        room -= delta;
+      }
+    }
+  }
+
+  const channels = kept.map((k) => k.entry);
+  const complete = channels.length === candidates.length;
+  let overflowLatestAt: number | undefined;
+  let overflowLatestSeq: number | undefined;
+  if (!complete) {
+    overflowLatestSeq = candidates[channels.length]!.seq;
+    let maxAt = 0;
+    for (let i = channels.length; i < candidates.length; i++) {
+      if (candidates[i]!.at > maxAt) maxAt = candidates[i]!.at;
+    }
+    overflowLatestAt = maxAt > 0 ? maxAt : candidates[channels.length]!.at;
+  }
+  return {
+    totalUnread,
+    totalChannels: candidates.length,
+    latest: channels[0]!,
+    channels,
+    complete,
+    ...(opts.serverSeq !== undefined ? { serverSeq: opts.serverSeq } : {}),
+    ...(overflowLatestAt !== undefined ? { overflowLatestAt } : {}),
+    ...(overflowLatestSeq !== undefined ? { overflowLatestSeq } : {}),
+  };
 }
 
 export interface BuildSummaryOptions {

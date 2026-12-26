@@ -730,6 +730,7 @@ export function bindSheetPull(): void {
   // Native dialogs share this gesture only when dismissal cannot discard edits (#themeEditor stays excluded).
   bindDialog($("queueDialog") as HTMLDialogElement, $("navigator").querySelectorAll(".nav-heading"), $("queueClose"));
   bindDialog($("pendingDialog") as HTMLDialogElement, $("pendingDialog").querySelectorAll(".nav-heading"), $("pendingClose"));
+  bindDialog($("recoveryDialog") as HTMLDialogElement, $("recoveryDialog").querySelectorAll(".nav-heading"), $("recoveryClose"));
   bindDialog($("guideDialog") as HTMLDialogElement, $("guideDialog").querySelectorAll("header"), $("guideClose"));
   bindDialog($("designMenu") as HTMLDialogElement, $("designMenu").querySelectorAll("header"), $("designMenu").querySelector("button")!);
 }

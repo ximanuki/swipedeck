@@ -24,7 +24,7 @@ With **Standard** selected, pick **Custom** in Settings to paint the deck with e
 - **Copy from preset & 1-tap reset:** start from any of the six schemes or restore defaults in one tap.
 - **No flash on reload:** persisted and painted before first render by `public/skin-init.js`. Shareable via strict URL parameters (`?scheme=custom&mode=dark&canvas=000000&card=121216&text=F5F5F7&accent=FF8A00&guard=0`); malformed values are ignored.
 
-Color scheme, light/dark tone, **JA / EN language**, text density, sound/haptics, arrival notifications, live connection status, test card dispatch, answer history, and the owner lexicon all live in the real-time **Settings Sheet** and switch instantly without a reload. The app mark is the monochrome **C1 Stacked Aperture**.
+Color scheme, light/dark tone, **JA / EN language**, text density, sound/haptics, arrival notifications, live connection status, test card dispatch, answer history, and the owner lexicon all live in the real-time **Settings Sheet** and switch instantly without a reload. The app mark is the left-facing **Kid Duckie 01** pixel-art duckie (18 px Light/Dark header mark, OS/app dark-synced PNG + `.ico` favicons, and opaque `#F4F1EA` warm-paper home screen icons).
 
 ---
 
@@ -107,6 +107,7 @@ All persistent SWIPEDECK state lives in `~/.swipedeck/` (override with `SWIPEDEC
 | `~/.swipedeck/config.env` | regular (`≤ 64 KiB`) | Optional `SWIPEDECK_*` defaults read by `start`, `mcp`, `doctor`, and `token` (shell env vars always win). |
 | `~/.swipedeck/inbox-token` | `0600` | 256-bit Bearer token minted on first start for `/api/inbox/*` and `/mcp`. |
 | `~/.swipedeck/inbox.json` | `0600` | Pending and settled inbox asks (atomic temp file + rename). |
+| `~/.swipedeck/agent-tokens.json` | `0600` | Per-agent access tokens: SHA-256 hashes, display prefixes, scopes, expiry, and the shared-token switch. Never plaintext. |
 | `~/.swipedeck/metrics-events.jsonl` | `0600` | Zero-secret telemetry event log (`card_created`, `card_settled`, `delivery_dispatched`, `inbox_poll`; counts/enums/sizes only, size-rotated at 1 MiB). |
 | `~/.swipedeck/history.json` | `0600` | Bounded (500 newest) answer history for Orca answers across restarts. |
 | `~/.swipedeck/history-media/` | `0700` dir, `0600` files | Copies of the media of the newest answered questions (union of newest 10 overall and newest 3 per bot by default), stored as random `<32 hex><ext>` names with an `index.json`; older copies are deleted automatically. |
@@ -125,11 +126,20 @@ bun run dev        # Build client bundle + watch server
 bun run build      # Concat src/client/styles/*.css, generate icons, compute content hash, bundle JS, render index.html & sw.js
 bun run typecheck  # Strict TypeScript check (tsc --noEmit)
 bun test           # Run unit test suite (bunfig.toml sets root = "tests/unit"; same as `bun run test`, requires Poppler for PDF tests)
-bun run test:e2e   # Run all browser suites against isolated loopback fixtures
+bun run test:e2e   # Run the main browser suites against isolated loopback fixtures
 bun run mcp        # Start the stdio MCP server
 ```
 
-> E2E tests launch your locally installed Chrome/Chromium via `playwright-core` (set `SWIPEDECK_CHROME` to override) against ephemeral `127.0.0.1:0` servers. Live Orca tests run exclusively against `tests/fixtures/fake-orca.ts`. Unit tests preload `tests/setup.ts` (via `bunfig.toml`) so they never read or write your `~/.swipedeck` store or token.
+E2E and unit tests use a temporary home and data directory. They ignore inherited `SWIPEDECK_*`, `ORCA_*` and `CODEX_*` settings, including server URLs and test filters. Browser tests use local Chrome/Chromium via `playwright-core`, ephemeral loopback servers or intercepted requests, and synthetic agents. Unit tests preload `tests/setup.ts` via `bunfig.toml`.
+
+If Chrome or Chromium is outside the usual locations and PATH, pass its path explicitly. The runner forwards options to every suite, including child suites, and stops at the first failure.
+
+```sh
+bun tests/e2e/mobile.e2e.ts --SWIPEDECK_CHROME=/path/to/chrome
+bun run test:e2e -- --SWIPEDECK_CHROME=/path/to/chrome
+```
+
+Use the same `--NAME=value` form for capture options such as `--SWIPEDECK_SHOTS=0` or the mobile element-bounds adapter `--SWIPEDECK_ELEMENTS_ADAPTER=/path/to/adapter.ts`. Application settings such as `SWIPEDECK_URL` cannot override the test server.
 
 ---
 
@@ -171,19 +181,27 @@ curl -sS -X POST http://127.0.0.1:4177/api/inbox/asks \
 curl -sS "http://127.0.0.1:4177/api/inbox/asks/<askId>/wait?timeoutMs=60000" -H "Authorization: Bearer $TOKEN"
 ```
 
+**Auth column.** `Bearer`: the shared token or a per-agent token (`sd_ag_…`). A per-agent token needs the scope named in the row (`403 insufficient_scope` otherwise) and reaches only its own agent's data; the shared token names its agent itself and reaches all of it. `Browser guard`: allowlisted Host, and an allowlisted Origin if one is sent. `Browser CSRF`: the same plus a same-origin request and `X-SwipeDeck-Token`. `Browser admin`: `Browser CSRF` on every method including `GET`, and any request with an `Authorization` header is refused with `403 forbidden_auth`. With the inbox off (demo mode, LIVE off, or no inbox provider) `/mcp` and every `/api/inbox/*` route answer `403 inbox_disabled`.
+
 | Endpoint | Auth | Returns |
 |---|---|---|
-| `POST /mcp` | Bearer + Host/Origin | Streamable HTTP MCP (JSON-RPC 2.0 single/batch → `200`, notifications → `202`); `GET /mcp` → `405`, `DELETE /mcp` → `200`. |
-| `POST /api/inbox/asks` | Bearer | `201 { ok, id, cardId, itemNumber, ask, warnings }` (supports structured `options[]`, `multi: true` (top level or per question; 2+ options), `code[]`, `expiresAt` / `timeoutSeconds`, `onTimeout` (`stop` \| `recommended` \| `renotify` \| `cancel`; see [Deadline defaults](#deadline-defaults-ontimeout)), `cancelOnTimeout`, and optional per-agent `idempotencyKey` deduplication across non-cancelled active & retained settled asks returning `200` with `deduplicated: true` — never `409`; a different question under the same key gets a `warnings` entry and the existing ask) |
-| `GET /api/inbox/asks?status=pending\|answered\|cancelled\|all&session=&agent=&limit=&view=&fields=` | Bearer | `{ ok, asks }` newest-first (default `status=pending`; `answered` includes `answered`/`clarify`/`comment` and a recommended default applied at the deadline; `cancelled` = withdrawn by the agent or at the deadline; `session`/`agent` case-insensitive substring filters; integer `limit` clamped to `1..100`; optional `view=minimal\|standard\|full` and comma-separated `fields=...` project responses, with `view=minimal` compressing payloads by ~90% while omitted args stay 100% legacy) |
-| `GET /api/inbox/asks/:id?view=&fields=` | Bearer | `{ ok, status, ask }` / `404` (supports optional `view=minimal\|standard\|full` and `fields=id,status,answers,note,handling,answeredAt`; marks settled asks with `readBackAt` when resolution/answer data is exposed) |
-| `GET /api/inbox/asks/:id/wait?timeoutMs=&view=&fields=` | Bearer | `{ ok, status, ask }` as soon as it resolves (default 60 s, max 120 s per call; supports optional `view` / `fields`) |
-| `GET /api/inbox/metrics?window=7d\|all&agent=` | Bearer | Zero-secret telemetry summary (counts, `settledByKind`, `settledByHandling`, `deliveryByMode`, polling `missRate`, `recordOnly.readBackRate`, `payloadBytes`, `byAgent`) |
-| `DELETE /api/inbox/asks/:id` | Bearer | Withdraws an unanswered card (`status: "cancelled"`) / `404`. `?reason=expired` records it as an expiry (`reason: "expired"`, `appliedDefault: { action: "cancel", requested: "cancel" }`); any other `reason` is `400` |
-| `GET /api/inbox/attachments/:id` | Bearer | Download an owner-uploaded comment/answer attachment (`Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`; `Content-Disposition: attachment` for text, SVG, Office, video, audio, and design files). |
-| `GET /api/inbox/lexicon` | Bearer | Read owner lexicon (`{ ok, persistent, path, unknown, known, entries }`) |
-| `POST /api/inbox/lexicon` | Bearer | Add one explicitly requested unknown word with `{ word, note, source? }` (`201`). An existing word returns `409` with its current state. |
-| `PATCH /api/inbox/lexicon` | Bearer | Safe pending-only lexicon writeback (`{ word, note }` or `{ notes }` ≤ 50): fills `（言い直し待ち）` notes only without overwriting existing notes or adding words |
+| `POST /mcp` | Bearer + Host/Origin | Streamable HTTP MCP (JSON-RPC 2.0 single/batch → `200`, notifications → `202`); `GET /mcp` → `405`, `DELETE /mcp` → `200`. Tools run with the caller's own token, so the scopes and limits of the rows below apply. |
+| `GET /api/inbox/health` | Bearer (`health`) | `{ ok, version, inboxPending, serverTime, activeThresholdMs, webhooks, agents }`. A per-agent token gets only its own entry in `agents`, its own `inboxPending`, and `authenticatedAgent` |
+| `POST /api/inbox/chat` | Bearer (`chat`) | `{ action: "poll" \| "reply", … }`: receive owner messages and answer them (see [INTEGRATIONS.md](INTEGRATIONS.md) §4.3). With a per-agent token, another `agent`, another agent's `askId`, or an attachment it may not read is `403 agent_mismatch` |
+| `POST /api/inbox/attachment` | Bearer (`chat`) | Upload one file (multipart field `file`) to attach to a chat reply. A file uploaded with a per-agent token belongs to that agent. |
+| `POST /api/inbox/asks` | Bearer (`asks`) | `201 { ok, id, cardId, itemNumber, ask, warnings }` (supports structured `options[]`, `multi: true` (top level or per question; 2+ options), `code[]`, `expiresAt` / `timeoutSeconds`, `onTimeout` (`stop` \| `recommended` \| `renotify` \| `cancel`; see [Deadline defaults](#deadline-defaults-ontimeout)), `cancelOnTimeout`, and optional per-agent `idempotencyKey` deduplication across non-cancelled active & retained settled asks returning `200` with `deduplicated: true` — never `409`; a different question under the same key gets a `warnings` entry and the existing ask). A per-agent token files the card under its own agent; another `agent` is `403 agent_mismatch` |
+| `GET /api/inbox/asks?status=pending\|answered\|cancelled\|all&session=&agent=&limit=&view=&fields=` | Bearer (`asks`) | `{ ok, asks }` newest-first (default `status=pending`; `answered` includes `answered`/`clarify`/`comment` and a recommended default applied at the deadline; `cancelled` = withdrawn by the agent or at the deadline; `session`/`agent` case-insensitive substring filters; integer `limit` clamped to `1..100`; optional `view=minimal\|standard\|full` and comma-separated `fields=...` project responses, with `view=minimal` compressing payloads by ~90% while omitted args stay 100% legacy). A per-agent token always gets only its own agent's cards, with or without `agent`; another `agent` is `403 agent_mismatch` |
+| `GET /api/inbox/asks/:id?view=&fields=` | Bearer (`asks`) | `{ ok, status, ask }` / `404` for an unknown id; with a per-agent token, `403 agent_mismatch` for another agent's card (supports optional `view=minimal\|standard\|full` and `fields=id,status,answers,note,handling,answeredAt`; marks settled asks with `readBackAt` when resolution/answer data is exposed) |
+| `GET /api/inbox/asks/:id/wait?timeoutMs=&view=&fields=` | Bearer (`asks`) | `{ ok, status, ask }` as soon as it resolves (default 60 s, max 120 s per call; supports optional `view` / `fields`). `404` and `403 agent_mismatch` as above, without waiting |
+| `GET /api/inbox/metrics?window=7d\|all&agent=` | Bearer (`health`) | Zero-secret telemetry summary (counts, `settledByKind`, `settledByHandling`, `deliveryByMode`, polling `missRate`, `recordOnly.readBackRate`, `payloadBytes`, `byAgent`). A per-agent token sees only its own events; another `agent` returns `403 agent_mismatch` |
+| `DELETE /api/inbox/asks/:id` | Bearer (`asks`) | Withdraws an unanswered card (`status: "cancelled"`) / `404` for an unknown id; with a per-agent token, `403 agent_mismatch` for another agent's card. `?reason=expired` records it as an expiry (`reason: "expired"`, `appliedDefault: { action: "cancel", requested: "cancel" }`); any other `reason` is `400` |
+| `GET /api/inbox/attachments/:id` | Bearer (`asks` or `chat`) | Download an owner-uploaded comment/answer attachment (`Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`; `Content-Disposition: attachment` for text, SVG, Office, video, audio, and design files). A per-agent token can fetch only files it uploaded or the owner sent to it (`403 agent_mismatch` otherwise, `404` for an unknown id). |
+| `GET /api/inbox/lexicon` | Bearer (`lexicon`) | Read owner lexicon (`{ ok, persistent, path, unknown, known, entries }`). One lexicon shared by all agents |
+| `POST /api/inbox/lexicon` | Bearer (`lexicon`) | Add one explicitly requested unknown word with `{ word, note, source? }` (`201`). An existing word returns `409` with its current state. With a per-agent token, a `source` naming another agent is replaced by the token's own name |
+| `PATCH /api/inbox/lexicon` | Bearer (`lexicon`) | Safe pending-only lexicon writeback (`{ word, note }` or `{ notes }` ≤ 50): fills `（言い直し待ち）` notes only without overwriting existing notes or adding words |
+| `GET /api/inbox/lexicon/sync-status` | Bearer (`lexicon`) | State of the optional lexicon sync (enabled, running, last result, error and conflict counts). Shared by all agents, like the lexicon |
+| `GET /api/inbox/clarify-events?status=&reason=&limit=` | Bearer (`clarify`) | Saved "分からん" records, newest first: `{ enabled, events, total }` (`status=open\|promoted\|dismissed`, `reason=term\|consequence\|context\|visual`, `limit` 1..200, default 50). A per-agent token (the `clarify` scope is off by default) sees only records of its own cards (`events` and `total`); the shared token sees all |
+| `PATCH /api/inbox/clarify-events/:id` | Bearer (`clarify`) | Set `{ status, promotedRecordPath? }` on one record: `{ ok, event }` / `404`. For a per-agent token, a record of another agent is the same `404` as an unknown ID |
 | `GET /api/summary?mode=live\|demo` | Browser guard | Lightweight pending + urgent summary (`topCards` ≤ 5, `pending` = every card worth a notification, `activeWork` ≤ 8, `Cache-Control: no-store`) for Android widgets/notifications & Web live monitor |
 | `GET /api/connect-qr?url=` | Browser guard | Zero-dependency ISO QR SVG for the sanitized server origin only (`{ ok, url, svg, note, reachability, requiresTailscale, fallbackUsed }`). On Mac loopback, auto-resolves via `SWIPEDECK_PUBLIC_URL` → `*.ts.net` / non-loopback `SWIPEDECK_ALLOWED_HOSTS` → loopback; rejects disallowed hosts & credentials with `400 bad_url`. |
 | `GET /api/demo-share/status` | Browser guard | Status of the isolated LAN guest demo share (`{ ok, active, url, svg, expiresAt, remainingSec, lanAvailable, note }`); `403 demo_share_disabled` in `--demo` mode. |
@@ -191,12 +209,18 @@ curl -sS "http://127.0.0.1:4177/api/inbox/asks/<askId>/wait?timeoutMs=60000" -H 
 | `POST /api/demo-share/stop` | Browser CSRF | Immediately stops the isolated LAN guest demo listener (`{ ok: true, active: false }`). |
 | `POST /api/web-push` | Browser CSRF and an allowlisted HTTPS origin (or `http://localhost` / `127.0.0.1` / `[::1]`) | Enable or disable this device's Web Push subscription. Body `{ enabled, key, subscription: { endpoint, keys: { p256dh, auth } }, kinds?, platform? }` (the first release's `{ enabled, key, endpoint }` is still accepted). Enabling requires the current public key from `/api/health`. Returns `{ ok: true, id, stale }` (`id`: this device's opaque id; `stale`: the push service refused the server's credentials, so the device must subscribe again); `404` if disabled, `400` for an endpoint outside Apple / FCM / Mozilla / WNS or over 2 KiB, or invalid keys, `403 push_origin` for a non-HTTPS non-loopback origin (an origin outside the allowlist is refused earlier by the shared guard with `403 bad_origin` / `bad_host`), `409 push_key_changed` after a key change, `409 too_many_devices` beyond 32 devices. |
 | `POST /api/notify/test` | Browser CSRF | `{ id }`: sends one fixed test notification to that enrolled device only (`404 unknown_device`, `404 push_disabled`). |
-| `GET /api/notify/settings` | Browser guard | Read owner notification preferences (`{ ok, settings: { v: 1, showPreview, batchThreshold, batchMaxWaitMin, mutedAgents, updatedAt } }`). Defaults: `showPreview: false`, `batchThreshold: 1`, `batchMaxWaitMin: 30`, `mutedAgents: []`. |
-| `PUT /api/notify/settings` | Browser CSRF | Update owner notification preferences (full or partial patch; persisted atomically to `<dataDir>/notify-settings.json` with mode `0600`, symlink refused, corrupt JSON falls back to defaults). Never reachable with an agent Bearer token. |
+| `GET /api/notify/settings` | Browser admin | Read owner notification preferences (`{ ok, settings: { v: 1, showPreview, batchThreshold, batchMaxWaitMin, mutedAgents, updatedAt } }`). Defaults: `showPreview: false`, `batchThreshold: 1`, `batchMaxWaitMin: 30`, `mutedAgents: []`. Needs `X-SwipeDeck-Token` although it only reads. |
+| `PUT /api/notify/settings` | Browser admin | Update owner notification preferences (full or partial patch; persisted atomically to `<dataDir>/notify-settings.json` with mode `0600`, symlink refused, corrupt JSON falls back to defaults). Never reachable with an agent Bearer token. `403 live_disabled` with LIVE off outside demo mode. |
+| `GET /api/agent-tokens` | Browser admin | Masked per-agent tokens and policy (`{ ok, tokens, policy, legacyConfigured, legacyForcedByEnv, legacyDisabledByEnv, readOnly, corrupt, serverTime }`), never a token or hash. `corrupt: true`: the token store cannot be read, so `tokens` is empty and both kinds of token are refused until the owner runs the recovery command (see [INTEGRATIONS.md](INTEGRATIONS.md) §4.5). All `/api/agent-tokens*` routes return `403 live_disabled` in demo and non-LIVE mode |
+| `POST /api/agent-tokens` | Browser admin | Issue a token: `{ agent, label?, scopes?, expiresInDays? }` → `201 { ok, token, record }`. `token` is the plain text, returned this once. `expiresInDays`: `1`..`3650`, or `null` (default) for no expiry. `429 token_limit` beyond 64 stored tokens (remove revoked ones first) |
+| `POST /api/agent-tokens/:id/rotate` | Browser admin | `{ graceHours?, expiresInDays?, expectedPrefix? }` → `{ ok, token, record }`. `graceHours` (`0`, `1`, `6`, `24`, `72`, `168`; default `24`): how long the replaced token still works, never past its own expiry, and not at all if it has already expired. Only one replaced token is kept: rotating again during a grace period stops the older one at once. `expiresInDays`: as when issuing, counted from now; left out, the expiry stays as it is, and an expired token is `409 token_expired`. `expectedPrefix`: the `tokenPrefix` the caller saw; `409 token_changed` if the token has been replaced since. `409 token_revoked` for a revoked token |
+| `POST /api/agent-tokens/:id/revoke` | Browser admin | Refuse the token, and an old one still in its grace period, at once (`{ ok, record }`) |
+| `DELETE /api/agent-tokens/:id` | Browser admin | Remove a revoked token from the list (`409 must_revoke_first` otherwise) |
+| `PUT /api/agent-tokens/policy` | Browser admin | `{ allowLegacyShared?, strictAgentBinding? }`: accept the shared token or not; refuse (default) or correct a foreign agent name on new cards and in chat. This and the four routes above change nothing and answer `503 store_readonly` while the store is locked (`readOnly`), `503 store_write_failed` if it cannot be written, and `409 store_changed` if the file was changed by something else since the start (restart to load it) |
 | `GET /api/events` | Browser guard | Live SSE stream (`connected`, `queue_changed`, `ask_created`, `ask_renotify`, `ask_resolved` (with `reason: "expired"` when a deadline default settled it), `ping`; max 32 clients) |
 | `GET /api/history?limit=` | Browser guard | Recent answers across Orca & Inbox (`limit` 1..100, default 20) |
 | `GET /api/outcome?requestId=` | Browser guard | Outcome of an answer by its optional idempotency key (`requestId` on `POST /api/decide` / `clarify` / `comment`, `^[A-Za-z0-9_-]{8,64}$`): `{ ok, state: sent \| inflight \| rejected \| failed \| unknown_after_send \| unknown, result?, status?, code?, message? }`. A retry with the same key replays the saved result (`replayed: true`) instead of sending twice; a key reused for another card or action is `409 request_id_conflict`. |
-| `POST /api/test-card` | Browser CSRF | Dispatches one harmless sample card (`201 { ok, ask, cardId }`; `409` if inbox off) |
+| `POST /api/test-card` | Browser CSRF | Dispatches one harmless sample card (`201 { ok, ask, cardId }`; `403 live_disabled` with LIVE off, `409 inbox_disabled` in demo mode or without an inbox) |
 
 ### Owner Attachments (Chat, Card Comment & Sequence Comment)
 
@@ -342,7 +366,7 @@ While any device is subscribed, new Inbox/MCP asks and agent chat replies trigge
 
 ## Standalone Android App (`android/`)
 
-If you prefer a dedicated launcher icon, full-screen edge-to-edge display, and native Android voice recognition over installing a browser PWA, build the standalone Android wrapper APK under `android/` (minSdk 26 / targetSdk 36, Jetpack Compose Smoked Slate setup & offline screens, C1 Stacked Aperture adaptive & monochrome themed icon):
+If you prefer a dedicated launcher icon, full-screen edge-to-edge display, and native Android voice recognition over installing a browser PWA, build the standalone Android wrapper APK under `android/` (minSdk 26 / targetSdk 36, Jetpack Compose Smoked Slate setup & offline screens, Kid Duckie 01 adaptive & monochrome themed launcher icon):
 
 ```bash
 cd android
@@ -403,9 +427,7 @@ Settings can be exported in your shell or saved in `~/.swipedeck/config.env` (`S
 | `SWIPEDECK_LIVE` | `1` | Set to `0` to hard-disable LIVE queue polling, dispatches, SSE, history, and persistent lexicon writes. |
 | `SWIPEDECK_DEMO` | `0` | Set to `1` for offline preview with 8 synthetic demo cards and an in-memory lexicon. |
 | `SWIPEDECK_SENT_TTL_MS` | `900000` (15 min) | Double-display guard TTL in milliseconds for freshly answered Orca asks. |
-| `SWIPEDECK_URL` | `http://127.0.0.1:4177` (MCP) / *(ephemeral)* (E2E) | Target server URL for the stdio MCP bridge (`http:` / `https:` only, no `user:password@`). |
-| `SWIPEDECK_CHROME` | *(auto-detected)* | Explicit Chrome/Chromium executable path for `bun run test:e2e`. |
-| `SWIPEDECK_ELEMENTS_ADAPTER` | *(built-in capture)* | Optional external Playwright element-bounds capture adapter module for `tests/e2e/mobile.e2e.ts`. |
+| `SWIPEDECK_URL` | `http://127.0.0.1:4177` (MCP) | Target server URL for the stdio MCP bridge (`http:` / `https:` only, no `user:password@`). |
 
 ---
 
@@ -428,7 +450,7 @@ SWIPEDECK applies defense in depth across every API and filesystem boundary (see
 ## Repository Structure
 
 ```text
-android/   standalone Android WebView + Compose wrapper (Smoked Slate setup/offline UI, C1 adaptive icon,
+android/   standalone Android WebView + Compose wrapper (Smoked Slate setup/offline UI, Kid Duckie 01 adaptive icon,
            origin-checked native voice/theme bridge, build-apk.sh, unit & Robolectric UI tests)
 assets/    Product screenshots, diagrams and light/dark brand marks
 docs/      THEMES.md — keyboard, appearance, sound, motion and local storage

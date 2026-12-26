@@ -46,10 +46,12 @@ export function bindModalFocus(): void {
     const targets = first(top);
     const firstEl = targets[0], last = targets.at(-1);
     if (!firstEl || !last) return;
-    const edge = e.shiftKey ? firstEl : last;
-    if (document.activeElement === edge || !targets.includes(document.activeElement as HTMLElement)) {
-      e.preventDefault();
-      (e.shiftKey ? last : firstEl).focus();
-    }
+    // Wrap only when nothing is left in this direction. The focus may also rest on something Tab itself
+    // never stops at (a message or heading focused by script): the next control after it comes next.
+    const at = document.activeElement;
+    const ahead = e.shiftKey ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
+    if (at && top.contains(at) && targets.some((el) => at.compareDocumentPosition(el) & ahead)) return;
+    e.preventDefault();
+    (e.shiftKey ? last : firstEl).focus();
   });
 }

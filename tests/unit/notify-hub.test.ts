@@ -801,7 +801,7 @@ describe("GET /api/summary chat block", () => {
     const { app, call } = harness({}, { providers: "inbox" });
     const empty = await call("/api/summary");
     expect(empty.status).toBe(200);
-    expect(empty.data.chat).toEqual({ totalUnread: 0, latest: null });
+    expect(empty.data.chat).toEqual({ totalUnread: 0, latest: null, serverSeq: 0 });
     for (const k of ["ok", "pendingCount", "urgentCount", "topCards", "activeWork", "serverTime"]) expect(k in empty.data).toBe(true);
 
     const chId = "inbox-ch-summary";

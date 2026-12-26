@@ -12,6 +12,8 @@ import { join } from "node:path";
 import {
   cloneNotifySettings,
   defaultNotifySettings,
+  normalizeNotifyAgentKey,
+  NOTIFY_MUTED_AGENTS_MAX,
   NOTIFY_SETTINGS_MAX_BYTES,
   NOTIFY_SETTINGS_VERSION,
   sanitizeNotifySettings,
@@ -38,20 +40,47 @@ export interface NotifySettingsStoreOptions {
   path?: string | null;
   log?: (msg: string) => void;
   now?: () => number;
+  /** Current monotonic chat reply sequence number so unmuting suppresses replies sent while muted. */
+  currentChatSeq?: () => number;
+  /** True when the chat ledger is corrupt/unwritable; skips shrinking `unmutedSeq` on startup. */
+  isChatLogCorrupt?: () => boolean;
+}
+
+function sanitizeUnmutedSeq(raw: unknown): Record<string, number> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const entries: Array<[string, number]> = [];
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const key = normalizeNotifyAgentKey(k);
+    if (!key) continue;
+    if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 0) continue;
+    entries.push([key, v]);
+  }
+  entries.sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0], "en"));
+  const out: Record<string, number> = {};
+  for (const [key, seq] of entries.slice(0, NOTIFY_MUTED_AGENTS_MAX)) {
+    if (out[key] === undefined) out[key] = seq;
+  }
+  return out;
 }
 
 export class NotifySettingsStore {
   readonly path: string | null;
   private settings: NotifySettings = defaultNotifySettings();
+  /** Monotonic sequence watermark per normalized agent key: replies with `seq <= floor` arrived while muted. */
+  private unmutedSeq: Record<string, number> = {};
   /** True when the on-disk target was a symlink or an unreadable file that could not be moved aside. */
   readOnly = false;
   private readonly log: (msg: string) => void;
   private readonly now: () => number;
+  private readonly currentChatSeq?: () => number;
+  private readonly isChatLogCorrupt?: () => boolean;
 
   constructor(opts: NotifySettingsStoreOptions = {}) {
     this.path = resolveNotifySettingsPath(opts.path);
     this.log = opts.log ?? (() => {});
-    this.now = opts.now ?? Date.now;
+    this.now = opts.now ?? (() => Date.now());
+    this.currentChatSeq = opts.currentChatSeq;
+    this.isChatLogCorrupt = opts.isChatLogCorrupt;
     this.load();
   }
 
@@ -78,6 +107,7 @@ export class NotifySettingsStore {
       );
       return;
     }
+    let loaded = false;
     try {
       if (st.size > NOTIFY_SETTINGS_MAX_BYTES) {
         throw new Error(`notify settings file exceeds ${NOTIFY_SETTINGS_MAX_BYTES} bytes`);
@@ -86,6 +116,8 @@ export class NotifySettingsStore {
       const clean = sanitizeNotifySettings(parsed);
       if (!clean.ok) throw new Error(clean.reason);
       this.settings = clean.settings;
+      this.unmutedSeq = sanitizeUnmutedSeq((parsed as Record<string, unknown>).unmutedSeq);
+      loaded = true;
     } catch (e) {
       this.settings = defaultNotifySettings();
       try {
@@ -96,10 +128,63 @@ export class NotifySettingsStore {
         this.log("[notify-settings] store unreadable and could not be moved aside; staying in memory");
       }
     }
+    if (loaded) this.reconcileUnmutedSeq();
+  }
+
+  /**
+   * Shrinks any persisted `unmutedSeq` higher than a healthy ledger's `currentChatSeq` (e.g. after
+   * ledger deletion or v0.6.1 rotation) and persists atomically so new replies are never silenced.
+   */
+  private reconcileUnmutedSeq(): void {
+    if (!this.currentChatSeq || this.isChatLogCorrupt?.()) return;
+    const currentSeq = Math.max(0, Math.floor(this.currentChatSeq()));
+    let changed = false;
+    const next: Record<string, number> = { ...this.unmutedSeq };
+    for (const [key, val] of Object.entries(next)) {
+      if (val > currentSeq) {
+        next[key] = currentSeq;
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    const serialized = JSON.stringify(this.buildPayload(this.settings, next), null, 2) + "\n";
+    if (Buffer.byteLength(serialized, "utf8") <= NOTIFY_SETTINGS_MAX_BYTES) {
+      try {
+        this.persist(serialized);
+      } catch {
+        this.log("[notify-settings] could not persist reconciled unmutedSeq; using clamped values in memory");
+      }
+    }
+    this.unmutedSeq = next;
   }
 
   get(): NotifySettings {
     return cloneNotifySettings(this.settings);
+  }
+
+  /** Monotonic sequence watermark recorded when `agent` was last unmuted, or undefined when never unmuted / currently muted. */
+  unmutedSeqFor(agent: string): number | undefined {
+    const key = normalizeNotifyAgentKey(agent);
+    if (!key) return undefined;
+    return this.unmutedSeq[key];
+  }
+
+  /** True when `agent` has an active unmute sequence watermark. */
+  hasUnmuteWatermark(agent: string): boolean {
+    return this.unmutedSeqFor(agent) !== undefined;
+  }
+
+  /** Returns true when a reply with `messageSeq` arrived at or before `agent` was unmuted (never shrinks on clock rollback). */
+  isSuppressedByUnmute(agent: string, messageSeq: number): boolean {
+    const floor = this.unmutedSeqFor(agent);
+    return floor !== undefined && messageSeq <= floor;
+  }
+
+  private buildPayload(settings: NotifySettings, unmutedSeq: Record<string, number>): Record<string, unknown> {
+    return {
+      ...settings,
+      ...(Object.keys(unmutedSeq).length ? { unmutedSeq } : {}),
+    };
   }
 
   private nextTimestamp(): number {
@@ -113,20 +198,45 @@ export class NotifySettingsStore {
       throw new DispatchError("bad_notify_settings", validated.error, 400);
     }
     const patch = validated.patch;
+    const nextMutedList = patch.mutedAgents !== undefined ? patch.mutedAgents.slice() : this.settings.mutedAgents.slice();
     const next: NotifySettings = {
       v: NOTIFY_SETTINGS_VERSION,
       showPreview: patch.showPreview !== undefined ? patch.showPreview : this.settings.showPreview,
       batchThreshold: patch.batchThreshold !== undefined ? patch.batchThreshold : this.settings.batchThreshold,
       batchMaxWaitMin: patch.batchMaxWaitMin !== undefined ? patch.batchMaxWaitMin : this.settings.batchMaxWaitMin,
-      mutedAgents: patch.mutedAgents !== undefined ? patch.mutedAgents.slice() : this.settings.mutedAgents.slice(),
+      mutedAgents: nextMutedList,
       updatedAt: this.nextTimestamp(),
     };
-    const serialized = JSON.stringify(next, null, 2) + "\n";
+    let nextUnmutedSeq = this.unmutedSeq;
+    if (patch.mutedAgents !== undefined) {
+      const nextMutedKeys = new Set(nextMutedList.map(normalizeNotifyAgentKey));
+      let changed = false;
+      const copy: Record<string, number> = { ...this.unmutedSeq };
+      // Drop stale watermarks when an agent is muted so settings never bloat past 32 KiB.
+      for (const mutedKey of nextMutedKeys) {
+        if (copy[mutedKey] !== undefined) {
+          delete copy[mutedKey];
+          changed = true;
+        }
+      }
+      const unmuteFloor = this.isChatLogCorrupt?.()
+        ? Number.MAX_SAFE_INTEGER
+        : Math.max(0, Math.floor(this.currentChatSeq?.() ?? 0));
+      for (const prevAgent of this.settings.mutedAgents) {
+        const key = normalizeNotifyAgentKey(prevAgent);
+        if (!key || nextMutedKeys.has(key)) continue;
+        copy[key] = unmuteFloor;
+        changed = true;
+      }
+      if (changed) nextUnmutedSeq = sanitizeUnmutedSeq(copy);
+    }
+    const serialized = JSON.stringify(this.buildPayload(next, nextUnmutedSeq), null, 2) + "\n";
     if (Buffer.byteLength(serialized, "utf8") > NOTIFY_SETTINGS_MAX_BYTES) {
       throw new DispatchError("too_large", "notify settings payload is too large", 413);
     }
     this.persist(serialized);
     this.settings = next;
+    this.unmutedSeq = nextUnmutedSeq;
     return this.get();
   }
 

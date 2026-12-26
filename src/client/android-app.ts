@@ -109,10 +109,10 @@ function inAndroidApp(w: unknown): boolean {
   }
 }
 
-/** The native notification methods PR #13 adds; the switch needs all three. */
+/** The native notification methods; the switch requires all three. */
 const NATIVE_NOTIFY_METHODS = ["getNotificationState", "setNotificationsEnabled", "setLiveMonitorEnabled"] as const;
-/** Becomes true together with the code that connects the switch to those methods. */
-const NATIVE_NOTIFY_CONNECTED = false;
+/** True once the settings sheet connects the switch to those native methods. */
+const NATIVE_NOTIFY_CONNECTED = true;
 
 /**
  * Whether the "arrival notifications" switch really changes anything on this page. A browser: yes.

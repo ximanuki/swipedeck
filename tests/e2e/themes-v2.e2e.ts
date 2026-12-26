@@ -1,6 +1,5 @@
 // Headless Chrome E2E QA & @2x Retina Screenshot Capture for the SWIPEDECK Smoked Slate shell.
-// Verifies an ephemeral demo server (startServer({ port: 0, demoMode: true }); set SWIPEDECK_URL to
-// point it at a running server instead) across all 6 color schemes × Light/Dark (12 presets) + the live
+// Verifies an ephemeral demo server across all 6 color schemes × Light/Dark (12 presets) + the live
 // OKLCH Custom scheme, C1 icon/favicon, Settings Sheet persistence/dismiss, option tap + 650ms in-card
 // hold-to-confirm + Undo, drawers, Bot pills, signal-red pixel ratio <= 0.50%; captures @2x PNGs into
 // tmp/round11-shots/ and the Round 18 set (14 shots + board-light/board-dark) into tmp/round18-shots/.
@@ -15,9 +14,13 @@ import { inflateSync } from "node:zlib";
 import { COLOR_SCHEMES, contrastRatio, DEFAULT_CUSTOM_THEME, paletteToCssVars as paletteVars, deriveCustomPalette, presetToCustomPalette, PRESET_SCHEME_IDS, rgbToOklch, sanitizeCustomStore, THEME_MODES, type ColorSchemeId, type CustomModePalette, type ThemeMode } from "../../src/shared/themes";
 
 const ROOT = resolve(import.meta.dir, "../..");
-/** Set in run(): SWIPEDECK_URL, or an ephemeral demo server (no SANDBOX UI, never touches Orca). */
-let BASE_URL = process.env.SWIPEDECK_URL ?? "";
-const CHROME = process.env.SWIPEDECK_CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const CHROME = [
+  process.env.SWIPEDECK_CHROME,
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "/Applications/Chromium.app/Contents/MacOS/Chromium",
+  Bun.which("google-chrome"), Bun.which("google-chrome-stable"),
+  Bun.which("chromium"), Bun.which("chromium-browser"), Bun.which("chrome"),
+].find((path): path is string => !!path && existsSync(path));
 const SHOTS_DIR = join(ROOT, "tmp", "round11-shots");
 const R12B_SHOTS_DIR = join(ROOT, "tmp", "design-research", "round12b");
 const R12C_SHOTS_DIR = join(ROOT, "tmp", "design-research", "round12c");
@@ -109,9 +112,10 @@ async function checkDomInvariants(page: Page, label: string, expectedScheme: Col
     const html = document.documentElement;
     const header = document.querySelector<HTMLElement>("[data-testid=app-header]")!;
     const markWrap = document.querySelector<HTMLElement>("[data-testid=brand-mark-c1]")!;
-    const markSvg = markWrap.querySelector<SVGElement>("svg")!;
+    const markImgs = [...markWrap.querySelectorAll<HTMLImageElement>(".hdr-duck-img")];
+    const markImg = markImgs.find((el) => getComputedStyle(el).display !== "none") ?? markImgs[0]!;
     const wr = markWrap.getBoundingClientRect();
-    const sr = markSvg.getBoundingClientRect();
+    const sr = markImg.getBoundingClientRect();
     const imgs = [...document.querySelectorAll<HTMLImageElement>("img")].filter((i) => i.getClientRects().length > 0);
     const brokenImgs = imgs.filter((i) => !(i.complete && i.naturalWidth > 0)).map((i) => i.src);
     const card = document.getElementById("card")!;
@@ -151,7 +155,7 @@ async function checkDomInvariants(page: Page, label: string, expectedScheme: Col
       headerH: Math.round(header.getBoundingClientRect().height),
       markWrapW: Math.round(wr.width),
       markWrapH: Math.round(wr.height),
-      markFits: sr.left >= wr.left - 0.5 && sr.right <= wr.right + 0.5 && sr.top >= wr.top - 0.5 && sr.bottom <= wr.bottom + 0.5 && sr.width <= 26.5 && sr.height <= 26.5,
+      markFits: sr.left >= wr.left - 0.5 && sr.right <= wr.right + 0.5 && sr.top >= wr.top - 0.5 && sr.bottom <= wr.bottom + 0.5 && sr.width <= 18.5 && sr.height <= 18.5,
       hasU2699: html.outerHTML.includes("\u2699"),
       brokenImgs,
       imgCount: imgs.length,
@@ -193,7 +197,7 @@ async function checkDomInvariants(page: Page, label: string, expectedScheme: Col
   if (m.viewportH >= 800) {
     assert(m.commentTop >= 680 && m.commentBottom <= m.viewportH, `${label}: コメント must sit in lower thumb zone y>=680 (got ${m.commentTop}..${m.commentBottom})`);
   }
-  assert(m.markWrapW === 26 && m.markWrapH === 26 && m.markFits, `${label}: C1 SVG fits 26x26 wrapper (${JSON.stringify(m)})`);
+  assert(m.markWrapW === 18 && m.markWrapH === 18 && m.markFits, `${label}: Kid Duckie 18px icon fits 18x18 wrapper (${JSON.stringify(m)})`);
   assert(!m.hasU2699, `${label}: found forbidden U+2699 glyph in DOM`);
   assert(m.brokenImgs.length === 0 && (expectedScheme === "ink" ? m.symbols === 1 : m.imgCount >= 4), `${label}: brokenImgs=${JSON.stringify(m.brokenImgs)} count=${m.imgCount}`);
   assert(m.cardOverflowY <= 1, `${label}: card vertical overflow ${m.cardOverflowY}px`);
@@ -216,7 +220,7 @@ async function setPresetViaSettings(page: Page, scheme: ColorSchemeId, mode: The
 }
 
 async function run() {
-  assert(existsSync(CHROME), `Chrome not found at ${CHROME}`);
+  assert(CHROME && existsSync(CHROME), "Chrome/Chromium not found. After the script or 'bun run test:e2e --', pass --SWIPEDECK_CHROME=/path/to/chrome");
 
   // Print programmatic WCAG/OKLCH summary across all 12 presets
   console.log("=== Programmatic 10-Preset WCAG 2.1 & OKLCH Audit (6 color schemes × Light/Dark) ===");
@@ -244,23 +248,18 @@ async function run() {
     }
   }
 
-  let stopServer = () => {};
-  let tmpDir = "";
-  if (!BASE_URL) {
-    tmpDir = realpathSync(mkdtempSync(join(tmpdir(), "swipedeck-themes-")));
-    const { server } = startServer({
-      host: "127.0.0.1",
-      port: 0,
-      demoMode: true,
-      // Temp lexicon: the demo server never reads or writes the owner's LEXICON.md.
-      lexiconPath: join(tmpDir, "LEXICON.md"),
-      // Demo mode never runs the Orca CLI; a runner that fails loudly proves it.
-      runner: async () => ({ code: 99, stdout: "", stderr: "themes-v2 e2e must not call Orca" }),
-    });
-    BASE_URL = `http://127.0.0.1:${server.port}`;
-    stopServer = () => server.stop(true);
-    console.log(`demo server ${BASE_URL}`);
-  }
+  const tmpDir = realpathSync(mkdtempSync(join(tmpdir(), "swipedeck-themes-")));
+  const { server } = startServer({
+    host: "127.0.0.1",
+    port: 0,
+    demoMode: true,
+    // Temp lexicon: the demo server never reads or writes the owner's LEXICON.md.
+    lexiconPath: join(tmpDir, "LEXICON.md"),
+    // Demo mode never runs the Orca CLI; a runner that fails loudly proves it.
+    runner: async () => ({ code: 99, stdout: "", stderr: "themes-v2 e2e must not call Orca" }),
+  });
+  const BASE_URL = `http://127.0.0.1:${server.port}`;
+  console.log(`demo server ${BASE_URL}`);
 
   const browser = await chromium.launch({
     executablePath: CHROME,
@@ -394,8 +393,7 @@ async function run() {
     // Real click submits reversible answer -> Undo restores
     await page.click("[data-testid=card-confirm-btn]");
     await page.waitForSelector("[data-testid=undo-toast]", { state: "visible", timeout: 3000 });
-    // 取り消す comes up where the finger was: a press within 0.55 s of it working is taken for a double press.
-    await sleep(950);
+    await sleep(950); // double-press guard on same spot (350ms toast guard + 550ms window)
     await page.click("[data-testid=undo-btn]");
     await page.waitForSelector("[data-testid=undo-toast]", { state: "hidden", timeout: 3000 });
     await sleep(220);
@@ -2022,7 +2020,7 @@ async function run() {
           .join("")}
       </div>
       <footer>
-        <span>C1 Stacked Aperture SVG + /favicon.svg · Zero U+2699 · Zero Pink/Brick Washes</span>
+        <span>Kid Duckie 01 Icons + OS/App Synced Favicons · Zero U+2699 · Zero Pink/Brick Washes</span>
         <span>Captured @2x Retina from ${BASE_URL}</span>
       </footer>
     </body></html>`;
@@ -2085,8 +2083,8 @@ async function run() {
     console.log("\nALL E2E QA CHECKS PASSED (pageerror=0, console.error=0, netErrors=0, brokenImgs=0, red<=0.50%, Round 12c @2x PNGs verified)");
   } finally {
     await browser.close();
-    stopServer();
-    if (tmpDir) rmSync(tmpDir, { recursive: true, force: true });
+    server.stop(true);
+    rmSync(tmpDir, { recursive: true, force: true });
   }
 }
 

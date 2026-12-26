@@ -5,6 +5,7 @@
 
 import { resolveDownloadTarget, type ResolvedDownloadTarget } from "../shared/media-download";
 import type { Card, ChoiceOption, Direction, MediaAsset, MediaKind } from "../shared/types";
+import { fileNameNodes } from "./clipboard";
 import { clampComparePct, comparableImages, createComparePairBar, createCompareSlider, resetCompareDrag, resolveComparePair } from "./compare-slider";
 import { t } from "./i18n";
 import { resolveShareMode } from "./media-actions";
@@ -691,7 +692,7 @@ export class FullscreenController {
   private ghostClickArmed = false;
   private currentActionTarget: ResolvedDownloadTarget | null = null;
   private currentActionAsset: MediaAsset | null = null;
-  /** Gives up browser shares whose sheet has not opened yet; replaced each time the viewer closes. */
+  /** Gives up browser shares whose sheet has not opened yet (announced as failed); replaced each time the viewer closes. */
   private untilClosed = new AbortController();
   rotated = false;
   onSlideChange?: () => void;
@@ -1492,7 +1493,7 @@ export class FullscreenController {
       this.els.counter.hidden = false;
       this.els.kindBadge.textContent = t("fullscreen.compare");
       this.els.kindBadge.hidden = false;
-      this.els.title.textContent = `${before.name} ↔ ${after.name}`;
+      this.showNames(before.name, after.name);
       this.els.rotateBtn.hidden = true;
       this.els.hint.textContent = t("fullscreen.hintCompare");
       this.els.root.dataset.index = String(this.index);
@@ -1517,7 +1518,7 @@ export class FullscreenController {
         this.els.counter.hidden = false;
         this.els.kindBadge.textContent = mediaKindLabel(media.kind);
         this.els.kindBadge.hidden = false;
-        this.els.title.textContent = media.name;
+        this.showNames(media.name);
         this.els.rotateBtn.hidden = false;
         this.els.hint.textContent = t("fullscreen.pdfHint");
         this.openPdfSlide(media);
@@ -1550,7 +1551,7 @@ export class FullscreenController {
         this.els.counter.hidden = false;
         this.els.kindBadge.textContent = mediaKindLabel(media.kind);
         this.els.kindBadge.hidden = false;
-        this.els.title.textContent = media.name;
+        this.showNames(media.name);
         this.els.rotateBtn.hidden = !canRotate;
         this.els.hint.textContent = total > 1 ? t("fullscreen.hintMulti") : canRotate ? t("fullscreen.hintRotate") : t("fullscreen.hintClose");
       }
@@ -1563,6 +1564,7 @@ export class FullscreenController {
       this.els.root.dataset.mediaKind = "text";
       this.els.counter.hidden = true;
       this.els.kindBadge.hidden = true;
+      delete this.els.title.dataset.names;
       this.els.title.textContent = `#${card.itemNumber} ${card.title}`;
       this.els.rotateBtn.hidden = true;
       this.els.hint.textContent = t("fullscreen.hintText");
@@ -1587,6 +1589,19 @@ export class FullscreenController {
     this.scheduleLayoutRefresh();
   }
 
+  /** The file on screen (or the two compared). A long name loses its middle, never its extension. */
+  private showNames(...names: string[]): void {
+    this.els.title.dataset.names = String(names.length);
+    this.els.title.replaceChildren(...names.flatMap((name, i) => {
+      const [between, whole] = [document.createElement("span"), document.createElement("span")];
+      between.className = "ct-keep";
+      between.textContent = " ↔ ";
+      whole.className = "fs-name";
+      whole.append(...fileNameNodes(name));
+      return i ? [between, whole] : [whole];
+    }));
+  }
+
   private activeDownloadAsset(): MediaAsset | null {
     if (!this.card) return null;
     if (this.compareMode) {
@@ -1608,6 +1623,11 @@ export class FullscreenController {
       btn.disabled = busy;
       if (busy) btn.setAttribute("aria-busy", "true");
       else btn.removeAttribute("aria-busy");
+      const label = kind === "save"
+        ? t(busy ? "fullscreen.downloadBusy" : "fullscreen.download")
+        : t(busy ? "fullscreen.shareBusy" : "fullscreen.share");
+      btn.setAttribute("aria-label", label);
+      btn.setAttribute("title", label);
     }
   }
 
@@ -1629,16 +1649,6 @@ export class FullscreenController {
   private syncDownloadButton(asset: MediaAsset | null): void {
     const dlBtn = this.els.downloadBtn;
     const shareBtn = this.els.shareBtn;
-    const dlLabel = t("fullscreen.download");
-    const shareLabel = t("fullscreen.share");
-    if (dlBtn) {
-      dlBtn.setAttribute("aria-label", dlLabel);
-      dlBtn.setAttribute("title", dlLabel);
-    }
-    if (shareBtn) {
-      shareBtn.setAttribute("aria-label", shareLabel);
-      shareBtn.setAttribute("title", shareLabel);
-    }
     const origin = typeof window !== "undefined" ? window.location?.origin : undefined;
     const target = asset ? resolveDownloadTarget(asset.url, asset.name, asset.mime, origin) : null;
     this.currentActionAsset = target ? asset : null;
@@ -1737,6 +1747,10 @@ export class FullscreenController {
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
         this.go(i);
+      });
+      // The keyboard's focus brings the thumbnail in with its ring. Not a press: the row would move under the finger.
+      btn.addEventListener("focus", () => {
+        if (btn.matches(":focus-visible")) btn.scrollIntoView({ inline: "center", block: "nearest", behavior: "instant" });
       });
       strip.appendChild(btn);
     });

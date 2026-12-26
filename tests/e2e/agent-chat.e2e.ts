@@ -13,7 +13,7 @@ import type { RawAgentReadEntry } from "../../src/server/agent-channels";
 
 const executablePath = [process.env.SWIPEDECK_CHROME,"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   Bun.which("chromium"), Bun.which("google-chrome"), Bun.which("chrome")].find((p): p is string => !!p && existsSync(p));
-if (!executablePath) throw new Error("Set SWIPEDECK_CHROME to a local browser");
+if (!executablePath) throw new Error("Chrome/Chromium not found. After the script or 'bun run test:e2e --', pass --SWIPEDECK_CHROME=/path/to/chrome");
 const browser = await chromium.launch({executablePath,headless:true});
 const secret = randomUUID()+randomUUID();
 const {app,server} = startServer({

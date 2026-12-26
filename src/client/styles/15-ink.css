@@ -9,7 +9,8 @@
 .desk-dialog .nav-tools { display: flex; align-items: center; justify-content: space-around; }
 .nav-tools #mobileHistory { margin: 0; }
 #navAgents:empty { display: none; }
-.app .wordmark { font: 570 17px/1 "SD Inter", var(--font-sans); letter-spacing: -.055em; }
+.app .wordmark { font: 480 18px/1 "SD Inter", var(--font-sans); letter-spacing: -.032em; }
+.app .wordmark:not([data-logo]) { --logo-duck-weight: 760; --logo-duck-space: -.038em; --logo-duck-gap: .018em; }
 .app .top-left { gap: 8px; }
 .nav-scopes button[aria-pressed="true"] { border-radius: 0; }
 html[data-scheme="ink"] .ledbar .led {
@@ -63,4 +64,4 @@ html:not([data-design]) .card.terse .l1-terms { gap: 4px; padding-block: 6px; }
   .card .cc-label { font-size: 14px; }
   body.undo-open .arena { padding-bottom: 70px; }
 }
-@media (max-width: 360px) { .app .wordmark { font-size: 15px; } .app .top-left { gap: 5px; } }
+@media (max-width: 360px) { .app .wordmark { font-size: 16px; } .app .top-left { gap: 5px; } }

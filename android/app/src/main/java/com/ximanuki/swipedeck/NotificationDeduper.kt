@@ -14,6 +14,8 @@ data class NotificationAlert(
     val newCards: List<SummaryCard>,
     val pendingCount: Int,
     val urgentCount: Int,
+    /** Set only when this alert stands for a single card with a valid deep-link id. */
+    val target: OpenTarget.Card? = null,
 )
 
 data class DedupeOutcome(
@@ -41,12 +43,29 @@ object NotificationDeduper {
 
     const val URGENT_EXPIRY_WINDOW_MS = 60_000L
     const val MAX_TRACKED_IDS = NotificationPrefsStore.MAX_NOTIFIED_IDS
+    private const val MAX_TITLE_CODE_POINTS = 80
+    private const val MAX_BOT_CODE_POINTS = 64
+    private val SUBDIVISION_FLAG_REGEX = Regex(
+        "\uD83C\uDFF4(?:[\uDB40][\uDC61-\uDC7A]){2}(?:[\uDB40][\uDC30-\uDC39\uDC61-\uDC7A]){1,4}\uDB40\uDC7F|" +
+            "\uD83C\uDFF4(?:[\uDB40][\uDC30-\uDC39]){3}(?:[\uDB40][\uDC30-\uDC39\uDC61-\uDC7A]){1,4}\uDB40\uDC7F",
+    )
 
     fun isCardUrgent(card: SummaryCard, nowMs: Long): Boolean {
         if (card.irreversible) return true
         val expiresAt = card.expiresAt ?: return false
         if (expiresAt <= 0L) return false
         return (expiresAt - nowMs) <= URGENT_EXPIRY_WINDOW_MS
+    }
+
+    /**
+     * v0.6.0 kept only the first five ids it announced, but also the last list it received. When that list
+     * names every pending card, the user was told of all of them: the ids to compare with are then the
+     * kept ones and the list's, and they cover everything. `null` when the list adds nothing to go by: ids
+     * that are whole already, no ids at all (nothing was ever announced), or no complete list.
+     */
+    fun idsFromLastList(notifiedIds: Set<String>, coverAll: Boolean, lastList: PendingCards?): Set<String>? {
+        if (notifiedIds.isEmpty() || coverAll || lastList == null || !lastList.complete) return null
+        return notifiedIds + lastList.cards.map { it.id }.filter { it.isNotBlank() }
     }
 
     fun evaluate(
@@ -140,14 +159,16 @@ object NotificationDeduper {
         channel: NotificationChannelKind,
     ): NotificationAlert {
         val (title, body) = formatMessage(payload, cards, urgentCard, channel)
+        val leadId = (urgentCard ?: cards.first()).id
         return NotificationAlert(
             channel = channel,
             title = title,
             body = body,
-            leadId = (urgentCard ?: cards.first()).id,
+            leadId = leadId,
             newCards = cards,
             pendingCount = payload.pendingCount,
             urgentCount = payload.urgentCount,
+            target = cards.singleOrNull()?.let { OpenTarget.card(it.id) },
         )
     }
 
@@ -159,10 +180,16 @@ object NotificationDeduper {
     ): Pair<String, String> {
         if (newCards.size == 1 && payload.pendingCount <= 1) {
             val card = newCards.first()
-            val botPrefix = if (card.bot.isNotBlank()) "${card.bot}: " else ""
-            val titleCore = card.title.ifBlank { "確認待ちカード" }
-            val title = "$botPrefix$titleCore"
-            val body = card.ask.ifBlank { titleCore }
+            val safeBot = clipDisplayText(card.bot, MAX_BOT_CODE_POINTS)
+            val safeTitle = clipDisplayText(card.title, MAX_TITLE_CODE_POINTS)
+            val title = if (channel == NotificationChannelKind.URGENT) {
+                if (safeBot.isNotEmpty()) "緊急: $safeBot から質問" else "緊急の新しい質問"
+            } else {
+                if (safeBot.isNotEmpty()) "$safeBot から新しい質問" else "新しい質問"
+            }
+            val body = safeTitle.ifEmpty {
+                if (channel == NotificationChannelKind.URGENT) "緊急の確認待ち 1 件" else "確認待ち 1 件"
+            }
             return title to body
         }
 
@@ -173,14 +200,58 @@ object NotificationDeduper {
         } else {
             "確認待ち ${count} 件"
         }
-        val botPrefix = if (lead.bot.isNotBlank()) "${lead.bot}: " else ""
-        val headline = lead.title.ifBlank { lead.ask.ifBlank { "SWIPEDECK で確認してください" } }
-        val askSuffix = if (lead.title.isNotBlank() && lead.ask.isNotBlank() && lead.ask != lead.title) {
-            " — ${lead.ask}"
+        val safeBot = clipDisplayText(lead.bot, MAX_BOT_CODE_POINTS)
+        val safeTitle = clipDisplayText(lead.title, MAX_TITLE_CODE_POINTS)
+        val body = if (safeTitle.isNotEmpty()) {
+            val botPrefix = if (safeBot.isNotEmpty()) "$safeBot: " else ""
+            val more = count - 1
+            if (more > 0) "$botPrefix$safeTitle（ほか ${more} 件）" else "$botPrefix$safeTitle"
         } else {
-            ""
+            if (safeBot.isNotEmpty()) "$safeBot ほか — SWIPEDECK で確認してください" else "SWIPEDECK で確認してください"
         }
-        val body = "$botPrefix$headline$askSuffix"
         return title to body
+    }
+
+    /**
+     * Sanitizes display text for lock-screen decision alerts: drops control characters and invisible
+     * Unicode format characters (bidi overrides, zero-width spaces, BOM, stray tags) while preserving
+     * ZWJ/ZWNJ and well-formed subdivision flags, collapses whitespace, and clips to [maxCodePoints].
+     */
+    internal fun clipDisplayText(raw: String, maxCodePoints: Int = MAX_TITLE_CODE_POINTS): String {
+        if (raw.isEmpty() || maxCodePoints <= 0) return ""
+        val preservedFlags = HashSet<Int>()
+        for (match in SUBDIVISION_FLAG_REGEX.findAll(raw)) {
+            for (idx in match.range) preservedFlags += idx
+        }
+        val clean = buildString {
+            var pendingSpace = false
+            var i = 0
+            while (i < raw.length) {
+                val cp = raw.codePointAt(i)
+                val step = Character.charCount(cp)
+                val isSpaceOrControl = Character.isWhitespace(cp) ||
+                    Character.isISOControl(cp) ||
+                    cp == 0x2028 ||
+                    cp == 0x2029
+                val isDroppedFormat = !preservedFlags.contains(i) &&
+                    cp != 0x200C &&
+                    cp != 0x200D &&
+                    Character.getType(cp) == Character.FORMAT.toInt()
+                when {
+                    isDroppedFormat -> Unit
+                    isSpaceOrControl -> pendingSpace = isNotEmpty()
+                    else -> {
+                        if (pendingSpace) append(' ')
+                        pendingSpace = false
+                        appendCodePoint(cp)
+                    }
+                }
+                i += step
+            }
+        }
+        if (clean.codePointCount(0, clean.length) <= maxCodePoints) return clean
+        if (maxCodePoints == 1) return clean.substring(0, clean.offsetByCodePoints(0, 1))
+        val end = clean.offsetByCodePoints(0, maxCodePoints - 1)
+        return clean.substring(0, end).trimEnd() + "…"
     }
 }

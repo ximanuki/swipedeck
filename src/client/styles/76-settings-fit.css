@@ -1,12 +1,12 @@
-/* Settings sheet: focus rings, retro corners and tap areas (#542). Nothing here changes how the
-   sheet looks at rest, except the square corners on 8-Bit and Terminal. */
+/* Settings sheet: focus rings and tap areas (#542). Nothing here changes how the sheet looks at rest.
+   The square corners of 8-Bit and Terminal are in 77-fit-and-reach.css. */
 
 /* The lists clip at their rounded edge, so a ring drawn outside a row lost its sides.
    Draw it inside the row, with the list's own corners. */
-#settingsSheet :is(.theme-trigger, .theme-edit, .prefs-quick button, .st-item-btn):focus-visible {
+#settingsSheet :is(.theme-trigger, .theme-edit, .prefs-quick button, .st-item-btn, .mcp-guide-summary, .rp-handle):focus-visible {
   outline-offset: -2px;
 }
-#settingsSheet :is(.theme-trigger, .prefs-quick button, .st-item-btn):focus-visible {
+#settingsSheet :is(.theme-trigger, .prefs-quick button, .st-item-btn, .mcp-guide-summary):focus-visible {
   border-radius: var(--panel-radius);
   corner-shape: var(--corner-curve, round);
 }
@@ -29,6 +29,14 @@
   transform: translateY(-50%);
 }
 
+/* The number of terms goes under "Glossary" where the two do not fit beside each other. */
+#settingsSheet #settingsOpenLexicon .st-item-left {
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  gap: 0 8px;
+}
+#settingsSheet #settingsOpenLexicon .st-item-right { margin-left: 0; }
+
 /* The version line breaks between the app and the page, never inside "Web版 <number>". */
 #settingsSheet .st-version > span {
   display: inline-block;
@@ -38,48 +46,4 @@
 /* The button under the notification row sits midway between the list above and the list below. */
 #settingsSheet #notifyOpenApp:not([hidden]) ~ #notifyPrefsPanel {
   margin-top: 0;
-}
-
-/* 8-Bit and Terminal have square corners throughout. */
-html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet {
-  --panel-radius: 0px;
-}
-html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet .st-sections :is(button, #pref-library .st-item),
-html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet :is(
-  .st-close,
-  .theme-line,
-  .theme-trigger,
-  .theme-edit,
-  .prefs-quick,
-  .prefs-quick button,
-  .st-list,
-  .st-status-list,
-  .st-item-btn,
-  .st-switch,
-  .st-switch-knob,
-  .st-inline-seg,
-  .st-inline-btn,
-  .st-seg,
-  .st-seg-btn,
-  #settingsTestCard,
-  .qr-tabs,
-  .qr-tab-btn,
-  .qr-status-pill,
-  .qr-notice,
-  .qr-local-warn,
-  .qr-stage,
-  .qr-demo-cta,
-  .qr-demo-error,
-  .qr-demo-footer,
-  .qr-demo-remaining,
-  .qr-demo-stop-btn,
-  .mcp-guide,
-  .mcp-guide-summary,
-  .mcp-guide-badge,
-  .mcp-copy-btn,
-  .mcp-code-line,
-  .mcp-code-pre
-) {
-  border-radius: 0;
-  corner-shape: round;
 }

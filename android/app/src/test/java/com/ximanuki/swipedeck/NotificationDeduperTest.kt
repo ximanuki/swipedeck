@@ -52,9 +52,9 @@ class NotificationDeduperTest {
         assertNotNull(firstAlert)
         firstAlert!!
         assertEquals(NotificationChannelKind.PENDING, firstAlert.channel)
-        assertTrue(firstAlert.title.contains("Forge"))
-        assertTrue(firstAlert.title.contains("PR #12"))
-        assertEquals("main へマージしますか？", firstAlert.body)
+        assertEquals("Forge から新しい質問", firstAlert.title)
+        assertEquals("PR #12 マージ", firstAlert.body)
+        assertFalse("Question body must never leak into notification", firstAlert.body.contains("main へマージ"))
         assertEquals(setOf("189:a1"), first.updatedNotifiedIds)
         assertFalse(first.shouldCancelNotifications)
 
@@ -313,5 +313,152 @@ class NotificationDeduperTest {
         )
         val outcome = NotificationDeduper.evaluate(payload, emptySet(), now)
         assertEquals(NotificationDeduper.MAX_TRACKED_IDS, outcome.updatedNotifiedIds.size)
+    }
+
+    @Test
+    fun decisionAlertNeverLeaksQuestionBodyAcrossSingleMultiPreviewAndUrgentCases() {
+        val now = 1_700_000_000_000L
+        val secretAsk = "SECRET_QUESTION_BODY_DO_NOT_SHOW"
+
+        // Single normal, preview ON
+        val singlePreviewOn = NotificationDeduper.evaluate(
+            summary(listOf(card(id = "inbox:s1", bot = "Forge", title = "Deploy check", ask = secretAsk))),
+            emptySet(),
+            now,
+        ).alert!!
+        assertEquals("Forge から新しい質問", singlePreviewOn.title)
+        assertEquals("Deploy check", singlePreviewOn.body)
+        assertFalse(singlePreviewOn.body.contains(secretAsk))
+
+        // Single urgent, preview ON
+        val singleUrgentOn = NotificationDeduper.evaluate(
+            summary(listOf(card(id = "inbox:s2", bot = "Ops", title = "Drop table", ask = secretAsk, irreversible = true))),
+            emptySet(),
+            now,
+        ).alert!!
+        assertEquals("緊急: Ops から質問", singleUrgentOn.title)
+        assertEquals("Drop table", singleUrgentOn.body)
+        assertFalse(singleUrgentOn.body.contains(secretAsk))
+
+        // Single normal/urgent, preview OFF (empty title)
+        val singlePreviewOff = NotificationDeduper.evaluate(
+            summary(listOf(card(id = "inbox:s3", bot = "Forge", title = "", ask = secretAsk))),
+            emptySet(),
+            now,
+        ).alert!!
+        assertEquals("Forge から新しい質問", singlePreviewOff.title)
+        assertEquals("確認待ち 1 件", singlePreviewOff.body)
+        assertFalse(singlePreviewOff.body.contains(secretAsk))
+
+        val singleUrgentOff = NotificationDeduper.evaluate(
+            summary(listOf(card(id = "inbox:s4", bot = "Ops", title = "", ask = secretAsk, irreversible = true))),
+            emptySet(),
+            now,
+        ).alert!!
+        assertEquals("緊急: Ops から質問", singleUrgentOff.title)
+        assertEquals("緊急の確認待ち 1 件", singleUrgentOff.body)
+        assertFalse(singleUrgentOff.body.contains(secretAsk))
+
+        // Single with blank bot
+        val singleNoBot = NotificationDeduper.evaluate(
+            summary(listOf(card(id = "inbox:s5", bot = "", title = "Review PR", ask = secretAsk))),
+            emptySet(),
+            now,
+        ).alert!!
+        assertEquals("新しい質問", singleNoBot.title)
+        assertEquals("Review PR", singleNoBot.body)
+
+        // Multi normal/urgent, preview ON
+        val multiOn = NotificationDeduper.evaluate(
+            summary(
+                listOf(
+                    card(id = "inbox:m1", bot = "Forge", title = "First title", ask = secretAsk),
+                    card(id = "inbox:m2", bot = "Nova", title = "Second title", ask = secretAsk),
+                ),
+            ),
+            emptySet(),
+            now,
+        ).alert!!
+        assertEquals("確認待ち 2 件", multiOn.title)
+        assertEquals("Forge: First title（ほか 1 件）", multiOn.body)
+        assertFalse(multiOn.body.contains(secretAsk))
+
+        // Multi preview OFF
+        val multiOff = NotificationDeduper.evaluate(
+            summary(
+                listOf(
+                    card(id = "inbox:m3", bot = "Forge", title = "", ask = secretAsk),
+                    card(id = "inbox:m4", bot = "Nova", title = "", ask = secretAsk),
+                ),
+            ),
+            emptySet(),
+            now,
+        ).alert!!
+        assertEquals("確認待ち 2 件", multiOff.title)
+        assertEquals("Forge ほか — SWIPEDECK で確認してください", multiOff.body)
+        assertFalse(multiOff.body.contains(secretAsk))
+
+        val multiOffNoBot = NotificationDeduper.evaluate(
+            summary(
+                listOf(
+                    card(id = "inbox:m5", bot = "", title = "", ask = secretAsk),
+                    card(id = "inbox:m6", bot = "", title = "", ask = secretAsk),
+                ),
+            ),
+            emptySet(),
+            now,
+        ).alert!!
+        assertEquals("SWIPEDECK で確認してください", multiOffNoBot.body)
+        assertFalse(multiOffNoBot.body.contains(secretAsk))
+    }
+
+    @Test
+    fun whitespaceAndBidiOnlyTitlesFallBackSafelyWithoutEmptyBodyOrAskLeak() {
+        val now = 1_700_000_000_000L
+        val secretAsk = "HIDDEN_ASK_TEXT"
+        val invisibleTitles = listOf("   \t\n  ", "\u202E\u200B\uFEFF", "\u0007\u2066\u2069")
+
+        for (badTitle in invisibleTitles) {
+            val single = NotificationDeduper.evaluate(
+                summary(listOf(card(id = "inbox:b1", bot = "Forge", title = badTitle, ask = secretAsk))),
+                emptySet(),
+                now,
+            ).alert!!
+            assertEquals("確認待ち 1 件", single.body)
+            assertFalse(single.body.contains(secretAsk))
+
+            val singleUrgent = NotificationDeduper.evaluate(
+                summary(listOf(card(id = "inbox:b2", bot = "Forge", title = badTitle, ask = secretAsk, irreversible = true))),
+                emptySet(),
+                now,
+            ).alert!!
+            assertEquals("緊急の確認待ち 1 件", singleUrgent.body)
+            assertFalse(singleUrgent.body.contains(secretAsk))
+
+            val multi = NotificationDeduper.evaluate(
+                summary(
+                    listOf(
+                        card(id = "inbox:b3", bot = "Forge", title = badTitle, ask = secretAsk),
+                        card(id = "inbox:b4", bot = "Nova", title = "Other", ask = secretAsk),
+                    ),
+                ),
+                emptySet(),
+                now,
+            ).alert!!
+            assertEquals("Forge ほか — SWIPEDECK で確認してください", multi.body)
+            assertFalse("Must never produce broken empty prefix", multi.body.contains("Forge: （ほか"))
+            assertFalse(multi.body.contains(secretAsk))
+        }
+    }
+
+    @Test
+    fun clipsLongTitlesAndStripsBidiAndControlCharactersTo80CodePoints() {
+        val raw = "確認\u202E\u0000\n" + "🦆".repeat(100)
+        val clipped = NotificationDeduper.clipDisplayText(raw)
+        assertFalse(clipped.contains("\u202E"))
+        assertFalse(clipped.contains("\u0000"))
+        assertFalse(clipped.contains("\n"))
+        assertEquals(80, clipped.codePointCount(0, clipped.length))
+        assertTrue(clipped.endsWith("…"))
     }
 }

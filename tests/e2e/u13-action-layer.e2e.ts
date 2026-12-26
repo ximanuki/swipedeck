@@ -1,4 +1,5 @@
 // Isolated Playwright regression. Both executable paths point to local fixtures.
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,7 +13,7 @@ import type { WhitelistedAction } from "../../src/shared/types";
 
 const executablePath = [process.env.SWIPEDECK_CHROME, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   Bun.which("chromium"), Bun.which("google-chrome"), Bun.which("chrome")].find((p): p is string => !!p && existsSync(p));
-if (!executablePath) throw new Error("Set SWIPEDECK_CHROME");
+if (!executablePath) throw new Error("Chrome/Chromium not found. After the script or 'bun run test:e2e --', pass --SWIPEDECK_CHROME=/path/to/chrome");
 const dir = mkdtempSync(join(tmpdir(), "sd-action-ui-"));
 const log = join(dir, "invocations");
 writeFileSync(log, "");
@@ -33,9 +34,6 @@ Object.assign(process.env, {
   PATH: dir + ":" + process.env.PATH, SWIPEDECK_ORCA_BIN: join(dir, "orca"), ACTION_TEST_LOG: log,
   SWIPEDECK_DATA_DIR: dir, SWIPEDECK_ACTION_ALLOWED_REPOS: "acme/widget", SWIPEDECK_ACTION_PRESETS_PATH: join(dir, "absent"),
 });
-for (const key of Object.keys(process.env)) {
-  if (/^SWIPEDECK_(LEXICON_SYNC_|CLARIFY_CAPTURE_|WIKI_WAKARAN_|WIKI_CLI_NAME$)/.test(key)) delete process.env[key];
-}
 const shim = (name: "orca" | "gh") => (args: string[]) => runBounded([join(dir, name), ...args], 5000);
 const { app, server } = startServer({
   host: "127.0.0.1", port: 0, liveEnabled: true, providers: "inbox", demoMode: false,

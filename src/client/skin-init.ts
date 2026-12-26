@@ -231,6 +231,57 @@ let standard = { scheme: stored.scheme, mode: stored.mode };
 let current = initialPrefs();
 if (!root.getAttribute?.("data-design")) standard = { scheme: current.scheme, mode: current.mode };
 
+// Favicon sync: the browser tab strip stays dark while the OS is dark, whatever the app shows,
+// and dark app themes likewise need the #F4F1EA rimmed duckie. Show dark when either OS or app
+// is dark; show light only when both are light. Both <link data-favicon> entries per size carry
+// the active href so browsers that ignore media on icons also stay in sync.
+let faviconReady = false;
+let faviconLinks: HTMLLinkElement[] = [];
+const faviconHrefs: Record<string, string> = {};
+let faviconOsQuery: MediaQueryList | null = null;
+
+function isAppDark(el: HTMLElement): boolean {
+  const surface = el.getAttribute?.("data-surface");
+  if (surface === "dark" || surface === "light") return surface === "dark";
+  return el.getAttribute?.("data-mode") === "dark";
+}
+
+function updateFavicon(): void {
+  if (!faviconLinks.length) return;
+  const tone = isAppDark(root) || !!faviconOsQuery?.matches ? "dark" : "light";
+  for (const link of faviconLinks) {
+    const key = `${link.getAttribute("sizes") ?? ""}:${tone}`;
+    const next = faviconHrefs[key];
+    if (next && link.getAttribute("href") !== next) link.setAttribute("href", next);
+  }
+}
+
+function initFaviconSync(): void {
+  if (faviconReady) return;
+  faviconReady = true;
+  if (typeof document.querySelectorAll !== "function") return;
+  const found = Array.prototype.slice.call(document.querySelectorAll("link[data-favicon]")) as HTMLLinkElement[];
+  if (!found.length) return;
+  faviconLinks = found;
+  for (const link of faviconLinks) {
+    const tone = link.getAttribute("data-favicon");
+    const sizes = link.getAttribute("sizes") ?? "";
+    const href = link.getAttribute("href");
+    if (tone && href) faviconHrefs[`${sizes}:${tone}`] = href;
+  }
+  faviconOsQuery = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+  if (faviconOsQuery) {
+    if (typeof faviconOsQuery.addEventListener === "function") faviconOsQuery.addEventListener("change", updateFavicon);
+    else if (typeof faviconOsQuery.addListener === "function") faviconOsQuery.addListener(updateFavicon);
+  }
+  if (typeof MutationObserver === "function") {
+    new MutationObserver(updateFavicon).observe(root, {
+      attributes: true,
+      attributeFilter: ["data-mode", "data-surface", "data-design"],
+    });
+  }
+}
+
 function apply(prefs: ThemePrefs, animate: boolean): ThemePrefs {
   current = normalize(prefs);
   if (animate) {
@@ -260,6 +311,8 @@ function apply(prefs: ThemePrefs, animate: boolean): ThemePrefs {
   if (!active && edition) root.removeAttribute("data-design");
   const canvas = active && edition ? edition.canvas : palette.canvas;
   if (meta) meta.setAttribute("content", canvas);
+  initFaviconSync();
+  updateFavicon();
   try {
     (window as Window & { SwipedeckAndroid?: { setThemeMode?: (isDark: boolean) => void } }).SwipedeckAndroid?.setThemeMode?.(
       current.mode === "dark",

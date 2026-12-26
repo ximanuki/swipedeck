@@ -429,19 +429,23 @@ h1, h2, h3 { font-feature-settings: "palt"; }
   min-width: 0;
 }
 .hdr-mark {
-  width: 26px;
-  height: 26px;
+  width: 18px;
+  height: 18px;
   flex: none;
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
+  line-height: 0;
   color: var(--ink-primary);
 }
-.hdr-mark svg,
-.c1-mark-svg {
-  width: 100%;
-  height: 100%;
+.hdr-mark > .hdr-duck-img {
+  width: 18px;
+  height: 18px;
   display: block;
+  flex: none;
+  image-rendering: pixelated;
+  user-select: none;
+  -webkit-user-drag: none;
 }
 
 .q-count {
@@ -3490,20 +3494,73 @@ html:lang(ja) .arena-msg:is([data-tone="error"], [data-tone="ok"]) { word-break:
 /* The text and its bracket spans are not targets of their own: a tap (and hit testing) lands on the
    notice itself, which closes it; only the action button is a separate target. */
 .arena-msg .msg-text, .arena-msg .msg-text * { pointer-events: none; }
-/* The action sits on its own row under the sentence, so no row of the sentence grows to the button's height. */
-.arena-msg-action {
-  display: block;
+/* Light schemes: lift the banner onto the card surface with a subtle inset edge so it never blends into --canvas. */
+html:is([data-surface="light"], [data-mode="light"]:not([data-surface])) #arena > .arena-msg:is([data-tone="error"], [data-tone="ok"]):not([hidden]):not([data-receipt]):not([data-over]) {
+  background: var(--card);
+}
+html:is([data-surface="light"], [data-mode="light"]:not([data-surface])) #arena > .arena-msg:is([data-tone="error"], [data-tone="ok"]):not([hidden]):not([data-receipt]):not([data-over]):not(:focus-visible) {
+  outline: 1px solid color-mix(in srgb, var(--border-strong) 62%, var(--border));
+  outline-offset: -1px;
+}
+/* Action button inside #arenaMsg: ID + class specificity preserves button surface, padding, and
+   motion even when banner.ts reparents #arenaMsg inside #agentDialog (which resets dialog buttons). */
+#arenaMsg .arena-msg-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 1 auto;
+  box-sizing: border-box;
   width: fit-content;
-  margin-top: 6px;
-  padding: 4px 10px;
+  max-width: 100%;
+  min-height: 44px;
+  margin: 0;
+  padding: 8px 14px;
   font: inherit;
   font-weight: 700;
+  line-height: 1.3;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
   color: var(--ink-primary);
-  background: transparent;
+  background: var(--dock-btn-bg, var(--sheet-well-bg, var(--well)));
   border: 1px solid var(--border-strong);
-  border-radius: calc(var(--r-well, 10px) * var(--corner-k, 1));
-  corner-shape: var(--corner-curve, round);
+  border-radius: min(var(--r-btn, 999px), 22px);
+  corner-shape: var(--corner-curve-pill, round);
   cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+#arenaMsg .arena-msg-action:active:not(:disabled):not([aria-disabled="true"]):not([data-disabled]) {
+  transform: scale(0.97);
+  background: color-mix(in srgb, var(--ink-primary) 12%, var(--dock-btn-bg, var(--well)));
+}
+#arenaMsg .arena-msg-action:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--selected-accent-bar, var(--ink-primary)));
+  outline-offset: 2px;
+  transition-duration: 0ms;
+}
+@media (hover: hover) and (pointer: fine) {
+  #arenaMsg .arena-msg-action:hover:not(:disabled):not([aria-disabled="true"]):not([data-disabled]) {
+    background: color-mix(in srgb, var(--ink-primary) 10%, var(--dock-btn-bg, var(--well)));
+    border-color: color-mix(in srgb, var(--ink-primary) 34%, var(--border-strong));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #arenaMsg .arena-msg-action {
+    transition: none;
+  }
+  #arenaMsg .arena-msg-action:active:not(:disabled):not([aria-disabled="true"]):not([data-disabled]) {
+    transform: none;
+  }
+}
+body[data-user-motion="off"] #arenaMsg .arena-msg-action {
+  transition: none;
+}
+body[data-user-motion="off"] #arenaMsg .arena-msg-action:active:not(:disabled):not([aria-disabled="true"]):not([data-disabled]) {
+  transform: none;
 }
 
 /* Non-layout-shifting floating completion receipt: reparented to document.body above header.top
@@ -3580,8 +3637,29 @@ html:lang(ja) .arena-msg:is([data-tone="error"], [data-tone="ok"]) { word-break:
 .arena-msg[data-over][hidden] {
   display: none;
 }
+.arena-msg:not([hidden]):has(.arena-msg-action) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  text-align: left;
+}
+.arena-msg:not([hidden]):has(.arena-msg-action) .msg-text {
+  flex: 1 1 12em;
+  min-width: 0;
+  line-height: 1.4;
+  text-align: left;
+  text-wrap: pretty;
+}
+.arena-msg[data-over]:not([hidden]):has(.arena-msg-action) {
+  max-width: 520px;
+  padding: 8px 10px 8px 14px;
+}
 html[data-design="eight"] .arena-msg:is([data-tone="error"], [data-tone="ok"], [data-receipt], [data-over]),
-html[data-design="terminal"] .arena-msg:is([data-tone="error"], [data-tone="ok"], [data-receipt], [data-over]) {
+html[data-design="terminal"] .arena-msg:is([data-tone="error"], [data-tone="ok"], [data-receipt], [data-over]),
+html[data-design="eight"] #arenaMsg .arena-msg-action,
+html[data-design="terminal"] #arenaMsg .arena-msg-action {
   border-radius: 0;
   corner-shape: round;
 }
@@ -6023,7 +6101,8 @@ html[data-scheme="ink"] .agent-symbol + .bot-av-card { display: none; }
 .desk-dialog .nav-tools { display: flex; align-items: center; justify-content: space-around; }
 .nav-tools #mobileHistory { margin: 0; }
 #navAgents:empty { display: none; }
-.app .wordmark { font: 570 17px/1 "SD Inter", var(--font-sans); letter-spacing: -.055em; }
+.app .wordmark { font: 480 18px/1 "SD Inter", var(--font-sans); letter-spacing: -.032em; }
+.app .wordmark:not([data-logo]) { --logo-duck-weight: 760; --logo-duck-space: -.038em; --logo-duck-gap: .018em; }
 .app .top-left { gap: 8px; }
 .nav-scopes button[aria-pressed="true"] { border-radius: 0; }
 html[data-scheme="ink"] .ledbar .led {
@@ -6077,7 +6156,7 @@ html:not([data-design]) .card.terse .l1-terms { gap: 4px; padding-block: 6px; }
   .card .cc-label { font-size: 14px; }
   body.undo-open .arena { padding-bottom: 70px; }
 }
-@media (max-width: 360px) { .app .wordmark { font-size: 15px; } .app .top-left { gap: 5px; } }
+@media (max-width: 360px) { .app .wordmark { font-size: 16px; } .app .top-left { gap: 5px; } }
 /* One hierarchy across the studies. Remove secondary controls from
    the reading surface, keep them one tap away in Inbox or Details. */
 html[data-design] {
@@ -6920,7 +6999,7 @@ body.tuning #settingsBackdrop { opacity: 0; pointer-events: none; }
   corner-shape: var(--corner-curve);
   background: var(--personal-photo,none) var(--personal-position,center) / cover, var(--personal-bg,var(--material,var(--canvas)));
 }
-.te-mini span { font-size: 12px; display: inline-flex; align-items: center; justify-content: center; min-height: 34px; gap: 5px; padding-inline: 14px; }
+.te-mini > span { font-size: 12px; display: inline-flex; align-items: center; justify-content: center; min-height: 34px; gap: 5px; padding-inline: 14px; }
 .te-choice { color: var(--personal-selection-ink,var(--ink-primary)); background: var(--personal-selection,var(--option-selected-bg)); border-radius: 11px; }
 .te-choice svg { width: 14px; }
 .te-confirm { color: var(--personal-cta-ink,var(--cta-ink)); background: var(--personal-cta,var(--cta-bg)); border-radius: 30px; }
@@ -7338,13 +7417,20 @@ html[data-design="daily"] .app .card .l1-decide { line-height: 1.3; letter-spaci
 html[data-design="porcelain"] .app .card .l1-decide { letter-spacing: .012em; }
 html[data-design="stack"] .app .card .l1-decide { line-height: 1.3; letter-spacing: -.01em; }
 
-/* Set the wordmark on its own axis. The three-stroke sign stays independent. */
+/* Set the wordmark on its own axis. Option C (Two-Tone / Weight Contrast) on SD Inter. */
 html body .app .top .top-left .wordmark[data-logo], #logoPreview[data-logo] {
-  font: var(--logo-font, 540 18px "SD Inter",sans-serif);
-  letter-spacing: var(--logo-space,-.05em);
+  font: var(--logo-font, 480 18px/1 "SD Inter",sans-serif);
+  letter-spacing: var(--logo-space,-.032em);
   text-transform: var(--logo-case,none);
   font-synthesis: none;
   white-space: nowrap;
+}
+[data-logo="standard"] {
+  --logo-font: 480 18px/1 "SD Inter",sans-serif;
+  --logo-space: -.032em;
+  --logo-duck-weight: 760;
+  --logo-duck-space: -.038em;
+  --logo-duck-gap: .018em;
 }
 [data-logo="daily"] { --logo-font: 790 23px/1 "SD daily",sans-serif; --logo-space:-.06em; }
 [data-logo="mist"] { --logo-font: 530 18px/1 "SD mist",sans-serif; --logo-space:-.052em; }
@@ -7356,7 +7442,34 @@ html body .app .top .top-left .wordmark[data-logo], #logoPreview[data-logo] {
 [data-logo="bloom"] { --logo-font: 640 21px/1.05 "SD bloom",serif; --logo-space:-.045em; }
 [data-logo="stack"] { --logo-font: 850 29px/1 "SD stack",sans-serif; --logo-space:-.026em; --logo-case:uppercase; }
 [data-logo="porcelain"] { --logo-font: 400 16px/1 "SD porcelain",serif; --logo-space:.061em; --logo-case:uppercase; }
+.wordmark .wm-swipe, #logoPreview .wm-swipe { font-weight: inherit; letter-spacing: inherit; }
+.wordmark .wm-duck, #logoPreview .wm-duck {
+  font-weight: var(--logo-duck-weight, inherit);
+  letter-spacing: var(--logo-duck-space, inherit);
+  padding-left: var(--logo-duck-gap, 0);
+  color: inherit;
+}
 #logoPreview[data-logo] { font-size: 15px !important; }
+#logoPreview[data-logo="standard"] {
+  --logo-font: 490 15px/1 "SD Inter",sans-serif;
+  --logo-space: -.038em;
+  --logo-duck-weight: 780;
+  --logo-duck-space: -.044em;
+  --logo-duck-gap: .018em;
+}
+/* Option C accent on Standard logo preview (#B8420E meets WCAG AA >= 4.5:1 for <18px Bold on Light; #FF9248 on Dark). */
+html:not([data-design]):not([data-scheme="custom"]):is([data-mode="light"],[data-surface="light"]):not([data-surface="dark"]) body:not([data-own-selection]):not([data-variant]) #logoPreview[data-logo="standard"] .wm-duck {
+  color: #B8420E;
+}
+html:not([data-design]):not([data-scheme="custom"]):is([data-mode="dark"],[data-surface="dark"]):not([data-surface="light"]) body:not([data-own-selection]):not([data-variant]) #logoPreview[data-logo="standard"] .wm-duck {
+  color: #FF9248;
+}
+@media (min-width: 900px) {
+  html body .app .top .top-left .wordmark[data-logo="standard"] { font-size: 20px; }
+}
+@media (max-width: 360px) {
+  html body .app .top .top-left .wordmark[data-logo="standard"] { font-size: 16px; }
+}
 
 body[data-user-size="xsmall"] { --custom-scale: .82; }
 body[data-user-size="small"] { --custom-scale: .92; }
@@ -7395,7 +7508,7 @@ body[data-user-motion="quiet"] { --motion-time: 150ms; --motion-depth: 1; --moti
 @keyframes panel-quiet { from { opacity: .6; } }
 @media(max-width:365px) {
   .app .top .top-left { gap: 4px; }
-  html body .app .top .top-left .wordmark[data-logo] { zoom: .85; }
+  html body .app .top .top-left .wordmark[data-logo]:not([data-logo="standard"]) { zoom: .85; }
   .top .sample-tag { margin-left: 0; }
 }
 @media (max-height:680px) {
@@ -7543,8 +7656,8 @@ html[data-design="halo"][data-scheme="ink"][data-mode="dark"] {
 @font-face {
   font-family: "SD terminal"; src: url("/brand/terminal.woff2") format("woff2"); font-weight: 100 800; font-display: swap;
 }
-[data-logo="eight"] { --logo-font: 400 12px/1.3 "SD pixel",monospace; --logo-case:uppercase; --logo-space:0; }
-[data-logo="terminal"] { --logo-font: 650 18px/1.2 "SD terminal",monospace; --logo-case:lowercase; --logo-space:-.055em; }
+[data-logo="eight"] { --logo-font: 400 12px/1.3 "SD pixel",monospace; --logo-case:uppercase; --logo-space:0; --logo-duck-weight:400; --logo-duck-space:0; --logo-duck-gap:0; }
+[data-logo="terminal"] { --logo-font: 480 18px/1.2 "SD terminal",monospace; --logo-case:lowercase; --logo-space:-.045em; --logo-duck-weight:760; --logo-duck-space:-.05em; --logo-duck-gap:0; }
 #logoPreview[data-logo="eight"] { font-size: 10px !important; }
 :is([data-design-choice="eight"], [data-preview="eight"]) .design-swatch { background:#3B2B72; color:#FFDD62 !important; }
 :is([data-design-choice="terminal"], [data-preview="terminal"]) .design-swatch { background:#10241C; color:#89FFB5 !important; }
@@ -8136,7 +8249,7 @@ html[data-design=bloom] body:not([data-variant]) #origBackdrop > #origSheet { ba
   #themeEditor .te-controls { padding:9px 15px; }
   #themeEditor .studio-bar { margin-inline:14px; }
   #themeEditor .te-colors label { flex-direction:column; font-size:11px; gap:4px; }
-  #themeEditor .te-mini span { padding-inline:8px; }
+  #themeEditor .te-mini > span { padding-inline:8px; }
   #themeEditor #soundBanks button { padding-inline:9px; }
 }
 @media(prefers-reduced-motion:no-preference) {
@@ -9186,6 +9299,8 @@ html[data-design=onair] body:not([data-user-logo]) #app .top .wordmark,
 html body[data-user-logo="onair"] #app .top .wordmark {
   font:700 clamp(24px,2.2vw,32px)/1 "SD stack","SD daily",sans-serif;
   color:#ffe159;letter-spacing:.018em;text-transform:uppercase;
+  white-space:nowrap;display:inline-block;padding-inline:2px 4px;
+  --logo-duck-weight:inherit;--logo-duck-space:inherit;--logo-duck-gap:0;
   -webkit-text-stroke:2.4px #14213f;paint-order:stroke fill;
   text-shadow:1.2px 1.9px 0 #14213f;transform:rotate(-4deg) skewX(-12deg)
 }
@@ -9938,17 +10053,21 @@ html body #app>.top{border-bottom:0}
   html body #app #arena .card.terse:has(.card-media-strip) .direction-set.compact .opt{padding-block:4px}
   html body #app #arena .card.terse:has(.card-media-strip) .card-media-strip .cm-tile:not(.kind-audio){height:56px;width:84px}
 }
-/* Preserve the original 32-unit drawing, including its muted outside bars.
-   A theme may tint the dot. Live status belongs exclusively to the agent rail. */
+/* Kid Duckie 01 header mark (18px crisp pixel art, Light/Dark synced with #F4F1EA dark rim).
+   Keep --brand-point tokens for chat accent highlights; live status belongs to the agent rail. */
 #showDesign {
-  display:inline-flex;flex:none;min-width:44px;min-height:44px;align-items:center;justify-content:center;gap:5px;
+  display:inline-flex;flex:none;min-width:44px;min-height:44px;align-items:center;justify-content:center;gap:6px;
   padding:0 4px;margin:0 -5px;border:0;border-radius:13px;color:var(--ink-primary);background:transparent;
-  cursor:pointer;touch-action:manipulation;
+  cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;
 }
+html:is([data-design="eight"], [data-design="terminal"]) #showDesign {border-radius:0}
 #showDesign:focus-visible{outline:2px solid currentColor;outline-offset:-2px}
 #showDesign:active{background:color-mix(in srgb,currentColor 7%,transparent)}
-#showDesign .hdr-mark {display:block;width:26px;height:26px;flex:none;padding:0;color:inherit}
-.hdr-mark circle {fill:var(--brand-point,var(--signal-red))}
+#showDesign .hdr-mark {display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;flex:none;padding:0;color:inherit;line-height:0}
+#showDesign .hdr-mark > .hdr-duck-img {display:block;width:18px;height:18px;flex:none;image-rendering:pixelated;user-select:none;-webkit-user-drag:none}
+#showDesign .hdr-mark > .hdr-duck-dark {display:none}
+html:is([data-surface="dark"], [data-mode="dark"]:not([data-surface])) #showDesign .hdr-mark > .hdr-duck-light {display:none}
+html:is([data-surface="dark"], [data-mode="dark"]:not([data-surface])) #showDesign .hdr-mark > .hdr-duck-dark {display:block}
 html[data-design="mist"]{--brand-point:#9ee6ce}
 html[data-design="night"]{--brand-point:#a0e7ff}
 html[data-design="daily"]{--brand-point:#e02950}
@@ -9985,7 +10104,6 @@ body[data-user-logo="symbol"] #app #headerWordmark{display:none}
 @media(prefers-reduced-motion:no-preference){
   body:not([data-user-motion="off"]) #showDesign .hdr-mark {transition:scale .32s cubic-bezier(.18,.76,.23,1)}
   body:not([data-user-motion="off"]) #showDesign:active .hdr-mark {scale:.92}
-  body:not([data-user-motion="off"]) #showDesign .hdr-mark circle {transition:fill .38s ease}
 }
 /* One continuous sheet for the selected agent. The deck stays in view behind it. */
 .card-head .agent-contact {
@@ -12219,14 +12337,6 @@ body #ledbar .led[data-temp-visible="true"] {
   box-shadow: 0 0 0 1px var(--panel-line);
   object-fit: cover;
   flex: none;
-}
-
-.rp-file-input {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  opacity: 0;
-  pointer-events: none;
 }
 
 .rp-edit-field {
@@ -15891,9 +16001,7 @@ html:is([data-design="eight"], [data-design="terminal"]) .dock-chat-unread-dot {
   transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.08s ease;
 }
 
-.fs-hud-btn:disabled,
 .fs-hud-btn[aria-busy="true"] {
-  opacity: 0.6;
   cursor: progress;
 }
 
@@ -15956,14 +16064,22 @@ body.fs-open .copy-toast,
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.48);
 }
 
-/* A file name that does not fit is cut in its middle; the end with the extension stays. */
+/* A file name that does not fit is cut in its middle; the end with the extension stays. In a notice it first
+   goes to the second line, when too little of it would be left on the first (its flex-basis, clipboard.ts). */
 .copy-toast[data-row]:not([hidden]) {
   display: flex;
   align-items: center;
 }
-.copy-toast .ct-keep, .copy-toast .ct-cut { white-space: pre; }
-.copy-toast .ct-keep { flex: none; }
-.copy-toast .ct-cut {
+.copy-toast:has(> .ct-name) { flex-wrap: wrap; }
+.copy-toast .ct-name {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: max-content;
+}
+:is(.copy-toast, .fs-title) :is(.ct-keep, .ct-cut) { white-space: pre; }
+:is(.copy-toast, .fs-title) .ct-keep { flex: none; }
+:is(.copy-toast, .fs-title) .ct-cut {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -16278,44 +16394,7 @@ body .copy-toast[data-tone="error"] {
   }
 }
 
-/* Retro sharp-corner themes (8-Bit & Terminal): strict 0px border-radius on viewer chrome & toast */
-html:is([data-design="eight"], [data-design="terminal"]) #fs :is(
-  .fs-hud-btn,
-  .fs-close,
-  .fs-counter,
-  .fs-kind-badge,
-  .fs-nav,
-  .fs-thumb,
-  .fs-thumb > img,
-  .fs-thumb-n,
-  .fs-pill,
-  .fs-video,
-  .mv-controls,
-  .mv-btn,
-  .mv-play,
-  .mv-fs,
-  .fs-pdf-bar,
-  .fs-pdf-nav,
-  .fs-pdf-open,
-  .fs-pdf-page-img,
-  .fs-pdf-fallback,
-  .fs-pdf-fallback-ico,
-  .cmp-slider,
-  .cmp-handle,
-  .cmp-pill,
-  .cmp-pair-slot,
-  .cmp-pair-select,
-  .au-panel,
-  .au-led,
-  .au-wave,
-  .au-wave i,
-  .au-skip,
-  .au-play,
-  .au-pill,
-  .file-box,
-  .fs-text li,
-  .bot-av
-),
+/* Retro sharp-corner themes: the notice. The viewer itself is in 77-fit-and-reach.css. */
 html:is([data-design="eight"], [data-design="terminal"]) #copyToast {
   border-radius: 0px;
   corner-shape: round;
@@ -21391,6 +21470,737 @@ html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet #notifyP
   border-radius: 0;
   corner-shape: round;
 }
+/* =========================================================================
+   ITEM #421 U7: PER-AGENT ACCESS TOKENS MANAGEMENT IN SETTINGS SHEET
+   Collapsible panel inside #pref-connection between #settingsQrGuide and
+   #settingsMcpGuide. 16-theme AA contrast (>= 4.5:1 text, >= 3.0:1 UI),
+   >= 44x44px tap targets, zero horizontal overflow at 390px and 360px,
+   pill controls (999px + --corner-curve-pill), and strict 0px square corners
+   on `eight` and `terminal` (including :focus-visible).
+   ========================================================================= */
+
+#settingsSheet #settingsAgentTokens {
+  min-width: 0;
+  -webkit-tap-highlight-color: transparent;
+  font-synthesis: none; /* a face without a bold cut (daily) would be thickened by the browser */
+}
+
+#settingsSheet #settingsAgentTokens :is(summary, button, input) {
+  -webkit-tap-highlight-color: transparent;
+}
+
+#settingsSheet #settingsAgentTokens > .mcp-guide-summary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+#settingsSheet .at-body {
+  position: relative; /* holds the unseen progress text; else it would make the sheet around it scroll */
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+#settingsSheet .at-intro {
+  margin: 0;
+  font: 430 12.5px/1.55 var(--panel-type);
+  color: color-mix(in srgb, var(--panel-ink) 86%, var(--sheet-bg));
+}
+
+/* Typed text (agent names, notes): the one place that decides how a long value stays inside its box.
+   Set through setUserText() in user-text.ts, never by hand. */
+#settingsSheet [data-user-text] {
+  min-width: 0;
+  max-width: 100%;
+}
+
+#settingsSheet [data-user-text="wrap"] {
+  word-break: auto-phrase;
+  overflow-wrap: anywhere;
+}
+
+#settingsSheet [data-user-text="clip"] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Break Japanese copy between phrases, not inside words (same as U3's .ns-hint). */
+#settingsSheet :is(
+  .at-intro,
+  .at-reveal-note,
+  .at-hint,
+  .at-confirm-text,
+  .at-scopes-summary,
+  .at-alert,
+  .at-form-error,
+  .at-status,
+  .at-policy-note,
+  .at-empty
+) {
+  word-break: auto-phrase;
+}
+
+#settingsSheet .at-alert,
+#settingsSheet .at-form-error,
+#settingsSheet .at-status,
+#settingsSheet .at-policy-note {
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: calc(10px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  border: 1px solid color-mix(in srgb, var(--panel-ink) 66%, var(--sheet-bg));
+  background: color-mix(in srgb, var(--panel-ink) 6%, var(--sheet-bg));
+  font: 500 12.5px/1.5 var(--panel-type);
+  color: var(--panel-ink);
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+#settingsSheet .at-alert,
+#settingsSheet .at-fix {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 9px;
+}
+
+#settingsSheet .at-alert-text {
+  margin: 0;
+}
+
+#settingsSheet .at-cmd {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 10px 11px;
+  border-radius: calc(8px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  border: 1px solid color-mix(in srgb, var(--panel-ink) 62%, var(--sheet-bg));
+  background: var(--sheet-bg);
+  color: var(--panel-ink);
+  font: 500 12.5px/1.5 var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  user-select: all;
+}
+
+#settingsSheet .at-cmd-word {
+  white-space: nowrap;
+}
+
+#settingsSheet :is(.at-alert, .at-fix, .at-btn, .at-list-sec, .at-form-error, .at-status, .at-policy-note, .at-reveal-box, .at-confirm-box, .at-chips)[hidden] {
+  display: none;
+}
+
+/* ---- One-time reveal banner -------------------------------------------- */
+#settingsSheet .at-reveal-box {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 13px;
+  border-radius: calc(12px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  border: 1.5px solid var(--panel-active);
+  background: color-mix(in srgb, var(--panel-active) 10%, var(--sheet-bg));
+  min-width: 0;
+}
+
+#settingsSheet .at-reveal-box:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+#settingsSheet :is(.at-item, .at-status):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+#settingsSheet .at-item:focus:not(:focus-visible),
+#settingsSheet .at-status:focus:not(:focus-visible),
+#settingsSheet .at-reveal-box:focus:not(:focus-visible),
+#settingsSheet .at-sec-title:focus:not(:focus-visible) {
+  outline: none;
+}
+
+#settingsSheet .at-reveal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+#settingsSheet .at-reveal-title {
+  font: 620 13.5px/1.4 var(--panel-type);
+  color: var(--panel-ink);
+}
+
+#settingsSheet .at-reveal-agent {
+  font: 560 12px/1.3 var(--panel-type);
+  color: color-mix(in srgb, var(--panel-ink) 86%, var(--sheet-bg));
+}
+
+#settingsSheet .at-reveal-note {
+  margin: 0;
+  font: 430 12.5px/1.5 var(--panel-type);
+  color: color-mix(in srgb, var(--panel-ink) 86%, var(--sheet-bg));
+}
+
+#settingsSheet .at-secret-code {
+  display: block;
+  padding: 10px 11px;
+  border-radius: calc(8px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  border: 1px solid color-mix(in srgb, var(--panel-ink) 62%, var(--sheet-bg));
+  background: var(--sheet-bg);
+  color: var(--panel-ink);
+  font: 500 12.5px/1.45 var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-variant-numeric: tabular-nums;
+  word-break: break-all;
+  overflow-wrap: anywhere;
+  user-select: all;
+  min-width: 0;
+}
+
+#settingsSheet .at-reveal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* ---- Create form ------------------------------------------------------- */
+#settingsSheet .at-create-card {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 13px;
+  border-radius: calc(12px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  border: 1px solid color-mix(in srgb, var(--panel-ink) 62%, var(--sheet-bg));
+  background: color-mix(in srgb, var(--panel-ink) 3%, var(--sheet-bg));
+  min-width: 0;
+}
+
+#settingsSheet .at-sec-title {
+  margin: 0;
+  font: 600 13px/1.35 var(--panel-type);
+  color: var(--panel-ink);
+}
+
+#settingsSheet .at-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+#settingsSheet .at-field-label {
+  font: 520 12.5px/1.35 var(--panel-type);
+  color: color-mix(in srgb, var(--panel-ink) 88%, var(--sheet-bg));
+}
+
+#settingsSheet .at-input {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 44px;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: calc(10px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  border: 1px solid color-mix(in srgb, var(--panel-ink) 62%, var(--sheet-bg));
+  background: var(--sheet-bg);
+  color: var(--panel-ink);
+  font: 460 14px/1.6 var(--panel-type);
+}
+
+#settingsSheet .at-input::placeholder {
+  overflow: visible; /* Chrome clips it to a fixed `normal` line box, cutting the descenders of g, p and y */
+  color: color-mix(in srgb, var(--panel-ink) 70%, var(--sheet-bg));
+}
+
+#settingsSheet .at-input:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+/* ---- Pill chips & segmented controls ----------------------------------- */
+#settingsSheet .at-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  min-width: 0;
+}
+
+#settingsSheet .at-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 8px 13px;
+  border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, var(--corner-curve, round));
+  border: 1px solid color-mix(in srgb, var(--panel-ink) 62%, var(--sheet-bg));
+  background: transparent;
+  color: var(--panel-ink);
+  font: 500 12.5px/1.25 var(--panel-type);
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+#settingsSheet .at-chip[aria-pressed="true"] {
+  background: var(--panel-active);
+  color: var(--panel-label);
+  border-color: var(--panel-active);
+  font-weight: 600;
+}
+
+/* Filled controls (--panel-active) carry the ring OUTSIDE the fill: the ring and the
+   fill are close in lightness on most themes, so an inset ring disappears into it. */
+#settingsSheet .at-chip:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+#settingsSheet .at-seg {
+  display: grid;
+  gap: 3px;
+  padding: 3px;
+  min-width: 0;
+  border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, var(--corner-curve, round));
+  border: 1px solid color-mix(in srgb, var(--panel-ink) 62%, var(--sheet-bg));
+  background: color-mix(in srgb, var(--panel-ink) 5%, transparent);
+}
+
+#settingsSheet .at-expiry-seg {
+  grid-template-columns: minmax(0, 1.3fr) repeat(3, minmax(0, 1fr));
+}
+
+#settingsSheet .at-grace-seg {
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 0.85fr) minmax(0, 1.05fr);
+}
+
+/* Five choices do not fit one row on a phone: they wrap, each in its own outline. */
+#settingsSheet .at-seg-many {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+
+#settingsSheet .at-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 8px;
+  border: 0;
+  border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, var(--corner-curve, round));
+  background: transparent;
+  color: var(--panel-ink);
+  font: 500 12.5px/1.25 var(--panel-type);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+#settingsSheet .at-seg-btn[aria-checked="true"] {
+  background: var(--panel-active);
+  color: var(--panel-label);
+  font-weight: 600;
+}
+
+#settingsSheet .at-seg-many .at-seg-btn {
+  padding-inline: 13px;
+  border: 1px solid color-mix(in srgb, var(--panel-ink) 62%, var(--sheet-bg));
+}
+
+#settingsSheet .at-seg-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* ---- Buttons ----------------------------------------------------------- */
+#settingsSheet .at-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 9px 15px;
+  border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, var(--corner-curve, round));
+  font: 560 13px/1.25 var(--panel-type);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+/* The other text this button can show (see setButtonText), unseen and without height: the button is
+   always as wide as the longer of the two, so nothing beside it moves when the text changes. */
+#settingsSheet .at-btn[data-other-text] {
+  flex-direction: column;
+}
+
+#settingsSheet .at-btn[data-other-text]::after {
+  content: attr(data-other-text);
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+
+#settingsSheet .at-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+#settingsSheet #settingsAgentTokens :is(.at-btn, .at-chip, .at-seg-btn, .at-input, .at-legacy-btn):disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+/* The one that says what is being done has to be readable while everything around it is dimmed. */
+#settingsSheet #settingsAgentTokens :is(.at-btn, .at-legacy-btn)[data-waiting="true"]:disabled {
+  opacity: 1;
+  cursor: progress;
+}
+
+#settingsSheet .at-btn-primary {
+  border: 1px solid var(--panel-active);
+  background: var(--panel-active);
+  color: var(--panel-label);
+  font-weight: 620;
+}
+
+#settingsSheet .at-btn-ghost {
+  border: 1px solid color-mix(in srgb, var(--panel-ink) 62%, var(--sheet-bg));
+  background: transparent;
+  color: var(--panel-ink);
+}
+
+#settingsSheet .at-btn-danger-outline {
+  border: 1px solid color-mix(in srgb, var(--panel-ink) 68%, var(--sheet-bg));
+  background: transparent;
+  color: var(--panel-ink);
+}
+
+#settingsSheet .at-btn-danger {
+  border: 1px solid var(--panel-active);
+  background: var(--panel-active);
+  color: var(--panel-label);
+  font-weight: 620;
+}
+
+#settingsSheet .at-create-cta {
+  width: 100%;
+}
+
+/* ---- Issued token list ------------------------------------------------- */
+#settingsSheet .at-list-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+#settingsSheet .at-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 0;
+}
+
+#settingsSheet .at-empty {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: calc(10px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  border: 1px dashed color-mix(in srgb, var(--panel-ink) 62%, var(--sheet-bg));
+  font: 430 12.5px/1.5 var(--panel-type);
+  color: color-mix(in srgb, var(--panel-ink) 84%, var(--sheet-bg));
+}
+
+#settingsSheet .at-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: calc(12px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  border: 1px solid color-mix(in srgb, var(--panel-ink) 62%, var(--sheet-bg));
+  background: var(--sheet-bg);
+  min-width: 0;
+}
+
+#settingsSheet .at-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+#settingsSheet .at-item-title-wrap {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+#settingsSheet .at-item-agent {
+  font: 620 14px/1.35 var(--panel-type);
+  color: var(--panel-ink);
+}
+
+#settingsSheet .at-item-memo {
+  font: 440 12.5px/1.35 var(--panel-type);
+  color: color-mix(in srgb, var(--panel-ink) 84%, var(--sheet-bg));
+}
+
+#settingsSheet .at-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, var(--corner-curve, round));
+  border: 1px solid color-mix(in srgb, var(--panel-ink) 62%, var(--sheet-bg));
+  font: 560 11.5px/1.3 var(--panel-type);
+  color: var(--panel-ink);
+  white-space: nowrap;
+}
+
+#settingsSheet .at-status-pill[data-status="active"] {
+  background: var(--panel-active);
+  color: var(--panel-label);
+  border-color: var(--panel-active);
+}
+
+/* Rotation in progress: outlined and dashed, so it never reads as plain "active". */
+#settingsSheet .at-status-pill[data-status="grace"] {
+  border: 1.5px dashed var(--panel-ink);
+  background: color-mix(in srgb, var(--panel-active) 14%, var(--sheet-bg));
+  color: var(--panel-ink);
+}
+
+#settingsSheet .at-item-id-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+#settingsSheet .at-prefix {
+  padding: 3px 8px;
+  border-radius: calc(6px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  border: 1px solid color-mix(in srgb, var(--panel-ink) 62%, var(--sheet-bg));
+  background: color-mix(in srgb, var(--panel-ink) 5%, var(--sheet-bg));
+  color: var(--panel-ink);
+  font: 500 12px/1.35 var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-variant-numeric: tabular-nums;
+}
+
+#settingsSheet .at-scopes-summary {
+  font: 440 12px/1.4 var(--panel-type);
+  color: color-mix(in srgb, var(--panel-ink) 84%, var(--sheet-bg));
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+#settingsSheet .at-item-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font: 430 12px/1.4 var(--panel-type);
+  color: color-mix(in srgb, var(--panel-ink) 84%, var(--sheet-bg));
+}
+
+#settingsSheet .at-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+#settingsSheet .at-inline-drawer,
+#settingsSheet .at-confirm-box {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 10px 11px;
+  border-radius: calc(10px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  border: 1px solid color-mix(in srgb, var(--panel-ink) 64%, var(--sheet-bg));
+  background: color-mix(in srgb, var(--panel-ink) 5%, var(--sheet-bg));
+  min-width: 0;
+}
+
+#settingsSheet .at-confirm-text {
+  margin: 0;
+  font: 460 12.5px/1.5 var(--panel-type);
+  color: var(--panel-ink);
+}
+
+#settingsSheet .at-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* ---- Legacy migration policy box --------------------------------------- */
+#settingsSheet .at-policy-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid color-mix(in srgb, var(--panel-ink) 22%, var(--sheet-bg));
+  min-width: 0;
+}
+
+#settingsSheet .at-legacy-btn {
+  width: 100%;
+  text-align: left;
+  min-height: 58px;
+  padding: 10px 12px;
+  align-items: center;
+  /* The rows of the settings lists take the corners of their list when focused: here that is its own box. */
+  --panel-radius: calc(12px * var(--corner-k, 1));
+  border-radius: var(--panel-radius);
+  corner-shape: var(--corner-curve, round);
+  border: 1px solid color-mix(in srgb, var(--panel-ink) 62%, var(--sheet-bg));
+  background: var(--sheet-bg);
+}
+
+#settingsSheet .at-legacy-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+#settingsSheet .at-legacy-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* The waiting text takes the place of the hint, which keeps its room: the switch does not change size. */
+#settingsSheet .at-legacy-hint {
+  display: grid;
+  min-width: 0;
+}
+
+#settingsSheet .at-legacy-hint > * {
+  grid-area: 1 / 1;
+}
+
+#settingsSheet .at-legacy-btn[data-waiting="true"] .at-hint:not(.at-legacy-wait) {
+  visibility: hidden;
+}
+
+#settingsSheet .at-legacy-wait[hidden] {
+  display: none;
+}
+
+#settingsSheet .at-hint {
+  margin: 0;
+  font: 430 12.5px/1.5 var(--panel-type);
+  color: color-mix(in srgb, var(--panel-ink) 84%, var(--sheet-bg));
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+#settingsSheet .at-legacy-btn .st-switch {
+  background: color-mix(in srgb, var(--panel-ink) 32%, var(--sheet-bg));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--panel-ink) 62%, var(--sheet-bg));
+}
+
+html[data-mode="light"] #settingsSheet .at-legacy-btn:not([aria-checked="true"]) .st-switch {
+  background: color-mix(in srgb, var(--panel-ink) 56%, var(--sheet-bg));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--panel-ink) 68%, var(--sheet-bg));
+}
+
+#settingsSheet .at-legacy-btn[aria-checked="true"] .st-switch {
+  background: var(--panel-active);
+  box-shadow: inset 0 0 0 1px var(--panel-active);
+}
+
+@media (hover: hover) {
+  #settingsSheet .at-seg-btn:not([aria-checked="true"], :disabled):hover,
+  #settingsSheet .at-chip:not([aria-pressed="true"], :disabled):hover,
+  #settingsSheet .at-btn-ghost:not(:disabled):hover,
+  #settingsSheet .at-btn-danger-outline:not(:disabled):hover {
+    background: var(--panel-hit);
+  }
+}
+
+@media (max-width: 374px) {
+  #settingsSheet .at-create-card,
+  #settingsSheet .at-item,
+  #settingsSheet .at-reveal-box {
+    padding: 10px;
+  }
+  #settingsSheet .at-seg-btn {
+    font-size: 11.5px;
+    padding-inline: 4px;
+  }
+}
+
+/* Strict 0px square corners on 8-Bit and Terminal themes across every element including :focus-visible */
+html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet #settingsAgentTokens,
+html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet #settingsAgentTokens :is(
+  .mcp-guide-summary,
+  .mcp-guide-summary:focus-visible,
+  .mcp-guide-badge,
+  .at-alert,
+  .at-form-error,
+  .at-status,
+  .at-status:focus-visible,
+  .at-policy-note,
+  .at-reveal-box,
+  .at-reveal-box:focus-visible,
+  .at-secret-code,
+  .at-cmd,
+  .at-create-card,
+  .at-input,
+  .at-input:focus-visible,
+  .at-chip,
+  .at-chip:focus-visible,
+  .at-seg,
+  .at-seg-btn,
+  .at-seg-btn:focus-visible,
+  .at-btn,
+  .at-btn:focus-visible,
+  .at-empty,
+  .at-item,
+  .at-item:focus-visible,
+  .at-status-pill,
+  .at-prefix,
+  .at-inline-drawer,
+  .at-confirm-box,
+  .at-legacy-btn,
+  .at-legacy-btn:focus-visible,
+  .st-switch,
+  .st-switch-knob
+) {
+  border-radius: 0;
+  corner-shape: round;
+}
 /* The disclosure stays on the swipe surface and uses the card's own ink. */
 #settingsSheet #settingsLite .st-item-left {
   flex-direction: column;
@@ -21452,15 +22262,15 @@ html[data-lite="true"] #app #arena .risk-hard .risk-band .line-icon {
   -webkit-user-select: text;
   -webkit-tap-highlight-color: transparent;
 }
-/* Settings sheet: focus rings, retro corners and tap areas (#542). Nothing here changes how the
-   sheet looks at rest, except the square corners on 8-Bit and Terminal. */
+/* Settings sheet: focus rings and tap areas (#542). Nothing here changes how the sheet looks at rest.
+   The square corners of 8-Bit and Terminal are in 77-fit-and-reach.css. */
 
 /* The lists clip at their rounded edge, so a ring drawn outside a row lost its sides.
    Draw it inside the row, with the list's own corners. */
-#settingsSheet :is(.theme-trigger, .theme-edit, .prefs-quick button, .st-item-btn):focus-visible {
+#settingsSheet :is(.theme-trigger, .theme-edit, .prefs-quick button, .st-item-btn, .mcp-guide-summary, .rp-handle):focus-visible {
   outline-offset: -2px;
 }
-#settingsSheet :is(.theme-trigger, .prefs-quick button, .st-item-btn):focus-visible {
+#settingsSheet :is(.theme-trigger, .prefs-quick button, .st-item-btn, .mcp-guide-summary):focus-visible {
   border-radius: var(--panel-radius);
   corner-shape: var(--corner-curve, round);
 }
@@ -21483,6 +22293,14 @@ html[data-lite="true"] #app #arena .risk-hard .risk-band .line-icon {
   transform: translateY(-50%);
 }
 
+/* The number of terms goes under "Glossary" where the two do not fit beside each other. */
+#settingsSheet #settingsOpenLexicon .st-item-left {
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  gap: 0 8px;
+}
+#settingsSheet #settingsOpenLexicon .st-item-right { margin-left: 0; }
+
 /* The version line breaks between the app and the page, never inside "Web版 <number>". */
 #settingsSheet .st-version > span {
   display: inline-block;
@@ -21492,50 +22310,6 @@ html[data-lite="true"] #app #arena .risk-hard .risk-band .line-icon {
 /* The button under the notification row sits midway between the list above and the list below. */
 #settingsSheet #notifyOpenApp:not([hidden]) ~ #notifyPrefsPanel {
   margin-top: 0;
-}
-
-/* 8-Bit and Terminal have square corners throughout. */
-html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet {
-  --panel-radius: 0px;
-}
-html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet .st-sections :is(button, #pref-library .st-item),
-html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet :is(
-  .st-close,
-  .theme-line,
-  .theme-trigger,
-  .theme-edit,
-  .prefs-quick,
-  .prefs-quick button,
-  .st-list,
-  .st-status-list,
-  .st-item-btn,
-  .st-switch,
-  .st-switch-knob,
-  .st-inline-seg,
-  .st-inline-btn,
-  .st-seg,
-  .st-seg-btn,
-  #settingsTestCard,
-  .qr-tabs,
-  .qr-tab-btn,
-  .qr-status-pill,
-  .qr-notice,
-  .qr-local-warn,
-  .qr-stage,
-  .qr-demo-cta,
-  .qr-demo-error,
-  .qr-demo-footer,
-  .qr-demo-remaining,
-  .qr-demo-stop-btn,
-  .mcp-guide,
-  .mcp-guide-summary,
-  .mcp-guide-badge,
-  .mcp-copy-btn,
-  .mcp-code-line,
-  .mcp-code-pre
-) {
-  border-radius: 0;
-  corner-shape: round;
 }
 /* The 分からん sheet, laid out from src/shared/clarify-reasons.ts. Only the middle scrolls; the title, the line that
    says what the bot will be told, and the send button always stay on screen. */
@@ -21704,7 +22478,7 @@ body[data-user-motion="off"] #clarifySheet .reason-dot { transition: none; }
 
 /* Square machines: the same shape as their settings sheet. */
 html:is([data-design="eight"], [data-design="terminal"]) #clarifySheet {
-  border-radius: var(--panel-cap) var(--panel-cap) 0 0; corner-shape: var(--corner-curve, round);
+  border-radius: 0; corner-shape: round;
 }
 html:is([data-design="eight"], [data-design="terminal"]) #clarifySheet :is(
   .reason, .reason-dot, .chip, .cl-way, .cl-count, .cl-panel, .cl-preview, .btn, .voice-btn, .dr-target, .tp-lock, .target-stale, textarea, input
@@ -21743,3 +22517,764 @@ html[data-font-scale="xl"] #clarifySheet { --cl-ways: 3; }
 #clarifyBackdrop:is([data-room="tight"], [data-room="tiny"]) #clarifySheet { gap: 6px; padding-block: 8px; }
 #clarifyBackdrop[data-room="tight"] .cl-preview { -webkit-line-clamp: 1; padding-block: 4px; }
 #clarifyBackdrop[data-room="tiny"] .cl-preview { display: none; }
+/* The settings sheet, the fullscreen viewer and the comment sheet opened from it (#542):
+   the file name on a phone, the mark of a save or share in progress, square corners on 8-Bit and
+   Terminal, focus rings on the viewer's dark ground, and 44px to press on touch devices. */
+
+/* 1. The file name. Beside five buttons a phone leaves it 30–60px: below 600px it gets the row
+      under them. The stage, the notice and the rotated frame follow the measured bar height. */
+@media (max-width: 599.98px) {
+  .fs-hud-top {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    padding-bottom: 10px;
+    background: linear-gradient(rgba(5, 5, 7, .92) 76%, rgba(5, 5, 7, 0));
+  }
+  .fs-hud-top > :is(.bot-av, .fs-counter, .fs-kind-badge) { order: -2; }
+  /* Takes the name's old place, so the buttons stay at the right edge. */
+  .fs-hud-top::before {
+    content: "";
+    order: -1;
+    flex: 1 1 0;
+  }
+  .fs-title {
+    order: 1;
+    flex: 0 0 100%;
+    padding-inline: 2px;
+  }
+  :is(.fs-pdf-page-wrap, .fs-text, .fs-audio-shell, .fs-compare-shell) { padding-top: calc(var(--fs-hud-top-h, 86px) + 4px); }
+}
+
+/* At any width a long name loses its middle. Of two, the shorter one is whole before the other gets more
+   than half, and an even share is left when both are long. */
+.fs-title[data-names] {
+  display: grid;
+  grid-template-columns: minmax(0, auto) max-content minmax(0, auto);
+  justify-content: start;
+}
+.fs-name {
+  display: flex;
+  min-width: 0;
+}
+/* Two names beside the buttons of a narrow window: they need the room of the badge that says "Compare". */
+@media (min-width: 600px) and (max-width: 679.98px) {
+  .fs-kind-badge:has(+ .fs-title[data-names="2"]) { display: none; }
+}
+
+/* 2. A save or share in progress: a light runs round the button's edge, the icon stays as it is.
+      8-Bit and Terminal: the lit side of the square jumps on, a quarter at a time. */
+.fs-hud-btn { position: relative; }
+.fs-hud-btn[aria-busy="true"]::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border: 2.5px solid transparent;
+  border-top-color: #FFFFFF;
+  border-radius: 50%;
+  pointer-events: none;
+  animation: spin .9s linear infinite;
+}
+html:is([data-design="eight"], [data-design="terminal"]) .fs-hud-btn[aria-busy="true"]::after {
+  animation-duration: 1.2s;
+  animation-timing-function: steps(4);
+}
+/* Without motion: three still dots under the icon, square ones on 8-Bit and Terminal. */
+.fs-hud-btn {
+  --dot: #FFFFFF 1.6px, transparent 2px;
+  --still-mark:
+    radial-gradient(circle at calc(50% - 6px) 50%, var(--dot)),
+    radial-gradient(circle at 50% 50%, var(--dot)),
+    radial-gradient(circle at calc(50% + 6px) 50%, var(--dot));
+}
+html:is([data-design="eight"], [data-design="terminal"]) .fs-hud-btn {
+  --still-mark: repeating-linear-gradient(90deg, #FFFFFF 0 3px, transparent 3px 6px) center / 15px 3px no-repeat;
+}
+@media (prefers-reduced-motion: reduce) {
+  .fs-hud-btn[aria-busy="true"]::after {
+    inset: auto 0 6px;
+    height: 4px;
+    border: 0;
+    border-radius: 0;
+    background: var(--still-mark);
+    animation: none;
+  }
+}
+body[data-user-motion="off"] .fs-hud-btn[aria-busy="true"]::after {
+  inset: auto 0 6px;
+  height: 4px;
+  border: 0;
+  border-radius: 0;
+  background: var(--still-mark);
+  animation: none;
+}
+
+/* 3. 8-Bit and Terminal: no rounded corner anywhere, whatever is added to these surfaces later. */
+html:is([data-design="eight"], [data-design="terminal"]) :is(#settingsSheet, #fs, #drawer),
+html:is([data-design="eight"], [data-design="terminal"]) :is(#settingsSheet, #fs, #drawer) *,
+html:is([data-design="eight"], [data-design="terminal"]) :is(#settingsSheet, #fs, #drawer) *::before,
+html:is([data-design="eight"], [data-design="terminal"]) :is(#settingsSheet, #fs, #drawer) *::after {
+  border-radius: 0 !important;
+  corner-shape: round !important;
+}
+
+/* 4. The viewer is dark on every theme, so its focus ring is white on every theme. The compare handle
+      lies on the picture itself: a dark line on both sides keeps its ring apart from a light one. */
+#fs :focus-visible { outline-color: #FFFFFF; }
+#fs .cmp-handle:focus-visible { box-shadow: 0 0 0 2px #17171A, 0 0 0 6px #17171A; }
+
+/* A phone on its side leaves about 150px between the two bars: the sound player and the note about a PDF
+   that cannot be shown give up their ornaments and stay clear of the bars' buttons. */
+@media (max-height: 480px) {
+  .fs-frame:has(> .fs-pdf-fallback) {
+    box-sizing: border-box;
+    padding: var(--fs-hud-top-h, 52px) 0 var(--fs-hud-bot-h, 160px);
+  }
+  .fs-pdf-page-wrap { padding-bottom: calc(var(--fs-hud-bot-h, 160px) + 4px); }
+  .fs-pdf-fallback { padding: 8px 20px; gap: 4px; }
+  .fs-pdf-fallback-ico { display: none; }
+  .fs .fs-audio-shell {
+    width: min(calc(100% - 28px), 480px);
+    padding-block: var(--fs-hud-top-h, 52px) var(--fs-hud-bot-h, 110px);
+  }
+  .au-panel {
+    flex-flow: row wrap;
+    align-items: center;
+    justify-content: center;
+    padding-block: 8px;
+    gap: 6px 12px;
+  }
+  .au-panel > :is(.au-top, .au-wave) { display: none; }
+  .au-panel > .au-name {
+    flex: 1 0 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #fs .au-panel > .au-seek { flex: 1 1 200px; }
+}
+
+/* 5. Touch: at least 44×44px to press, at any width, and no place shared by two controls. */
+@media (pointer: coarse) {
+  /* Drawn as before, with an unseen track around it. */
+  #settingsSheet :is(.st-inline-seg button, #languageSeg button, .qr-tab-btn, .mcp-copy-btn, .cs-switch),
+  #drawer :is(#noteClear, #drawerClose, .dr-chips .chip, .voice-btn),
+  #fs .au-pill { position: relative; }
+  #settingsSheet :is(.st-inline-seg button, #languageSeg button, .qr-tab-btn, .mcp-copy-btn)::after,
+  #settingsSheet .cs-switch::before,
+  #drawer :is(#noteClear, #drawerClose, .dr-chips .chip, .voice-btn)::after,
+  #fs .au-pill::after {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    top: 50%;
+    height: max(100%, 44px);
+    transform: translateY(-50%);
+  }
+  #settingsSheet .cs-switch::before { inset-inline: -3px; }
+  #settingsSheet :is(.st-inline-seg, #languageSeg) button,
+  #drawer :is(#noteClear, #drawerClose),
+  #fs .au-pill { min-width: 44px; }
+  /* A clipped label would clip the track too. */
+  #settingsSheet .qr-tab-btn { overflow: visible; }
+  #settingsSheet :is(.st-sections button, .st-sections #pref-library .st-item, .qr-demo-cta, .cs-adv > summary, .cs-guard, .cs-reset) { min-height: 44px; }
+  #settingsSheet .cs-copy { height: 44px; }
+  #drawer .dr-chips { row-gap: 10px; }
+  #drawer .dr-chips .chip { min-height: 36px; }
+
+  /* The colour fields: the swatch keeps its size inside a 44px cell, the code fills the height. */
+  #settingsSheet .cs-field { height: 46px; padding-left: 0; gap: 0; }
+  #settingsSheet .cs-adv-ctrl { gap: 0; }
+  #settingsSheet .cs-color {
+    width: 44px;
+    height: 44px;
+    border: 0;
+    background: none;
+  }
+  #settingsSheet .cs-color::before {
+    content: "";
+    position: absolute;
+    inset: 11px 10px;
+    border: 1px solid var(--border-strong);
+    border-radius: calc(6px * var(--corner-k));
+    corner-shape: var(--corner-curve, round);
+    background: var(--swatch, var(--card));
+  }
+  #settingsSheet .cs-color input::-webkit-color-swatch { opacity: 0; }
+  #settingsSheet .cs-color input::-moz-color-swatch { opacity: 0; }
+  #settingsSheet .cs-hexin { height: 44px; }
+  #settingsSheet .cs-clear {
+    position: relative;
+    z-index: 0;
+    width: 44px;
+    height: 44px;
+    border: 0;
+    background: none;
+  }
+  #settingsSheet .cs-clear::before {
+    content: "";
+    position: absolute;
+    inset: 11px;
+    z-index: -1;
+    border: 1px solid var(--border-strong);
+    border-radius: 50%;
+    background: var(--card);
+  }
+  #settingsSheet .cs-adv-grid { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+
+  #fs :is(.fs-nav, .au-play) { min-width: 44px; min-height: 44px; }
+  #fs :is(.mv-btn, .mv-play, .mv-fs) { min-width: 44px; height: 44px; min-height: 44px; }
+  #fs .mv-seek { height: 44px; }
+  #fs .au-seek { flex-shrink: 0; flex-basis: auto; margin-block: -18px; }
+  #fs .au-time { pointer-events: none; }
+  #fs .au-skip { height: 44px; }
+  #fs .cmp-pair-select { height: 44px; }
+  #fs .cmp-handle::after {
+    content: "";
+    position: absolute;
+    inset: -7px;
+  }
+}
+
+/* Beside its time, with the buttons right under it. */
+@media (pointer: coarse) and (max-height: 480px) {
+  #fs .au-panel > .au-seek { margin-block: -14px 0; }
+}
+/* =========================================================================
+   UNSENT RECOVERY — Header pill & modal dialog for crash recovery
+   Conforms to SwipeDeck theme tokens, mobile 412px single-row header,
+   asymmetric motion, pointer-guarded hover, corner-shape, and reduced-motion.
+   ========================================================================= */
+
+:root {
+  --sd-rec-dur-in: 240ms;
+  --sd-rec-dur-out: 150ms;
+  --sd-rec-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Header pill beside #headerSnoozePill (outside #arena, zero gesture interference).
+   The button itself spans the full 44px header height for a genuine >= 44px touch target,
+   while the inner chip keeps the compact visual silhouette without overlapping the filter bar. */
+.recovery-pill {
+  position: relative;
+  height: 44px;
+  min-height: 44px;
+  min-width: 44px;
+  max-width: 156px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--ink-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 1;
+  -webkit-tap-highlight-color: transparent;
+}
+.recovery-pill-chip {
+  height: 28px;
+  max-width: 100%;
+  padding: 0 10px;
+  border-radius: var(--r-pill);
+  corner-shape: var(--corner-curve-pill, superellipse(1.25));
+  border: 1px solid var(--border-strong);
+  background: var(--card);
+  color: var(--ink-primary);
+  font: 620 11px/1 var(--panel-type, var(--font-ui));
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  transition: transform 90ms var(--sd-rec-ease-out), background-color 140ms var(--sd-rec-ease-out), border-color 140ms var(--sd-rec-ease-out);
+}
+.recovery-pill-chip::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--brand-point, var(--signal-red, currentColor));
+  flex: none;
+}
+.recovery-pill-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.recovery-pill:active:not(:disabled):not([aria-disabled="true"]):not([data-disabled]) .recovery-pill-chip {
+  transform: scale(0.97);
+  background: var(--option-selected-bg, var(--active-surface));
+}
+.recovery-pill:focus-visible {
+  outline: none;
+}
+.recovery-pill:focus-visible .recovery-pill-chip {
+  outline: 2px solid var(--focus-ring, var(--selected-accent-bar));
+  outline-offset: 2px;
+  transition-duration: 0ms;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .recovery-pill:hover .recovery-pill-chip {
+    background: var(--active-surface, var(--option-selected-bg));
+  }
+}
+
+/* Keep header.top on one clean row at 412px mobile & desktop rail when recovery pill is visible */
+.top-left:has(.recovery-pill:not([hidden])) .sample-tag {
+  display: none;
+}
+@media (max-width: 520px) {
+  .top-left:has(.recovery-pill:not([hidden])) .wordmark {
+    display: none;
+  }
+  .top-left:has(.recovery-pill:not([hidden])):has(.snooze-pill:not([hidden])) .snooze-pill {
+    max-width: 112px;
+  }
+  .top-left:has(.recovery-pill:not([hidden])):has(.snooze-pill:not([hidden])) .recovery-pill {
+    max-width: 116px;
+  }
+}
+@media (min-width: 900px) {
+  .top-left:has(.recovery-pill:not([hidden])) .wordmark {
+    display: none;
+  }
+}
+
+/* Recovery dialog: mirrors #pendingDialog (.desk-dialog + .navigator) */
+#recoveryDialog {
+  border-radius: calc(22px * var(--corner-k, 1)) calc(22px * var(--corner-k, 1)) 0 0;
+  corner-shape: var(--corner-curve, superellipse(1.4));
+  opacity: 1;
+}
+@media (min-width: 900px) {
+  #recoveryDialog {
+    margin: auto;
+    border-radius: calc(var(--radius-sheet, 18px) * var(--corner-k, 1));
+    corner-shape: var(--corner-curve, superellipse(1.4));
+  }
+}
+#recoveryDialog::backdrop {
+  background: rgb(8 11 18 / 32%);
+  backdrop-filter: blur(2px);
+}
+#recoveryDialog[open] {
+  animation: sd-rec-dialog-in var(--sd-rec-dur-in) var(--sd-rec-ease-out);
+}
+@keyframes sd-rec-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+#recoveryDialog .navigator {
+  height: auto;
+  max-height: 82dvh;
+  padding: 16px 20px calc(14px + var(--sab));
+  color: var(--panel-ink, var(--ink-primary));
+  font-family: var(--panel-type, var(--font-ui));
+  background: color-mix(in srgb, var(--sheet-bg) 97%, transparent);
+}
+@media (min-width: 900px) {
+  #recoveryDialog .navigator {
+    padding: 22px 26px;
+  }
+}
+#recoveryDialog .nav-heading {
+  margin: 0;
+  min-height: 44px;
+}
+#recoveryDialog .nav-heading h2 {
+  flex: none;
+  margin: 0;
+  font: 560 calc(17px * var(--font-scale, 1))/1.4 var(--panel-title, var(--font-lead));
+  color: var(--panel-ink, var(--ink-primary));
+  letter-spacing: -.025em;
+}
+#recoveryDialog #recoveryClose {
+  min-width: 44px;
+  min-height: 44px;
+  margin-inline-start: auto;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  corner-shape: round;
+  color: var(--panel-ink, var(--ink-primary));
+  background: var(--panel-well, var(--well));
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 90ms var(--sd-rec-ease-out), background-color 140ms var(--sd-rec-ease-out);
+}
+#recoveryDialog #recoveryClose:active:not(:disabled):not([aria-disabled="true"]) {
+  transform: scale(0.95);
+}
+#recoveryDialog #recoveryClose:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--selected-accent-bar));
+  outline-offset: 2px;
+  transition-duration: 0ms;
+}
+
+#recoveryDialog .recovery-caption {
+  margin: 7px 0 10px;
+  color: var(--panel-sub, var(--ink-secondary));
+  font: 420 12px/1.6 var(--panel-type, var(--font-ui));
+}
+
+#recoveryItems {
+  margin: 0;
+  padding: 0 0 8px;
+}
+#recoveryItems[data-scroll-overflow="bottom"] {
+  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 26px), rgb(0 0 0 / 0.22) 100%);
+  mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 26px), rgb(0 0 0 / 0.22) 100%);
+}
+#recoveryItems[data-scroll-overflow="top"] {
+  -webkit-mask-image: linear-gradient(to bottom, rgb(0 0 0 / 0.22) 0, #000 20px, #000 100%);
+  mask-image: linear-gradient(to bottom, rgb(0 0 0 / 0.22) 0, #000 20px, #000 100%);
+}
+#recoveryItems[data-scroll-overflow="both"] {
+  -webkit-mask-image: linear-gradient(to bottom, rgb(0 0 0 / 0.22) 0, #000 20px, #000 calc(100% - 26px), rgb(0 0 0 / 0.22) 100%);
+  mask-image: linear-gradient(to bottom, rgb(0 0 0 / 0.22) 0, #000 20px, #000 calc(100% - 26px), rgb(0 0 0 / 0.22) 100%);
+}
+
+.rec-row {
+  padding: 14px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.rec-row + .rec-row {
+  border-block-start: 1px solid var(--panel-line, var(--border));
+}
+
+.rec-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+.rec-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+.rec-who {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  font: 480 12px/1.4 var(--panel-type, var(--font-ui));
+  color: var(--panel-sub, var(--ink-secondary));
+}
+.rec-bot {
+  font-weight: 560;
+  color: var(--panel-ink, var(--ink-primary));
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.rec-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.rec-kind {
+  padding: 1px 7px;
+  border-radius: var(--r-pill);
+  corner-shape: var(--corner-curve-pill, superellipse(1.25));
+  background: var(--panel-well, var(--well));
+  color: var(--panel-ink, var(--ink-primary));
+  font-size: 11px;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rec-title {
+  font: 530 calc(14px * var(--font-scale, 1))/1.45 var(--panel-title, var(--font-sans));
+  color: var(--panel-ink, var(--ink-primary));
+  overflow-wrap: anywhere;
+}
+
+.rec-status {
+  margin: 0;
+  font: 460 calc(12.5px * var(--font-scale, 1))/1.55 var(--panel-type, var(--font-ui));
+  color: var(--panel-ink, var(--ink-primary));
+  overflow-wrap: anywhere;
+}
+
+.rec-note {
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: calc(var(--panel-radius, 10px) * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, superellipse(1.4));
+  background: var(--panel-well, var(--well));
+  color: var(--panel-sub, var(--ink-secondary));
+  font: 440 12px/1.5 var(--panel-type, var(--font-ui));
+  overflow-wrap: anywhere;
+}
+
+.rec-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.rec-btn,
+.recovery-foot-btn {
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--panel-line, var(--border-strong));
+  border-radius: calc(var(--panel-radius, 10px) * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, superellipse(1.4));
+  background: var(--panel-well, var(--well));
+  color: var(--panel-ink, var(--ink-primary));
+  font: 520 13px/1.2 var(--panel-type, var(--font-ui));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 90ms var(--sd-rec-ease-out), background-color 140ms var(--sd-rec-ease-out), border-color 140ms var(--sd-rec-ease-out), opacity 140ms var(--sd-rec-ease-out);
+}
+.rec-btn.is-primary {
+  background: var(--cta-bg);
+  color: var(--cta-ink);
+  border-color: transparent;
+}
+.rec-btn.is-quiet,
+.recovery-foot-btn.is-quiet {
+  background: transparent;
+  color: var(--panel-sub, var(--ink-secondary));
+}
+.rec-btn:disabled,
+.recovery-foot-btn:disabled {
+  opacity: 0.65;
+  cursor: progress;
+}
+.rec-btn:active:not(:disabled):not([aria-disabled="true"]):not([data-disabled]),
+.recovery-foot-btn:active:not(:disabled):not([aria-disabled="true"]):not([data-disabled]) {
+  transform: scale(0.97);
+}
+.rec-btn:focus-visible,
+.recovery-foot-btn:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--selected-accent-bar));
+  outline-offset: 2px;
+  transition-duration: 0ms;
+}
+
+.recovery-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-block-start: 1px solid var(--panel-line, var(--border));
+}
+
+@media (hover: hover) and (pointer: fine) {
+  #recoveryDialog #recoveryClose:hover,
+  .rec-btn.is-secondary:hover,
+  .rec-btn.is-quiet:hover,
+  .recovery-foot-btn:hover {
+    background: var(--active-surface, var(--panel-well));
+    color: var(--panel-ink, var(--ink-primary));
+  }
+  .rec-btn.is-primary:hover {
+    opacity: 0.92;
+  }
+}
+
+/* Mobile pull-down handle matches #pendingDialog */
+@media (max-width: 899px) {
+  #recoveryDialog .nav-heading {
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    cursor: grab;
+  }
+}
+
+/* Square designs (8-Bit / Terminal) stay strictly crisp */
+html:is([data-design="eight"], [data-design="terminal"]) :is(.recovery-pill, .recovery-pill-chip, #recoveryDialog, #recoveryDialog .rec-btn, #recoveryDialog .recovery-foot-btn, #recoveryDialog .rec-kind, #recoveryDialog .rec-note, #recoveryDialog #recoveryClose) {
+  border-radius: 0 !important;
+  corner-shape: round !important;
+}
+
+/* Reduced motion & user-motion=off: never stick at opacity: 0 */
+@media (prefers-reduced-motion: reduce) {
+  #recoveryDialog[open] {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+  .recovery-pill,
+  .recovery-pill-chip,
+  #recoveryDialog #recoveryClose,
+  .rec-btn,
+  .recovery-foot-btn {
+    transition-duration: 0.01ms;
+  }
+}
+body[data-user-motion="off"] #recoveryDialog[open] {
+  animation: none;
+  opacity: 1;
+  transform: none;
+}
+body[data-user-motion="off"] :is(.recovery-pill, .recovery-pill-chip, #recoveryDialog #recoveryClose, .rec-btn, .recovery-foot-btn) {
+  transition: none;
+}
+/* Android in-page notification and live-monitor settings controls.
+   44px+ tap targets, transparent tap highlight, pointer-guarded hover,
+   superellipse corners, reduced-motion safety, and 0px retro corners. */
+
+#settingsSheet #settingsNotifyLive,
+#settingsSheet #notifyOpenOsSettings {
+  -webkit-tap-highlight-color: transparent;
+}
+
+#settingsSheet #settingsNotifyLive {
+  width: 100%;
+  text-align: left;
+  min-height: 58px;
+  padding-block: 11px;
+  align-items: center;
+  transition: transform 80ms var(--ease-out), background-color 140ms var(--ease-out);
+}
+
+#settingsSheet #settingsNotifyLive[hidden] {
+  display: none;
+}
+
+#settingsSheet #settingsNotifyLive .an-text-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+#settingsSheet #settingsNotifyLive .an-hint {
+  margin: 0;
+  font: 430 12.5px/1.45 var(--panel-type);
+  color: color-mix(in srgb, var(--panel-ink) 80%, var(--sheet-bg));
+  min-width: 0;
+  word-break: auto-phrase;
+  overflow-wrap: break-word;
+}
+
+#settingsSheet #settingsNotifyLive:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+  border-radius: var(--panel-radius);
+  corner-shape: var(--corner-curve, round);
+  transition: none;
+}
+
+#settingsSheet #settingsNotifyLive:active:not(:disabled):not([aria-disabled="true"]) {
+  transform: scale(0.985);
+}
+
+#settingsSheet #settingsNotifyLive:is(:disabled, [aria-disabled="true"]) {
+  cursor: default;
+}
+
+#settingsSheet #settingsNotifyLive:is(:disabled, [aria-disabled="true"]) .st-switch {
+  opacity: 0.42;
+  filter: saturate(0);
+}
+
+#settingsSheet #settingsNotifyLive:is(:disabled, [aria-disabled="true"]) :is(> [data-icon], > .line-icon, .st-item-title, .an-hint) {
+  opacity: 0.5;
+}
+
+#settingsSheet #notifyOpenOsSettings {
+  align-self: flex-start;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 16px;
+  border: 1px solid var(--panel-ink);
+  border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, var(--corner-curve, round));
+  background: transparent;
+  color: var(--panel-ink);
+  font: 600 13px/1.4 var(--panel-type);
+  cursor: pointer;
+  transition: transform 80ms var(--ease-out), background-color 140ms var(--ease-out);
+}
+
+#settingsSheet #notifyOpenOsSettings[hidden] {
+  display: none;
+}
+
+#settingsSheet #notifyOpenOsSettings:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  transition: none;
+}
+
+#settingsSheet #notifyOpenOsSettings:active:not(:disabled):not([aria-disabled="true"]) {
+  transform: scale(0.97);
+  background: color-mix(in srgb, var(--panel-ink) 10%, transparent);
+}
+
+#settingsSheet #notifyOpenOsSettings:not([hidden]) ~ #notifyPrefsPanel {
+  margin-top: 0;
+}
+
+#settingsSheet:has(#settingsNotify[data-push-state="androidDenied"]) #phonePushHint {
+  color: var(--panel-ink);
+  font-weight: 560;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  #settingsSheet #settingsNotifyLive:not(:disabled):not([aria-disabled="true"]):hover {
+    background: var(--panel-hit);
+  }
+  #settingsSheet #settingsNotifyLive:is(:disabled, [aria-disabled="true"]):hover {
+    background: transparent;
+  }
+  #settingsSheet #notifyOpenOsSettings:not(:disabled):hover {
+    background: var(--panel-hit);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #settingsSheet #settingsNotifyLive,
+  #settingsSheet #notifyOpenOsSettings,
+  #settingsSheet #settingsNotifyLive .st-switch-knob {
+    transition-duration: 0.01ms;
+  }
+  #settingsSheet #settingsNotifyLive:active,
+  #settingsSheet #notifyOpenOsSettings:active {
+    transform: none;
+  }
+}
+
+body[data-user-motion="off"] #settingsSheet #settingsNotifyLive,
+body[data-user-motion="off"] #settingsSheet #notifyOpenOsSettings,
+body[data-user-motion="off"] #settingsSheet #settingsNotifyLive .st-switch-knob {
+  transition: none;
+}
+
+body[data-user-motion="off"] #settingsSheet #settingsNotifyLive:active,
+body[data-user-motion="off"] #settingsSheet #notifyOpenOsSettings:active {
+  transform: none;
+}
+
+html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet :is(#settingsNotifyLive, #notifyOpenOsSettings) {
+  border-radius: 0;
+  corner-shape: round;
+}

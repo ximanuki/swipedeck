@@ -19,6 +19,7 @@ import { join, resolve } from "node:path";
 import { runHook } from "./cli/hook";
 import { runService } from "./cli/service";
 import { BotAvatars } from "./server/bot-avatars";
+import { inspectAgentTokensStore, recoverAgentTokensLegacy } from "./server/agent-tokens";
 import { loadConfigEnv, resolveConfigEnvPath } from "./server/config-env";
 import { clampDemoShareMinutes, DEFAULT_DEMO_SHARE_MINUTES, DEFAULT_DEMO_SHARE_PORT, DemoShareManager, type DemoShareManagerOptions } from "./server/demo-share";
 import { formatDisplayPath, Lexicon, resolveLexiconPath } from "./server/lexicon";
@@ -38,6 +39,7 @@ Usage:
   swipedeck mcp
   swipedeck doctor
   swipedeck token [--print]
+  swipedeck token recovery --enable-legacy
   swipedeck qr [--url <url>]
   swipedeck demo-share [--port <port>] [--minutes <1-60>]
   swipedeck service <install|uninstall|restart|status> [--label <label>] [--dry-run]
@@ -137,8 +139,45 @@ export function runToken(
   out: Out,
   env: NodeJS.ProcessEnv = process.env,
   err: Out = (l) => process.stderr.write(`${l}\n`),
+  rest: string[] = [],
 ): number {
   const home = homedir();
+  if (rest[0] === "recovery") {
+    if (flags["enable-legacy"] !== true) {
+      err("Usage: swipedeck token recovery --enable-legacy");
+      return 2;
+    }
+    try {
+      const res = recoverAgentTokensLegacy(env);
+      const display = formatDisplayPath(res.path, home);
+      if (res.action === "recovered_corrupt") {
+        out(`agent tokens store: ${display} (unreadable file kept as ${formatDisplayPath(res.backupPath!, home)})`);
+        out("the per-agent tokens in it are lost: issue new ones in Settings after the restart");
+        out("recovery complete: clean store created with allowLegacyShared=true (restart SWIPEDECK to apply)");
+      } else if (res.action === "created") {
+        out(`agent tokens store: ${display} (created 0600)`);
+        out("recovery complete: allowLegacyShared=true (restart SWIPEDECK to apply)");
+      } else {
+        out(`agent tokens store: ${display} (${res.tokenCount} token record(s) preserved)`);
+        out("recovery complete: allowLegacyShared=true (restart SWIPEDECK to apply)");
+      }
+      if (["1", "true"].includes(env.SWIPEDECK_DISABLE_LEGACY_TOKEN?.trim().toLowerCase() ?? "")) {
+        out("note: SWIPEDECK_DISABLE_LEGACY_TOKEN is still set, so the shared token stays refused until you remove it");
+      }
+      return 0;
+    } catch (e) {
+      const reason = (e as Error).message;
+      err(`token recovery failed: ${reason}`);
+      if (/symlink|regular file/.test(reason)) {
+        err("SWIPEDECK never follows a link here. Move the link away (or point SWIPEDECK_DATA_DIR at the real folder), then run this command again.");
+      }
+      return 1;
+    }
+  }
+  if (rest.length > 0) {
+    err(`unknown token subcommand: ${rest[0]} (expected: swipedeck token [--print] or swipedeck token recovery --enable-legacy)`);
+    return 2;
+  }
   const st = inspectToken(env);
   if (st.source === "env") {
     out(`inbox token: from SWIPEDECK_INBOX_TOKEN (${st.length} chars)${st.problem ? ` — ${st.problem}` : ""}`);
@@ -272,6 +311,32 @@ export async function runDoctor(out: Out, opts: DoctorOptions = {}): Promise<num
   } else if (!tok.exists) warn(`${show(tok.path)} not created yet (minted 0600 on first \`swipedeck start\`)`);
   else if (tok.problem) bad(`${show(tok.path)}: ${tok.problem}`);
   else ok(`${show(tok.path)} (mode ${tok.mode}, ${tok.length} chars; value not shown)`);
+
+  out("");
+  out("Agent tokens");
+  try {
+    const at = inspectAgentTokensStore(env);
+    if (!at.exists && !at.corrupt) {
+      ok(`${show(at.path)} not created yet (per-agent tokens optional; legacy shared token allowed)`);
+    } else if (at.corrupt || at.problem) {
+      bad(`${show(at.path)}: ${at.problem ?? "corrupt store"}`);
+    } else {
+      const graceNote = at.graceCount ? `, ${at.graceCount} rotating` : "";
+      ok(
+        `${show(at.path)} (mode ${at.mode}, ${at.activeCount ?? 0} active / ${at.totalCount ?? 0} total${graceNote}, ` +
+          `legacy=${at.allowLegacyShared ? "on" : "off"}, strict=${at.strictAgentBinding ? "on" : "off"}; values/hashes not shown)`,
+      );
+    }
+    const allowEnv = env.SWIPEDECK_ALLOW_LEGACY_TOKEN?.trim().toLowerCase();
+    const disableEnv = env.SWIPEDECK_DISABLE_LEGACY_TOKEN?.trim().toLowerCase();
+    if (allowEnv === "1" || allowEnv === "true") {
+      warn("SWIPEDECK_ALLOW_LEGACY_TOKEN=1 is set (emergency legacy shared token override active)");
+    } else if (disableEnv === "1" || disableEnv === "true") {
+      ok("SWIPEDECK_DISABLE_LEGACY_TOKEN=1 is set (legacy shared token disabled by env)");
+    }
+  } catch (e) {
+    bad(`agent tokens: ${(e as Error).message}`);
+  }
 
   out("");
   out("Lexicon");
@@ -584,7 +649,7 @@ export async function main(argv: string[], out: Out = (l) => console.log(l)): Pr
       return runDoctor(out);
     case "token":
       loadConfigEnv();
-      return runToken(flags, out);
+      return runToken(flags, out, process.env, undefined, rest);
     case "qr":
       loadConfigEnv();
       return runQr(flags, out);

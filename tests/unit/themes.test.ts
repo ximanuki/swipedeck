@@ -480,31 +480,43 @@ describe("OKLCH custom-scheme engine", () => {
   });
 });
 
-describe("C1 Stacked Aperture icon, favicon, and zero-noise discipline", () => {
-  test("public/favicon.svg is pure-primitive C1 Stacked Aperture and served as image/svg+xml", async () => {
-    const svg = readFileSync(join(ROOT, "public/favicon.svg"), "utf8");
-    expect(svg).toContain('viewBox="0 0 32 32"');
-    expect(svg).toContain('rx="2.6"');
-    expect(svg).toContain('r="2.5"');
-    expect(svg).not.toMatch(/<(path|polygon|polyline|ellipse)\b/i);
-
+describe("Kid Duckie 01 icon, favicon, and zero-noise discipline", () => {
+  test("public/favicon.ico and 01-yellow-duckie 16/32 Light+Dark favicons are crisp and served with proper MIME", async () => {
     const app = createApp({
       publicDir: join(ROOT, "public"),
       allowedHosts: buildAllowedHosts(""),
       token: "t".repeat(43),
     });
-    const res = await app.fetch(new Request("http://127.0.0.1:4177/favicon.svg", { headers: { host: "127.0.0.1:4177" } }));
-    expect(res.status).toBe(200);
-    expect(res.headers.get("content-type")).toBe("image/svg+xml");
+    const icoRes = await app.fetch(new Request("http://127.0.0.1:4177/favicon.ico", { headers: { host: "127.0.0.1:4177" } }));
+    expect(icoRes.status).toBe(200);
+    expect(icoRes.headers.get("content-type")).toBe("image/x-icon");
+    for (const rel of [
+      "/icons/01-yellow-duckie-favicon-16-light.png",
+      "/icons/01-yellow-duckie-favicon-16-dark.png",
+      "/icons/01-yellow-duckie-favicon-32-light.png",
+      "/icons/01-yellow-duckie-favicon-32-dark.png",
+      "/icons/01-yellow-duckie-header-18-light.png",
+      "/icons/01-yellow-duckie-header-18-dark.png",
+    ]) {
+      const res = await app.fetch(new Request(`http://127.0.0.1:4177${rel}`, { headers: { host: "127.0.0.1:4177" } }));
+      expect(res.status, rel).toBe(200);
+      expect(res.headers.get("content-type"), rel).toBe("image/png");
+    }
   });
 
-  test("index.html wires /favicon.svg, /manifest.webmanifest and /icons/icon-192.png with ?v=<ASSET_VERSION>, inline C1 Stacked Aperture, top-right Gear only, lower thumb-zone switcher + unified comment drawer, and removes legacy banner/第5 clutter", () => {
+  test("index.html wires 01-yellow-duckie favicons, /manifest.webmanifest and /icons/icon-192.png with ?v=<ASSET_VERSION>, 18px header duckie, top-right Gear only, lower thumb-zone switcher + unified comment drawer, and removes legacy banner/第5 clutter", () => {
     const html = readFileSync(join(ROOT, "public/index.html"), "utf8");
     const cardView = readFileSync(join(ROOT, "src/client/card-view.ts"), "utf8");
     const orcaAdapter = readFileSync(join(ROOT, "src/server/orca-adapter.ts"), "utf8");
     expect(html).toContain(`<link rel="manifest" href="/manifest.webmanifest?${V}"`);
-    expect(html).toContain(`<link rel="icon" type="image/svg+xml" href="/favicon.svg?${V}"`);
-    expect(html).toContain(`<link rel="apple-touch-icon" href="/icons/icon-maskable-192.png?${V}"`);
+    expect(html).toContain(`data-favicon="light" href="/icons/01-yellow-duckie-favicon-16-light.png?${V}"`);
+    expect(html).toContain(`data-favicon="dark" href="/icons/01-yellow-duckie-favicon-16-dark.png?${V}"`);
+    expect(html).toContain(`data-favicon="light" href="/icons/01-yellow-duckie-favicon-32-light.png?${V}"`);
+    expect(html).toContain(`data-favicon="dark" href="/icons/01-yellow-duckie-favicon-32-dark.png?${V}"`);
+    expect(html).toContain(`<link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png?${V}"`);
+    expect(html).toContain(`src="/icons/01-yellow-duckie-header-18-light.png?${V}"`);
+    expect(html).toContain(`src="/icons/01-yellow-duckie-header-18-dark.png?${V}"`);
+    expect(html).not.toContain("/favicon.svg");
     expect(html).toContain(`src="/skin-init.js?${V}"`);
     expect(html).toContain(`href="/styles.css?${V}"`);
     expect(html).toContain(`src="/dist/app.js?${V}"`);
@@ -1023,8 +1035,13 @@ describe("skin-init.js (generated from src/client/skin-init.ts), legacy migratio
     expect(sw).toContain(`const CACHE = "swipedeck-${ASSET_VERSION}"`);
     for (const asset of [
       `/manifest.webmanifest?${V}`,
-      `/favicon.svg?${V}`,
-      `/icons/icon-maskable-192.png?${V}`,
+      `/icons/01-yellow-duckie-favicon-16-light.png?${V}`,
+      `/icons/01-yellow-duckie-favicon-16-dark.png?${V}`,
+      `/icons/01-yellow-duckie-favicon-32-light.png?${V}`,
+      `/icons/01-yellow-duckie-favicon-32-dark.png?${V}`,
+      `/icons/01-yellow-duckie-header-18-light.png?${V}`,
+      `/icons/01-yellow-duckie-header-18-dark.png?${V}`,
+      `/icons/apple-touch-icon.png?${V}`,
       `/skin-init.js?${V}`,
       `/styles.css?${V}`,
       `/dist/app.js?${V}`,
@@ -1032,7 +1049,10 @@ describe("skin-init.js (generated from src/client/skin-init.ts), legacy migratio
       expect(html).toContain(asset);
       expect(sw).toContain(`"${asset}"`);
     }
+    expect(sw).toContain(`"/favicon.ico?${V}"`);
+    expect(sw).toContain(`"/icons/apple-touch-icon.png?${V}"`);
     expect(sw).toContain(`"/icons/icon-192.png?${V}"`);
+    expect(sw).toContain(`"/icons/icon-maskable-192.png?${V}"`);
     expect(sw).toContain(`"/icons/icon-512.png?${V}"`);
     expect(sw).toContain(`"/icons/icon-maskable-512.png?${V}"`);
     expect(sw).toContain('cache: "reload"');
@@ -1050,7 +1070,14 @@ describe("skin-init.js (generated from src/client/skin-init.ts), legacy migratio
     });
     for (const path of [
       `/manifest.webmanifest?${V}`,
-      `/favicon.svg?${V}`,
+      `/favicon.ico?${V}`,
+      `/icons/01-yellow-duckie-favicon-16-light.png?${V}`,
+      `/icons/01-yellow-duckie-favicon-16-dark.png?${V}`,
+      `/icons/01-yellow-duckie-favicon-32-light.png?${V}`,
+      `/icons/01-yellow-duckie-favicon-32-dark.png?${V}`,
+      `/icons/01-yellow-duckie-header-18-light.png?${V}`,
+      `/icons/01-yellow-duckie-header-18-dark.png?${V}`,
+      `/icons/apple-touch-icon.png?${V}`,
       `/icons/icon-192.png?${V}`,
       `/icons/icon-512.png?${V}`,
       `/icons/icon-maskable-192.png?${V}`,
@@ -1064,7 +1091,7 @@ describe("skin-init.js (generated from src/client/skin-init.ts), legacy migratio
     }
   });
 
-  test("public/manifest.webmanifest and C1 Stacked Aperture PNG icons (192 & 512) meet graphite/safe-zone/red-dot invariants", () => {
+  test("public/manifest.webmanifest and Kid Duckie 01 PNG icons (192 & 512) meet paper-ground/safe-zone/palette invariants", () => {
     const manifest = JSON.parse(readFileSync(join(ROOT, "public/manifest.webmanifest"), "utf8")) as {
       name: string;
       short_name: string;
@@ -1073,8 +1100,8 @@ describe("skin-init.js (generated from src/client/skin-init.ts), legacy migratio
       theme_color: string;
       icons: Array<{ src: string; sizes: string; type: string; purpose: string }>;
     };
-    expect(manifest.name).toBe("SwipeDeck");
-    expect(manifest.short_name).toBe("SwipeDeck");
+    expect(manifest.name).toBe("SwipeDuck");
+    expect(manifest.short_name).toBe("SwipeDuck");
     expect(manifest.description).toBe("AI エージェントの質問をまとめて、スマホや PC から回答");
     expect(manifest.background_color).toBe("#080809");
     expect(manifest.theme_color).toBe("#080809");
@@ -1083,7 +1110,6 @@ describe("skin-init.js (generated from src/client/skin-init.ts), legacy migratio
       { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
       { src: "/icons/icon-maskable-192.png", sizes: "192x192", type: "image/png", purpose: "maskable" },
       { src: "/icons/icon-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
-      { src: "/favicon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" },
     ]);
 
     function decodeFilter0RgbaPng(buf: Buffer) {
@@ -1120,7 +1146,7 @@ describe("skin-init.js (generated from src/client/skin-init.ts), legacy migratio
     expect(disk192.equals(fresh192)).toBe(true);
     expect(diskMask192.equals(freshMask192)).toBe(true);
 
-    // 1) Transparent "any" icons (Android PWA splash): 100% alpha=0 outer 10% margin, clean C1 bars & Signal-Red dot
+    // 1) Transparent "any" icons: 100% alpha=0 outer ~10% margin, crisp Kid Duckie 01 palette
     for (const [label, buf, expectedSize] of [
       ["icon-192.png", disk192, 192],
       ["icon-512.png", disk512, 512],
@@ -1130,11 +1156,10 @@ describe("skin-init.js (generated from src/client/skin-init.ts), legacy migratio
       expect(height, label).toBe(expectedSize);
 
       const total = width * height;
-      const borderBand = Math.floor(width * 0.1);
-      let creamCount = 0;
-      let redCount = 0;
-      let heroWhiteCount = 0;
-      let mutedBarCount = 0;
+      const borderBand = Math.floor(width * 0.09);
+      let yellowCount = 0;
+      let orangeCount = 0;
+      let outlineCount = 0;
 
       for (let y = 0; y < height; y++) {
         for (let x = 0; x < width; x++) {
@@ -1147,22 +1172,19 @@ describe("skin-init.js (generated from src/client/skin-init.ts), legacy migratio
             expect(a, `${label} margin pixel (${x},${y}) alpha must be 0`).toBe(0);
           }
           if (a === 0) continue;
-          if (r >= 0xe8 && g >= 0xe2 && b >= 0xd5 && b <= 0xec && r - b >= 6) creamCount++;
-          if (a >= 240 && r - g > 60 && r - b > 60) redCount++;
-          if (a >= 240 && r >= 225 && g >= 225 && b >= 225 && Math.abs(r - b) <= 4) heroWhiteCount++;
-          if (a >= 75 && a <= 100 && r >= 225 && g >= 225 && b >= 225 && Math.abs(r - b) <= 4) mutedBarCount++;
+          expect(a, `${label} crisp pixel alpha`).toBe(255);
+          if (r === 0xff && g === 0xe0 && b === 0x42) yellowCount++;
+          else if (r === 0xff && g === 0x6f && b === 0x2c) orangeCount++;
+          else if (r === 0x24 && g === 0x16 && b === 0x0f) outlineCount++;
         }
       }
 
-      const redPct = (redCount / total) * 100;
-      expect(creamCount, `${label} must have 0 legacy #F3EEE5 cream pixels`).toBe(0);
-      expect(redPct, `${label} red ratio=${redPct.toFixed(2)}%`).toBeGreaterThan(0.5);
-      expect(redPct, `${label} red ratio=${redPct.toFixed(2)}%`).toBeLessThan(2.5);
-      expect(heroWhiteCount / total, `${label} middle hero bar area`).toBeGreaterThan(0.03);
-      expect(mutedBarCount / total, `${label} muted upper/lower bar area`).toBeGreaterThan(0.06);
+      expect(yellowCount / total, `${label} yellow body area`).toBeGreaterThan(0.12);
+      expect(orangeCount / total, `${label} orange beak/feet area`).toBeGreaterThan(0.01);
+      expect(outlineCount / total, `${label} dark outline area`).toBeGreaterThan(0.08);
     }
 
-    // 2) Opaque "maskable" icons (home screen + iOS apple-touch-icon): full-bleed matte graphite safe margin
+    // 2) Opaque "maskable" icons (home screen): full-bleed #F4F1EA warm paper + <80% W3C safe circle
     for (const [label, buf, expectedSize] of [
       ["icon-maskable-192.png", diskMask192, 192],
       ["icon-maskable-512.png", diskMask512, 512],
@@ -1173,12 +1195,11 @@ describe("skin-init.js (generated from src/client/skin-init.ts), legacy migratio
 
       const total = width * height;
       const borderBand = Math.floor(width * 0.1);
-      let borderLumaSum = 0;
-      let borderCount = 0;
-      let creamCount = 0;
-      let redCount = 0;
-      let heroWhiteCount = 0;
-      let mutedGrayCount = 0;
+      const cx = width / 2;
+      const cy = height / 2;
+      let maxRadius = 0;
+      let yellowCount = 0;
+      let orangeCount = 0;
 
       for (let y = 0; y < height; y++) {
         for (let x = 0; x < width; x++) {
@@ -1187,29 +1208,26 @@ describe("skin-init.js (generated from src/client/skin-init.ts), legacy migratio
           const g = rgba[i + 1]!;
           const b = rgba[i + 2]!;
           const a = rgba[i + 3]!;
-          if (r >= 0xe8 && g >= 0xe2 && b >= 0xd5 && b <= 0xec && r - b >= 6) creamCount++;
-          if (r - g > 60 && r - b > 60) redCount++;
-          if (r >= 225 && g >= 225 && b >= 225 && Math.abs(r - b) <= 4) heroWhiteCount++;
-          if (r >= 75 && r <= 120 && Math.abs(r - g) <= 4 && Math.abs(r - b) <= 6) mutedGrayCount++;
+          expect(a, `${label} pixel (${x},${y}) must be opaque`).toBe(255);
+          const isPaper = r === 0xf4 && g === 0xf1 && b === 0xea;
           if (x < borderBand || x >= width - borderBand || y < borderBand || y >= height - borderBand) {
-            expect(a, `${label} margin pixel (${x},${y}) alpha must be 255`).toBe(255);
-            borderLumaSum += 0.2126 * r + 0.7152 * g + 0.0722 * b;
-            borderCount++;
-            expect(r, `${label} margin pixel (${x},${y}) red`).toBeLessThan(40);
-            expect(g, `${label} margin pixel (${x},${y}) green`).toBeLessThan(40);
-            expect(b, `${label} margin pixel (${x},${y}) blue`).toBeLessThan(45);
+            expect(isPaper, `${label} margin pixel (${x},${y}) must be #F4F1EA paper`).toBe(true);
           }
+          if (!isPaper) {
+            for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]] as const) {
+              const dist = Math.hypot(x + dx - cx, y + dy - cy);
+              if (dist > maxRadius) maxRadius = dist;
+            }
+          }
+          if (r === 0xff && g === 0xe0 && b === 0x42) yellowCount++;
+          if (r === 0xff && g === 0x6f && b === 0x2c) orangeCount++;
         }
       }
 
-      const avgBorderLuma = borderLumaSum / borderCount;
-      const redPct = (redCount / total) * 100;
-      expect(creamCount, `${label} must have 0 legacy #F3EEE5 cream pixels`).toBe(0);
-      expect(avgBorderLuma, `${label} margin avg luma=${avgBorderLuma.toFixed(1)}`).toBeLessThan(32);
-      expect(redPct, `${label} red ratio=${redPct.toFixed(2)}%`).toBeGreaterThan(0.5);
-      expect(redPct, `${label} red ratio=${redPct.toFixed(2)}%`).toBeLessThan(2.0);
-      expect(heroWhiteCount / total, `${label} middle hero bar area`).toBeGreaterThan(0.03);
-      expect(mutedGrayCount / total, `${label} muted upper/lower bar area`).toBeGreaterThan(0.06);
+      const maxRadiusPct = (maxRadius / (width / 2)) * 100;
+      expect(maxRadiusPct, `${label} maskable safe-zone radius=${maxRadiusPct.toFixed(2)}%`).toBeLessThan(80);
+      expect(yellowCount / total, `${label} yellow body area`).toBeGreaterThan(0.06);
+      expect(orangeCount / total, `${label} orange beak/feet area`).toBeGreaterThan(0.005);
     }
   });
 

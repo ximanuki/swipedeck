@@ -55,6 +55,8 @@ html[data-design=onair] body:not([data-user-logo]) #app .top .wordmark,
 html body[data-user-logo="onair"] #app .top .wordmark {
   font:700 clamp(24px,2.2vw,32px)/1 "SD stack","SD daily",sans-serif;
   color:#ffe159;letter-spacing:.018em;text-transform:uppercase;
+  white-space:nowrap;display:inline-block;padding-inline:2px 4px;
+  --logo-duck-weight:inherit;--logo-duck-space:inherit;--logo-duck-gap:0;
   -webkit-text-stroke:2.4px #14213f;paint-order:stroke fill;
   text-shadow:1.2px 1.9px 0 #14213f;transform:rotate(-4deg) skewX(-12deg)
 }
