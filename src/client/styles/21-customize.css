@@ -116,7 +116,7 @@ body.tuning #settingsBackdrop { opacity: 0; pointer-events: none; }
   corner-shape: var(--corner-curve);
   background: var(--personal-photo,none) var(--personal-position,center) / cover, var(--personal-bg,var(--material,var(--canvas)));
 }
-.te-mini span { font-size: 12px; display: inline-flex; align-items: center; justify-content: center; min-height: 34px; gap: 5px; padding-inline: 14px; }
+.te-mini > span { font-size: 12px; display: inline-flex; align-items: center; justify-content: center; min-height: 34px; gap: 5px; padding-inline: 14px; }
 .te-choice { color: var(--personal-selection-ink,var(--ink-primary)); background: var(--personal-selection,var(--option-selected-bg)); border-radius: 11px; }
 .te-choice svg { width: 14px; }
 .te-confirm { color: var(--personal-cta-ink,var(--cta-ink)); background: var(--personal-cta,var(--cta-bg)); border-radius: 30px; }

@@ -1,6 +1,6 @@
 {
-  "name": "SwipeDeck",
-  "short_name": "SwipeDeck",
+  "name": "SwipeDuck",
+  "short_name": "SwipeDuck",
   "description": "AI エージェントの質問をまとめて、スマホや PC から回答",
   "id": "/",
   "start_url": "/",
@@ -14,7 +14,6 @@
     { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
     { "src": "/icons/icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
-    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
-    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ]
 }

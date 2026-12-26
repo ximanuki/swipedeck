@@ -3,7 +3,14 @@
 // data, private media and unrelated pages must always go to their server.
 const CACHE = "swipedeck-__ASSET_VER__";
 const SHELL = [
-  "/favicon.svg?v=__ASSET_VER__",
+  "/favicon.ico?v=__ASSET_VER__",
+  "/icons/01-yellow-duckie-favicon-16-light.png?v=__ASSET_VER__",
+  "/icons/01-yellow-duckie-favicon-16-dark.png?v=__ASSET_VER__",
+  "/icons/01-yellow-duckie-favicon-32-light.png?v=__ASSET_VER__",
+  "/icons/01-yellow-duckie-favicon-32-dark.png?v=__ASSET_VER__",
+  "/icons/01-yellow-duckie-header-18-light.png?v=__ASSET_VER__",
+  "/icons/01-yellow-duckie-header-18-dark.png?v=__ASSET_VER__",
+  "/icons/apple-touch-icon.png?v=__ASSET_VER__",
   "/skin-init.js?v=__ASSET_VER__",
   "/styles.css?v=__ASSET_VER__",
   "/dist/app.js?v=__ASSET_VER__",
