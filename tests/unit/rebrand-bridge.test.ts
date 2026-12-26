@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { bind, CodexDesk } from "../../src/server/codex/desk";
+import { GenericInbox } from "../../src/server/inbox";
 import { buildSandboxDeck } from "../../src/server/sandbox-deck";
 import { formatDecisionMessage, formatClarifyMessage, formatCommentMessage } from "../../src/server/card-core";
 import { formatGateBounceMessage } from "../../src/server/question-gate";
@@ -50,5 +52,20 @@ for (const sender of ["swipeduck", "swipedeck", "team-bridge"]) test(sender + " 
   } finally {
     if (saved === undefined) delete process.env.SWIPEDUCK_ORCA_FROM;
     else process.env.SWIPEDUCK_ORCA_FROM = saved;
+  }
+});
+
+test("a saved Codex binding resumes its legacy session without making a second ask", () => {
+  const inbox = new GenericInbox({ storePath: null, register: () => null });
+  const question = { title: "Color", question: "Pick one", context: "Header",
+    options: [{ label: "Red", detail: "Warm" }, { label: "Blue", detail: "Cool" }] };
+  const binding = bind({ id: crypto.randomUUID(), firstTurn: crypto.randomUUID() }, question);
+  const old = inbox.create({ ...question, agent: "Codex", session: "SwipeDeck 専用", idempotencyKey: binding.key }).ask;
+  const desk = new CodexDesk({ inbox, binding: { ...binding, askId: old.id }, save() {}, publish() {},
+    resume: async () => { throw Error("unexpected resume"); } });
+  try {
+    expect(desk.connect().id).toBe(old.id);
+  } finally {
+    desk.close();
   }
 });

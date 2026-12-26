@@ -1497,7 +1497,7 @@ export class GenericInbox {
   }
 
   private assertWritable(): void {
-    if (this.storeReadOnly) throw new DispatchError("store_readonly", "the inbox store could not be read or moved aside; fix or remove it, then restart SWIPEDECK", 503);
+    if (this.storeReadOnly) throw new DispatchError("store_readonly", "the inbox store could not be read or moved aside; fix or remove it, then restart SwipeDuck", 503);
   }
 
   /**

@@ -428,7 +428,7 @@ export interface InboxTokenSource {
 /**
  * Inbox token, in priority order: `opts.token` -> SWIPEDUCK_INBOX_TOKEN (validated: 32+ chars, no
  * whitespace / control characters; an invalid one throws instead of silently weakening auth) -> the token file
- * (`opts.path` -> SWIPEDUCK_INBOX_TOKEN_FILE -> <data dir>/inbox-token, i.e. <data dir>/inbox-token).
+ * (`opts.path` -> SWIPEDUCK_INBOX_TOKEN_FILE -> <data dir>/inbox-token).
  * A missing file is minted (256-bit, 0600, parent 0700) with an exclusive hard-link create, so two
  * servers starting at once agree on one token. A symlinked, non-regular, or weak token file is refused.
  */

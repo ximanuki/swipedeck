@@ -2,15 +2,15 @@
 // editing shell profiles. Plain `KEY=VALUE` lines:
 //
 //   # comment
-//   SWIPEDECK_PORT=4177
-//   export SWIPEDECK_ALLOWED_HOSTS="deck.example.com"
-//   SWIPEDECK_PUBLIC_URL="https://my-mac.tail-example.ts.net:7443"
-//   SWIPEDECK_AGENT_NAME='Claude Code'   # inline comments after unquoted values
+//   SWIPEDUCK_PORT=4177
+//   export SWIPEDUCK_ALLOWED_HOSTS="deck.example.com"
+//   SWIPEDUCK_PUBLIC_URL="https://my-mac.tail-example.ts.net:7443"
+//   SWIPEDUCK_AGENT_NAME='Claude Code'   # inline comments after unquoted values
 //
 // Rules: only SWIPEDUCK_* and SWIPEDECK_* keys are applied (the file can never change PATH, HOME, …); a key already set
 // in the environment wins; the file must be a regular file (no symlink) of at most 64 KiB. Values are
 // never logged or printed — only key names are reported.
-//   SWIPEDECK_CONFIG_ENV  another file (absolute; same state-path rules as the inbox store)
+//   SWIPEDUCK_CONFIG_ENV  another file (absolute; same state-path rules as the inbox store)
 
 import { lstatSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -28,13 +28,13 @@ export interface ConfigEnvResult {
   loaded: boolean;
   /** Keys set from the file (names only). */
   applied: string[];
-  /** Keys present in the file but not applied (already set, or not a SWIPEDUCK_* and SWIPEDECK_* key). */
+  /** Keys present in the file but not applied (already set, or outside both brand prefixes). */
   skipped: string[];
   /** Why the file was not read (never contains a value). */
   error?: string;
 }
 
-/** config.env path: SWIPEDECK_CONFIG_ENV (validated) or <data dir>/config.env. */
+/** config.env path: SWIPEDUCK_CONFIG_ENV (validated) or <data dir>/config.env. */
 export function resolveConfigEnvPath(env: NodeJS.ProcessEnv = process.env): string {
   const explicit = envValue("CONFIG_ENV", env)?.trim();
   return checkStatePath(explicit ?? join(resolveDataDir(env), "config.env"), "config.env");
@@ -76,7 +76,7 @@ export function parseConfigEnv(text: string): Array<[string, string]> {
 }
 
 /**
- * Applies `<data dir>/config.env` to `env` (default process.env): SWIPEDUCK_* and SWIPEDECK_* keys that are not set yet.
+ * Applies `<data dir>/config.env` to `env` (default process.env): one setting per suffix, preserving process overrides.
  * Missing file -> { loaded: false }. Never throws for a bad file (reported in `error`); never logs values.
  */
 export function loadConfigEnv(envPath?: string, env: NodeJS.ProcessEnv = process.env): ConfigEnvResult {
