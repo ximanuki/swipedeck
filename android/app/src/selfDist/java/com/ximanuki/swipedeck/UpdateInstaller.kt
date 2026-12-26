@@ -17,13 +17,21 @@ import java.io.File
 internal const val APK_MIME = "application/vnd.android.package-archive"
 
 @Suppress("DEPRECATION")
-internal class UpdateInstaller(private val context: Context) {
+internal class UpdateInstaller(
+    private val context: Context,
+    private val pin: String = BuildConfig.SWIPEDECK_UPDATE_CERT_SHA256,
+) {
     private val pm = context.packageManager
     private val id = BuildConfig.APPLICATION_ID
-    private val pin = BuildConfig.SWIPEDECK_UPDATE_CERT_SHA256
-    private val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES
-        else PackageManager.GET_SIGNATURES
-    private val installed get() = pm.getPackageInfo(id, flags)
+    // Some framework releases collect archive certificates only for the legacy flag.
+    // Still require SigningInfo for verification on every API that supports it.
+    internal val flags = if (Build.VERSION.SDK_INT >= 28) {
+        PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
+    } else PackageManager.GET_SIGNATURES
+
+    private val installed get() = if (Build.VERSION.SDK_INT >= 33) {
+        pm.getPackageInfo(id, PackageManager.PackageInfoFlags.of(flags.toLong()))
+    } else pm.getPackageInfo(id, flags)
     val version get() = installed.code()
     val permitted get() = runCatching { pm.canRequestPackageInstalls() }.getOrDefault(false)
     val permissionIntent get() = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:$id".toUri())
@@ -62,7 +70,11 @@ internal class UpdateInstaller(private val context: Context) {
     }.getOrDefault(false)
 
     fun verify(file: File, release: Release) {
-        val apk = requireNotNull(pm.getPackageArchiveInfo(file.absolutePath, flags))
+        val apk = requireNotNull(
+            if (Build.VERSION.SDK_INT >= 33)
+                pm.getPackageArchiveInfo(file.absolutePath, PackageManager.PackageInfoFlags.of(flags.toLong()))
+            else pm.getPackageArchiveInfo(file.absolutePath, flags),
+        )
         val local = installed
         require(apk.packageName == id && apk.code() == release.code && apk.versionName == release.name)
         require(release.newerThan(local.code()) && apk.splitNames.isNullOrEmpty())

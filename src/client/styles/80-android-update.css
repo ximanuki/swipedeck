@@ -1,12 +1,16 @@
 #openSettings[data-update] { position: relative; }
-#openSettings[data-update]::after {
+#openSettings[data-update]::before {
   content: "";
   position: absolute;
-  top: 5px;
-  right: 5px;
+  display: block;
+  top: 6px;
+  right: 6px;
+  left: auto;
+  bottom: auto;
   width: 7px;
   height: 7px;
-  background: var(--accent, currentColor);
+  background: var(--ink-primary);
+  box-shadow: 0 0 0 2px var(--canvas);
   border-radius: calc(4px * var(--corner-k));
   pointer-events: none;
 }
@@ -24,7 +28,28 @@
 }
 #androidUpdate p { margin: 0; white-space: pre-wrap; user-select: text; }
 #androidUpdate output { color: var(--panel-sub); font-variant-numeric: tabular-nums; }
-#androidUpdate progress { width: 100%; }
+#androidUpdate[data-phase="failed"] output {
+  color: #ffaaa2;
+  background-color: var(--sheet-bg);
+  font-weight: 600;
+}
+html:is([data-surface="light"], [data-mode="light"]:not([data-surface])) #androidUpdate[data-phase="failed"] output {
+  color: #9f2028;
+}
+#androidUpdate progress {
+  --track: color-mix(in srgb, var(--panel-ink) 18%, var(--sheet-bg));
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 8px;
+  border: 0;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--track);
+}
+#androidUpdate progress::-webkit-progress-bar { background: var(--track); border-radius: inherit; }
+#androidUpdate progress::-webkit-progress-value { background: var(--panel-ink); border-radius: inherit; }
+#androidUpdate progress::-moz-progress-bar { background: var(--panel-ink); border-radius: inherit; }
 #androidUpdate > div { display: flex; gap: 8px; flex-wrap: wrap; }
 #settingsSheet #androidUpdate button {
   min-height: 44px;
@@ -47,6 +72,7 @@
 }
 #settingsSheet #androidUpdate button:active { opacity: .72; }
 #settingsSheet #androidUpdate button:focus-visible { outline: 2px solid var(--focus-ring); }
-html:is([data-design="eight"], [data-design="terminal"]) :is(#settingsSheet #androidUpdate button, #openSettings[data-update]::after) {
+html:is([data-design="eight"], [data-design="terminal"]) #openSettings[data-update]::before,
+html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet #androidUpdate :is(button, progress) {
   border-radius: 0;
 }

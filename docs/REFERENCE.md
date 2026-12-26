@@ -395,9 +395,9 @@ cd android && ./gradlew :app:testDebugUnitTest
 
 Leave updates off for public or shared deployments. Anyone who can load the deck can receive its session cookie. Restrict the HTTPS endpoint to the owner’s devices, keep the backend private, and configure `SWIPEDECK_PUBLIC_URL` with the external HTTPS origin. Have the trusted proxy set the original Host and HTTPS scheme. The Android app uses the configured server root and the system trust store.
 
-1. Bootstrap a signed, single-APK build manually. Pass `-PswipedeckSelfUpdate=true` and `-PswipedeckUpdateCertSha256=<lowercase SHA-256 hex of the signing certificate>` to Gradle. Use your existing signing process and keep the private key offline. The standard build omits installer access. A missing pin leaves the bridge unavailable.
+1. Bootstrap a signed, single-APK build manually. Pass `-PswipedeckSelfUpdate=true` and `-PswipedeckUpdateCertSha256=<lowercase SHA-256 hex of the signing certificate>` to Gradle. Use your existing signing process and keep the private key offline. The standard build omits installer access. The self-distribution build fails during Gradle configuration if the certificate pin is missing or invalid.
 2. Sign each new monolithic APK with the same key, application ID and a strictly higher version code. Check the APK with `apksigner verify --print-certs`. Confirm the certificate fingerprint matches the pin. Read the version fields from the signed APK.
-3. Set `SWIPEDECK_ANDROID_UPDATE_DIR` to a private directory outside `public/`. Put the complete APK there as `<versionCode>.apk` (for example, `8.apk`). Publish `release.json` by atomic rename after the APK is in place. Never reuse a version code. Use the actual APK byte count and SHA-256 hex digest. The example below shows the field types with placeholders for the file measurements.
+3. Set `SWIPEDECK_ANDROID_UPDATE_DIR` to a private directory outside `public/`. Put the complete APK there as `<versionCode>.apk` (for example, `8.apk`). Publish `release.json` by atomic rename after the APK is in place. Never reuse a version code. Use the actual APK byte count and SHA-256 hex digest. The server accepts up to 64 KiB for the JSON file and 128 MiB for the APK. The example below shows the field types with placeholders for the file measurements.
 
 ```json
 {

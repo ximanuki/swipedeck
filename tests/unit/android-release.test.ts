@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync, symlinkSync, renameSync, mkdirSync } from "node:fs";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync, symlinkSync, renameSync, mkdirSync, truncateSync } from "node:fs";
+import fs from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createApp, serveOptions } from "../../src/server/index";
@@ -141,4 +142,37 @@ test("real HTTP response keeps Content-Length without gzip, redirects or chunked
     local.inbox?.dispose();
     await server.stop(true);
   }
+});
+
+test("rejects unauthorized requests before opening either distribution file", async () => {
+  truncateSync(join(dir, "release.json"), 50 * 1024 * 1024);
+  const opened = spyOn(fs, "open");
+  try {
+    for (const path of paths) {
+      await status(request(path, { cookie: "" }), 401);
+      await status(request(path, { authorization: "Bearer invalid" }), 401);
+      await status(request(path, { host: "evil.test" }), 403);
+      await status(request(path, { origin: "https://other.test" }), 403);
+    }
+    expect(opened).not.toHaveBeenCalled();
+    await status(request(paths[0]!), 404);
+    expect(opened).toHaveBeenCalledTimes(1);
+  } finally {
+    opened.mockRestore();
+  }
+});
+
+test("64 KiB manifest and 128 MiB APK are inclusive upper bounds", async () => {
+  const manifest = join(dir, "release.json");
+  const apk = join(dir, "8.apk");
+  const max = 128 * 1024 * 1024;
+  const json = JSON.stringify({ ...meta, sizeBytes: max }).padEnd(64 * 1024);
+  writeFileSync(manifest, json);
+  truncateSync(apk, max);
+  await status(request(paths[0]!), 200);
+  writeFileSync(manifest, json + " ");
+  for (const path of paths) await status(request(path), 404);
+  publish({ ...meta, sizeBytes: max + 1 });
+  truncateSync(apk, max + 1);
+  for (const path of paths) await status(request(path), 404);
 });

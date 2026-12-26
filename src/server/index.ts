@@ -639,8 +639,9 @@ export function createApp(opts: AppOptions = {}): App {
   const token = opts.token ?? mintToken();
   // Independent per-server random browser session cookie minted at startup for authenticated GET/HEAD attachment reads.
   const sessionCookieToken = mintToken();
+  const androidUpdateDir = opts.androidUpdateDir === undefined ? process.env.SWIPEDECK_ANDROID_UPDATE_DIR : opts.androidUpdateDir;
   const androidDistribution = {
-    directory: opts.androidUpdateDir === undefined ? process.env.SWIPEDECK_ANDROID_UPDATE_DIR ?? null : opts.androidUpdateDir,
+    directory: androidUpdateDir?.trim() ? androidUpdateDir : null,
     publicDir, publicOrigin, allowed, sessionCookieToken,
   };
   /** Web Push enrollment origin: an allowlisted HTTPS origin, or http on a loopback host (secure context). */

@@ -118,6 +118,8 @@ class UpdatePolicyTest {
         assertTrue("shared_media/" in paths)
         assertEquals(BuildConfig.SWIPEDECK_SELF_UPDATE, "updates/" in paths)
         assertEquals(BuildConfig.SWIPEDECK_SELF_UPDATE, "android.permission.REQUEST_INSTALL_PACKAGES" in permissions)
-        if (!BuildConfig.SWIPEDECK_SELF_UPDATE) assertTrue(BuildConfig.SWIPEDECK_UPDATE_CERT_SHA256.isEmpty())
+        val pin = BuildConfig.SWIPEDECK_UPDATE_CERT_SHA256
+        if (BuildConfig.SWIPEDECK_SELF_UPDATE) assertTrue(pin.matches(Regex("[0-9a-f]{64}")))
+        else assertTrue(pin.isEmpty())
     }
 }

@@ -8,6 +8,7 @@ import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import java.io.File
+import java.io.IOException
 import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -19,6 +20,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -32,16 +34,18 @@ internal class AppUpdateManager(
     private val guard: UpdateUrlGuard,
     private val current: () -> Boolean,
     private val foreground: () -> Boolean,
+    private val installer: UpdateInstaller = UpdateInstaller(activity),
+    private val client: UpdateClient = UpdateClient(guard),
 ) : UpdateSession {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private val installer = UpdateInstaller(activity)
-    private val client = UpdateClient(guard)
     private val prefs = UpdateDistribution.prefs(activity)
     private val store = UpdateStore(prefs, guard.origin, BuildConfig.VERSION_CODE.toLong())
     private val bridge = "SwipedeckUpdate"
     private var reply: JavaScriptReplyProxy? = null
-    private var release: Release? = null
-    private var phase = "current"
+    internal var release: Release? = null
+        private set
+    internal var phase = "current"
+        private set
     private var percent = 0
     private var job: Job? = null
     private var daily: Job? = null
@@ -83,7 +87,7 @@ internal class AppUpdateManager(
         if (reply != null && foreground() && store.due(System.currentTimeMillis())) check(false)
     }
 
-    private fun check(manual: Boolean) {
+    internal fun check(manual: Boolean) {
         if (!current() || !foreground() || job?.isActive == true || pendingPermission != null ||
             handedOff != null || dialog != null) return
         if (manual) {
@@ -113,8 +117,15 @@ internal class AppUpdateManager(
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
-                release = null
+            } catch (e: Exception) {
+                // Retain a previously validated offer only for retryable check failures.
+                val transient = e is IOException || (e is UpdateClient.Status && e.code in 500..599)
+                if (manual && transient && release != null) {
+                    phase = "failed"
+                } else {
+                    release = null
+                    phase = "idle"
+                }
                 store.checked(System.currentTimeMillis(), false)
             } finally {
                 publish()
@@ -122,38 +133,42 @@ internal class AppUpdateManager(
         }
     }
 
-    private fun confirm(action: String) {
+    internal fun confirm(action: String) {
         val remote = release ?: return
         if (!foreground() || dialog != null) return
         if (job?.isActive == true && action != "confirmCancel") return
+        val ja = UpdateDistribution.japanese(activity)
         val builder = AlertDialog.Builder(activity)
             .setTitle("SwipeDeck v${remote.name}")
-            .setNegativeButton("戻る", null)
+            .setNegativeButton(if (ja) "戻る" else "Back", null)
             .setOnDismissListener { dialog = null }
         when (action) {
             "confirmCancel" -> {
                 if (phase != "downloading") return
-                builder.setMessage("ダウンロードを中止しますか？").setPositiveButton("中止") { _, _ ->
-                    if (current() && phase == "downloading") {
-                        job?.cancel()
-                        client.abort()
+                builder.setMessage(if (ja) "ダウンロードを中止しますか？" else "Cancel the download?")
+                    .setPositiveButton(if (ja) "中止" else "Cancel download") { _, _ ->
+                        if (current() && phase == "downloading") {
+                            job?.cancel()
+                            client.abort()
+                        }
                     }
-                }
             }
             "confirmLater" -> {
                 if (phase !in actionable) return
-                builder.setMessage("この版の更新案内を非表示にしますか？").setPositiveButton("あとで") { _, _ ->
-                    if (current() && foreground()) {
-                        store.dismiss(remote.code)
-                        phase = "idle"
-                        publish()
+                builder.setMessage(if (ja) "この版の更新案内を非表示にしますか？" else "Hide the update reminder for this version?")
+                    .setPositiveButton(if (ja) "あとで" else "Later") { _, _ ->
+                        if (current() && foreground()) {
+                            store.dismiss(remote.code)
+                            phase = "idle"
+                            publish()
+                        }
                     }
-                }
             }
             else -> {
                 if (phase !in actionable) return
-                builder.setMessage("${guard.origin}\n${remote.size} bytes\n\n${remote.notes}")
-                    .setPositiveButton("更新する") { _, _ ->
+                val unit = if (ja) "バイト" else "bytes"
+                builder.setMessage("${guard.origin}\n${remote.size} $unit\n\n${remote.notes}")
+                    .setPositiveButton(if (ja) "更新する" else "Update") { _, _ ->
                         dialog = null
                         if (current() && foreground() && job?.isActive != true) install(remote)
                     }
@@ -226,13 +241,16 @@ internal class AppUpdateManager(
                     handedOff = verified
                     phase = "installing"
                 }
-            } catch (e: CancellationException) {
-                phase = "available"
-                throw e
             } catch (e: Exception) {
-                if (e is UpdateClient.Status && e.code == 404) release = null
-                prefs.edit { remove("expected") }
-                phase = "failed"
+                // Disconnect can wake a blocked read with IOException after job.cancel().
+                if (!isActive || e is CancellationException) {
+                    phase = "available"
+                    if (e is CancellationException) throw e
+                } else {
+                    if (e is UpdateClient.Status && e.code == 404) release = null
+                    prefs.edit { remove("expected") }
+                    phase = "failed"
+                }
             } finally {
                 temp?.delete()
                 verified?.takeUnless { it == pendingPermission || it == handedOff }?.let {
@@ -279,7 +297,7 @@ internal class AppUpdateManager(
     }
 
     private companion object {
-        val actionable = setOf("available", "deferred", "failed")
+        val actionable = setOf("available", "deferred")
         val sink = object : OutputStream() {
             override fun write(b: Int) = Unit
             override fun write(b: ByteArray, off: Int, len: Int) = Unit

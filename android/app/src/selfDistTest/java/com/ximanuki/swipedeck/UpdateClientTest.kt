@@ -16,7 +16,7 @@ import javax.net.ssl.HttpsURLConnection
 class UpdateClientTest {
     private val guard = UpdateUrlGuard.from("https://deck.test:9443")!!
 
-    private class Response(url: URL, private val status: Int) : HttpsURLConnection(url) {
+    internal open class Response(url: URL, private val status: Int) : HttpsURLConnection(url) {
         var closed = false
         override fun connect() = Unit
         override fun disconnect() { closed = true }
@@ -28,7 +28,7 @@ class UpdateClientTest {
         override fun getHeaderField(name: String) =
             if (name == "Set-Cookie") "swipedeck_session=fresh; Path=/api/; Secure; HttpOnly" else null
         override fun getContentType() = "application/json"
-        override fun getInputStream() = """
+        override fun getInputStream(): java.io.InputStream = """
             {"applicationId":"com.ximanuki.swipedeck","versionCode":8,"versionName":"0.7","releaseNotes":"",
              "apkUrl":"/api/android/apk/8","sizeBytes":8,"sha256":"${"a".repeat(64)}"}
         """.byteInputStream()

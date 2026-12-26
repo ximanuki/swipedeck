@@ -14,6 +14,9 @@ fun escapeBuildConfigString(value: String): String {
 
 val selfUpdate = providers.gradleProperty("swipedeckSelfUpdate").orNull == "true"
 val updatePin = providers.gradleProperty("swipedeckUpdateCertSha256").orNull.orEmpty()
+require(!selfUpdate || updatePin.isNotEmpty()) {
+    "swipedeckSelfUpdate=true requires -PswipedeckUpdateCertSha256=<64 lowercase hex characters>"
+}
 require(updatePin.isEmpty() || updatePin.matches(Regex("[0-9a-f]{64}"))) {
     "swipedeckUpdateCertSha256 must be lowercase SHA-256 hex"
 }

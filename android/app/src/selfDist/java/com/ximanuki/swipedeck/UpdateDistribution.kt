@@ -8,8 +8,11 @@ import androidx.core.content.FileProvider
 import androidx.core.content.edit
 import androidx.webkit.WebViewFeature
 import java.io.File
+import java.util.Locale
 
 internal object UpdateDistribution : UpdateProvider {
+    fun japanese(context: Context) = ServerConfigStore(context).lastLanguage(Locale.getDefault().language) == "ja"
+
     fun prefs(context: Context) = context.getSharedPreferences("self-dist", Context.MODE_PRIVATE)
     fun staging(context: Context) = File(context.cacheDir, "update-staging")
     fun verified(context: Context) = File(context.cacheDir, "updates")
@@ -42,7 +45,8 @@ internal object UpdateDistribution : UpdateProvider {
         val state = prefs(activity)
         if (state.getLong("completed", 0) == BuildConfig.VERSION_CODE.toLong()) {
             state.edit { remove("completed") }
-            Toast.makeText(activity, "更新しました v${BuildConfig.VERSION_NAME}", Toast.LENGTH_LONG).show()
+            val message = if (japanese(activity)) "更新しました" else "Updated to"
+            Toast.makeText(activity, "$message v${BuildConfig.VERSION_NAME}", Toast.LENGTH_LONG).show()
         }
         val guard = UpdateUrlGuard.from(server) ?: return null
         if (!BuildConfig.SWIPEDECK_SELF_UPDATE || BuildConfig.SWIPEDECK_UPDATE_CERT_SHA256.isEmpty() ||

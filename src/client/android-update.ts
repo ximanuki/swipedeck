@@ -36,7 +36,7 @@ function send(action: Action): void {
 function draw(state: State | null): void {
   const settings = document.getElementById("openSettings")!;
   const existing = document.getElementById("androidUpdate");
-  const offer = state && ["available", "deferred", "failed"].includes(state.phase);
+  const offer = state && ["available", "deferred"].includes(state.phase);
   settings.toggleAttribute("data-update", !!offer);
   if (!state) {
     existing?.remove();
@@ -44,6 +44,7 @@ function draw(state: State | null): void {
   }
   const row = existing ?? document.createElement("section");
   row.id = "androidUpdate";
+  row.dataset.phase = state.phase;
   if (!existing) document.getElementById("settingsVersion")!.after(row);
   if (state.phase === "downloading" && row.querySelector("progress")) {
     row.querySelector("progress")!.value = state.percent;
@@ -87,7 +88,7 @@ function draw(state: State | null): void {
     status.textContent = t("update." + state.phase);
     row.append(status);
   }
-  if (offer || state.phase === "idle" || state.phase === "current") add("check", "check");
+  if (offer || ["idle", "current", "failed"].includes(state.phase)) add("check", "check");
   if (actions.childElementCount) row.append(actions);
 }
 
