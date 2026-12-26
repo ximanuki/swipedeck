@@ -139,7 +139,7 @@ internal class AppUpdateManager(
         if (job?.isActive == true && action != "confirmCancel") return
         val ja = UpdateDistribution.japanese(activity)
         val builder = AlertDialog.Builder(activity)
-            .setTitle("SwipeDeck v${remote.name}")
+            .setTitle("${activity.getString(R.string.app_name)} v${remote.name}")
             .setNegativeButton(if (ja) "戻る" else "Back", null)
             .setOnDismissListener { dialog = null }
         when (action) {

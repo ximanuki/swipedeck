@@ -25,6 +25,7 @@ import {
   isNotifyCardId,
 } from "../shared/notify";
 import { closeResolvedNotifications, createArrivalAnnouncer, createChatArrivalTracker, createWaitingConfirmer, resolvedNotifications, trackVisibleTab, withoutViewedChannel, type ArrivalItem, type ResolvedScope } from "./arrival";
+import { isAndroidApp } from "./android-app";
 import { createAndroidSeenReporter, pageNotificationsEnabled } from "./android-notify";
 import { attachDirectConfirm, cancelActiveHold, confirmSettling, holdInProgress, initConfirm, noteActiveAsk } from "./confirm";
 import { consumeTapMarker, createDeepLinkRouter, type OpenTarget } from "./deep-link";
@@ -1095,6 +1096,7 @@ const isClientCardUrgent = (c: Card, now: number): boolean =>
   c.risk?.irreversible === true ||
   (typeof c.expiresAt === "number" && Number.isFinite(c.expiresAt) && c.expiresAt - now <= NOTIFY_URGENT_WINDOW_MS);
 
+document.documentElement.toggleAttribute("data-android-app", isAndroidApp());
 const androidSeen = createAndroidSeenReporter();
 const arrivals = createArrivalAnnouncer({
   playSound: () => {

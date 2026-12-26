@@ -497,7 +497,7 @@ object SwipedeckNotifications {
         return NotificationCompat.Builder(context, CHANNEL_LIVE_STATUS)
             .setSmallIcon(R.drawable.ic_notification_swipedeck)
             .setColor(COLOR_SMOKED_SLATE)
-            .setContentTitle("SWIPEDECK リアルタイム監視")
+            .setContentTitle("SwipeDuck リアルタイム監視")
             .setContentText(statusText)
             .setOngoing(true)
             .setSilent(true)

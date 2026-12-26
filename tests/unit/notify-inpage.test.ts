@@ -604,7 +604,7 @@ describe("service worker notificationclick", () => {
     const w = worker([]);
     await w.fire("push", { data: { text: () => `{"path":"${cardPath}"}` } });
     // PR3: the shared notification options add the status-bar badge and an empty data object.
-    expect(w.shown).toEqual([{ title: "SwipeDeck", options: { body: "新しい質問が届きました。", tag: "swipedeck-inbox", icon: "/icons/icon-192.png?v=test", badge: "/icons/badge-96.png?v=test", renotify: false, data: { shownAt: expect.any(Number) } } }]);
+    expect(w.shown).toEqual([{ title: "SwipeDuck", options: { body: "新しい質問が届きました。", tag: "swipedeck-inbox", icon: "/icons/icon-192.png?v=test", badge: "/icons/badge-96.png?v=test", renotify: false, data: { shownAt: expect.any(Number) } } }]);
   });
 });
 

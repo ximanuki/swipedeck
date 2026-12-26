@@ -14,7 +14,7 @@
         android:paddingEnd="16dp"
         android:paddingBottom="14dp">
 
-        <!-- Header Row: Unread dot + SWIPEDECK monospace header + updated time (reserves space for refresh button) -->
+        <!-- Header Row: Unread dot + app name + updated time (reserves space for refresh button) -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="34dp"
@@ -35,10 +35,9 @@
                 android:layout_marginStart="8dp"
                 android:layout_weight="1"
                 android:ellipsize="end"
-                android:fontFamily="monospace"
-                android:letterSpacing="0.14"
+                android:fontFamily="sans-serif"
                 android:maxLines="1"
-                android:text="SWIPEDECK"
+                android:text="@string/app_name"
                 android:textColor="@color/widget_ink_secondary"
                 android:textSize="11sp"
                 android:textStyle="bold" />

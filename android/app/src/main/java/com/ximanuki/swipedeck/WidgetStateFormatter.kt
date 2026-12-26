@@ -94,7 +94,7 @@ object WidgetStateFormatter {
             topCard == null -> "タップして確認"
             topCard.ask.isNotBlank() -> topCard.ask
             topCard.title.isNotBlank() && topCard.bot.isNotBlank() -> topCard.title
-            else -> "SWIPEDECK で確認"
+            else -> "SwipeDuck で確認"
         }
         val subline = if (extraCount > 0) {
             "$sublineBase (+${extraCount}件)"

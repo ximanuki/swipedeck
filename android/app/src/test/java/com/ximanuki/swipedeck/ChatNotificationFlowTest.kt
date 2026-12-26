@@ -527,7 +527,7 @@ class ChatNotificationFlowTest {
         val ovNotif = shownChats()[ovTag]
         assertNotNull("Overflow aggregate notification must be posted", ovNotif)
         assertEquals("ほか 34 件の返信", ovNotif!!.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
-        assertEquals("SWIPEDECK で確認してください", ovNotif.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertEquals("SwipeDuck で確認してください", ovNotif.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
         assertNotNull(ovNotif.publicVersion)
         assertEquals("ほか 34 件の返信", ovNotif.publicVersion.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
         assertTrue(ovNotif.flags and Notification.FLAG_AUTO_CANCEL != 0)
