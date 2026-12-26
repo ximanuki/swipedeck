@@ -10,6 +10,7 @@
 //   P9 [P1-2] long-press inside mobile #queueDialog (Top Layer) renders interactive foreground menu and cleans up on dialog close
 //   P10 [P1-3] Android 400ms touch contextmenu does not bypass 500ms threshold or cause dual chat launch after 500ms long-press
 //   P11 [R2 P1-1/P1-2] real touch scrim dismissal prevents ghost-click tap-through (main & #queueDialog) and __swipedeckAndroidCanClose tracks pin menu state
+import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -30,11 +31,10 @@ const chrome = [
   Bun.which("chromium"),
   Bun.which("google-chrome"),
 ].find((p): p is string => !!p && existsSync(p));
-assert(chrome, "Set SWIPEDECK_CHROME to a local Chrome or Chromium executable");
+assert(chrome, "Chrome/Chromium not found. After the script or 'bun run test:e2e --', pass --SWIPEDECK_CHROME=/path/to/chrome");
 
 const tmp = realpathSync(mkdtempSync(join(tmpdir(), "rail-pinning-")));
 process.env.SWIPEDECK_DATA_DIR = tmp;
-process.env.SWIPEDECK_ORCA_BIN = "/nonexistent-orca";
 const shotsDir = resolve(process.env.SWIPEDECK_PIN_SHOTS_DIR || join(import.meta.dir, "../../.jade/pin-impl"));
 const takeShots = process.env.SWIPEDECK_PIN_SHOTS === "1";
 

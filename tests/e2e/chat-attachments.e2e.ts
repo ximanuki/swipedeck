@@ -40,7 +40,7 @@ function chromePath(): string {
     Bun.which("chrome"),
   ].filter((p): p is string => !!p);
   const found = candidates.find((p) => existsSync(p));
-  if (!found) throw new Error("Set SWIPEDECK_CHROME to your Chrome/Chromium executable.");
+  if (!found) throw new Error("Chrome/Chromium not found. After the script or 'bun run test:e2e --', pass --SWIPEDECK_CHROME=/path/to/chrome");
   return found;
 }
 

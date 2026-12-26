@@ -27,7 +27,7 @@ const executablePath = [
   Bun.which("google-chrome"),
   Bun.which("chrome"),
 ].find((f): f is string => !!f && existsSync(f));
-if (!executablePath) throw new Error("Set SWIPEDECK_CHROME");
+if (!executablePath) throw new Error("Chrome/Chromium not found. After the script or 'bun run test:e2e --', pass --SWIPEDECK_CHROME=/path/to/chrome");
 
 const tmp = mkdtempSync(join(tmpdir(), "sd-settings-version-e2e-"));
 const { app, server } = startServer({

@@ -83,6 +83,8 @@ export interface DemoShareStartOptions {
 }
 
 export interface DemoShareManagerOptions {
+  /** Exercise guest sharing locally without opening the LAN listener. */
+  loopbackOnly?: boolean;
   getInterfaces?: () => NetworkInterfaceMap;
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
@@ -99,6 +101,7 @@ const DISABLED_DEMO_RUNNER: Runner = async () => {
 };
 
 export class DemoShareManager {
+  private readonly loopbackOnly: boolean;
   private readonly getInterfaces: () => NetworkInterfaceMap;
   private readonly now: () => number;
   private readonly setTimer: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
@@ -119,6 +122,7 @@ export class DemoShareManager {
   private signalHandlers: Partial<Record<"SIGINT" | "SIGTERM", () => void>> | null = null;
 
   constructor(opts: DemoShareManagerOptions = {}) {
+    this.loopbackOnly = opts.loopbackOnly ?? false;
     this.getInterfaces = opts.getInterfaces ?? (() => networkInterfaces());
     this.now = opts.now ?? Date.now;
     this.setTimer = opts.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
@@ -226,7 +230,7 @@ export class DemoShareManager {
     const requestedPort =
       opts.port !== undefined && Number.isInteger(opts.port) && opts.port >= 0 && opts.port <= 65535
         ? opts.port
-        : DEFAULT_DEMO_SHARE_PORT;
+        : this.loopbackOnly ? 0 : DEFAULT_DEMO_SHARE_PORT;
 
     const lanIp = detectLanIpv4(this.getInterfaces());
     if (!lanIp) {
@@ -242,7 +246,7 @@ export class DemoShareManager {
     let demoApp: App | null = null;
     const bindListener = (port: number) =>
       Bun.serve({
-        hostname: "0.0.0.0",
+        hostname: this.loopbackOnly ? "127.0.0.1" : "0.0.0.0",
         port,
         fetch: (req) => {
           if (!demoApp) return new Response("Service starting", { status: 503 });
