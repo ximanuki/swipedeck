@@ -268,7 +268,7 @@ describe("Orca restart double-send guard", () => {
   });
 
   for (const action of ["decide", "comment", "clarify"] as const) {
-    test(`send_unknown on ${action} suppresses duplicate sends across restart, allows a new eventId, and never leaks sentEventId`, async () => {
+    test(`send_unknown on ${action} suppresses duplicate sends across restart, allows a new eventId, and keeps event IDs out of history and threads`, async () => {
       const dir = makeTmp();
       const historyPath = join(dir, "history.json");
       let sendCount = 0;
@@ -441,6 +441,33 @@ describe("Orca restart double-send guard", () => {
         const detail = await detailRes.json();
         expect("sentEventId" in detail.item).toBe(false);
         expect(JSON.stringify(detail)).not.toContain("sentEventId");
+
+        // Thread history keeps snapshots but hides both sent and executed action IDs.
+        const [sent] = s2.app.history.list(1);
+        expect(sent?.sentEventId).toBe(currentEventId);
+        s2.app.history.add({
+          cardId: "orca:HarborBot:72",
+          source: "orca",
+          agent: "HarborBot",
+          itemNumber: 72,
+          title: "Earlier action",
+          kind: "decide",
+          summary: "Approved",
+          actionEventId: "evt-action-72",
+        });
+        const threadRes = await fetch(`${base2}/api/agent/thread`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-SwipeDeck-Token": token2, Origin: base2 },
+          body: JSON.stringify({ agent: "HarborBot" }),
+        });
+        expect(threadRes.status).toBe(200);
+        const { history } = await threadRes.json();
+        expect(history).toHaveLength(2);
+        expect(history).toContainEqual(expect.objectContaining({ id: sent!.id, snapshot: expect.any(Object) }));
+        const serialized = JSON.stringify(history);
+        for (const internal of ["sentEventId", "actionEventId", currentEventId, "evt-action-72"]) {
+          expect(serialized).not.toContain(internal);
+        }
       } finally {
         s2.server.stop(true);
       }

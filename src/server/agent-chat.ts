@@ -275,7 +275,10 @@ export class AgentChat {
         };
       }
     }
-    const history = this.registry.historyItems(100,agent,source).map(this.withReceipt);
+    const history = this.registry.historyItems(100, agent, source).map((row) => {
+      const { actionEventId: _action, sentEventId: _sent, ...rest } = this.withReceipt(row);
+      return rest;
+    });
     const enrichedChannels = available.map((r) => {
       const ch = { ...r.channel };
       const rows = this.log.forChannel(ch.key);
