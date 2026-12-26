@@ -1,6 +1,6 @@
 package com.ximanuki.swipedeck.ui
 
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
@@ -10,10 +10,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import com.ximanuki.swipedeck.R
 
 @Immutable
 data class SmokedSlatePalette(
@@ -113,42 +112,11 @@ fun SwipedeckTheme(
     }
 }
 
-/**
- * C1 Stacked Aperture brand emblem matching `public/favicon.svg` (32×32 coordinate grid).
- */
 @Composable
-fun C1ApertureMark(
-    modifier: Modifier = Modifier,
-    barColor: Color = LocalSmokedSlate.current.inkPrimary,
-    dotColor: Color = LocalSmokedSlate.current.signalRed,
-) {
-    Canvas(modifier = modifier) {
-        val sx = size.width / 32f
-        val sy = size.height / 32f
-        val r = CornerRadius(2.6f * sx, 2.6f * sy)
-
-        drawRoundRect(
-            color = barColor.copy(alpha = 0.34f),
-            topLeft = Offset(4f * sx, 5.5f * sy),
-            size = Size(18.5f * sx, 5.2f * sy),
-            cornerRadius = r,
-        )
-        drawRoundRect(
-            color = barColor,
-            topLeft = Offset(10f * sx, 13.4f * sy),
-            size = Size(18f * sx, 5.2f * sy),
-            cornerRadius = r,
-        )
-        drawCircle(
-            color = dotColor,
-            radius = 2.5f * minOf(sx, sy),
-            center = Offset(6.2f * sx, 16f * sy),
-        )
-        drawRoundRect(
-            color = barColor.copy(alpha = 0.34f),
-            topLeft = Offset(4f * sx, 21.3f * sy),
-            size = Size(18.5f * sx, 5.2f * sy),
-            cornerRadius = r,
-        )
-    }
+fun DuckieBrandMark(modifier: Modifier = Modifier) {
+    Image(
+        painter = painterResource(R.drawable.ic_brand_duckie),
+        contentDescription = null,
+        modifier = modifier,
+    )
 }
