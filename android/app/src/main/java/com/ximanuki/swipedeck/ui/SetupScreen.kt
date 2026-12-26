@@ -94,7 +94,7 @@ fun SetupScreen(
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // Top Brand Header (C1 Stacked Aperture + SWIPEDECK wordmark)
+            // Top Brand Header (Kid Duckie 01 + SWIPEDECK wordmark)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -103,7 +103,7 @@ fun SetupScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    C1ApertureMark(modifier = Modifier.size(30.dp))
+                    DuckieBrandMark(modifier = Modifier.size(30.dp))
                     Spacer(Modifier.width(10.dp))
                     Text(
                         text = "SWIPEDECK",

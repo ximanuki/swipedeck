@@ -194,7 +194,8 @@ describe("Home Screen Web Push documentation (P2-3/4/7/8/11, G1)", () => {
   });
   test("notifications are marked experimental until a physical device check", () => {
     expect(iphone).toContain("実験的機能（実機確認前）");
-    expect(readme).toContain("実験的機能（実機確認前）");
+    expect(readme).toContain("Notifications are experimental and have not yet been verified on a physical iPhone");
+    expect(read("README.ja.md")).toContain("実験的機能（実機確認前）");
   });
   test("SECURITY.md discloses what Apple can observe", () => {
     expect(security).toMatch(/IP address/);

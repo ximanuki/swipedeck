@@ -91,7 +91,7 @@ fun OfflineOverlay(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    C1ApertureMark(modifier = Modifier.size(26.dp))
+                    DuckieBrandMark(modifier = Modifier.size(26.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="30dp"
+    android:height="30dp"
+    android:viewportWidth="144"
+    android:viewportHeight="144">
+    <!-- Kid Duckie 01 from ic_launcher_foreground. Center the 128 × 136 artwork in an 18-cell square. -->
+    <group
+        android:translateX="-68"
+        android:translateY="-78">
+        <path
+            android:fillColor="#24160F"
+            android:fillType="evenOdd"
+            android:pathData="M124,82H132V90H124ZM132,90H148V98H156V106H164V114H172V154H164V162H172V154H180V146H188V138H204V178H196V194H188V202H180V210H164V218H148V210H132V218H116V210H108V202H100V194H92V186H84V170H92V162H100V154H84V146H76V130H84V122H92V114H100V106H108V98H132ZM148,82H164V90H148Z" />
+        <!-- Yellow body fill (eye cutout preserved from silhouette base) -->
+        <path
+            android:fillColor="#FFE042"
+            android:fillType="evenOdd"
+            android:pathData="M108,106H156V114H164V154H156V170H172V162H180V154H188V146H196V178H188V194H180V202H108V194H100V186H92V170H100V162H108V130H100V114H108ZM124,122H116V138H124Z" />
+        <!-- Golden belly & wing shade -->
+        <path
+            android:fillColor="#F2AD28"
+            android:fillType="evenOdd"
+            android:pathData="M140,170H148V178H172V186H140ZM172,170H180V178H172ZM180,186H188V194H180ZM180,194V202H108V194Z" />
+        <!-- Orange beak & feet -->
+        <path
+            android:fillColor="#FF6F2C"
+            android:fillType="evenOdd"
+            android:pathData="M84,130H108V146H84ZM124,202H132V218H116V210H124ZM156,202H164V218H148V210H156Z" />
+    </group>
+</vector>

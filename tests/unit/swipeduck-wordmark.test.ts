@@ -67,20 +67,60 @@ describe("SwipeDuck Option C wordmark & brand assets (Item #618)", () => {
     ]);
   });
 
-  test("README updates brand headings to SwipeDuck while preserving repo URL, CLI, and config paths", () => {
+  for (const [file, suffix, switcher] of [
+    ["README.md", "", "**English** | [日本語](README.ja.md)"],
+    ["README.ja.md", "-ja", "[English](README.md) | **日本語**"],
+  ] as const) {
+    test(`${file} links to the public demo and uses localized SwipeDuck artwork`, () => {
+      const readme = readFileSync(join(ROOT, file), "utf8");
+      const demo = "https://swipedeck-demo.ximanuki-qota.workers.dev/?theme=onair&tour=1";
+      expect(readme.startsWith(`${switcher}\n\n<a href="${demo}"><picture>`)).toBe(true);
+      expect(readme).toContain("# SwipeDuck");
+      expect(readme).not.toMatch(/SwipeDeck|#english/);
+      // Loopback examples belong in code spans, never in clickable demo links.
+      expect(readme).not.toMatch(/(?:href="|\]\()https?:\/\/(?:localhost|127\.0\.0\.1)\b/i);
+      const banner = readme.split("</picture>")[0]!;
+      expect(banner).toContain(`media="(prefers-color-scheme: dark)" srcset="assets/hero-banner-dark${suffix}.png"`);
+      expect(banner).toContain(`src="assets/hero-banner-light${suffix}.png" width="100%" alt="SwipeDuck`);
+      expect(readme).toContain(`](assets/theme-gallery${suffix}.png)`);
+
+      // Compatibility boundaries preserved verbatim
+      expect(readme).toContain("https://github.com/ximanuki/swipedeck.git");
+      expect(readme).toContain("swipedeck hook claude");
+      expect(readme).toContain("swipedeck mcp");
+      expect(readme).toContain("~/.swipedeck/");
+      expect(readme).toContain("claude mcp add swipedeck");
+    });
+
+    test(`${file} artwork has the expected dimensions and attribution`, () => {
+      const licenses = readFileSync(join(ROOT, "public/brand/LICENSES.txt"), "utf8");
+      for (const [name, width, height] of [
+        ["hero-banner-light", 2160, 1080],
+        ["hero-banner-dark", 2160, 1080],
+        ["theme-gallery", 2400, 1120],
+      ] as const) {
+        const asset = `assets/${name}${suffix}.png`;
+        // Read the PNG signature and IHDR without expanding millions of pixels.
+        const png = readFileSync(join(ROOT, asset));
+        expect(png.toString("hex", 0, 16), asset).toBe("89504e470d0a1a0a0000000d49484452");
+        expect([png.readUInt32BE(16), png.readUInt32BE(20)], asset).toEqual([width, height]);
+        expect(png.toString("ascii", png.length - 8, png.length - 4), asset).toBe("IEND");
+        expect(licenses).toContain(asset);
+      }
+    });
+  }
+
+  test("English Themes includes a collapsed preview of the Japanese UI", () => {
     const readme = readFileSync(join(ROOT, "README.md"), "utf8");
-    expect(readme).toContain("# SwipeDuck");
-    expect(readme).toContain('alt="SwipeDuck｜複数のAIからの質問を、ひとつの窓口に。On Airのデモを開く"');
-    expect(readme).toContain("SwipeDuck brings approval prompts and questions");
-    // Compatibility boundaries preserved verbatim
-    expect(readme).toContain("https://github.com/ximanuki/swipedeck.git");
-    expect(readme).toContain("swipedeck hook claude");
-    expect(readme).toContain("swipedeck mcp");
-    expect(readme).toContain("~/.swipedeck/");
-    expect(readme).toContain("claude mcp add swipedeck");
+    const themes = readme.split("## Themes")[1]?.split("\n## ")[0] ?? "";
+    expect(themes).toMatch(/\]\(assets\/theme-gallery\.png\)\s*<details>\s*<summary>Preview the Japanese UI/);
+    const preview = themes.split("<details>")[1]?.split("</details>")[0] ?? "";
+    expect(preview).toContain('srcset="assets/hero-banner-dark-ja.png"');
+    expect(preview).toContain('src="assets/hero-banner-light-ja.png"');
+    expect(preview).toContain("](assets/theme-gallery-ja.png)");
   });
 
-  test("brand marks, lockups, and hero banners exist with integer-scaled geometry and Option C colors", () => {
+  test("brand marks and lockups exist with integer-scaled geometry and Option C colors", () => {
     for (const tone of ["light", "dark"] as const) {
       const svg = readFileSync(join(ROOT, `assets/brand/mark-on-${tone}.svg`), "utf8");
       expect(svg).toContain('width="126" height="126" viewBox="0 0 18 18" shape-rendering="crispEdges"');
@@ -107,10 +147,6 @@ describe("SwipeDuck Option C wordmark & brand assets (Item #618)", () => {
         }
       }
       expect(accentHits, `Option C accent pixels in lockup-on-${tone}.png`).toBeGreaterThan(2000);
-
-      const hero = decodePngRgba(readFileSync(join(ROOT, `assets/hero-banner-${tone}.png`)));
-      expect(hero.width).toBe(2160);
-      expect(hero.height).toBe(1080);
     }
   });
 
