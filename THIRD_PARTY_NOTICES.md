@@ -81,4 +81,4 @@ compliance with each brand owner's trademark guidelines or replace the marks.
 - **Lucide** (`lucide` 1.91.0): ISC License (with Feather-derived icons under MIT License). Full text in [`public/brand/LICENSES.txt`](public/brand/LICENSES.txt).
 - **Motion / motion-dom / motion-utils** (`motion` 15.0.2): MIT License. Full text in [`public/brand/LICENSES.txt`](public/brand/LICENSES.txt).
 - **jp-editorial-engine**: MIT License, Copyright (c) 2026 ximanuki. Full text in [`public/brand/LICENSES.txt`](public/brand/LICENSES.txt).
-- **Original SWIPEDECK / SwipeDuck artwork** (`public/brand/*.webp`, `assets/hero-banner-*.png`, `assets/theme-gallery.png`, `assets/architecture-anatomy-*.png`, `assets/brand/*`): Copyright (c) 2026 ximanuki.
+- **Original SWIPEDECK / SwipeDuck artwork** (`public/brand/*.webp`, `assets/hero-banner-*.png`, `assets/theme-gallery.png`, `assets/theme-gallery-ja.png`, `assets/architecture-anatomy-*.png`, `assets/brand/*`): Copyright (c) 2026 ximanuki.
