@@ -46,7 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowInsetsControllerCompat
-import com.ximanuki.swipedeck.ui.C1ApertureMark
+import com.ximanuki.swipedeck.ui.DuckieBrandMark
 import com.ximanuki.swipedeck.ui.OfflineOverlay
 import com.ximanuki.swipedeck.ui.QrScannerScreen
 import com.ximanuki.swipedeck.ui.SetupScreen
@@ -495,7 +495,7 @@ class MainActivity : ComponentActivity() {
                                             .semantics { contentDescription = loading },
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        C1ApertureMark(modifier = Modifier.size(46.dp))
+                                        DuckieBrandMark(modifier = Modifier.size(46.dp))
                                     }
                                 }
                             }
