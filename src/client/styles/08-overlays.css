@@ -132,6 +132,14 @@ html:lang(ja) .arena-msg:is([data-tone="error"], [data-tone="ok"]) { word-break:
 /* The text and its bracket spans are not targets of their own: a tap (and hit testing) lands on the
    notice itself, which closes it; only the action button is a separate target. */
 .arena-msg .msg-text, .arena-msg .msg-text * { pointer-events: none; }
+/* Light schemes: lift the banner onto the card surface with a subtle inset edge so it never blends into --canvas. */
+html:is([data-surface="light"], [data-mode="light"]:not([data-surface])) #arena > .arena-msg:is([data-tone="error"], [data-tone="ok"]):not([hidden]):not([data-receipt]):not([data-over]) {
+  background: var(--card);
+}
+html:is([data-surface="light"], [data-mode="light"]:not([data-surface])) #arena > .arena-msg:is([data-tone="error"], [data-tone="ok"]):not([hidden]):not([data-receipt]):not([data-over]):not(:focus-visible) {
+  outline: 1px solid color-mix(in srgb, var(--border-strong) 62%, var(--border));
+  outline-offset: -1px;
+}
 /* Action button inside #arenaMsg: ID + class specificity preserves button surface, padding, and
    motion even when banner.ts reparents #arenaMsg inside #agentDialog (which resets dialog buttons). */
 #arenaMsg .arena-msg-action {
@@ -168,7 +176,7 @@ html:lang(ja) .arena-msg:is([data-tone="error"], [data-tone="ok"]) { word-break:
   background: color-mix(in srgb, var(--ink-primary) 12%, var(--dock-btn-bg, var(--well)));
 }
 #arenaMsg .arena-msg-action:focus-visible {
-  outline: 2px solid var(--selected-accent-bar, var(--ink-primary));
+  outline: 2px solid var(--focus-ring, var(--selected-accent-bar, var(--ink-primary)));
   outline-offset: 2px;
   transition-duration: 0ms;
 }
@@ -185,6 +193,12 @@ html:lang(ja) .arena-msg:is([data-tone="error"], [data-tone="ok"]) { word-break:
   #arenaMsg .arena-msg-action:active:not(:disabled):not([aria-disabled="true"]):not([data-disabled]) {
     transform: none;
   }
+}
+body[data-user-motion="off"] #arenaMsg .arena-msg-action {
+  transition: none;
+}
+body[data-user-motion="off"] #arenaMsg .arena-msg-action:active:not(:disabled):not([aria-disabled="true"]):not([data-disabled]) {
+  transform: none;
 }
 
 /* Non-layout-shifting floating completion receipt: reparented to document.body above header.top
@@ -273,6 +287,7 @@ html:lang(ja) .arena-msg:is([data-tone="error"], [data-tone="ok"]) { word-break:
   flex: 1 1 12em;
   min-width: 0;
   line-height: 1.4;
+  text-align: left;
   text-wrap: pretty;
 }
 .arena-msg[data-over]:not([hidden]):has(.arena-msg-action) {

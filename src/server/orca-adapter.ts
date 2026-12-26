@@ -673,6 +673,15 @@ export class OrcaAdapter {
     this.sent.set(card.id, { eventId: card.eventId ?? null, until: this.now() + this.sentTtlMs });
   }
 
+  /** Restores a recent sent guard after server restart while still inside SENT_TTL_MS. */
+  restoreSent(cardId: string, eventId: string, answeredAt: number): void {
+    if (!eventId || !Number.isFinite(answeredAt)) return;
+    const until = answeredAt + this.sentTtlMs;
+    if (this.now() >= until) return;
+    const prev = this.sent.get(cardId);
+    if (!prev || until > prev.until) this.sent.set(cardId, { eventId, until });
+  }
+
   /** True while the card's ask was already answered from SWIPEDECK and the guard is still on. */
   isSuppressed(card: Card): boolean {
     if (this.completed.has(card.id) && this.completed.get(card.id) === (card.eventId ?? "")) return true;

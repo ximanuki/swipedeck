@@ -3520,6 +3520,14 @@ html:lang(ja) .arena-msg:is([data-tone="error"], [data-tone="ok"]) { word-break:
 /* The text and its bracket spans are not targets of their own: a tap (and hit testing) lands on the
    notice itself, which closes it; only the action button is a separate target. */
 .arena-msg .msg-text, .arena-msg .msg-text * { pointer-events: none; }
+/* Light schemes: lift the banner onto the card surface with a subtle inset edge so it never blends into --canvas. */
+html:is([data-surface="light"], [data-mode="light"]:not([data-surface])) #arena > .arena-msg:is([data-tone="error"], [data-tone="ok"]):not([hidden]):not([data-receipt]):not([data-over]) {
+  background: var(--card);
+}
+html:is([data-surface="light"], [data-mode="light"]:not([data-surface])) #arena > .arena-msg:is([data-tone="error"], [data-tone="ok"]):not([hidden]):not([data-receipt]):not([data-over]):not(:focus-visible) {
+  outline: 1px solid color-mix(in srgb, var(--border-strong) 62%, var(--border));
+  outline-offset: -1px;
+}
 /* Action button inside #arenaMsg: ID + class specificity preserves button surface, padding, and
    motion even when banner.ts reparents #arenaMsg inside #agentDialog (which resets dialog buttons). */
 #arenaMsg .arena-msg-action {
@@ -3556,7 +3564,7 @@ html:lang(ja) .arena-msg:is([data-tone="error"], [data-tone="ok"]) { word-break:
   background: color-mix(in srgb, var(--ink-primary) 12%, var(--dock-btn-bg, var(--well)));
 }
 #arenaMsg .arena-msg-action:focus-visible {
-  outline: 2px solid var(--selected-accent-bar, var(--ink-primary));
+  outline: 2px solid var(--focus-ring, var(--selected-accent-bar, var(--ink-primary)));
   outline-offset: 2px;
   transition-duration: 0ms;
 }
@@ -3573,6 +3581,12 @@ html:lang(ja) .arena-msg:is([data-tone="error"], [data-tone="ok"]) { word-break:
   #arenaMsg .arena-msg-action:active:not(:disabled):not([aria-disabled="true"]):not([data-disabled]) {
     transform: none;
   }
+}
+body[data-user-motion="off"] #arenaMsg .arena-msg-action {
+  transition: none;
+}
+body[data-user-motion="off"] #arenaMsg .arena-msg-action:active:not(:disabled):not([aria-disabled="true"]):not([data-disabled]) {
+  transform: none;
 }
 
 /* Non-layout-shifting floating completion receipt: reparented to document.body above header.top
@@ -3661,6 +3675,7 @@ html:lang(ja) .arena-msg:is([data-tone="error"], [data-tone="ok"]) { word-break:
   flex: 1 1 12em;
   min-width: 0;
   line-height: 1.4;
+  text-align: left;
   text-wrap: pretty;
 }
 .arena-msg[data-over]:not([hidden]):has(.arena-msg-action) {
@@ -22501,4 +22516,400 @@ html:is([data-design="eight"], [data-design="terminal"]) :is(#settingsSheet, #fs
 /* Beside its time, with the buttons right under it. */
 @media (pointer: coarse) and (max-height: 480px) {
   #fs .au-panel > .au-seek { margin-block: -14px 0; }
+}
+/* =========================================================================
+   UNSENT RECOVERY — Header pill & modal dialog for crash recovery
+   Conforms to SwipeDeck theme tokens, mobile 412px single-row header,
+   asymmetric motion, pointer-guarded hover, corner-shape, and reduced-motion.
+   ========================================================================= */
+
+:root {
+  --sd-rec-dur-in: 240ms;
+  --sd-rec-dur-out: 150ms;
+  --sd-rec-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Header pill beside #headerSnoozePill (outside #arena, zero gesture interference).
+   The button itself spans the full 44px header height for a genuine >= 44px touch target,
+   while the inner chip keeps the compact visual silhouette without overlapping the filter bar. */
+.recovery-pill {
+  position: relative;
+  height: 44px;
+  min-height: 44px;
+  min-width: 44px;
+  max-width: 156px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--ink-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 1;
+  -webkit-tap-highlight-color: transparent;
+}
+.recovery-pill-chip {
+  height: 28px;
+  max-width: 100%;
+  padding: 0 10px;
+  border-radius: var(--r-pill);
+  corner-shape: var(--corner-curve-pill, superellipse(1.25));
+  border: 1px solid var(--border-strong);
+  background: var(--card);
+  color: var(--ink-primary);
+  font: 620 11px/1 var(--panel-type, var(--font-ui));
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  transition: transform 90ms var(--sd-rec-ease-out), background-color 140ms var(--sd-rec-ease-out), border-color 140ms var(--sd-rec-ease-out);
+}
+.recovery-pill-chip::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--brand-point, var(--signal-red, currentColor));
+  flex: none;
+}
+.recovery-pill-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.recovery-pill:active:not(:disabled):not([aria-disabled="true"]):not([data-disabled]) .recovery-pill-chip {
+  transform: scale(0.97);
+  background: var(--option-selected-bg, var(--active-surface));
+}
+.recovery-pill:focus-visible {
+  outline: none;
+}
+.recovery-pill:focus-visible .recovery-pill-chip {
+  outline: 2px solid var(--focus-ring, var(--selected-accent-bar));
+  outline-offset: 2px;
+  transition-duration: 0ms;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .recovery-pill:hover .recovery-pill-chip {
+    background: var(--active-surface, var(--option-selected-bg));
+  }
+}
+
+/* Keep header.top on one clean row at 412px mobile & desktop rail when recovery pill is visible */
+.top-left:has(.recovery-pill:not([hidden])) .sample-tag {
+  display: none;
+}
+@media (max-width: 520px) {
+  .top-left:has(.recovery-pill:not([hidden])) .wordmark {
+    display: none;
+  }
+  .top-left:has(.recovery-pill:not([hidden])):has(.snooze-pill:not([hidden])) .snooze-pill {
+    max-width: 112px;
+  }
+  .top-left:has(.recovery-pill:not([hidden])):has(.snooze-pill:not([hidden])) .recovery-pill {
+    max-width: 116px;
+  }
+}
+@media (min-width: 900px) {
+  .top-left:has(.recovery-pill:not([hidden])) .wordmark {
+    display: none;
+  }
+}
+
+/* Recovery dialog: mirrors #pendingDialog (.desk-dialog + .navigator) */
+#recoveryDialog {
+  border-radius: calc(22px * var(--corner-k, 1)) calc(22px * var(--corner-k, 1)) 0 0;
+  corner-shape: var(--corner-curve, superellipse(1.4));
+  opacity: 1;
+}
+@media (min-width: 900px) {
+  #recoveryDialog {
+    margin: auto;
+    border-radius: calc(var(--radius-sheet, 18px) * var(--corner-k, 1));
+    corner-shape: var(--corner-curve, superellipse(1.4));
+  }
+}
+#recoveryDialog::backdrop {
+  background: rgb(8 11 18 / 32%);
+  backdrop-filter: blur(2px);
+}
+#recoveryDialog[open] {
+  animation: sd-rec-dialog-in var(--sd-rec-dur-in) var(--sd-rec-ease-out);
+}
+@keyframes sd-rec-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+#recoveryDialog .navigator {
+  height: auto;
+  max-height: 82dvh;
+  padding: 16px 20px calc(14px + var(--sab));
+  color: var(--panel-ink, var(--ink-primary));
+  font-family: var(--panel-type, var(--font-ui));
+  background: color-mix(in srgb, var(--sheet-bg) 97%, transparent);
+}
+@media (min-width: 900px) {
+  #recoveryDialog .navigator {
+    padding: 22px 26px;
+  }
+}
+#recoveryDialog .nav-heading {
+  margin: 0;
+  min-height: 44px;
+}
+#recoveryDialog .nav-heading h2 {
+  flex: none;
+  margin: 0;
+  font: 560 calc(17px * var(--font-scale, 1))/1.4 var(--panel-title, var(--font-lead));
+  color: var(--panel-ink, var(--ink-primary));
+  letter-spacing: -.025em;
+}
+#recoveryDialog #recoveryClose {
+  min-width: 44px;
+  min-height: 44px;
+  margin-inline-start: auto;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  corner-shape: round;
+  color: var(--panel-ink, var(--ink-primary));
+  background: var(--panel-well, var(--well));
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 90ms var(--sd-rec-ease-out), background-color 140ms var(--sd-rec-ease-out);
+}
+#recoveryDialog #recoveryClose:active:not(:disabled):not([aria-disabled="true"]) {
+  transform: scale(0.95);
+}
+#recoveryDialog #recoveryClose:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--selected-accent-bar));
+  outline-offset: 2px;
+  transition-duration: 0ms;
+}
+
+#recoveryDialog .recovery-caption {
+  margin: 7px 0 10px;
+  color: var(--panel-sub, var(--ink-secondary));
+  font: 420 12px/1.6 var(--panel-type, var(--font-ui));
+}
+
+#recoveryItems {
+  margin: 0;
+  padding: 0 0 8px;
+}
+#recoveryItems[data-scroll-overflow="bottom"] {
+  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 26px), rgb(0 0 0 / 0.22) 100%);
+  mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 26px), rgb(0 0 0 / 0.22) 100%);
+}
+#recoveryItems[data-scroll-overflow="top"] {
+  -webkit-mask-image: linear-gradient(to bottom, rgb(0 0 0 / 0.22) 0, #000 20px, #000 100%);
+  mask-image: linear-gradient(to bottom, rgb(0 0 0 / 0.22) 0, #000 20px, #000 100%);
+}
+#recoveryItems[data-scroll-overflow="both"] {
+  -webkit-mask-image: linear-gradient(to bottom, rgb(0 0 0 / 0.22) 0, #000 20px, #000 calc(100% - 26px), rgb(0 0 0 / 0.22) 100%);
+  mask-image: linear-gradient(to bottom, rgb(0 0 0 / 0.22) 0, #000 20px, #000 calc(100% - 26px), rgb(0 0 0 / 0.22) 100%);
+}
+
+.rec-row {
+  padding: 14px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.rec-row + .rec-row {
+  border-block-start: 1px solid var(--panel-line, var(--border));
+}
+
+.rec-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+.rec-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+.rec-who {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  font: 480 12px/1.4 var(--panel-type, var(--font-ui));
+  color: var(--panel-sub, var(--ink-secondary));
+}
+.rec-bot {
+  font-weight: 560;
+  color: var(--panel-ink, var(--ink-primary));
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.rec-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.rec-kind {
+  padding: 1px 7px;
+  border-radius: var(--r-pill);
+  corner-shape: var(--corner-curve-pill, superellipse(1.25));
+  background: var(--panel-well, var(--well));
+  color: var(--panel-ink, var(--ink-primary));
+  font-size: 11px;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rec-title {
+  font: 530 calc(14px * var(--font-scale, 1))/1.45 var(--panel-title, var(--font-sans));
+  color: var(--panel-ink, var(--ink-primary));
+  overflow-wrap: anywhere;
+}
+
+.rec-status {
+  margin: 0;
+  font: 460 calc(12.5px * var(--font-scale, 1))/1.55 var(--panel-type, var(--font-ui));
+  color: var(--panel-ink, var(--ink-primary));
+  overflow-wrap: anywhere;
+}
+
+.rec-note {
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: calc(var(--panel-radius, 10px) * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, superellipse(1.4));
+  background: var(--panel-well, var(--well));
+  color: var(--panel-sub, var(--ink-secondary));
+  font: 440 12px/1.5 var(--panel-type, var(--font-ui));
+  overflow-wrap: anywhere;
+}
+
+.rec-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.rec-btn,
+.recovery-foot-btn {
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--panel-line, var(--border-strong));
+  border-radius: calc(var(--panel-radius, 10px) * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, superellipse(1.4));
+  background: var(--panel-well, var(--well));
+  color: var(--panel-ink, var(--ink-primary));
+  font: 520 13px/1.2 var(--panel-type, var(--font-ui));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 90ms var(--sd-rec-ease-out), background-color 140ms var(--sd-rec-ease-out), border-color 140ms var(--sd-rec-ease-out), opacity 140ms var(--sd-rec-ease-out);
+}
+.rec-btn.is-primary {
+  background: var(--cta-bg);
+  color: var(--cta-ink);
+  border-color: transparent;
+}
+.rec-btn.is-quiet,
+.recovery-foot-btn.is-quiet {
+  background: transparent;
+  color: var(--panel-sub, var(--ink-secondary));
+}
+.rec-btn:disabled,
+.recovery-foot-btn:disabled {
+  opacity: 0.65;
+  cursor: progress;
+}
+.rec-btn:active:not(:disabled):not([aria-disabled="true"]):not([data-disabled]),
+.recovery-foot-btn:active:not(:disabled):not([aria-disabled="true"]):not([data-disabled]) {
+  transform: scale(0.97);
+}
+.rec-btn:focus-visible,
+.recovery-foot-btn:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--selected-accent-bar));
+  outline-offset: 2px;
+  transition-duration: 0ms;
+}
+
+.recovery-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-block-start: 1px solid var(--panel-line, var(--border));
+}
+
+@media (hover: hover) and (pointer: fine) {
+  #recoveryDialog #recoveryClose:hover,
+  .rec-btn.is-secondary:hover,
+  .rec-btn.is-quiet:hover,
+  .recovery-foot-btn:hover {
+    background: var(--active-surface, var(--panel-well));
+    color: var(--panel-ink, var(--ink-primary));
+  }
+  .rec-btn.is-primary:hover {
+    opacity: 0.92;
+  }
+}
+
+/* Mobile pull-down handle matches #pendingDialog */
+@media (max-width: 899px) {
+  #recoveryDialog .nav-heading {
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    cursor: grab;
+  }
+}
+
+/* Square designs (8-Bit / Terminal) stay strictly crisp */
+html:is([data-design="eight"], [data-design="terminal"]) :is(.recovery-pill, .recovery-pill-chip, #recoveryDialog, #recoveryDialog .rec-btn, #recoveryDialog .recovery-foot-btn, #recoveryDialog .rec-kind, #recoveryDialog .rec-note, #recoveryDialog #recoveryClose) {
+  border-radius: 0 !important;
+  corner-shape: round !important;
+}
+
+/* Reduced motion & user-motion=off: never stick at opacity: 0 */
+@media (prefers-reduced-motion: reduce) {
+  #recoveryDialog[open] {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+  .recovery-pill,
+  .recovery-pill-chip,
+  #recoveryDialog #recoveryClose,
+  .rec-btn,
+  .recovery-foot-btn {
+    transition-duration: 0.01ms;
+  }
+}
+body[data-user-motion="off"] #recoveryDialog[open] {
+  animation: none;
+  opacity: 1;
+  transform: none;
+}
+body[data-user-motion="off"] :is(.recovery-pill, .recovery-pill-chip, #recoveryDialog #recoveryClose, .rec-btn, .recovery-foot-btn) {
+  transition: none;
 }

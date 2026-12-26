@@ -9,15 +9,15 @@
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <title>SwipeDuck</title>
-<link rel="manifest" href="/manifest.webmanifest?v=4bb2caf507" />
-<link rel="icon" type="image/png" sizes="16x16" media="(prefers-color-scheme: light)" data-favicon="light" href="/icons/01-yellow-duckie-favicon-16-light.png?v=4bb2caf507" />
-<link rel="icon" type="image/png" sizes="16x16" media="(prefers-color-scheme: dark)" data-favicon="dark" href="/icons/01-yellow-duckie-favicon-16-dark.png?v=4bb2caf507" />
-<link rel="icon" type="image/png" sizes="32x32" media="(prefers-color-scheme: light)" data-favicon="light" href="/icons/01-yellow-duckie-favicon-32-light.png?v=4bb2caf507" />
-<link rel="icon" type="image/png" sizes="32x32" media="(prefers-color-scheme: dark)" data-favicon="dark" href="/icons/01-yellow-duckie-favicon-32-dark.png?v=4bb2caf507" />
-<link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png?v=4bb2caf507" />
-<script src="/skin-init.js?v=4bb2caf507"></script>
-<link rel="stylesheet" href="/styles.css?v=4bb2caf507" />
-<script type="module" src="/dist/app.js?v=4bb2caf507"></script>
+<link rel="manifest" href="/manifest.webmanifest?v=ccef8a53b9" />
+<link rel="icon" type="image/png" sizes="16x16" media="(prefers-color-scheme: light)" data-favicon="light" href="/icons/01-yellow-duckie-favicon-16-light.png?v=ccef8a53b9" />
+<link rel="icon" type="image/png" sizes="16x16" media="(prefers-color-scheme: dark)" data-favicon="dark" href="/icons/01-yellow-duckie-favicon-16-dark.png?v=ccef8a53b9" />
+<link rel="icon" type="image/png" sizes="32x32" media="(prefers-color-scheme: light)" data-favicon="light" href="/icons/01-yellow-duckie-favicon-32-light.png?v=ccef8a53b9" />
+<link rel="icon" type="image/png" sizes="32x32" media="(prefers-color-scheme: dark)" data-favicon="dark" href="/icons/01-yellow-duckie-favicon-32-dark.png?v=ccef8a53b9" />
+<link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png?v=ccef8a53b9" />
+<script src="/skin-init.js?v=ccef8a53b9"></script>
+<link rel="stylesheet" href="/styles.css?v=ccef8a53b9" />
+<script type="module" src="/dist/app.js?v=ccef8a53b9"></script>
 </head>
 <body>
 <div id="app" class="app" data-mode="live">
@@ -25,13 +25,14 @@
     <div class="top-left">
       <button class="brand-trigger" id="showDesign" type="button" aria-haspopup="dialog" aria-controls="designMenu" aria-label="SwipeDuck · テーマを変更" data-i18n-aria="brand.change">
         <span class="hdr-mark hdr-mark-duck" data-testid="brand-mark-c1" data-brand-duck="01-yellow-duckie" aria-hidden="true">
-          <img class="hdr-duck-img hdr-duck-light" src="/icons/01-yellow-duckie-header-18-light.png?v=4bb2caf507" width="18" height="18" alt="" decoding="sync" />
-          <img class="hdr-duck-img hdr-duck-dark" src="/icons/01-yellow-duckie-header-18-dark.png?v=4bb2caf507" width="18" height="18" alt="" decoding="sync" />
+          <img class="hdr-duck-img hdr-duck-light" src="/icons/01-yellow-duckie-header-18-light.png?v=ccef8a53b9" width="18" height="18" alt="" decoding="sync" />
+          <img class="hdr-duck-img hdr-duck-dark" src="/icons/01-yellow-duckie-header-18-dark.png?v=ccef8a53b9" width="18" height="18" alt="" decoding="sync" />
         </span>
         <span class="wordmark" id="headerWordmark" aria-hidden="true"><span class="wm-swipe">Swipe</span><b class="wm-duck">Duck</b></span>
       </button>
       <button type="button" id="sampleTag" class="sample-tag" hidden aria-haspopup="dialog" aria-controls="guideDialog"><span class="sample-name">DEMO</span><span class="air-sign" aria-hidden="true">ON AIR</span></button>
       <button type="button" class="snooze-pill" id="headerSnoozePill" data-testid="header-snooze-pill" hidden></button>
+      <button type="button" class="recovery-pill" id="headerRecoveryPill" data-testid="header-recovery-pill" aria-haspopup="dialog" aria-controls="recoveryDialog" hidden></button>
     </div>
     <button class="q-count" type="button" id="openQueue" data-testid="queue-count" aria-haspopup="dialog" aria-controls="queueDialog">
       <span data-icon="list"></span><span id="qCount" hidden aria-hidden="true">0</span>
@@ -456,6 +457,20 @@
     </header>
     <p class="pending-caption" data-i18n="nav.autoSend">残り時間がなくなると送信されます。</p>
     <div class="nav-items" id="pendingItems"></div>
+  </section>
+</dialog>
+<dialog id="recoveryDialog" class="desk-dialog" data-testid="recovery-dialog" aria-labelledby="recoveryTitle">
+  <section class="navigator">
+    <header class="nav-heading">
+      <h2 id="recoveryTitle" data-i18n="recovery.title">未確認の回答</h2>
+      <button type="button" id="recoveryClose" class="icon-btn" data-testid="recovery-close" data-i18n-aria="nav.close" aria-label="一覧を閉じる"><span data-icon="close"></span></button>
+    </header>
+    <p class="recovery-caption" id="recoveryCaption" data-i18n="recovery.caption">前回の終了時に送信を確認できなかった回答です。自動では再送していません。</p>
+    <div class="nav-items" id="recoveryItems" data-testid="recovery-items"></div>
+    <footer class="recovery-foot" id="recoveryFoot" hidden>
+      <button type="button" class="recovery-foot-btn" id="recoveryRecheckAll" data-testid="recovery-recheck-all" data-i18n="recovery.recheckAll">すべて再確認</button>
+      <button type="button" class="recovery-foot-btn is-quiet" id="recoveryDismissAll" data-testid="recovery-dismiss-all" data-i18n="recovery.dismissAll">すべて消す</button>
+    </footer>
   </section>
 </dialog>
 
