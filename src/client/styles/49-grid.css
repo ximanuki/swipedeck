@@ -20,7 +20,6 @@ html body #app > .top {
 html body #app .top #showDesign {
   width:auto;min-width:var(--touch);padding-inline:9px;margin-inline:0;
 }
-html body #app .top #showDesign .hdr-mark {position:relative;left:calc(-1 * var(--optical-overhang))}
 html body #app .top .icon-btn {width:var(--touch);min-width:var(--touch);padding-inline:0}
 html body #app .top .icon-btn svg {width:20px;height:20px}
 html body #app .top #openSettings svg {position:relative;left:var(--optical-overhang)}

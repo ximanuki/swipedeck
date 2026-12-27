@@ -81,6 +81,26 @@ async function checkHeaderWordmark(
       const dy = Math.min(wmRect.bottom, rect.bottom) - Math.max(wmRect.top, rect.top);
       return dx > 0 && dy > 0;
     }).map((el) => el.id || el.className);
+    const mark = trigger.querySelector<HTMLElement>(".hdr-mark")!;
+    const markRect = mark.getBoundingClientRect();
+    let baselineDelta: number | null = null;
+    let yellowTopVsCap: number | null = null;
+    let lockupGap: number | null = null;
+    if (visible) {
+      const canvas = document.createElement("canvas");
+      const g = canvas.getContext("2d")!;
+      g.font = `${csWm.fontStyle} ${csWm.fontWeight} ${csWm.fontSize} ${csWm.fontFamily}`;
+      const fm = g.measureText("D");
+      const fAsc = fm.fontBoundingBoxAscent || parseFloat(csWm.fontSize) * 0.85;
+      const fDesc = fm.fontBoundingBoxDescent || parseFloat(csWm.fontSize) * 0.2;
+      const baselineY = wmRect.top + (wmRect.height - (fAsc + fDesc)) / 2 + fAsc;
+      const capTopY = baselineY - (fm.actualBoundingBoxAscent || parseFloat(csWm.fontSize) * 0.72);
+      const duckFeetY = markRect.top + (17 / 18) * markRect.height;
+      const duckYellowTopY = markRect.top + (4 / 18) * markRect.height;
+      baselineDelta = Math.abs(duckFeetY - baselineY);
+      yellowTopVsCap = duckYellowTopY - capTopY;
+      lockupGap = wmRect.left - markRect.right;
+    }
     return {
       title: document.title,
       logos: [trigger.dataset.logo, wm.dataset.logo, document.getElementById("logoPreview")!.dataset.logo],
@@ -103,6 +123,9 @@ async function checkHeaderWordmark(
       swipeRect: { y: swipeRect.y, h: swipeRect.height },
       duckRect: { y: duckRect.y, h: duckRect.height },
       headerRect: { x: headerRect.x, y: headerRect.y, right: headerRect.right, bottom: headerRect.bottom },
+      baselineDelta,
+      yellowTopVsCap,
+      lockupGap,
       overlaps,
       overflowX: document.documentElement.scrollWidth - window.innerWidth,
     };
@@ -140,6 +163,13 @@ async function checkHeaderWordmark(
     // Single-line: Swipe and Duck share the same horizontal line (no wrapping)
     assert(Math.abs(m.swipeRect.y - m.duckRect.y) <= (opts.logo === "standard" ? 0 : 8), `${opts.label}: wrapped across lines (${m.swipeRect.y} vs ${m.duckRect.y})`);
     assert.deepEqual(m.overlaps, [], `${opts.label}: overlaps with ${m.overlaps.join(",")}`);
+    // Optical lockup check: tight positive gap and feet-to-baseline alignment on standard Option C wordmark
+    assert(m.lockupGap !== null && m.lockupGap > 0, `${opts.label}: symbol overlaps wordmark (gap=${m.lockupGap})`);
+    if (opts.logo === "standard") {
+      assert(m.baselineDelta !== null && m.baselineDelta <= 1.0, `${opts.label}: feet-to-baseline delta=${m.baselineDelta?.toFixed(2)}px (>1px)`);
+      assert(m.yellowTopVsCap !== null && m.yellowTopVsCap <= 1.0, `${opts.label}: yellow head sunk below cap-height (${m.yellowTopVsCap?.toFixed(2)}px)`);
+      assert(m.lockupGap <= 5.0, `${opts.label}: standard lockup gap too loose (${m.lockupGap?.toFixed(2)}px)`);
+    }
     assert(
       m.wmRect.x >= m.headerRect.x && m.wmRect.right <= m.headerRect.right,
       `${opts.label}: clipped horizontally (${m.wmRect.x}..${m.wmRect.right} vs ${m.headerRect.x}..${m.headerRect.right})`,

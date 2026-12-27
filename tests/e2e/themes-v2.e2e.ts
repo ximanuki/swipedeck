@@ -155,7 +155,7 @@ async function checkDomInvariants(page: Page, label: string, expectedScheme: Col
       headerH: Math.round(header.getBoundingClientRect().height),
       markWrapW: Math.round(wr.width),
       markWrapH: Math.round(wr.height),
-      markFits: sr.left >= wr.left - 0.5 && sr.right <= wr.right + 0.5 && sr.top >= wr.top - 0.5 && sr.bottom <= wr.bottom + 0.5 && sr.width <= 18.5 && sr.height <= 18.5,
+      markFits: sr.left >= wr.left - 0.5 && sr.right <= wr.right + 0.5 && sr.top >= wr.top - 0.5 && sr.bottom <= wr.bottom + 0.5 && sr.width <= wr.width + 0.5 && sr.height <= wr.height + 0.5,
       hasU2699: html.outerHTML.includes("\u2699"),
       brokenImgs,
       imgCount: imgs.length,
@@ -197,7 +197,8 @@ async function checkDomInvariants(page: Page, label: string, expectedScheme: Col
   if (m.viewportH >= 800) {
     assert(m.commentTop >= 680 && m.commentBottom <= m.viewportH, `${label}: コメント must sit in lower thumb zone y>=680 (got ${m.commentTop}..${m.commentBottom})`);
   }
-  assert(m.markWrapW === 18 && m.markWrapH === 18 && m.markFits, `${label}: Kid Duckie 18px icon fits 18x18 wrapper (${JSON.stringify(m)})`);
+  const expectedMark = m.viewportW >= 900 ? 22 : m.viewportW <= 360 ? 18 : 20;
+  assert(m.markWrapW === expectedMark && m.markWrapH === expectedMark && m.markFits, `${label}: Kid Duckie icon fits ${expectedMark}x${expectedMark} wrapper (${JSON.stringify(m)})`);
   assert(!m.hasU2699, `${label}: found forbidden U+2699 glyph in DOM`);
   assert(m.brokenImgs.length === 0 && (expectedScheme === "ink" ? m.symbols === 1 : m.imgCount >= 4), `${label}: brokenImgs=${JSON.stringify(m.brokenImgs)} count=${m.imgCount}`);
   assert(m.cardOverflowY <= 1, `${label}: card vertical overflow ${m.cardOverflowY}px`);
