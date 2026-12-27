@@ -3407,8 +3407,7 @@ html:is([data-design="eight"], [data-design="terminal"]) .hist-handling {
 /* While the toast floats above the dock, the arena reserves its height so the card's own controls
    (confirm pill, card switcher) stay uncovered and tappable during the undo window. */
 body.undo-open .arena { padding-bottom: 66px; }
-/* Fresh toast: its buttons ignore touches for 350 ms so the tap that sent the action can't land on them. */
-.undo-toast[data-guard="1"] .ut-actions button { pointer-events: none; }
+.undo-toast .ut-actions button:disabled { opacity: .55; }
 .ut-send { background: transparent; color: var(--cta-ink); border: 1px solid rgba(128, 128, 128, 0.45) !important; }
 
 /* Above .card (2) and .queue-zero (4), below .fs (55) and the sheets: a failed send stays visible. */
@@ -9060,6 +9059,10 @@ body[data-user-motion="off"] #guideDialog { animation: none; }
   html body.undo-open #app #arena { padding-bottom: 72px; }
 }
 @keyframes outbox-reveal { from { transform: translateY(9px); opacity: .52; } }
+@keyframes outbox-fade { from { opacity: .52; } }
+@media (pointer: coarse) {
+  #app #undoToast { animation-name: outbox-fade; }
+}
 @media (prefers-reduced-motion: reduce) { #app #undoToast { animation: none; } }
 body[data-user-motion="off"] #app #undoToast { animation:none; }
 #undoToast .ut-row { gap: 8px; }
@@ -9072,7 +9075,7 @@ body[data-user-motion="off"] #app #undoToast { animation:none; }
 /* What is being sent: one line, or two when it needs them. The bar keeps its height: the space above and
    below the words (the two empty boxes) gives way to the second line. */
 #undoToast .ut-label small {
-  flex: none; order: 1; font-size: 11px; line-height: 1.2; font-weight: 440; opacity: .84;
+  flex: none; order: 1; font-size: 11px; line-height: 1.2; font-weight: 440; opacity: .87;
   white-space: normal; overflow-wrap: anywhere; line-break: strict;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
 }
@@ -9118,13 +9121,17 @@ body[data-user-motion="off"] #app #undoToast { animation:none; }
   #undoToast #pendingMore { padding: 0 5px; min-width: 31px; }
 }
 @media (max-height: 520px) {
-  #undoToast :is(.ut-actions button,#undoLabel,#pendingMore) { height: 36px; min-height: 36px; }
+  #undoToast :is(#undoLabel,#pendingMore) { height: 36px; min-height: 36px; }
   #undoToast .ut-label b { line-height: 1.14; }
   #undoToast .ut-label small { line-height: 1.02; }
   #undoLabel::before { flex-basis: 5.4px; }
   #undoLabel::after { flex-basis: 1.4px; }
   #undoToast { padding-block: 3px; }
 }
+#undoToast .ut-actions button { min-width: 44px; min-height: 44px; }
+html:is([data-design=eight], [data-design=terminal]) #undoToast { --panel-radius: 0px; }
+html:is([data-design=eight], [data-design=terminal]) #undoLabel { border-radius: 0; }
+html[data-design=carbon] body.undo-open .card-head .who-meta { color: var(--ink-secondary); }
 @media (hover:hover) {
   #undoLabel:hover b { text-decoration: underline; text-underline-offset: 3px; }
   #undoToast #sendNowBtn:hover { background: var(--on-toast-line); }

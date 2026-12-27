@@ -8,11 +8,12 @@
 //   3. within 0.4 s of the press ignored just before it (a series that is still going on).
 // Anything else the owner does (a press elsewhere, another key, a swipe) ends the guard at once. A press
 // counts from when the finger or the key went down.
-// Every time is the `event.timeStamp`, never the moment the page got round to it, so a slow phone
-// changes nothing.
+// A primary touch can use an enabled action on a new bar 350 ms after release, provided the bar
+// was already open when the finger went down. Touch Undo guards the restored card for only 280 ms.
 // Only a tap is ignored: a swipe or a press-and-hold that starts at the same spot is meant.
 
 export const DOUBLE_PRESS_MS = 550;
+export const TOAST_TOUCH_GUARD_MS = 350;
 export const SERIES_MS = 400;
 /** How far outside the pressed button still counts as the same spot, in CSS px. */
 const NEAR_PX = 12;
@@ -27,6 +28,7 @@ const TAP_PX = 8;
 interface Guard {
   /** When the button worked. */
   at: number;
+  duration: number;
   /** The key that worked it: null for a pointer, "" for a screen reader. */
   key: string | null;
   area: DOMRect;
@@ -36,8 +38,8 @@ interface Guard {
   allow: Element | null;
   /** The button is one of the undo bar's own. */
   onBar: boolean;
-  /** Since when the undo bar this press opened takes presses: Infinity until it does, null without one. */
-  barSince: number | null;
+  /** Both times are on the same clock as event.timeStamp. */
+  bar: { openedAt: number; readyAt: number } | null;
   lastIgnored: number;
 }
 
@@ -54,10 +56,10 @@ let heldKey: string | null = null;
 let suspect: { id: number; x: number; y: number; at: number } | null = null;
 let dropClick = false;
 
-const onNewBar = (g: Guard, e: Event): boolean => g.barSince !== null && e.target instanceof Element && !!e.target.closest(BAR);
+const onNewBar = (g: Guard, e: Event): boolean => g.bar !== null && e.target instanceof Element && !!e.target.closest(BAR);
 const inTime = (g: Guard, e: Event): boolean =>
-  e.timeStamp - g.at <= DOUBLE_PRESS_MS || e.timeStamp - g.lastIgnored <= SERIES_MS ||
-  (onNewBar(g, e) && e.timeStamp - g.barSince! <= DOUBLE_PRESS_MS);
+  e.timeStamp - g.at <= g.duration || e.timeStamp - g.lastIgnored <= SERIES_MS ||
+  (onNewBar(g, e) && e.timeStamp - g.bar!.readyAt <= DOUBLE_PRESS_MS);
 const isAllowed = (g: Guard, e: Event): boolean => !!g.allow?.isConnected && g.allow.contains(e.target as Node | null);
 const isNear = (g: Guard, e: MouseEvent): boolean =>
   onNewBar(g, e) ? Math.hypot(e.clientX - g.spot.x, e.clientY - g.spot.y) <= SPOT_PX : isOver(g, e);
@@ -77,6 +79,13 @@ function onPointerDown(e: PointerEvent): void {
   activeKey = null;
   lastDown = { x: e.clientX, y: e.clientY };
   if (!guard || isAllowed(guard, e)) return;
+  // During a stall, even a slow second tap can have happened before the bar existed.
+  if (e.pointerType === "touch" && e.isPrimary && onNewBar(guard, e) &&
+      e.timeStamp >= guard.bar!.openedAt && e.timeStamp - guard.at >= TOAST_TOUCH_GUARD_MS &&
+      e.target instanceof Element && e.target.closest("#undoBtn:enabled, #sendNowBtn:enabled")) {
+    endDoublePress();
+    return;
+  }
   if (guard.key !== null || !isNear(guard, e) || !inTime(guard, e)) {
     guard = null;
     return;
@@ -104,9 +113,12 @@ function onClick(e: MouseEvent): void {
   // A screen reader's activation comes with neither a pointer nor a key.
   const spoken = e.detail === 0 && guard?.key === "" && !isAllowed(guard, e) && inTime(guard, e);
   if (spoken) ignore(e, e.timeStamp);
-  else if (dropClick && e.detail > 0) {
+  else if (e.detail > 0 && dropClick) {
     e.preventDefault();
     e.stopImmediatePropagation();
+  } else if (e.detail > 0 && guard?.key === null && !isAllowed(guard, e) && isNear(guard, e) && inTime(guard, e)) {
+    // Several pointerdowns may already have arrived before the first click armed the guard.
+    ignore(e, e.timeStamp);
   }
   dropClick = false;
 }
@@ -148,14 +160,20 @@ export function endDoublePress(): void {
  * The undo bar opened for a new answer. When the guarded press gave that answer, the bar's buttons are what
  * came up under the finger. After a press on the bar itself, the next one is about this new answer.
  */
-export function undoBarOpened(): void {
+export function undoBarOpened(): number | undefined {
   if (guard?.onBar) guard = null;
-  else if (guard) guard.barSince = Infinity;
+  else if (guard) guard.bar = { openedAt: performance.now(), readyAt: Infinity };
+  return guard?.key === null ? guard.at : undefined;
 }
 
 /** The bar's buttons take presses from now on. */
 export function undoBarReady(): void {
-  if (guard?.barSince === Infinity) guard.barSince = performance.now();
+  if (guard?.bar?.readyAt === Infinity) guard.bar.readyAt = performance.now();
+}
+
+/** Keep the physical release time intact, including when input was queued. */
+export function shortenDoublePress(ms: number): void {
+  if (guard) guard.duration = Math.min(guard.duration, ms);
 }
 
 /** Watches presses from the start: the key behind the very first click is needed too. */
@@ -180,7 +198,7 @@ export function guardDoublePress(e: Event | null | undefined, button: Element, a
   const key = byPointer ? null : (activeKey ?? "");
   guard = {
     at: e?.timeStamp ?? performance.now(), key, allow, area: button.getBoundingClientRect(), spot: lastDown,
-    onBar: !!button.closest(BAR), barSince: null, lastIgnored: -Infinity,
+    duration: DOUBLE_PRESS_MS, onBar: !!button.closest(BAR), bar: null, lastIgnored: -Infinity,
   };
   // Enter works a button on the way down, Space on the way up. A hold ends with the key still down.
   heldKey = key === "Enter" || !e ? key : null;
