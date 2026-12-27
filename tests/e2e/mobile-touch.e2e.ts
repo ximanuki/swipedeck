@@ -240,9 +240,73 @@ async function multiple(rig: Live, sendNow: boolean) {
   return { checkedPastDeadlines: true, gap: seen.presses[3]!.at - seen.ups[2]! };
 }
 
+async function stillPending({ page, posts }: Live) {
+  await waitFor(page, card(52));
+  await waitFor(page, bar);
+  assert.match(await page.locator("#undoLabel b").innerText(), /#51$/);
+  assert.deepEqual(posts, []);
+}
+
+async function triple(rig: Live, at: Point, action: string, gap: number) {
+  const { page } = rig;
+  await tap(page, at);
+  for (let i = 0; i < 2; i++) {
+    const down = (await seenBy(page)).presses[i]!.at;
+    const elapsed = await page.evaluate(() => performance.now()) - down;
+    await Bun.sleep(Math.max(0, gap - elapsed));
+    await tap(page, at);
+  }
+  await Bun.sleep(450);
+  const seen = await seenBy(page);
+  const actual = seen.presses.slice(1).map((p, i) => p.at - seen.presses[i]!.at);
+  assert.deepEqual(seen.presses.map(p => p.on), ["", action, action]);
+  assert(actual.every(ms => Math.abs(ms - gap) < 25), JSON.stringify(seen));
+  const third = seen.presses[2]!.at;
+  const afterRelease = third - seen.ups[0]!;
+  assert(afterRelease >= 350 && third >= seen.barReady, JSON.stringify(seen));
+  assert.equal(seen.decided.length, 1);
+  await stillPending(rig);
+  return { actual, afterRelease, targets: seen.presses.map(p => p.on) };
+}
+
+// Give the guard a fresh page clock, independent of the time Chrome took to load the deck.
+async function earlyAction({ page, posts }: Live, at: Point, action: string) {
+  const start = Date.now();
+  await page.clock.install({ time: start });
+  await page.clock.pauseAt(start + 25);
+  await tap(page, at);
+  await page.clock.runFor(360);
+  assert(await page.locator("#" + action).isEnabled());
+  const response = action === "sendNowBtn" ? page.waitForResponse(r => r.url().endsWith("/api/decide"), { timeout: 3000 }) : null;
+  await tap(page, at);
+  await page.clock.resume();
+  const seen = await seenBy(page);
+  const down = seen.presses[1]!.at;
+  const afterRelease = down - seen.clicks[0]!;
+  assert.equal(seen.presses[1]!.on, action);
+  assert(down < 400 && down >= seen.decided[0]! && afterRelease >= 350, JSON.stringify(seen));
+  if (action === "undoBtn") {
+    await restored(page);
+    assert.deepEqual(posts, []);
+  } else {
+    assert.equal((await response!).status(), 200);
+    assert.deepEqual(posts, [51]);
+  }
+  return { down, afterRelease };
+}
+
 // Dispatch without waiting for Chrome to acknowledge each event. Awaiting the first touchEnd
 // here would put the second finger down only after the page was responsive again.
-async function queued({ page, cdp, posts }: Live, at: Point, action: string, before: boolean, gaps: number[]) {
+async function queued(rig: Live, at: Point, action: string, before: boolean, gaps: number[], far = false) {
+  const { page, cdp } = rig;
+  // On narrow decks the left edge of Confirm may still be within 48 px of Undo.
+  const first = far ? await page.locator(CONFIRM).evaluate((el, target) => {
+    const box = el.getBoundingClientRect();
+    const x = target.x < box.x + box.width / 2 ? box.right - 16 : box.left + 16;
+    return { x, y: box.y + box.height / 2 };
+  }, at) : at;
+  const distance = Math.hypot(first.x - at.x, first.y - at.y);
+  if (far) assert(distance > 48, JSON.stringify({ first, at, distance }));
   const freeze = gaps[0]! >= 350 ? 700 : 550;
   const inside = await page.locator(CONFIRM).evaluate((el, { x, y }) => el.contains(document.elementFromPoint(x, y)), at);
   assert(inside, "the future action must overlap Confirm " + JSON.stringify(at));
@@ -261,7 +325,7 @@ async function queued({ page, cdp, posts }: Live, at: Point, action: string, bef
   const touches = [];
   for (const delay of [0, ...gaps]) {
     if (delay) await Bun.sleep(delay);
-    touches.push(cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at] }));
+    touches.push(cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [delay ? at : first] }));
     await Bun.sleep(12);
     touches.push(cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }));
   }
@@ -275,11 +339,12 @@ async function queued({ page, cdp, posts }: Live, at: Point, action: string, bef
   assert(seen.presses.every(p => p.at < opened), JSON.stringify(seen));
   assert.equal(seen.decided.length, 1, JSON.stringify(seen));
   assert.equal(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.id, at), action);
-  assert.deepEqual(posts, []);
-  await waitFor(page, card(52));
-  await waitFor(page, bar);
-  assert.match(await page.locator("#undoLabel b").innerText(), /#51$/);
-  return { actual, beforeOpen: opened - seen.presses.at(-1)!.at, targets: seen.presses.map(p => p.on), clicks: seen.clickTargets };
+  if (far) {
+    assert.equal(seen.clickTargets[0], "card-confirm-btn");
+    assert.equal(before ? seen.clickTargets[1] : seen.presses[1]!.on, action);
+  }
+  await stillPending(rig);
+  return { actual, distance, beforeOpen: opened - seen.presses.at(-1)!.at, targets: seen.presses.map(p => p.on), clicks: seen.clickTargets };
 }
 
 async function verify(browser: Browser, locale: string) {
@@ -290,8 +355,13 @@ async function verify(browser: Browser, locale: string) {
     return cold;
   });
   for (const action of ["undoBtn", "sendNowBtn"] as const) {
+    await live(browser, locale, action + " early action", rig => earlyAction(rig, targets[action], action));
+    for (const gap of [200, 250])
+      await live(browser, locale, `${action} triple ${gap}`, rig => triple(rig, targets[action], action, gap));
     for (const before of [true, false]) {
       const phase = before ? "before" : "during";
+      for (const gap of [200, 360, 480, 600])
+        await live(browser, locale, `${action} far ${phase} ${gap}`, rig => queued(rig, targets[action], action, before, [gap], true));
       for (const taps of [[120], [250], [130, 160]]) {
         await live(browser, locale, `${action} freeze ${phase} ${taps}`,
           rig => queued(rig, targets[action], action, before, taps));

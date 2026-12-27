@@ -9,7 +9,8 @@
 // Anything else the owner does (a press elsewhere, another key, a swipe) ends the guard at once. A press
 // counts from when the finger or the key went down.
 // A primary touch can use an enabled action on a new bar 350 ms after release, provided the bar
-// was already open when the finger went down. Touch Undo guards the restored card for only 280 ms.
+// was already open when the finger went down and the touch is outside any ignored series.
+// Touch Undo guards the restored card for only 280 ms.
 // Only a tap is ignored: a swipe or a press-and-hold that starts at the same spot is meant.
 
 export const DOUBLE_PRESS_MS = 550;
@@ -61,8 +62,11 @@ const inTime = (g: Guard, e: Event): boolean =>
   e.timeStamp - g.at <= g.duration || e.timeStamp - g.lastIgnored <= SERIES_MS ||
   (onNewBar(g, e) && e.timeStamp - g.bar!.readyAt <= DOUBLE_PRESS_MS);
 const isAllowed = (g: Guard, e: Event): boolean => !!g.allow?.isConnected && g.allow.contains(e.target as Node | null);
+// A queued tap cannot have aimed at a bar that did not exist yet, even at its far end.
 const isNear = (g: Guard, e: MouseEvent): boolean =>
-  onNewBar(g, e) ? Math.hypot(e.clientX - g.spot.x, e.clientY - g.spot.y) <= SPOT_PX : isOver(g, e);
+  onNewBar(g, e)
+    ? e.timeStamp < g.bar!.openedAt || Math.hypot(e.clientX - g.spot.x, e.clientY - g.spot.y) <= SPOT_PX
+    : isOver(g, e);
 const isOver = ({ area }: Guard, { clientX: x, clientY: y }: MouseEvent): boolean =>
   x >= area.left - NEAR_PX && x <= area.right + NEAR_PX && y >= area.top - NEAR_PX && y <= area.bottom + NEAR_PX;
 
@@ -82,6 +86,7 @@ function onPointerDown(e: PointerEvent): void {
   // During a stall, even a slow second tap can have happened before the bar existed.
   if (e.pointerType === "touch" && e.isPrimary && onNewBar(guard, e) &&
       e.timeStamp >= guard.bar!.openedAt && e.timeStamp - guard.at >= TOAST_TOUCH_GUARD_MS &&
+      e.timeStamp - guard.lastIgnored > SERIES_MS &&
       e.target instanceof Element && e.target.closest("#undoBtn:enabled, #sendNowBtn:enabled")) {
     endDoublePress();
     return;

@@ -396,7 +396,7 @@ async function runRule(rig: Rig, c: RuleCase): Promise<string | null> {
     let pending = false, release = seen.ups[0]!, ignored = -Infinity;
     works = 0;
     for (const [i, down] of later.entries()) {
-      const accepts = pending ? down - release >= 350 : down - release > 280 && down - ignored > SERIES_MS;
+      const accepts = down - ignored > SERIES_MS && (pending ? down - release >= 350 : down - release > 280);
       if (!accepts) { ignored = down; continue; }
       pending = !pending;
       if (pending) works++;
