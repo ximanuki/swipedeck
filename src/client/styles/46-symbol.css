@@ -1,4 +1,4 @@
-/* Kid Duckie 01 header mark (18px crisp pixel art, Light/Dark synced with #F4F1EA dark rim).
+/* Kid Duckie 01 header mark (18px crisp pixel art, Light/Dark synced without white rim).
    Keep --brand-point tokens for chat accent highlights; live status belongs to the agent rail. */
 #showDesign {
   display:inline-flex;flex:none;min-width:44px;min-height:44px;align-items:center;justify-content:center;gap:6px;

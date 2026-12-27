@@ -231,10 +231,9 @@ let standard = { scheme: stored.scheme, mode: stored.mode };
 let current = initialPrefs();
 if (!root.getAttribute?.("data-design")) standard = { scheme: current.scheme, mode: current.mode };
 
-// Favicon sync: the browser tab strip stays dark while the OS is dark, whatever the app shows,
-// and dark app themes likewise need the #F4F1EA rimmed duckie. Show dark when either OS or app
-// is dark; show light only when both are light. Both <link data-favicon> entries per size carry
-// the active href so browsers that ignore media on icons also stay in sync.
+// Favicon sync: switch between light and dark favicon URLs so OS and app polarity stay aligned
+// (dark when either OS or app is dark; light when both are light). Both <link data-favicon> entries
+// per size carry the active href so browsers that ignore media on icons also stay in sync.
 let faviconReady = false;
 let faviconLinks: HTMLLinkElement[] = [];
 const faviconHrefs: Record<string, string> = {};

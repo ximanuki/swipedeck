@@ -119,6 +119,11 @@ async function checkHeaderIcon(
       naturalWidth: active.naturalWidth,
       naturalHeight: active.naturalHeight,
       imageRendering: csActive.imageRendering,
+      filter: csActive.filter,
+      boxShadow: csActive.boxShadow,
+      outlineStyle: csActive.outlineStyle,
+      markFilter: getComputedStyle(mark).filter,
+      markBoxShadow: getComputedStyle(mark).boxShadow,
       activeRect: { x: activeRect.x, y: activeRect.y, w: activeRect.width, h: activeRect.height, right: activeRect.right, bottom: activeRect.bottom },
       markRect: { w: markRect.width, h: markRect.height },
       triggerRect: { x: triggerRect.x, y: triggerRect.y, w: triggerRect.width, h: triggerRect.height, right: triggerRect.right, bottom: triggerRect.bottom },
@@ -138,6 +143,11 @@ async function checkHeaderIcon(
   assert(Math.abs(info.activeRect.w - 18) <= 0.5 && Math.abs(info.activeRect.h - 18) <= 0.5, `${label}: rendered ${info.activeRect.w}x${info.activeRect.h}`);
   assert(Math.abs(info.markRect.w - 18) <= 0.5 && Math.abs(info.markRect.h - 18) <= 0.5, `${label}: mark ${info.markRect.w}x${info.markRect.h}`);
   assert(info.imageRendering.includes("pixelated"), `${label}: image-rendering=${info.imageRendering}`);
+  assert.equal(info.filter, "none", `${label}: icon filter=${info.filter}`);
+  assert.equal(info.boxShadow, "none", `${label}: icon boxShadow=${info.boxShadow}`);
+  assert.equal(info.outlineStyle, "none", `${label}: icon outlineStyle=${info.outlineStyle}`);
+  assert.equal(info.markFilter, "none", `${label}: mark filter=${info.markFilter}`);
+  assert.equal(info.markBoxShadow, "none", `${label}: mark boxShadow=${info.markBoxShadow}`);
   assert(info.triggerRect.w >= 43.5 && info.triggerRect.h >= 43.5, `${label}: tap target ${info.triggerRect.w}x${info.triggerRect.h}`);
   assert(info.activeRect.x >= info.headerRect.x - 0.5 && info.activeRect.right <= info.headerRect.right + 0.5, `${label}: clipped horizontally in header`);
   assert(info.activeRect.y >= info.headerRect.y - 0.5 && info.activeRect.bottom <= info.headerRect.bottom + 0.5, `${label}: clipped vertically in header`);
