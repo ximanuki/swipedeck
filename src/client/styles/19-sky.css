@@ -52,7 +52,7 @@ html[data-design="sky"][data-scheme="ink"][data-mode="dark"] {
     .app .card-bottom-row .card-in-switcher { height: 44px; }
     .app .navigator { background: rgb(22 45 65 / 45%); }
   }
-  @media (max-height: 690px) {
+  @media (max-width: 899px), (max-height: 690px) {
     .page-dots { display: none; }
     .card-in-switcher:has(.page-dots) .in-sw-pos { position: static; width: auto; height: auto; clip-path: none; }
   }

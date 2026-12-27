@@ -42,6 +42,7 @@ html:not([data-design="onair"]):not([data-design="eight"]) #app .top #sampleTag 
 @media(min-width:900px){
   #showDesign{--hdr-mark-size:22px;--hdr-mark-shift:-2.5px;gap:4px}
   #showDesign[data-logo="onair"]{--hdr-mark-shift:0px;gap:7px}
+  #app .top-left:has(:is(.snooze-pill, .recovery-pill):not([hidden])) #showDesign{--hdr-mark-shift:0px}
   #app .top .top-left{gap:6px}
   html:not([data-design="onair"]):not([data-design="eight"]) #app .top #sampleTag .sample-name{transform:translateY(2px)}
 }
@@ -65,6 +66,12 @@ html:not([data-design="onair"]):not([data-design="eight"]) #app .top #sampleTag 
 @media(max-width:360px){
   #showDesign{--hdr-mark-size:18px;--hdr-mark-shift:-2px}
   #showDesign[data-logo="onair"]{--hdr-mark-shift:0px}
+}
+@media(max-width:520px){
+  #app .top-left:has(.recovery-pill:not([hidden])) #showDesign{--hdr-mark-shift:0px}
+}
+@media(max-width:430px){
+  #app .top-left:has(.snooze-pill:not([hidden])) #showDesign{--hdr-mark-shift:0px}
 }
 @media(prefers-reduced-motion:no-preference){
   body:not([data-user-motion="off"]) #showDesign .hdr-mark {transition:scale .32s cubic-bezier(.18,.76,.23,1)}

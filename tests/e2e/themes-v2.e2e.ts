@@ -2036,6 +2036,120 @@ async function run() {
     console.log("  ✓ Captured 00-all-5-schemes-overview.png (1840×1120 @2x)");
     await ovCtx.close();
 
+    // Item #744 R3 regression: all 15 themes x 390/360/320 x JA & EN confirm label fit,
+    // Sky switcher containment & zero confirm overlap, plus snooze/recovery pill --hdr-mark-shift reset.
+    const r3Themes = [
+      ["standard", "scheme=ink&mode=dark"],
+      ["carbon", "theme=carbon"],
+      ["daily", "theme=daily"],
+      ["mist", "theme=mist"],
+      ["dawn", "theme=dawn"],
+      ["marine", "theme=marine"],
+      ["night", "theme=night"],
+      ["sky", "theme=sky"],
+      ["bloom", "theme=bloom"],
+      ["stack", "theme=stack"],
+      ["porcelain", "theme=porcelain"],
+      ["halo", "theme=halo"],
+      ["eight", "theme=eight"],
+      ["terminal", "theme=terminal"],
+      ["onair", "theme=onair"],
+    ] as const;
+    for (const [locale, lang] of [["ja-JP", "JA"], ["en-US", "EN"]] as const) {
+      for (const [width, height] of [[390, 844], [360, 800], [320, 568]] as const) {
+        const ctx = await browser.newContext({
+          viewport: { width, height },
+          deviceScaleFactor: 2,
+          isMobile: true,
+          hasTouch: true,
+          locale,
+          reducedMotion: "reduce",
+          serviceWorkers: "block",
+        });
+        const p = await ctx.newPage();
+        p.on("pageerror", (e) => pageErrors.push(`r3-${width}-${lang}: ${e.message}`));
+        p.on("console", (m) => { if (m.type() === "error") consoleErrors.push(`r3-${width}-${lang}: ${m.text()}`); });
+        for (const [themeName, query] of r3Themes) {
+          const tag = `r3-${width}-${lang}-${themeName}`;
+          await p.goto(`${BASE_URL}/?${query}`, { waitUntil: "domcontentloaded" });
+          await p.waitForSelector("body[data-ready] #card .card-confirm-bar");
+          await p.evaluate(() => document.fonts.ready);
+          const check = await p.evaluate(() => {
+            const sw = document.querySelector<HTMLElement>("#card .card-in-switcher")!;
+            const cb = document.querySelector<HTMLElement>("#card .card-confirm-bar")!;
+            const lbl = cb.querySelector<HTMLElement>(".cc-label")!;
+            const btns = [...sw.querySelectorAll<HTMLElement>(".in-sw-btn")];
+            const swR = sw.getBoundingClientRect();
+            const cbR = cb.getBoundingClientRect();
+            const btnOutside = btns.some((b) => {
+              const br = b.getBoundingClientRect();
+              return br.left < swR.left - 0.5 || br.right > swR.right + 0.5;
+            });
+            const btnOverlapCb = btns.some((b) => {
+              const br = b.getBoundingClientRect();
+              return Math.min(br.right, cbR.right) - Math.max(br.left, cbR.left) > 0.5 &&
+                     Math.min(br.bottom, cbR.bottom) - Math.max(br.top, cbR.top) > 0.5;
+            });
+            return {
+              lblSW: lbl.scrollWidth,
+              lblCW: lbl.clientWidth,
+              swRight: swR.right,
+              cbLeft: cbR.left,
+              gap: cbR.left - swR.right,
+              btnOutside,
+              btnOverlapCb,
+              overflowX: document.documentElement.scrollWidth - window.innerWidth,
+            };
+          });
+          assert(check.lblSW <= check.lblCW + 0.5, `${tag}: .cc-label truncated (${check.lblSW} > ${check.lblCW})`);
+          assert(!check.btnOutside, `${tag}: .in-sw-btn overflowed .card-in-switcher`);
+          assert(!check.btnOverlapCb && check.gap >= 4, `${tag}: switcher/confirm overlap or tight gap (gap=${check.gap.toFixed(1)}px)`);
+          assert(check.overflowX <= 0, `${tag}: horizontal overflow ${check.overflowX}px`);
+        }
+        await ctx.close();
+      }
+    }
+    // Verify Sky desktop page-dots + snooze/recovery pill --hdr-mark-shift reset at mobile & desktop
+    for (const [width, height, expectDots] of [[390, 844, false], [1440, 900, true]] as const) {
+      const ctx = await browser.newContext({
+        viewport: { width, height },
+        deviceScaleFactor: 2,
+        locale: "ja-JP",
+        reducedMotion: "reduce",
+        serviceWorkers: "block",
+      });
+      const p = await ctx.newPage();
+      await p.goto(`${BASE_URL}/?theme=sky`, { waitUntil: "domcontentloaded" });
+      await p.waitForSelector("body[data-ready] #card .card-confirm-bar");
+      const res = await p.evaluate(() => {
+        const sw = document.querySelector<HTMLElement>("#card .card-in-switcher")!;
+        const cb = document.querySelector<HTMLElement>("#card .card-confirm-bar")!;
+        const dots = sw.querySelector<HTMLElement>(".page-dots");
+        const btns = [...sw.querySelectorAll<HTMLElement>(".in-sw-btn")];
+        const swR = sw.getBoundingClientRect();
+        const cbR = cb.getBoundingClientRect();
+        const shifts: Record<string, string> = {};
+        for (const id of ["headerSnoozePill", "headerRecoveryPill"]) {
+          const pill = document.getElementById(id)!;
+          pill.hidden = false;
+          shifts[id] = getComputedStyle(document.getElementById("showDesign")!).getPropertyValue("--hdr-mark-shift").trim();
+          pill.hidden = true;
+        }
+        return {
+          dotsVis: !!dots && getComputedStyle(dots).display !== "none",
+          btnOutside: btns.some((b) => { const br = b.getBoundingClientRect(); return br.left < swR.left - 0.5 || br.right > swR.right + 0.5; }),
+          overlap: btns.some((b) => { const br = b.getBoundingClientRect(); return Math.min(br.right, cbR.right) - Math.max(br.left, cbR.left) > 0.5; }),
+          shifts,
+        };
+      });
+      assert(res.dotsVis === expectDots, `r3 sky ${width}x${height}: dotsVis=${res.dotsVis} (expected ${expectDots})`);
+      assert(!res.btnOutside && !res.overlap, `r3 sky ${width}x${height}: btnOutside=${res.btnOutside} overlap=${res.overlap}`);
+      assert(res.shifts.headerSnoozePill === "0px", `r3 ${width}x${height}: snooze pill --hdr-mark-shift=${res.shifts.headerSnoozePill}`);
+      assert(res.shifts.headerRecoveryPill === "0px", `r3 ${width}x${height}: recovery pill --hdr-mark-shift=${res.shifts.headerRecoveryPill}`);
+      await ctx.close();
+    }
+    console.log("  ✓ Verified Item #744 R3: 15 themes × 390/360/320 × JA/EN confirm fit, Sky switcher containment, and pill --hdr-mark-shift reset");
+
     assert(pageErrors.length === 0, `pageErrors: ${pageErrors.join(" | ")}`);
     assert(consoleErrors.length === 0, `consoleErrors: ${consoleErrors.join(" | ")}`);
     assert(netErrors.length === 0, `netErrors: ${netErrors.join(" | ")}`);

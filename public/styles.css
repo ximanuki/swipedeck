@@ -6760,7 +6760,7 @@ html[data-design="sky"][data-scheme="ink"][data-mode="dark"] {
     .app .card-bottom-row .card-in-switcher { height: 44px; }
     .app .navigator { background: rgb(22 45 65 / 45%); }
   }
-  @media (max-height: 690px) {
+  @media (max-width: 899px), (max-height: 690px) {
     .page-dots { display: none; }
     .card-in-switcher:has(.page-dots) .in-sw-pos { position: static; width: auto; height: auto; clip-path: none; }
   }
@@ -10143,6 +10143,7 @@ html:not([data-design="onair"]):not([data-design="eight"]) #app .top #sampleTag 
 @media(min-width:900px){
   #showDesign{--hdr-mark-size:22px;--hdr-mark-shift:-2.5px;gap:4px}
   #showDesign[data-logo="onair"]{--hdr-mark-shift:0px;gap:7px}
+  #app .top-left:has(:is(.snooze-pill, .recovery-pill):not([hidden])) #showDesign{--hdr-mark-shift:0px}
   #app .top .top-left{gap:6px}
   html:not([data-design="onair"]):not([data-design="eight"]) #app .top #sampleTag .sample-name{transform:translateY(2px)}
 }
@@ -10166,6 +10167,12 @@ html:not([data-design="onair"]):not([data-design="eight"]) #app .top #sampleTag 
 @media(max-width:360px){
   #showDesign{--hdr-mark-size:18px;--hdr-mark-shift:-2px}
   #showDesign[data-logo="onair"]{--hdr-mark-shift:0px}
+}
+@media(max-width:520px){
+  #app .top-left:has(.recovery-pill:not([hidden])) #showDesign{--hdr-mark-shift:0px}
+}
+@media(max-width:430px){
+  #app .top-left:has(.snooze-pill:not([hidden])) #showDesign{--hdr-mark-shift:0px}
 }
 @media(prefers-reduced-motion:no-preference){
   body:not([data-user-motion="off"]) #showDesign .hdr-mark {transition:scale .32s cubic-bezier(.18,.76,.23,1)}
@@ -10396,9 +10403,9 @@ html[data-design=porcelain] body #app #arena .card .l1 {
   html body #app>.ledbar:not([hidden]){padding-inline:var(--outer)}
   html body #app #arena .card-bottom-row{column-gap:var(--gutter)}
   html body #app #arena .card-bottom-row .card-in-switcher:not(:has(.in-sw-btn:disabled + .in-sw-pos + .in-sw-btn:disabled)) {
-    width:calc((100% - var(--gutter)) / 2);min-width:0;justify-content:space-between;
+    width:auto;min-width:0;justify-content:center;
   }
-  html body #app #arena .card .card-in-switcher .in-sw-pos{min-width:0;flex:1;text-align:center;white-space:nowrap}
+  html body #app #arena .card .card-in-switcher .in-sw-pos{min-width:0;flex:none;text-align:center;white-space:nowrap}
   html body #app #arena .card .decision-pair {column-gap:var(--gutter)}
   html body #app .dock{padding-inline:var(--text-axis)}
   html body #app .dock .dock-grid{column-gap:var(--gutter)}
@@ -11454,9 +11461,81 @@ html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row 
 
 @media (max-width: 899px) {
   html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-in-switcher {
-    width: calc((100% - var(--gutter, 10px)) / 2);
+    width: auto;
+    flex: none;
     min-width: 0;
-    justify-content: space-between;
+    justify-content: center;
+    gap: 2px;
+  }
+
+  html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-in-switcher .in-sw-btn {
+    width: 32px;
+    height: 32px;
+  }
+
+  html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-in-switcher .in-sw-pos {
+    flex: none;
+    min-width: 30px;
+    font-size: 11px;
+  }
+
+  html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-confirm-bar {
+    padding-inline: 12px;
+    gap: 6px;
+  }
+
+  html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-confirm-bar .cc-left {
+    gap: 5px;
+  }
+
+  html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-confirm-bar .cc-hint {
+    font-size: calc(10.5px * var(--font-scale));
+  }
+}
+
+@media (max-width: 359px) {
+  html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row {
+    gap: 6px;
+    column-gap: 6px;
+  }
+
+  html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-in-switcher {
+    gap: 0;
+  }
+
+  html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-in-switcher .in-sw-btn {
+    width: 28px;
+  }
+
+  html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-in-switcher .in-sw-pos {
+    min-width: 26px;
+    font-size: 10.5px;
+  }
+
+  html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-confirm-bar {
+    padding-inline: 8px;
+    gap: 4px;
+  }
+
+  html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-confirm-bar .cc-left {
+    gap: 4px;
+  }
+
+  html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-confirm-bar .cc-label {
+    font-size: calc(11.5px * var(--font-scale));
+  }
+
+  html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-confirm-bar .cc-hint {
+    font-size: calc(10px * var(--font-scale));
+  }
+
+  #app #arena .card .decision-tools:has(> .evidence-toggle) {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+
+  #app #arena .card .decision-tools > .evidence-toggle {
+    order: 5;
   }
 }
 
