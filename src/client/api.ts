@@ -3,6 +3,7 @@
 
 import type {
   ClarifyPayload,
+  IncidentPayload,
   CommentPayload,
   ConnectQrResponse,
   DecisionPayload,
@@ -353,6 +354,8 @@ export const postTestCard = (practice?: "ja" | "en"): Promise<TestCardResponse> 
 export const postDecide = (p: DecisionPayload): Promise<DispatchResponse> => apiPost<DispatchResponse>("/api/decide", p);
 export const postComment = (p: CommentPayload): Promise<DispatchResponse> => apiPost<DispatchResponse>("/api/comment", p);
 export const postClarify = (p: ClarifyPayload): Promise<DispatchResponse> => apiPost<DispatchResponse>("/api/clarify", p);
+
+export const postIncident = (p: IncidentPayload): Promise<{ ok: true; id: string }> => apiPost("/api/incidents", p, { keepalive: false });
 
 /** GET /api/outcome: what the server knows about an action's `requestId`. */
 export const fetchOutcome = (requestId: string, opts: { fetchImpl?: typeof fetch } = {}): Promise<OutcomeResponse> =>

@@ -314,7 +314,17 @@ export interface Card {
   /** What happens when `expiresAt` passes unanswered (inbox asks that set `onTimeout`; absent = the card keeps waiting). */
   onTimeout?: CardTimeout;
   /** Question-gate rules this question still trips: it is shown anyway, with a quiet notice. */
-  gateNotice?: Array<"visual_without_media" | "options_without_outcomes">;
+  gateNotice?: Array<"visual_without_media" | "options_without_outcomes" | "unreachable_url" | "markdown_attachment">;
+}
+
+/** `POST /api/incidents`: one tap of 違和感. Who and what it is about is read from the server's own card. */
+export interface IncidentPayload extends TargetExpectation {
+  cardId: string;
+  botName: string;
+  itemNumber: number;
+  mode?: RunMode;
+  /** The owner's words exactly as typed. Absent or blank: recorded as null. */
+  note?: string;
 }
 
 /** `GET` / `PUT /api/question-gate`: the switch and how often it has acted. */
@@ -324,7 +334,7 @@ export interface QuestionGateResponse {
   stats: {
     bounced: number;
     shownWithNotice: number;
-    byRule: Record<"visual_without_media" | "options_without_outcomes", number>;
+    byRule: Record<"visual_without_media" | "options_without_outcomes" | "unreachable_url" | "markdown_attachment", number>;
   };
 }
 

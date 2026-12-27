@@ -162,6 +162,7 @@ claude mcp add swipeduck -e SWIPEDUCK_AGENT_NAME="Claude Code" -- bun "$(pwd)/sr
 | `SWIPEDUCK_LEXICON_SYNC_TIMEOUT_MS` | 実行の制限時間。既定は30,000ミリ秒、範囲は1,000〜120,000。 |
 | `SWIPEDUCK_CLARIFY_CAPTURE_ENABLED` | `1` または `true` で、送信に成功した「分からん」をデータディレクトリの `clarify-events.jsonl` に保存します。 |
 | `SWIPEDUCK_CLARIFY_CAPTURE_PATH` | 専用の保存先ファイル。パスの指定だけでも保存が有効になります。 |
+| `SWIPEDUCK_INCIDENTS_PATH` | JSON Lines ファイルの絶対パス。指定すると、コメント画面に「違和感」ボタンが出て、エージェントを起こさずにそのカードを記録できます。 |
 | `SWIPEDUCK_WIKI_WAKARAN_HINT` | `1` または `true` で、Orcaの引き継ぎとMCPの `get_answer` に解決後の記録手順を添えます。用語だけの場合はメモがあるときに限ります。 |
 | `SWIPEDUCK_WIKI_CLI_NAME` | 手順に表示するコマンド名。英数字と `.`、`_`、`-` が使えます。既定は `llm-wiki`。 |
 

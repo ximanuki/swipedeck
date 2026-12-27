@@ -23404,3 +23404,30 @@ html:is([data-design="eight"], [data-design="terminal"]) #openSettings[data-upda
 html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet #androidUpdate :is(button, progress) {
   border-radius: 0;
 }
+/* 違和感: a quiet button at the end of the voice row. Shape, colours and the 44px touch track come from .voice-btn. */
+.incident-btn {
+  margin-left: auto;
+  background: transparent;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: scale 140ms cubic-bezier(.22, 1, .36, 1), border-color 140ms;
+}
+.incident-btn:active:not([aria-disabled="true"]) { scale: .97; transition-duration: 80ms; }
+.incident-btn:focus-visible { outline: 2px solid var(--focus-ring, var(--selected-accent-bar)); outline-offset: 1px; }
+.incident-btn[aria-disabled="true"] { border-style: dashed; color: var(--ink-secondary); cursor: default; }
+@media (hover: hover) and (pointer: fine) {
+  .incident-btn:hover:not([aria-disabled="true"]) { border-color: var(--border-strong); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .incident-btn { transition: none; }
+  .incident-btn:active:not([aria-disabled="true"]) { scale: none; }
+}
+body[data-user-motion="off"] .incident-btn { transition: none; }
+body[data-user-motion="off"] .incident-btn:active { scale: none; }
+
+/* The result takes the place of the idle dictation hint, so nothing moves. */
+.incident-note { font-size: 11px; line-height: 1.4; color: var(--ink-primary); min-width: 0; word-break: auto-phrase; text-wrap: balance; }
+.incident-note:empty { display: none; }
+.dr-voice:has(.incident-note:not(:empty)) .voice-status:not([data-state="listening"], [data-state="error"]) { display: none; }

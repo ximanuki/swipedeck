@@ -149,7 +149,7 @@ describe("QuestionGate state", () => {
     gate.markSend("e1", true);
     expect(gate.checkOrca(ask("e2"))).toEqual({ action: "show", notice: ["options_without_outcomes"] });
     expect(gate.checkOrca(ask("e3"))).toEqual({ action: "show", notice: ["options_without_outcomes"] });
-    expect(gate.stats()).toEqual({ bounced: 1, shownWithNotice: 2, byRule: { visual_without_media: 0, options_without_outcomes: 1 } });
+    expect(gate.stats()).toEqual({ bounced: 1, shownWithNotice: 2, byRule: { visual_without_media: 0, options_without_outcomes: 1, unreachable_url: 0, markdown_attachment: 0 } });
   });
 
   test("a fixed question is shown clean and closes the flow", () => {
@@ -579,7 +579,7 @@ describe("HTTP inbox and MCP entrance", () => {
 
   test("the switch is read and written over the API, and off lets everything through", async () => {
     const a = app();
-    expect(await (await call(a, "GET", "/api/question-gate")).json()).toEqual({ ok: true, enabled: true, stats: { bounced: 0, shownWithNotice: 0, byRule: { visual_without_media: 0, options_without_outcomes: 0 } } });
+    expect(await (await call(a, "GET", "/api/question-gate")).json()).toEqual({ ok: true, enabled: true, stats: { bounced: 0, shownWithNotice: 0, byRule: { visual_without_media: 0, options_without_outcomes: 0, unreachable_url: 0, markdown_attachment: 0 } } });
     expect((await call(a, "PUT", "/api/question-gate", { enabled: "no" })).status).toBe(400);
     expect(((await (await call(a, "PUT", "/api/question-gate", { enabled: false })).json()) as { enabled: boolean }).enabled).toBe(false);
     expect((await call(a, "POST", "/api/inbox/asks", bare)).status).toBe(201);

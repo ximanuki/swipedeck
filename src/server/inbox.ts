@@ -210,6 +210,7 @@ export interface InboxResolution {
 interface StoredMedia {
   path: string;
   name: string;
+  mime?: string;
 }
 
 interface StoredAsk {
@@ -544,12 +545,12 @@ function checkMediaInput(v: unknown): StoredMedia[] {
   if (!Array.isArray(v)) throw bad("media must be an array of { path, name? }");
   return v.map((m, i) => {
     if (!m || typeof m !== "object") throw bad(`media[${i}] must be an object`);
-    const { path, name } = m as Record<string, unknown>;
+    const { path, name, mime } = m as Record<string, unknown>;
     if (typeof path !== "string" || !path) throw bad(`media[${i}].path must be a non-empty string`);
     if (name !== undefined && name !== null && typeof name !== "string") throw bad(`media[${i}].name must be a string`);
     const fallback = path.split(/[/\\]/).pop() || "media";
     const shown = typeof name === "string" && oneLine(name) ? oneLine(name).slice(0, 200) : fallback;
-    return { path, name: shown };
+    return { path, name: shown, ...(typeof mime === "string" && mime ? { mime: oneLine(mime).slice(0, 100) } : {}) };
   });
 }
 

@@ -1,7 +1,7 @@
 // Question gate rules: deterministic checks that run before a question card reaches the owner.
 // Pure (no DOM, no Node, no I/O) so the Orca bridge, the inbox and the tests share one definition.
 //
-// Two rules, both written to let a question through whenever there is doubt:
+// The rules let a question through whenever there is doubt:
 //   visual_without_media     — the owner is asked to choose how something looks, and nothing to look
 //                              at came with it (no attachment, no media URL, no preview link, no
 //                              reference to an image or video, no before / after description).
@@ -10,10 +10,14 @@
 //                              effort), upsides and effort alone are not enough: some option has to
 //                              say what changes. Without the fields, the older reading of the text
 //                              applies (label, detail, question text).
+//   unreachable_url          — the owner is asked to look at a screen, and the only address given is
+//                              one a phone cannot open (loopback, or a bare ":7443").
+//   markdown_attachment      — a Markdown file is attached; the phone cannot open it.
+// The last two are about the whole card, so they also apply to a card without questions.
 
-export type GateRule = "visual_without_media" | "options_without_outcomes";
+export type GateRule = "visual_without_media" | "options_without_outcomes" | "unreachable_url" | "markdown_attachment";
 
-export const GATE_RULES: readonly GateRule[] = ["visual_without_media", "options_without_outcomes"];
+export const GATE_RULES: readonly GateRule[] = ["visual_without_media", "options_without_outcomes", "unreachable_url", "markdown_attachment"];
 
 export interface GateOptionInput {
   label: string;
@@ -30,10 +34,19 @@ export interface GateQuestionInput {
   options: GateOptionInput[];
 }
 
+export interface GateAttachment {
+  /** Local path, file:// or http(s) URL, as the asker wrote it. */
+  path: string;
+  name?: string;
+  mime?: string;
+}
+
 export interface GateInput {
   title: string;
   /** Everything the asker wrote around the questions (ask context, comment text, structured layers, code). */
   context: string;
+  /** The part of `context` that is writing, without separately sent code or raw JSON (default: `context`). */
+  prose?: string;
   questions: GateQuestionInput[];
   /** True when any image / video / file came with the question, whether or not it could be served. */
   hasMedia: boolean;
@@ -41,11 +54,13 @@ export interface GateInput {
   links: string[];
   /** Both a "how it is now" and a "how it will be" description came with the question. */
   beforeAfter?: boolean;
+  /** Files attached to the card, whether or not they could be served. */
+  attachments?: readonly GateAttachment[];
 }
 
 export interface GateFinding {
   rule: GateRule;
-  /** 0-based indexes of the questions that tripped the rule. */
+  /** 0-based indexes of the questions that tripped the rule. Empty for a rule about the whole card. */
   questions: number[];
 }
 
@@ -269,12 +284,110 @@ function lacksOutcomes(q: GateQuestionInput, input: GateInput): boolean {
 }
 
 // ---------------------------------------------------------------------------
+// Rule C: "please look at the screen" with an address the phone cannot open
+// ---------------------------------------------------------------------------
+
+/** Text without fenced blocks and inline code: an address in there is an example. */
+function withoutCode(text: string): string {
+  const out: string[] = [];
+  let fence = "";
+  for (const line of text.split(/\r?\n/)) {
+    const mark = /^\s{0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      if (mark && mark[1]![0] === fence[0] && mark[1]!.length >= fence.length && !mark[2]!.trim()) fence = "";
+    } else if (mark && !mark[2]!.includes("`")) {
+      fence = mark[1]!;
+    } else {
+      // "x", not a space: what follows `index.ts` in "`index.ts`:1234" is a line number, not a port.
+      out.push(line.replace(/(?<!`)(`+)(?!`)(.*?)(?<!`)\1(?!`)/g, "x"));
+    }
+  }
+  return out.join("\n");
+}
+
+const LOCAL_HOST = String.raw`(?:(?:[\w-]+\.)*localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[::1\])(?![\w-]|\.[\w-])`;
+const LOCAL_HOST_START = new RegExp(`^${LOCAL_HOST}`, "i");
+const LOCAL_ADDRESS = new RegExp(
+  [
+    String.raw`https?:\/\/(?:[^\s/?#@]*@)?${LOCAL_HOST}[^\s<>"'\x60)\]）」、。]*`,
+    String.raw`(?<![\w.\-/@:])(?:localhost|127(?:\.\d{1,3}){3}):\d{2,5}(?!\d)`,
+    // A port on its own. Not a time, a ratio, a line number, an amount or a :pseudo-class.
+    String.raw`(?<=^|[\s(\["'「『【<、。,;|→・]|\*\*|ポート|\bport):[1-9]\d{3,4}(?![\w:%]|[.,/-]\d|\s?[円件人個年月日回台枚本行字秒分時点名倍])`,
+  ].join("|"),
+  "gim",
+);
+
+/** An https:// address that is not this machine itself. Counted wherever it is written, also in code. */
+function hasReachableUrl(texts: readonly string[]): boolean {
+  return texts.some((text) =>
+    [...text.matchAll(/https:\/\/([^\s/?#<>"'`)）」、。]+)/gi)].some((m) => {
+      const host = m[1]!.split("@").pop()!;
+      return /^[\p{L}\p{N}]/u.test(host) && !LOCAL_HOST_START.test(host);
+    }),
+  );
+}
+
+/** Stands for a local address while the words around it are read. */
+const HERE = "\uE000";
+const SURFACE = "(?:画面|実機|スマホ|携帯|プレビュー|見た目|見え方|表示|レイアウト|デザイン|UI|ブラウザ|デモ|試作|新版|URL|ページ|サイト)";
+const JOINING = String.raw`(?:\s{0,4}(?:の|で|を|から|にて|も|は|上|URL|表示|動作|見え方|最終|実際に|直接|一度|ご))*\s{0,4}`;
+const LOOKING = "(?:確認|チェック|見て|見られ|ご覧|開い|開け|触っ|触れ|試し|試せ|アクセス)";
+/** Already done, or not needed: a report, not a request to look. */
+const NOT_ASKED = String.raw`(?!\s{0,4}(?:済|し(?:た(?!い)|まし)|た(?!い)|まし|でき(?:た|まし|て)|ら?れ(?:た|まし)|は?\s{0,4}(?:不要|いりま|要りま|いらな|要らな|な[しい]|無し)))`;
+
+const ASKS_TO_LOOK = new RegExp(
+  [
+    `${SURFACE}${JOINING}${LOOKING}${NOT_ASKED}`,
+    String.raw`(?:画面|見た目|見え方|表示|レイアウト|デザイン|プレビュー|仕上がり|UI)(?:は|で)?\s{0,4}(?:これで|この(?:まま|内容|形)で)?\s{0,4}(?:完了(?:に)?(?:して|で))?\s{0,4}(?:よい|いい|良い|よろしい|OK|大丈夫|問題ない)`,
+    // The address itself is what the owner is asked to open.
+    String.raw`${HERE}\s{0,4}(?:を|で|から|に|へ|にて)?\s{0,4}(?:ご?確認(?:して(?:くだ|下)|を?お願い|くだ|下さ|でき(?:ます|る))|見て(?:くだ|下)|ご覧|開いて(?:くだ|下|ご?確認|見)|触って|アクセスして(?:くだ|下)|プレビュー|デモ|画面)`,
+    String.raw`(?:プレビュー|デモ|実機|確認(?:用)?の?\s?(?:URL|先|リンク|ページ|画面))\s{0,4}(?:URL|先|リンク|版|用)?\s{0,4}(?:は|が|:|→|=|-|—)?[\s\](\[<「*]{0,6}${HERE}`,
+    String.raw`\b(?:check|review|open|view|visit|try|see|test|verify|confirm|look at|preview)\s+(?:(?:it|this|the|your|our|a|an|new|latest|updated|live|mobile|out|on|in|at|real)\s+){0,5}(?:previews?|screens?|pages?(?!\s+(?:cache|size|file|table))|ui|layout|demo|mock-?ups?|phone|device|browser)\b`,
+    String.raw`\bon (?:your|a|the) (?:phone|mobile|device)\b`,
+    String.raw`\b(?:open|visit|go to|see|view|try|preview)\s+(?:(?:it|this)\s+)?(?:(?:at|on)\s+)?${HERE}`,
+    String.raw`\bpreview(?:\s+(?:url|link|build|page|is|at|up|now|live|ready|running|available|here|on))*\s{0,4}[:—-]?[\s\](\[<*]{0,6}${HERE}`,
+    String.raw`\b(?:does|do|is|are)\b[^.?\n]{0,40}\b(?:screen|page|layout|preview|ui)\b[^.?\n]{0,20}\b(?:look|ok(?:ay)?|good|right)\b`,
+  ].join("|"),
+  "i",
+);
+
+function hasUnreachableUrl(input: GateInput): boolean {
+  const written = [
+    input.title,
+    input.prose ?? input.context,
+    ...input.questions.flatMap((q) => [q.prompt, ...q.options.flatMap((o) => [o.label, o.explanation ?? ""])]),
+    ...input.links,
+  ].map(norm);
+  const prose = written.map(withoutCode).join("\n");
+  const marked = prose.replace(LOCAL_ADDRESS, HERE);
+  if (marked === prose || hasReachableUrl([...written, norm(input.context)])) return false;
+  return input.questions.some(asksAboutLooks) || ASKS_TO_LOOK.test(marked);
+}
+
+// ---------------------------------------------------------------------------
+// Rule D: a Markdown file attached to the card
+// ---------------------------------------------------------------------------
+
+const MARKDOWN_FILE = /\.(?:md|markdown)$/i;
+const MARKDOWN_MIME = /^\s*text\/(?:x-)?markdown\b/i;
+
+export function isMarkdownAttachment({ path, name, mime }: GateAttachment): boolean {
+  if (mime && MARKDOWN_MIME.test(mime)) return true;
+  const raw = path.trim();
+  if (/^data:/i.test(raw)) return MARKDOWN_MIME.test(raw.slice("data:".length));
+  const bare = raw.replace(/[?#].*$/s, "");
+  // A local file may have ? or # in its own name ("notes.md#1.png"): there the real ending decides.
+  const file = /^[a-z][a-z0-9+.-]+:\/\//i.test(raw) || !/\.[a-z0-9]{2,8}$/i.test(raw) ? bare : raw;
+  if (MARKDOWN_FILE.test(file)) return true;
+  return !/\.[a-z0-9]{1,8}$/i.test(file) && MARKDOWN_FILE.test((name ?? "").trim());
+}
+
+// ---------------------------------------------------------------------------
 // Public entry point
 // ---------------------------------------------------------------------------
 
 /** The rules this question trips. Empty = show it to the owner. */
 export function evaluateQuestionGate(input: GateInput): GateFinding[] {
-  if (!input.questions.length) return [];
   const findings: GateFinding[] = [];
   if (!hasSomethingToLookAt(input)) {
     const hit = input.questions.flatMap((q, i) => (asksAboutLooks(q) ? [i] : []));
@@ -282,5 +395,7 @@ export function evaluateQuestionGate(input: GateInput): GateFinding[] {
   }
   const bare = input.questions.flatMap((q, i) => (lacksOutcomes(q, input) ? [i] : []));
   if (bare.length) findings.push({ rule: "options_without_outcomes", questions: bare });
+  if (hasUnreachableUrl(input)) findings.push({ rule: "unreachable_url", questions: [] });
+  if (input.attachments?.some(isMarkdownAttachment)) findings.push({ rule: "markdown_attachment", questions: [] });
   return findings;
 }

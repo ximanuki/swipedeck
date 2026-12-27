@@ -34,7 +34,7 @@ import {
 } from "./card-core";
 import type { ResolvedChatAttachment } from "./chat-attachments";
 import { formatGateBounceMessage, orcaGateInput, type QuestionGate } from "./question-gate";
-import type { GateFinding, GateInput } from "../shared/question-gate";
+import type { GateAttachment, GateFinding, GateInput } from "../shared/question-gate";
 import { COMPARE_KEYS } from "../shared/types";
 import type { BotStatus, Card, CardLink, ChoiceMap, ChoiceOption, ClarifyPayload, CommentPayload, CompareFields, DecisionPayload, DispatchResult, MediaAsset, ResolutionHandling, RunMode, SummaryActiveWork } from "../shared/types";
 
@@ -178,8 +178,8 @@ export interface RawEvent extends RawAskEvent {
   /** Who wrote the event: `owner` comments end a bot's turn. */
   actor?: { kind?: string; botId?: string; chatId?: string };
   data?: RawAskEvent["data"] & {
-    images?: Array<{ path?: string; name?: string; bytes?: number }>;
-    files?: Array<{ path?: string; name?: string; bytes?: number }>;
+    images?: Array<{ path?: string; name?: string; bytes?: number; mime?: string }>;
+    files?: Array<{ path?: string; name?: string; bytes?: number; mime?: string }>;
     /** Status events: the item moved from `from` to `to`. */
     from?: string;
     to?: string;
@@ -411,6 +411,24 @@ export function turnHasAttachment(events: RawEvent[] | undefined, targetEventId:
   return false;
 }
 
+/**
+ * What came attached to the event the card takes its media from: the ask, else the nearest earlier event
+ * of the same turn that has something attached. Unlike the card's media, unsupported types are included.
+ */
+export function askAttachments(events: RawEvent[] | undefined, targetEventId: string): GateAttachment[] {
+  const list = events ?? [];
+  const askIdx = list.findIndex((ev) => ev.id === targetEventId);
+  for (let i = askIdx; i >= 0; i--) {
+    const ev = list[i]!;
+    if (i < askIdx && isCycleBoundary(ev)) break;
+    const inline = [ev.data?.ask?.context, ev.data?.text].flatMap((text) =>
+      typeof text === "string" && text.includes('@"') ? [...text.matchAll(new RegExp(INLINE_MEDIA_SOURCE, "gm"))].map((m) => ({ path: m[1]! })) : []);
+    const found = [...(ev.data?.images ?? []), ...(ev.data?.files ?? []), ...inline].filter((f): f is GateAttachment => typeof f?.path === "string" && f.path !== "");
+    if (found.length) return found;
+  }
+  return [];
+}
+
 /** What the question gate needs to know about a pending ask (null: nothing to judge). */
 interface GateProbe {
   ask: string;
@@ -425,7 +443,7 @@ function gateProbe(card: Card, events: RawEvent[]): GateProbe | null {
   return {
     ask: pending.eventId,
     askedAt: events.find((ev) => ev.id === pending.eventId)?.at,
-    input: () => orcaGateInput(card, questions.slice(0, 8), [pending.ask.context ?? "", pending.text ?? ""], turnHasAttachment(events, pending.eventId)),
+    input: () => orcaGateInput(card, questions.slice(0, 8), [pending.ask.context ?? "", pending.text ?? ""], turnHasAttachment(events, pending.eventId), askAttachments(events, pending.eventId)),
   };
 }
 

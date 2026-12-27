@@ -106,6 +106,11 @@ export class ProviderRegistry {
     return this.providers.find((p) => p.id === id);
   }
 
+  /** The waiting card behind an id, from memory: nothing is read from or sent to its source. */
+  peekCard(cardId: string): Card | null {
+    return this.active.find((p) => p.ownsCard(cardId))?.peekCard?.(cardId) ?? null;
+  }
+
   get active(): QueueProvider[] {
     return this.providers.filter((p) => p.enabled);
   }

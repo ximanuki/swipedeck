@@ -34,11 +34,14 @@ import { ASSET_VERSION } from "../client/build-meta";
 import { homedir } from "node:os";
 import { dirname, extname, join, normalize, resolve, sep } from "node:path";
 import { contentDispositionAttachment, downloadLengthHeader, isDownloadRequested } from "../shared/media-download";
-import type { BotStatus, CodexReceipt, DispatchResult, HistoryRecord, MediaAsset, SummaryResponse, ClarifyPayload, CommentPayload, ConnectQrReachability, ConnectQrResponse, DecisionPayload, HistoryResponse, LexiconOpPayload, LexiconResponse, QueueResponse, RunMode, SummaryActiveWork } from "../shared/types";
+import { ANSWER_COMMENT_MAX } from "../shared/types";
+import type { BotStatus, CodexReceipt, DispatchResult, HistoryRecord, MediaAsset, SummaryResponse, ClarifyPayload, CommentPayload, ConnectQrReachability, ConnectQrResponse, DecisionPayload, HistoryResponse, IncidentPayload, LexiconOpPayload, LexiconResponse, QueueResponse, RunMode, SummaryActiveWork } from "../shared/types";
 import { CLARIFY_KNOWN_IDS } from "../shared/clarify-reasons";
+import { IncidentPool } from "./incidents";
 import { ClarifyCaptureStore, isCaptureStatus, loadClarifyCaptureConfig, validRecordPath } from "./clarify-capture";
 import { LexiconSyncScheduler, loadLexiconSyncConfig } from "./wiki-sync";
 import { annotateTerms, cleanNote, cleanWord } from "../shared/clarify";
+import { readExpectedTarget, verifyTarget } from "./target-guard";
 import { renderQrSvg } from "../shared/qr";
 import { AVATAR_COPIES_DIRNAME, BotAvatars, normalizeAvatarTheme, serveBotAvatar } from "./bot-avatars";
 import { ensureDataDir } from "./data-dir";
@@ -353,6 +356,11 @@ export interface AppOptions {
    * well in demo mode and when the inbox store is memory only, unless set explicitly.
    */
   questionGatePath?: string | null;
+  /**
+   * JSON Lines file for the owner's 違和感 taps (default: SWIPEDUCK_INCIDENTS_PATH). null or blank = the
+   * feature is off. Always off in demo and read-only mode: a guest must not write to the owner's file.
+   */
+  incidentsPath?: string | null;
   /** Switch position when no question-gate state exists yet (default: on, unless SWIPEDUCK_QUESTION_GATE=off). */
   questionGateEnabled?: boolean;
   /** Read-only, in-process projection. Only installed for an explicitly started Codex desk. */
@@ -707,6 +715,8 @@ export function createApp(opts: AppOptions = {}): App {
     : null;
   const sandboxLexicon = new Lexicon(null);
   const captures = new ClarifyCaptureStore(loadClarifyCaptureConfig(demoMode ? {} : process.env, resolveDataDir()), opts.log);
+
+  const incidents = new IncidentPool(demoMode || !liveEnabled ? null : opts.incidentsPath !== undefined ? opts.incidentsPath : envValue("INCIDENTS_PATH"));
 
   // ---- providers + inbox ---------------------------------------------------
   let providerMode: ProviderMode = "auto";
@@ -1982,6 +1992,8 @@ export function createApp(opts: AppOptions = {}): App {
           // Non-secret: which sources run and how many inbox asks wait. Never the inbox token.
           providers: { orca: providers.orca, inbox: inbox !== null },
           inboxPending: inbox?.pendingCount ?? 0,
+          // Only whether it is on: the file's path stays on the server.
+          incidentsEnabled: incidents.enabled,
           ...(webPush ? { webPushKey: webPush.publicKey } : {}),
         });
       }
@@ -2639,6 +2651,26 @@ export function createApp(opts: AppOptions = {}): App {
         }
         log(`[clarify] ${logSource(provider.id, runMode)} ${sanitizeLogValue(p.cardId)} ${sanitizeLogValue(request.reasons.join("+"))} sent=${result.sent}`);
         return json({ ...acknowledge(result, p.cardId), lexiconAdded });
+      }
+      if (path === "/api/incidents") {
+        if (method !== "POST") return fail(405, "method", "method not allowed", { Allow: "POST" });
+        if (!incidents.configured) return fail(404, "incidents_disabled", "incident logging is off on this server");
+        const raw = await readJson<IncidentPayload>(req);
+        backendFor(raw.mode);
+        if (raw.note !== undefined && raw.note !== null && typeof raw.note !== "string") throw new DispatchError("bad_note", "note must be a string");
+        // Refused, not cut: the note is kept word for word.
+        if ((raw.note ?? "").length > ANSWER_COMMENT_MAX) throw new DispatchError("bad_note", `note exceeds ${ANSWER_COMMENT_MAX} chars`);
+        if (typeof raw.cardId !== "string" || !raw.cardId) throw new DispatchError("bad_card", "cardId must be a non-empty string");
+        const card = providerRegistry.peekCard(raw.cardId);
+        if (!card) throw new DispatchError("unknown_card", "the card is no longer waiting; nothing was logged", 409);
+        verifyTarget(raw, readExpectedTarget(raw), card);
+        const id = incidents.record({
+          card,
+          note: raw.note,
+          artifacts: [...card.media.flatMap((m) => registry.resolve(m.id)?.realPath ?? []), ...card.links.flatMap((l) => l.url ?? [])],
+        });
+        log(`[incident] logged ${sanitizeLogValue(card.id)}`);
+        return json({ ok: true, id }, 201);
       }
       if (method === "GET" && path === "/api/lexicon") {
         const backend = backendParam(url);
