@@ -35,6 +35,16 @@ interface HoldVoice {
   gain: GainNode;
 }
 
+/** A first touch drag may precede sticky user activation in Chromium. */
+export function vibrateIfActive(pattern: number | number[]): void {
+  try {
+    if (typeof navigator === "undefined" || navigator.userActivation?.hasBeenActive === false) return;
+    navigator.vibrate?.(pattern);
+  } catch {
+    /* unsupported */
+  }
+}
+
 export class Fx {
   private sound = true;
   private readonly speaker = new StudioVoice();
@@ -429,12 +439,7 @@ export class Fx {
   }
 
   vibrate(pattern: number | number[]): void {
-    if (!this.haptics) return;
-    try {
-      navigator.vibrate?.(pattern);
-    } catch {
-      /* unsupported */
-    }
+    if (this.haptics) vibrateIfActive(pattern);
   }
 
   lockTick(): void {

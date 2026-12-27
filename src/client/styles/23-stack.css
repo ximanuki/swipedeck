@@ -25,7 +25,6 @@ html[data-design="stack"][data-scheme="ink"][data-mode="light"] {
   --card-gap: 10px;
   --opt-gap: 2px;
   .app .top .q-count b { color: #12141A; font: 600 22px "SD HUD", monospace; }
-  .app .wordmark { font-weight: 780; font-size: 19px; letter-spacing: -.068em; }
   .app .top { margin-bottom: 3px; }
   .card .bot-chip,.card .item-no,.card .in-sw-pos,.card .cc-hint { font-family: "SD HUD", monospace; font-size: 16px; }
   .card .card-head { margin: 0; border-top: 1px solid var(--border); min-height: 37px; }

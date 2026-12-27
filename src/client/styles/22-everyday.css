@@ -25,7 +25,6 @@ html[data-design="daily"][data-scheme="ink"][data-mode="light"] {
   --headline-size: clamp(26px,7.1vw,33px);
   --card-pad: 0 3px;
   .app .top { padding: 0 20px; margin-block: 12px 9px; }
-  .app .wordmark { font-size: 22px; font-weight: 690; letter-spacing: -.055em; }
   .app .top .icon-btn { background: transparent; color: var(--ink-primary); min-width: 42px; height: 42px; }
   .top .icon-btn svg { width: 17px; height: 17px; }
   .app .top #refreshQueue { color: var(--ink-primary); background: transparent; min-width:42px; height:42px; }
@@ -95,7 +94,6 @@ html[data-design="bloom"][data-scheme="ink"][data-mode="light"] {
   --sheet-well-bg: #FFFFFF;
   --focus-ring: #075A9E;
   --headline-size: clamp(24px,6.7vw,32px);
-  .app .top .wordmark { font-size: 21px; font-weight: 630; }
   .card .l1-decide { font-weight: 560; line-height: 1.4; }
   .card .card-head { background: rgb(104 110 128 / 8%); padding: 0 6px 0 12px; border-radius: var(--radius-control); corner-shape: var(--corner-curve); }
   .card .bot-chip { font-weight: 520; }

@@ -157,7 +157,6 @@ html[data-design="carbon"][data-scheme="ink"][data-mode="dark"] {
   --selection: #F5F6F8;
   --card-pad: 0 5px;
   --headline-size: clamp(26px,7.2vw,34px);
-  .top .wordmark { text-transform: uppercase; font: 500 15px/1 "SD UI",sans-serif; letter-spacing: .15em; }
   .app .card-head { padding-bottom: 5px; border-bottom: 1px solid var(--study-edge); }
   .card-head .item-no, .in-sw-pos, .top .q-count b { font: 400 13px "SD Departure",monospace; }
   .card .l1-decide { font-weight: 390; letter-spacing: -.024em; }

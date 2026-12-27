@@ -34,7 +34,6 @@ html[data-design] body {
 }
 html[data-design] {
   .app .top { background: transparent; padding-inline: 14px; height: 48px; margin-block: 6px 10px; border: 0; }
-  .top .wordmark { font: 530 17px/1 var(--font-ui); letter-spacing: -.055em; }
   .top .top-left { gap: 7px; }
   .top .sample-tag { font: 450 10px/1 var(--font-ui); letter-spacing: .065em; margin-left: 4px; color: var(--ink-secondary); }
   .top .icon-btn, .top .q-count { color: var(--ink-primary); opacity: .92; }
@@ -155,7 +154,6 @@ html[data-design] {
     .app .arena { padding-inline: 15px; }
     .app .top { margin: 0; height: 60px; padding-inline: 24px; border-bottom: 1px solid var(--study-edge); }
     .app .top .top-left { border: 0; }
-    .app .top .wordmark { font-size: 19px; }
     .app .ledbar { gap: 2px; }
     .app .led { font-size: 13px; font-weight: 400; }
     .app .queue-rail { border-right-color: var(--study-edge); }

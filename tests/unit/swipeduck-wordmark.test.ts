@@ -3,12 +3,26 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { parseTypeOptions, resolveLogo } from "../../src/client/type-options";
 import { contrastRatio } from "../../src/shared/color-engine";
 import { decodePngRgba } from "../../scripts/build";
 
 const ROOT = resolve(import.meta.dir, "../..");
 
 describe("SwipeDuck Option C wordmark & brand assets (Item #618)", () => {
+  test("automatic and symbol-only appearances share the default logo while explicit faces win", () => {
+    const normal = ["standard", "carbon", "daily", "mist", "dawn", "marine", "night", "sky", "bloom", "stack", "porcelain", "halo"];
+    const playful = ["eight", "terminal", "onair"];
+    for (const design of [...normal, ...playful]) {
+      const expected = playful.includes(design) ? design : "standard";
+      expect(resolveLogo(design), design).toBe(expected);
+      expect(resolveLogo(design, "symbol"), design).toBe(expected);
+      for (const logo of [...normal, ...playful]) {
+        expect(resolveLogo(design, parseTypeOptions({ logo }).logo), design).toBe(logo);
+      }
+    }
+  });
+
   test("index.template.html uses continuous 2-element SwipeDuck wordmark and SwipeDuck title", () => {
     const html = readFileSync(join(ROOT, "src/client/index.template.html"), "utf8");
     expect(html).toContain("<title>SwipeDuck</title>");

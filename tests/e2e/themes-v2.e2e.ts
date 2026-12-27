@@ -650,7 +650,8 @@ async function run() {
       Number(await page.textContent("#qCount")) === touchCount0 - 2,
       `Subsequent clean Enter on card #2 must commit (expected ${touchCount0 - 2}, got ${await page.textContent("#qCount")})`,
     );
-    await page.click("[data-testid=undo-btn]");
+    // After keyboard confirmation the buttons can be enabled while the bar still guards early presses.
+    await page.click("[data-testid=undo-toast]:not([data-guard]) [data-testid=undo-btn]", { timeout: 3000 });
     await sleep(180);
     await page.click("[data-testid=undo-btn]");
     await page.waitForSelector("[data-testid=undo-toast]", { state: "hidden", timeout: 3000 });

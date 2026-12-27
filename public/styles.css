@@ -6121,7 +6121,7 @@ html[data-scheme="ink"] .agent-symbol + .bot-av-card { display: none; }
 .desk-dialog .nav-tools { display: flex; align-items: center; justify-content: space-around; }
 .nav-tools #mobileHistory { margin: 0; }
 #navAgents:empty { display: none; }
-.app .wordmark { font: 480 18px/1 "SD Inter", var(--font-sans); letter-spacing: -.032em; }
+.app .wordmark { font: 480 18px/1 "SD Inter", sans-serif; letter-spacing: -.032em; text-transform: none; }
 .app .wordmark:not([data-logo]) { --logo-duck-weight: 760; --logo-duck-space: -.038em; --logo-duck-gap: .018em; }
 .app .top-left { gap: 8px; }
 .nav-scopes button[aria-pressed="true"] { border-radius: 0; }
@@ -6213,7 +6213,6 @@ html[data-design] body {
 }
 html[data-design] {
   .app .top { background: transparent; padding-inline: 14px; height: 48px; margin-block: 6px 10px; border: 0; }
-  .top .wordmark { font: 530 17px/1 var(--font-ui); letter-spacing: -.055em; }
   .top .top-left { gap: 7px; }
   .top .sample-tag { font: 450 10px/1 var(--font-ui); letter-spacing: .065em; margin-left: 4px; color: var(--ink-secondary); }
   .top .icon-btn, .top .q-count { color: var(--ink-primary); opacity: .92; }
@@ -6334,7 +6333,6 @@ html[data-design] {
     .app .arena { padding-inline: 15px; }
     .app .top { margin: 0; height: 60px; padding-inline: 24px; border-bottom: 1px solid var(--study-edge); }
     .app .top .top-left { border: 0; }
-    .app .top .wordmark { font-size: 19px; }
     .app .ledbar { gap: 2px; }
     .app .led { font-size: 13px; font-weight: 400; }
     .app .queue-rail { border-right-color: var(--study-edge); }
@@ -6677,7 +6675,6 @@ html[data-design="carbon"][data-scheme="ink"][data-mode="dark"] {
   --selection: #F5F6F8;
   --card-pad: 0 5px;
   --headline-size: clamp(26px,7.2vw,34px);
-  .top .wordmark { text-transform: uppercase; font: 500 15px/1 "SD UI",sans-serif; letter-spacing: .15em; }
   .app .card-head { padding-bottom: 5px; border-bottom: 1px solid var(--study-edge); }
   .card-head .item-no, .in-sw-pos, .top .q-count b { font: 400 13px "SD Departure",monospace; }
   .card .l1-decide { font-weight: 390; letter-spacing: -.024em; }
@@ -7090,7 +7087,6 @@ html[data-design="daily"][data-scheme="ink"][data-mode="light"] {
   --headline-size: clamp(26px,7.1vw,33px);
   --card-pad: 0 3px;
   .app .top { padding: 0 20px; margin-block: 12px 9px; }
-  .app .wordmark { font-size: 22px; font-weight: 690; letter-spacing: -.055em; }
   .app .top .icon-btn { background: transparent; color: var(--ink-primary); min-width: 42px; height: 42px; }
   .top .icon-btn svg { width: 17px; height: 17px; }
   .app .top #refreshQueue { color: var(--ink-primary); background: transparent; min-width:42px; height:42px; }
@@ -7160,7 +7156,6 @@ html[data-design="bloom"][data-scheme="ink"][data-mode="light"] {
   --sheet-well-bg: #FFFFFF;
   --focus-ring: #075A9E;
   --headline-size: clamp(24px,6.7vw,32px);
-  .app .top .wordmark { font-size: 21px; font-weight: 630; }
   .card .l1-decide { font-weight: 560; line-height: 1.4; }
   .card .card-head { background: rgb(104 110 128 / 8%); padding: 0 6px 0 12px; border-radius: var(--radius-control); corner-shape: var(--corner-curve); }
   .card .bot-chip { font-weight: 520; }
@@ -7214,7 +7209,6 @@ html[data-design="stack"][data-scheme="ink"][data-mode="light"] {
   --card-gap: 10px;
   --opt-gap: 2px;
   .app .top .q-count b { color: #12141A; font: 600 22px "SD HUD", monospace; }
-  .app .wordmark { font-weight: 780; font-size: 19px; letter-spacing: -.068em; }
   .app .top { margin-bottom: 3px; }
   .card .bot-chip,.card .item-no,.card .in-sw-pos,.card .cc-hint { font-family: "SD HUD", monospace; font-size: 16px; }
   .card .card-head { margin: 0; border-top: 1px solid var(--border); min-height: 37px; }
@@ -7271,7 +7265,6 @@ html[data-design="porcelain"][data-scheme="ink"][data-mode="light"] {
   --card-pad: 0 4px;
   --card-gap: 8px;
   --headline-size: clamp(23px,6.4vw,32px);
-  .app .top .wordmark { font: 400 24px/1 var(--font-brand); letter-spacing: .012em; }
   .app .agent-symbol { display: grid; color: #1867AD; }
   .app .card .bot-chip { font-family: var(--font-ui); font-size: 14px; }
   .app .card .item-no, .card .in-sw-pos { font-family: var(--font-lead); font-weight: 480; }
@@ -7477,12 +7470,22 @@ html body .app .top .top-left .wordmark[data-logo], #logoPreview[data-logo] {
   --logo-duck-space: -.044em;
   --logo-duck-gap: .018em;
 }
-/* Option C accent on Standard logo preview (#B8420E meets WCAG AA >= 4.5:1 for <18px Bold on Light; #FF9248 on Dark). */
-html:not([data-design]):not([data-scheme="custom"]):is([data-mode="light"],[data-surface="light"]):not([data-surface="dark"]) body:not([data-own-selection]):not([data-variant]) #logoPreview[data-logo="standard"] .wm-duck {
-  color: #B8420E;
+/* The header sits over the material, the preview over the selected option.
+   Adjust only where the base orange misses AA on the painted surface. */
+html:is([data-surface="light"], [data-mode="light"]:not([data-surface])) {
+  --logo-accent: #B8420E;
+  &:is([data-design="dawn"], [data-design="stack"]) .wordmark { --logo-accent: #A03809; }
 }
-html:not([data-design]):not([data-scheme="custom"]):is([data-mode="dark"],[data-surface="dark"]):not([data-surface="light"]) body:not([data-own-selection]):not([data-variant]) #logoPreview[data-logo="standard"] .wm-duck {
-  color: #FF9248;
+html:is([data-surface="dark"], [data-mode="dark"]:not([data-surface])) {
+  --logo-accent: #FF9248;
+  &[data-design="marine"] .wordmark { --logo-accent: #FFC088; }
+  &[data-design="sky"] .wordmark { --logo-accent: #FFECD6; }
+  &:is([data-design="mist"], [data-design="marine"], [data-design="sky"]) #logoPreview { --logo-accent: #FFBA80; }
+}
+body:not([data-own-bg], [data-own-photo], [data-own-selection], [data-variant]) {
+  html:not([data-scheme="custom"]) & :is(.wordmark, #logoPreview)[data-logo="standard"] .wm-duck { color: var(--logo-accent, inherit); }
+  /* Carbon's selected fill gives 6.87:1. Use its darker rail ink for AAA. */
+  html[data-design="carbon"]:not([data-scheme="custom"]) & .te-choice:has(#logoPreview[data-logo="standard"]) { background: var(--surface-rail); }
 }
 @media (min-width: 900px) {
   html body .app .top .top-left .wordmark[data-logo="standard"] { font-size: 20px; }
