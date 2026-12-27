@@ -1,4 +1,4 @@
-// Bot rail pinning UI: long-press (500ms, 10px move cancel) / right-click / keyboard menu on rail
+// Bot rail pinning UI: direct reorder / hold and release / right-click / keyboard menu on rail
 // bots and pin glyph helper. DOM is built with createElement / textContent only.
 
 import { overlays } from "./overlay-stack";
@@ -6,9 +6,10 @@ import { t } from "./i18n";
 import { icon } from "./icons";
 
 /** Android-standard long-press duration on the bot rail so slow taps still open the chat. */
-export const RAIL_LONG_PRESS_MS = 500;
+export const RAIL_LONG_PRESS_MS = 420;
 /** Finger movement beyond this radius cancels the long-press timer (lets the rail scroll cleanly). */
-export const RAIL_LONG_PRESS_SLOP_PX = 10;
+export const RAIL_LONG_PRESS_SLOP_PX = 8;
+const MOUSE_DRAG_PX = 6;
 
 export function pinGlyph(className: string, off = false): SVGSVGElement {
   const svg = icon(off ? "pinOff" : "pin");
@@ -21,6 +22,7 @@ export interface RailPinMenuHooks {
   setOpen(open: boolean, pinChanged?: boolean): void;
   isPinned(bot: string): boolean;
   togglePin(bot: string): void;
+  reorder(from: string, to: string): void;
   openChat(bot: string): void;
   displayName(bot: string): string;
 }
@@ -48,7 +50,7 @@ function ensureScrimClickGuard(): void {
   if (clickGuardInstalled) return;
   clickGuardInstalled = true;
   window.addEventListener("click", (e) => {
-    if (nowMs() > swallowUntil) return;
+    if (e.detail === 0 || nowMs() > swallowUntil) return;
     swallowUntil = 0;
     if (menuEls && e.target instanceof Node && menuEls.card.contains(e.target)) return;
     e.preventDefault();
@@ -248,110 +250,158 @@ export function openRailPinMenu(btn: HTMLElement, bot: string, hooks: RailPinMen
   if (viaKeyboard) card.querySelector("button")?.focus({ preventScroll: true });
 }
 
-/**
- * Installs touch/pen long-press (500ms within 10px), mouse right-click, and keyboard context menu
- * handlers on `#ledbar`. Eats the post-long-press click and suppresses native contextmenu/callout.
- */
+type RailPress = {
+  id: number;
+  mouse: boolean;
+  btn: HTMLElement;
+  x: number;
+  y: number;
+  ready: boolean;
+  drag?: ReturnType<typeof startDrag>;
+};
+
+/** Keep the touched node attached. Only move its neighbours across it, so touch
+ * delivery and focus survive a live preview, even inside the queue dialog. */
+function startDrag(rail: HTMLElement, btn: HTMLElement) {
+  const group = [...btn.parentElement!.querySelectorAll<HTMLElement>(":scope > button.led[data-bot]")];
+  const from = group.indexOf(btn);
+  let target = from;
+  let frame = 0;
+  const bounds = rail.getBoundingClientRect();
+  const initialScroll = rail.scrollLeft;
+  const slots = group.map(el => el.getBoundingClientRect());
+  btn.dataset.railDrag = "moving";
+
+  function preview(index: number) {
+    while (target < index) {
+      btn.before(btn.nextElementSibling!);
+      target++;
+    }
+    while (target > index) {
+      btn.after(btn.previousElementSibling!);
+      target--;
+    }
+  }
+
+  function move(x: number) {
+    cancelAnimationFrame(frame);
+    const local = x + rail.scrollLeft - initialScroll;
+    const first = slots[0]!, last = slots[slots.length - 1]!;
+    // A drop on ALL or the other group restores the original order.
+    if (local < first.left || (btn.dataset.pinned && local > last.right)) {
+      preview(from);
+      return;
+    }
+    const index = slots.findIndex(slot => local < slot.right);
+    preview(index < 0 ? slots.length - 1 : index);
+    const edge = 32;
+    const delta = Math.max(0, x - bounds.right + edge) - Math.max(0, bounds.left + edge - x);
+    if (!delta) return;
+    frame = requestAnimationFrame(() => {
+      const before = rail.scrollLeft;
+      rail.scrollBy({ left: Math.sign(delta) * Math.min(6, Math.ceil(Math.abs(delta) / 5)), behavior: "instant" });
+      if (before !== rail.scrollLeft) move(x);
+    });
+  }
+
+  return {
+    move,
+    finish(commit: boolean) {
+      cancelAnimationFrame(frame);
+      if (!commit || target === from) {
+        preview(from);
+        return;
+      }
+      return group[target]!.dataset.bot;
+    },
+  };
+}
+
+/** Before arming, leave native panning and taps entirely to the browser. */
 export function installRailLongPress(ledbar: HTMLElement, hooks: RailPinMenuHooks, vibrate: () => void): void {
   installedHooks.set(ledbar, { hooks, vibrate });
   if (ledbar.dataset.pinLongPress === "on") return;
   ledbar.dataset.pinLongPress = "on";
 
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  let eatClickTimer: ReturnType<typeof setTimeout> | null = null;
-  let start: { x: number; y: number; id: number } | null = null;
-  let eatClick = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let press: RailPress | null = null;
+  const chip = (e: Event) => e.target instanceof Element ? e.target.closest<HTMLElement>("button.led[data-bot]") : null;
+  const current = () => installedHooks.get(ledbar)!;
 
-  const clearEatClickTimer = () => {
-    if (eatClickTimer) clearTimeout(eatClickTimer);
-    eatClickTimer = null;
-  };
-  const cancelTimer = () => {
-    if (timer) clearTimeout(timer);
-    timer = null;
-    start = null;
-  };
-  const armEatClick = (autoReset = false) => {
-    eatClick = true;
-    clearEatClickTimer();
-    if (autoReset) {
-      eatClickTimer = setTimeout(() => {
-        eatClickTimer = null;
-        eatClick = false;
-      }, 400);
-    }
-  };
-  const endPress = () => {
-    cancelTimer();
-    if (eatClick) {
-      // Clear stale click suppression if no synthetic click follows a released long-press.
-      armEatClick(true);
-    }
-  };
+  function finish(commit: boolean) {
+    const p = press;
+    if (!p) return;
+    press = null;
+    clearTimeout(timer);
+    delete p.btn.dataset.railDrag;
+    const to = p.drag?.finish(commit);
+    if (!p.ready && !p.drag) return;
+    swallowNextClick();
+    if (to) current().hooks.reorder(p.btn.dataset.bot!, to);
+    else if (commit && !p.drag && p.btn.isConnected) openRailPinMenu(p.btn, p.btn.dataset.bot!, current().hooks);
+  }
 
-  ledbar.addEventListener("pointerdown", (e) => {
-    if (e.pointerType === "mouse" || !e.isPrimary) return;
-    const btn = e.target instanceof Element ? e.target.closest<HTMLElement>("button.led[data-bot]") : null;
-    if (!btn) return;
-    cancelTimer();
-    clearEatClickTimer();
-    eatClick = false;
-    start = { x: e.clientX, y: e.clientY, id: e.pointerId };
+  ledbar.addEventListener("dragstart", e => e.preventDefault());
+  ledbar.addEventListener("pointerdown", e => {
+    finish(false);
+    const btn = chip(e);
+    if (!btn || !e.isPrimary || e.button !== 0) return;
+    press = { id: e.pointerId, mouse: e.pointerType === "mouse", x: e.clientX, y: e.clientY, btn, ready: false };
+    if (press.mouse) return;
     timer = setTimeout(() => {
-      timer = null;
-      if (!start || !btn.isConnected) return;
-      const current = installedHooks.get(ledbar);
-      if (!current) return;
-      eatClick = true;
-      current.vibrate();
-      openRailPinMenu(btn, btn.dataset.bot!, current.hooks);
+      if (!press || !btn.isConnected) return;
+      press.ready = true;
+      btn.dataset.railDrag = "ready";
+      current().vibrate();
     }, RAIL_LONG_PRESS_MS);
   }, { passive: true });
 
-  ledbar.addEventListener("pointermove", (e) => {
-    if (!start || e.pointerId !== start.id) return;
-    if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > RAIL_LONG_PRESS_SLOP_PX) cancelTimer();
+  // Changing touch-action after pointerdown cannot stop an Android pan. Cancel
+  // the first native touchmove only after the hold has won this gesture.
+  ledbar.addEventListener("touchmove", e => {
+    if (e.touches.length > 1) finish(false);
+    if (press?.ready && e.cancelable) e.preventDefault();
+  }, { passive: false });
+
+  window.addEventListener("pointermove", e => {
+    const p = press;
+    if (!p || p.id !== e.pointerId) return;
+    const dx = Math.abs(e.clientX - p.x);
+    const distance = Math.hypot(dx, e.clientY - p.y);
+    if (!p.mouse && !p.ready) {
+      if (distance >= RAIL_LONG_PRESS_SLOP_PX) finish(false);
+      return;
+    }
+    if (!p.drag) {
+      if (p.mouse ? distance < MOUSE_DRAG_PX : dx < RAIL_LONG_PRESS_SLOP_PX) return;
+      p.drag = startDrag(ledbar, p.btn);
+    }
+    p.drag.move(e.clientX);
+  }, { passive: true, capture: true });
+  window.addEventListener("pointerup", e => {
+    if (press?.id === e.pointerId) finish(true);
+  }, true);
+  window.addEventListener("pointercancel", e => {
+    if (press?.id === e.pointerId) finish(false);
+  }, true);
+  window.addEventListener("blur", () => finish(false));
+  ledbar.addEventListener("scroll", () => {
+    if (!press?.drag) finish(false);
   }, { passive: true });
 
-  ledbar.addEventListener("pointerup", endPress, { passive: true });
-  ledbar.addEventListener("pointercancel", endPress, { passive: true });
-  ledbar.addEventListener("scroll", cancelTimer, { passive: true });
-
-  // Capture: runs before the bot button's own click handler so long-press never opens the chat.
-  ledbar.addEventListener("click", (e) => {
-    if (!eatClick) return;
-    eatClick = false;
-    clearEatClickTimer();
-    e.preventDefault();
-    e.stopImmediatePropagation();
-  }, true);
-
-  ledbar.addEventListener("contextmenu", (e) => {
-    // Suppress native context menu (including Android's 400ms long-press menu) anywhere on the rail.
+  ledbar.addEventListener("contextmenu", e => {
     e.preventDefault();
     const pt = (e as PointerEvent).pointerType;
-    // Touch and pen long-presses are handled solely by the 500ms timer so Android's 400ms OS
-    // contextmenu cannot bypass RAIL_LONG_PRESS_MS or skip post-press click suppression.
-    if (pt === "touch" || pt === "pen" || start !== null) return;
-    const btn = e.target instanceof Element ? e.target.closest<HTMLElement>("button.led[data-bot]") : null;
-    if (!btn) return;
-    if (railPinMenuOpen()) return;
-    const current = installedHooks.get(ledbar);
-    if (!current) return;
-    cancelTimer();
-    armEatClick(true);
-    const viaKeyboard = e.button === 0 && pt === "";
-    openRailPinMenu(btn, btn.dataset.bot!, current.hooks, viaKeyboard || e.button === 2);
+    if (pt === "touch" || pt === "pen" || press || railPinMenuOpen()) return;
+    const btn = chip(e);
+    if (btn) openRailPinMenu(btn, btn.dataset.bot!, current().hooks, true);
   });
 
-  // Shift+F10 / ContextMenu key opens the pin menu for the focused rail bot.
-  ledbar.addEventListener("keydown", (e) => {
-    if (!(e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey))) return;
-    const btn = e.target instanceof Element ? e.target.closest<HTMLElement>("button.led[data-bot]") : null;
+  ledbar.addEventListener("keydown", e => {
+    if (e.key !== "ContextMenu" && !(e.key === "F10" && e.shiftKey)) return;
+    const btn = chip(e);
     if (!btn) return;
-    const current = installedHooks.get(ledbar);
-    if (!current) return;
     e.preventDefault();
-    openRailPinMenu(btn, btn.dataset.bot!, current.hooks, true);
+    openRailPinMenu(btn, btn.dataset.bot!, current().hooks, true);
   });
 }

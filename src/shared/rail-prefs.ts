@@ -634,6 +634,33 @@ export function reorderRailAgent(currentNames: readonly string[], fromIndex: num
   return copy;
 }
 
+/**
+ * Move within one displayed group. ALL is represented by null, never a bot name.
+ * Replace only visible slots, keeping hidden/absent bots and the other group intact.
+ * A normal move captures the order actually shown (initially newest message first).
+ */
+export function reorderRailGroup(
+  prefs: Pick<RailPrefs, "order" | "pinned">,
+  shown: readonly string[],
+  from: string | null,
+  to: string | null,
+): Pick<RailPrefs, "order" | "pinned"> | null {
+  if (!from || !to) return null;
+  const pins = new Set(prefs.pinned.map(normalizeAgentKey));
+  const pinned = pins.has(normalizeAgentKey(from));
+  const visible = dedupeNames(shown).filter(name => pins.has(normalizeAgentKey(name)) === pinned);
+  const keys = visible.map(normalizeAgentKey);
+  const start = keys.indexOf(normalizeAgentKey(from));
+  const end = keys.indexOf(normalizeAgentKey(to));
+  if (start < 0 || end < 0 || start === end) return null;
+  const moved = reorderRailAgent(visible, start, end);
+  const slots = new Set(keys);
+  const base = pinned ? prefs.pinned : dedupeNames([...prefs.order, ...shown]);
+  let index = 0;
+  const next = base.map(name => slots.has(normalizeAgentKey(name)) ? moved[index++]! : name);
+  return pinned ? { order: prefs.order, pinned: next } : { order: next, pinned: prefs.pinned };
+}
+
 /** Toggles `targetName` in/out of the `hidden` list, returning a new array. */
 export function toggleRailAgentHidden(currentHidden: readonly string[], targetName: string): string[] {
   const trimmed = targetName.trim();

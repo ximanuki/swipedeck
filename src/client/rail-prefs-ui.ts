@@ -12,6 +12,7 @@ import {
   RAIL_AVATAR_MAX_BYTES,
   RAIL_DISPLAY_NAME_MAX,
   reorderRailAgent,
+  reorderRailGroup,
   sanitizeDisplayName,
   sanitizeRailPrefs,
   toggleRailAgentHidden,
@@ -49,6 +50,7 @@ export interface RailPrefsUiController {
   syncFromServer(): Promise<void>;
   applyQueuePrefs(raw: unknown): void;
   togglePin(agentName: string): void;
+  reorder(shown: string[], from: string, to: string): void;
 }
 
 interface DragRowMetric {
@@ -368,6 +370,12 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
     commitLocal(deps.state.railPrefs.order, nextHidden, deps.state.railPrefs.pinned);
     const btn = listEl?.querySelector<HTMLButtonElement>(`[data-testid="rail-pref-toggle-${CSS.escape(agentName)}"]`);
     btn?.focus({ preventScroll: true });
+  }
+
+  function reorder(shown: string[], from: string, to: string): void {
+    const prefs = deps.state.railPrefs;
+    const next = reorderRailGroup(prefs, shown, from, to);
+    if (next) commitLocal(next.order, prefs.hidden, next.pinned);
   }
 
   function togglePin(agentName: string): void {
@@ -1124,5 +1132,5 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
     }
   }
 
-  return { render, syncFromServer, applyQueuePrefs, togglePin };
+  return { render, syncFromServer, applyQueuePrefs, togglePin, reorder };
 }
