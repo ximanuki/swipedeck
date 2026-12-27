@@ -144,6 +144,14 @@ html body .app .top .top-left .wordmark[data-logo], #logoPreview[data-logo] {
   padding-left: var(--logo-duck-gap, 0);
   color: inherit;
 }
+.te-symbol-mark, .te-symbol-mark .hdr-duck-dark { display: none; }
+.te-symbol-mark img { image-rendering: pixelated; }
+body[data-user-logo="symbol"] #logoPreview { display: none; }
+body[data-user-logo="symbol"] .te-symbol-mark { display: inline-flex; }
+html:is([data-surface="dark"], [data-mode="dark"]:not([data-surface])) .te-symbol-mark {
+  .hdr-duck-light { display: none; }
+  .hdr-duck-dark { display: block; }
+}
 #logoPreview[data-logo] { font-size: 15px !important; }
 #logoPreview[data-logo="standard"] {
   --logo-font: 490 15px/1 "SD Inter",sans-serif;
@@ -152,12 +160,24 @@ html body .app .top .top-left .wordmark[data-logo], #logoPreview[data-logo] {
   --logo-duck-space: -.044em;
   --logo-duck-gap: .018em;
 }
-/* Option C accent on Standard logo preview (#B8420E meets WCAG AA >= 4.5:1 for <18px Bold on Light; #FF9248 on Dark). */
-html:not([data-design]):not([data-scheme="custom"]):is([data-mode="light"],[data-surface="light"]):not([data-surface="dark"]) body:not([data-own-selection]):not([data-variant]) #logoPreview[data-logo="standard"] .wm-duck {
-  color: #B8420E;
+/* The header sits over the material, the preview over the selected option.
+   Adjust only where the base orange misses AA on the painted surface. */
+html:is([data-surface="light"], [data-mode="light"]:not([data-surface])) {
+  --logo-accent: #B8420E;
+  &:not([data-design]):is([data-scheme="smoke"], [data-scheme="sage"], [data-scheme="cobalt"], [data-scheme="sand"], [data-scheme="plum"]) .wordmark,
+  &:is([data-design="dawn"], [data-design="stack"]) .wordmark,
+  &[data-design="onair"] #logoPreview { --logo-accent: #A03809; }
 }
-html:not([data-design]):not([data-scheme="custom"]):is([data-mode="dark"],[data-surface="dark"]):not([data-surface="light"]) body:not([data-own-selection]):not([data-variant]) #logoPreview[data-logo="standard"] .wm-duck {
-  color: #FF9248;
+html:is([data-surface="dark"], [data-mode="dark"]:not([data-surface])) {
+  --logo-accent: #FF9248;
+  &[data-design="marine"] .wordmark { --logo-accent: #FFC088; }
+  &[data-design="sky"] .wordmark { --logo-accent: #FFECD6; }
+  &:is([data-design="mist"], [data-design="marine"], [data-design="sky"], [data-design="eight"]) #logoPreview { --logo-accent: #FFBA80; }
+}
+body:not([data-own-bg], [data-own-photo], [data-own-selection], [data-variant]) {
+  html:not([data-scheme="custom"]) & :is(.wordmark, #logoPreview)[data-logo="standard"] .wm-duck { color: var(--logo-accent, inherit); }
+  /* Carbon's selected fill gives 6.87:1. Use its darker rail ink for AAA. */
+  html[data-design="carbon"]:not([data-scheme="custom"]) & .te-choice:has(#logoPreview[data-logo="standard"]) { background: var(--surface-rail); }
 }
 @media (min-width: 900px) {
   html body .app .top .top-left .wordmark[data-logo="standard"] { font-size: 20px; }

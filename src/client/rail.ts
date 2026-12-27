@@ -11,6 +11,7 @@ import { agentUnreadCount, type ChatUnreadSummary } from "../shared/chat-unread"
 import { avatarImg, avatarUrl, resolveAgentDisplayName } from "./avatars";
 import { createUnreadBubbleBadge } from "./chat-unread";
 import { $ } from "./dom";
+import { vibrateIfActive } from "./fx";
 import { getLocale, t } from "./i18n";
 import {
   keepShownOrder,
@@ -283,7 +284,7 @@ export function renderLedBar(
       togglePin: (bot) => snapshot.togglePin?.(bot),
       openChat: (bot) => (snapshot.contact ? snapshot.contact(bot) : snapshot.filter(bot)),
       displayName: resolveAgentDisplayName,
-    }, () => { try { navigator.vibrate?.(8); } catch { /* unsupported */ } });
+    }, () => vibrateIfActive(8));
   }
   const at = now();
   if (((guard.heldSince > 0 && at - guard.heldSince <= RAIL_HOLD_MAX_MS) || railPinMenuOpen()) && snapshot.key) {

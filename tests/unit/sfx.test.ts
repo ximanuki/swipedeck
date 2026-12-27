@@ -235,6 +235,30 @@ function installDom(withAudio: boolean, fetchOk = true): string[] {
 
 const newFx = () => new Fx(fakeEl() as unknown as HTMLElement, fakeEl() as unknown as HTMLElement);
 
+test("a cold drag skips vibration until activation, with a fallback for older browsers", () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const calls: (number | number[])[] = [];
+  const nav = { vibrate: (pattern: number | number[]) => calls.push(pattern), userActivation: { hasBeenActive: false } };
+  try {
+    Object.defineProperty(globalThis, "navigator", { configurable: true, value: nav });
+    const fx = newFx();
+    fx.vibrate(8);
+    expect(calls).toEqual([]);
+    nav.userActivation.hasBeenActive = true;
+    fx.vibrate([8, 30, 8]);
+    expect(calls).toEqual([[8, 30, 8]]);
+    Reflect.deleteProperty(nav, "userActivation");
+    fx.vibrate(12);
+    expect(calls).toEqual([[8, 30, 8], 12]);
+    fx.configure("original", 100, false);
+    fx.vibrate(8);
+    expect(calls).toHaveLength(2);
+  } finally {
+    if (original) Object.defineProperty(globalThis, "navigator", original);
+    else Reflect.deleteProperty(globalThis, "navigator");
+  }
+});
+
 describe("Fx sound bank", () => {
   test("audio-less environment: preload resolves and every cue method is a safe no-op", async () => {
     installDom(false);

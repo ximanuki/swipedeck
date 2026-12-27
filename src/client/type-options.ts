@@ -1,4 +1,11 @@
-import { surfaces } from "./surfaces";
+import { designs } from "./surfaces";
+
+const PLAYFUL_LOGOS = new Set(["eight", "terminal", "onair"]);
+
+export function resolveLogo(design: string, logo?: string): string {
+  if (logo && logo !== "symbol") return logo;
+  return PLAYFUL_LOGOS.has(design) ? design : "standard";
+}
 
 /** Only these identifiers may reach computed CSS or persisted appearance data. */
 export const faces = {
@@ -22,7 +29,7 @@ export const faces = {
 export const settings = {
   heading: Object.fromEntries(Object.entries(faces).map(([key, [name]]) => [key, name])),
   copy: Object.fromEntries(Object.entries(faces).map(([key, [name]]) => [key, name])),
-  logo: { symbol: ["シンボルのみ", "Symbol only"], ...Object.fromEntries(surfaces.map(({ id, name }) => [id, name])) },
+  logo: { symbol: ["シンボルのみ", "Symbol only"], ...Object.fromEntries(designs.map(({ id, name }) => [id, name])) },
   size: { xsmall: ["極小", "Extra small"], small: ["小さめ", "Small"], normal: ["標準", "Normal"], large: ["大きめ", "Large"], xlarge: ["特大", "Extra large"] },
   gap: { compact: ["コンパクト", "Compact"], relaxed: ["ゆったり", "Spacious"] },
   tempo: { slow: ["ゆったり", "Leisurely"], quick: ["軽快", "Brisk"] },
@@ -58,7 +65,7 @@ export function applyTypeOptions(input: TypeOptions): void {
     if (input[field]) body.setAttribute(attr, input[field]);
     else body.removeAttribute(attr);
   }
-  const logo = (input.logo === "symbol" ? undefined : input.logo) ?? document.documentElement.dataset.design ?? "standard";
+  const logo = resolveLogo(document.documentElement.dataset.design ?? "standard", input.logo);
   const header = document.getElementById("headerWordmark");
   if (header) header.dataset.logo = logo;
   document.getElementById("showDesign")!.dataset.logo = logo;
