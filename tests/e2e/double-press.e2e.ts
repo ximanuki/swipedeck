@@ -1,12 +1,12 @@
 // One press, one action (#542): the undo bar's buttons vanish when pressed and the next card slides in
 // under the finger, so the second half of a double press must never decide a card nobody has read.
 //   P1  after 「今すぐ送る」 / 「取り消す」 a press at the same spot (or of the same key) is ignored within
-//       0.55 s of the release, and within 0.4 s of the press ignored before it; later than that it works
+//       0.55 s of release (0.28 s for touch Undo), and within 0.4 s of the press ignored before it
 //   P2  a press elsewhere works at once, and ends the guard
 //   P3  the same on a phone six times slower
 //   P4  a swipe, the button next to it and a new answer right after the press still work
 //   P5  the same after every button that answers a card or puts it off: the next card's own button is ignored
-//       within 0.55 s, and the undo bar that comes up under the finger until it has taken presses for 0.55 s
+//       within 0.55 s; a primary touch can use an enabled bar action 0.35 s after release
 //   P6  次へ onto a question the owner has answered already works at any pace; so do the buttons that only
 //       move about, and choosing an option right before deciding
 // Real Chrome + real server + fake Orca CLI. Synthetic fixtures only.
@@ -34,7 +34,7 @@ const SERIES_MS = 400;
 type Input = "mouse" | "touch" | "Enter" | "Space";
 const INPUTS: Input[] = ["mouse", "touch", "Enter", "Space"];
 
-function chromePath(): string {
+export function chromePath(): string {
   const found = [
     process.env.SWIPEDECK_CHROME,
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -88,7 +88,7 @@ function fakeOrca(sequence = false) {
   return { sends, runner };
 }
 
-interface Rig {
+export interface Rig {
   page: Page;
   cdp: CDPSession;
   sends: string[][];
@@ -102,6 +102,7 @@ interface Seen {
   /** When each press went down, and the undo bar's button (or the bar itself) it was on. */
   presses: { at: number; on: string }[];
   clicks: number[];
+  clickTargets: string[];
   /** When each finger or mouse button came up: 「後で」 works then, and its card is gone before a click. */
   ups: number[];
   /** When the undo bar opened for a new answer, and since when it takes presses. */
@@ -112,7 +113,7 @@ type SeenWindow = Window & { seen: Seen };
 
 function watchPresses(): void {
   const w = window as unknown as SeenWindow;
-  w.seen = { presses: [], clicks: [], ups: [], decided: [], barReady: Infinity };
+  w.seen = { presses: [], clicks: [], clickTargets: [], ups: [], decided: [], barReady: Infinity };
   for (const type of ["pointerdown", "keydown"])
     window.addEventListener(type, (e) => {
       if (!e.isTrusted || (e as KeyboardEvent).repeat) return;
@@ -120,7 +121,12 @@ function watchPresses(): void {
       w.seen.presses.push({ at: e.timeStamp, on: target.closest?.("#undoToast") ? target.closest("button")?.id || "undoToast" : "" });
     }, true);
   window.addEventListener("pointerup", (e) => { if (e.isTrusted) w.seen.ups.push(e.timeStamp); }, true);
-  window.addEventListener("click", (e) => { if (e.isTrusted) w.seen.clicks.push(e.timeStamp); }, true);
+  window.addEventListener("click", (e) => {
+    if (!e.isTrusted) return;
+    w.seen.clicks.push(e.timeStamp);
+    const button = (e.target as Element).closest("button");
+    w.seen.clickTargets.push(button?.id || button?.dataset.testid || "");
+  }, true);
   document.addEventListener("DOMContentLoaded", () => {
     const bar = document.getElementById("undoToast")!;
     let open = !bar.hidden;
@@ -132,10 +138,11 @@ function watchPresses(): void {
   });
 }
 const forgetPresses = (page: Page) =>
-  page.evaluate(() => Object.assign((window as unknown as SeenWindow).seen, { presses: [], clicks: [], ups: [], decided: [] }));
-const seenBy = (page: Page): Promise<Seen> => page.evaluate(() => (window as unknown as SeenWindow).seen);
+  page.evaluate(() => Object.assign((window as unknown as SeenWindow).seen, { presses: [], clicks: [], clickTargets: [], ups: [], decided: [] }));
+export const seenBy = (page: Page): Promise<Seen> => page.evaluate(() => (window as unknown as SeenWindow).seen);
 
-async function withRig<T>(browser: Browser, tmp: string, touch: boolean, sequence: boolean, run: (rig: Rig) => Promise<T>, viewport = PHONE): Promise<T> {
+export async function withRig<T>(browser: Browser, tmp: string, touch: boolean, sequence: boolean,
+  run: (rig: Rig) => Promise<T>, viewport = PHONE, locale = "ja-JP", query = ""): Promise<T> {
   const orca = fakeOrca(sequence);
   const { server } = startServer({
     host: "127.0.0.1",
@@ -155,7 +162,7 @@ async function withRig<T>(browser: Browser, tmp: string, touch: boolean, sequenc
   const context = await browser.newContext({
     viewport,
     ...(touch ? { isMobile: true, hasTouch: true } : {}),
-    locale: "ja-JP",
+    locale,
     serviceWorkers: "block",
   });
   try {
@@ -163,7 +170,7 @@ async function withRig<T>(browser: Browser, tmp: string, touch: boolean, sequenc
     await page.addInitScript(watchPresses);
     const errors: string[] = [];
     page.on("pageerror", (e) => errors.push(e.message));
-    await page.goto(`http://127.0.0.1:${server.port}`, { waitUntil: "load" });
+    await page.goto(`http://127.0.0.1:${server.port}/${query}`, { waitUntil: "load" });
     await page.waitForFunction(() => document.body.dataset.ready === "1");
     await page.waitForSelector("[data-testid=card-confirm-btn]");
     return await run({ page, cdp: await context.newCDPSession(page), sends: orca.sends, errors });
@@ -173,10 +180,10 @@ async function withRig<T>(browser: Browser, tmp: string, touch: boolean, sequenc
   }
 }
 
-const CONFIRM = "[data-testid=card-confirm-btn]";
+export const CONFIRM = "[data-testid=card-confirm-btn]";
 const SNOOZE = "[data-testid=card-snooze-btn]";
 type Spot = { x: number; y: number };
-async function centerOf(page: Page, selector: string): Promise<Spot> {
+export async function centerOf(page: Page, selector: string): Promise<Spot> {
   const box = await page.locator(selector).first().boundingBox();
   expect(box, `${selector} is on screen`);
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
@@ -332,10 +339,10 @@ async function settledCard(rig: Rig, selector: string): Promise<string | null> {
 }
 
 /** Which presses the rule ignores: `at` is when the button worked, then when each press went down. */
-function ignoredBy(at: number[]): boolean[] {
+function ignoredBy(at: number[], duration: number): boolean[] {
   let last = -Infinity;
   return at.slice(1).map((t) => {
-    if (t - at[0]! > DOUBLE_PRESS_MS && t - last > SERIES_MS) return false;
+    if (t - at[0]! > duration && t - last > SERIES_MS) return false;
     last = t;
     return true;
   });
@@ -376,12 +383,29 @@ async function runRule(rig: Rig, c: RuleCase): Promise<string | null> {
   const times = [seen.clicks[0]!, ...(c.between ? later.slice(-1) : later)];
   expect(times.length === c.waits.length + 1, `every press arrived (${times.length} of ${c.waits.length + 1})`);
   const free = !!(c.second || c.elsewhere || c.between);
-  const judge = (t: number[]) => ignoredBy(t).map((ignored) => ignored && !free);
+  const touchUndo = c.input === "touch" && c.selector === "#undoBtn";
+  const judge = (t: number[]) => ignoredBy(t, touchUndo ? 280 : DOUBLE_PRESS_MS).map((ignored) => ignored && !free);
   const planned = judge(c.waits.reduce((all, w) => [...all, all.at(-1)! + w], [0]));
   const real = judge(times);
   const shown = times.slice(1).map((t, i) => `${Math.round(t - times[i]!)}ms`).join(", ");
   if (JSON.stringify(planned) !== JSON.stringify(real)) return null;
-  const works = real.filter((ignored) => !ignored).length;
+  let works = real.filter((ignored) => !ignored).length;
+  if (touchUndo && c.waits.length > 1) {
+    // A 300 ms down-to-down series can alternate between Confirm and Undo. Subtract the
+    // actual hold on each successful press before applying the next control's interval.
+    let pending = false, release = seen.ups[0]!, ignored = -Infinity;
+    works = 0;
+    for (const [i, down] of later.entries()) {
+      const accepts = down - ignored > SERIES_MS && (pending ? down - release >= 350 : down - release > 280);
+      if (!accepts) { ignored = down; continue; }
+      pending = !pending;
+      if (pending) works++;
+      release = seen.ups[i + 1]!;
+      ignored = -Infinity;
+    }
+    expect(!!(await pendingText(page)) === pending && await cardNumber(page) === (pending ? 52 : 51),
+      `${shown}: expected pending=${pending}, releases=${seen.ups.join(", ")}`);
+  }
   expect(seen.decided.length === works, `${shown}: ${works} press(es) should decide, ${seen.decided.length} did`);
   expect(rig.sends.length === (c.selector === "#sendNowBtn" ? 1 : 0), `${shown}: ${rig.sends.length} sent`);
   return `${shown} → ${works ? "効く" : "無視"}`;
@@ -429,8 +453,10 @@ async function runAnswer(rig: Rig, c: AnswerCase): Promise<string | null> {
   expect(seen.presses.length === 2, `both presses arrived (${seen.presses.length})`);
   const { at: second, on } = seen.presses[1]!;
   const wait = second - (key ? seen.clicks : seen.ups)[0]!;
-  const ignored = wait <= DOUBLE_PRESS_MS || (on !== "" && second - seen.barReady <= DOUBLE_PRESS_MS);
-  const planned = c.gap <= DOUBLE_PRESS_MS || (c.next === "bar" && on !== "" && c.gap < 900);
+  const action = c.input === "touch" && (on === "undoBtn" || on === "sendNowBtn");
+  const ignored = action ? wait < 350 || second < seen.decided[0]! :
+    wait <= DOUBLE_PRESS_MS || (on !== "" && second - seen.barReady <= DOUBLE_PRESS_MS);
+  const planned = action ? c.gap < 350 : c.gap <= DOUBLE_PRESS_MS || (c.next === "bar" && on !== "" && c.gap < 900);
   if (ignored !== planned) return null;
   const now = { card: await cardNumber(page), question: await stepNumber(page), sent: rig.sends.length, waiting: (await pendingText(page)) !== "" };
   const steps = question ? now.question - question : now.card - card;
@@ -672,7 +698,8 @@ async function verify(browser: Browser, tmp: string): Promise<void> {
   const once = (name: string, input: Input, selector: string, prepare: (rig: Rig) => Promise<void>, says = "") =>
     add(`P5 ${name} 2回押し → ふつうの時間に1通 ${input}`, input, false, async (rig) => {
       await prepare(rig);
-      await twice(rig, input, selector, 450);
+      // At 450 ms a touch on the newly exposed Undo button is an intentional cancellation.
+      await twice(rig, input, selector, input === "touch" && selector === CONFIRM ? 250 : 450);
       const start = performance.now();
       await until(async () => (await pendingText(rig.page)) !== "", "the undo bar", 2000);
       const open = await overlays(rig.page);
@@ -686,6 +713,7 @@ async function verify(browser: Browser, tmp: string): Promise<void> {
       expect((await cardNumber(rig.page)) === 52, "the next card is untouched");
     });
   once("決定", "touch", CONFIRM, ready);
+  answer("P5 決定 → 現れた帯", { selector: CONFIRM, input: "touch", gap: 450, prepare: ready, next: "bar" });
   once("コメント", "touch", "#commentSend", openCommentReady);
   for (const input of INPUTS)
     for (const way of CLARIFY_WAYS) once(way.name, input, "#clarifySend", openClarifyReady(way), way.says);

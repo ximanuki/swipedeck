@@ -53,6 +53,7 @@ const suites = [
   ["android-update"],
   ["settings-version"],
   ["double-press"],
+  ["mobile-touch"],
   ["media-outcome"],
   ["settings-fit"],
   ["surface-audit"],

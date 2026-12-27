@@ -6,7 +6,7 @@ import type { DensityMode, FontScale } from "../shared/themes";
 import { fetchHealth, type HealthResponse } from "./api";
 import { updateCountdownBadge } from "./card-view";
 import { $ } from "./dom";
-import { bindDoublePress, guardDoublePress } from "./double-press";
+import { bindDoublePress, guardDoublePress, shortenDoublePress } from "./double-press";
 import type { Fx } from "./fx";
 import { t } from "./i18n";
 import { backoffDelay, LiveEventClient } from "./sse";
@@ -330,6 +330,7 @@ export function bindDeckButtons(opts: {
       if (target !== current() || !Number.isSafeInteger(target)) return;
       // The bar closes under the finger: a second press must not decide the card that takes its place.
       guardDoublePress(event, button, repeat ? button : null);
+      if (repeat && event instanceof PointerEvent && event.pointerType === "touch") shortenDoublePress(280);
       action(target);
     });
   }

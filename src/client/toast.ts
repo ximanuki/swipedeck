@@ -5,7 +5,7 @@ import type { ClarifyPayload, CommentPayload, DecisionPayload } from "../shared/
 import type { ActionPath } from "./api";
 import { avatarImg } from "./avatars";
 import { $ } from "./dom";
-import { undoBarOpened, undoBarReady } from "./double-press";
+import { TOAST_TOUCH_GUARD_MS, undoBarOpened, undoBarReady } from "./double-press";
 import type { HistoryEntry } from "./state";
 import type { TargetSnapshot } from "./target";
 import type { PendingState, UndoQueue } from "./undo";
@@ -32,16 +32,22 @@ export interface Pending {
 
 let countdownTimer = 0;
 let drain: Animation | undefined;
-/** Toast action buttons ignore pointer input for this long after a new action appears. */
-export const TOAST_TOUCH_GUARD_MS = 350;
 let guardTimer = 0;
 /** Highest pending id the guard has armed for: revealing an OLDER action after an undo never re-arms. */
 let guardedUpTo = 0;
 
+export function remainingTouchGuard(released: number | undefined, now: number): number {
+  return released === undefined ? 0 : Math.max(0, released + TOAST_TOUCH_GUARD_MS - now);
+}
+
 function armTouchGuard(toast: HTMLElement, id: number): void {
   if (id <= guardedUpTo) return;
   guardedUpTo = id;
-  undoBarOpened();
+  const released = undoBarOpened();
+  const remaining = remainingTouchGuard(released, performance.now());
+  // Keep the targets in hit testing. A swipe has no button press to repeat.
+  const actions = [$("undoBtn"), $("sendNowBtn")] as HTMLButtonElement[];
+  for (const button of actions) button.disabled = remaining > 0;
   toast.dataset.guard = "1";
   // The outbox shares the same 350ms accidental re-tap guard. A second
   // answer can appear before the outgoing card finishes its animation.
@@ -51,8 +57,9 @@ function armTouchGuard(toast: HTMLElement, id: number): void {
   guardTimer = window.setTimeout(() => {
     delete toast.dataset.guard;
     more.disabled = false;
+    for (const button of actions) button.disabled = false;
     undoBarReady();
-  }, TOAST_TOUCH_GUARD_MS);
+  }, released === undefined ? TOAST_TOUCH_GUARD_MS : remaining);
 }
 
 function setToastHidden(hidden: boolean): void {

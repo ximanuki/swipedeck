@@ -8,11 +8,14 @@
 //   3. within 0.4 s of the press ignored just before it (a series that is still going on).
 // Anything else the owner does (a press elsewhere, another key, a swipe) ends the guard at once. A press
 // counts from when the finger or the key went down.
-// Every time is the `event.timeStamp`, never the moment the page got round to it, so a slow phone
-// changes nothing.
+// A queued tap cannot have aimed at a bar that hadn't painted yet, even after a swipe or a press elsewhere.
+// A primary touch can use an enabled action on a new bar 350 ms after release, provided the bar
+// was already open when the finger went down and the touch is outside any ignored series.
+// Touch Undo guards the restored card for only 280 ms.
 // Only a tap is ignored: a swipe or a press-and-hold that starts at the same spot is meant.
 
 export const DOUBLE_PRESS_MS = 550;
+export const TOAST_TOUCH_GUARD_MS = 350;
 export const SERIES_MS = 400;
 /** How far outside the pressed button still counts as the same spot, in CSS px. */
 const NEAR_PX = 12;
@@ -27,6 +30,7 @@ const TAP_PX = 8;
 interface Guard {
   /** When the button worked. */
   at: number;
+  duration: number;
   /** The key that worked it: null for a pointer, "" for a screen reader. */
   key: string | null;
   area: DOMRect;
@@ -36,8 +40,8 @@ interface Guard {
   allow: Element | null;
   /** The button is one of the undo bar's own. */
   onBar: boolean;
-  /** Since when the undo bar this press opened takes presses: Infinity until it does, null without one. */
-  barSince: number | null;
+  /** Both times are on the same clock as event.timeStamp. */
+  bar: { openedAt: number; readyAt: number; seq: number } | null;
   lastIgnored: number;
 }
 
@@ -48,19 +52,33 @@ let guard: Guard | null = null;
 let activeKey: string | null = null;
 /** Where the latest press went down. */
 let lastDown = { x: 0, y: 0 };
+/** A click is stamped at release. Its down may have preceded the bar. */
+let lastDownAt = Infinity;
+let lastPointerId: number | undefined;
 /** The Enter that worked the button, or an ignored Enter / Space, while it is still down. */
 let heldKey: string | null = null;
 /** A press that began as a possible second half; its release tells a tap from a swipe or a hold. */
 let suspect: { id: number; x: number; y: number; at: number } | null = null;
 let dropClick = false;
 
-const onNewBar = (g: Guard, e: Event): boolean => g.barSince !== null && e.target instanceof Element && !!e.target.closest(BAR);
+// The bar can outlive a button guard or open without one (a swipe).
+let barOpenSeq = 0;
+let barOpenedAt = -Infinity;
+let barLastIgnored = -Infinity;
+let barLastIgnoredSpot = lastDown;
+
+const onBar = (e: Event): boolean => e.target instanceof Element && !!e.target.closest(BAR);
+const beforeBar = (e: Event): boolean =>
+  (e.timeStamp < barOpenedAt || (e.type === "click" && lastDownAt < barOpenedAt)) && onBar(e);
+const onNewBar = (g: Guard, e: Event): boolean => g.bar !== null && onBar(e);
+const nearSpot = (e: MouseEvent, spot: Guard["spot"]): boolean =>
+  Math.hypot(e.clientX - spot.x, e.clientY - spot.y) <= SPOT_PX;
 const inTime = (g: Guard, e: Event): boolean =>
-  e.timeStamp - g.at <= DOUBLE_PRESS_MS || e.timeStamp - g.lastIgnored <= SERIES_MS ||
-  (onNewBar(g, e) && e.timeStamp - g.barSince! <= DOUBLE_PRESS_MS);
+  e.timeStamp - g.at <= g.duration || e.timeStamp - g.lastIgnored <= SERIES_MS ||
+  (onNewBar(g, e) && e.timeStamp - g.bar!.readyAt <= DOUBLE_PRESS_MS);
 const isAllowed = (g: Guard, e: Event): boolean => !!g.allow?.isConnected && g.allow.contains(e.target as Node | null);
 const isNear = (g: Guard, e: MouseEvent): boolean =>
-  onNewBar(g, e) ? Math.hypot(e.clientX - g.spot.x, e.clientY - g.spot.y) <= SPOT_PX : isOver(g, e);
+  onNewBar(g, e) ? nearSpot(e, g.spot) : isOver(g, e);
 const isOver = ({ area }: Guard, { clientX: x, clientY: y }: MouseEvent): boolean =>
   x >= area.left - NEAR_PX && x <= area.right + NEAR_PX && y >= area.top - NEAR_PX && y <= area.bottom + NEAR_PX;
 
@@ -70,19 +88,51 @@ function ignore(e: Event, at: number): void {
   if (guard) guard.lastIgnored = at;
 }
 
+// Check both downs and clicks: a queued down may have reached the page before the bar opened.
+// A tap on an unavailable action moves the series to that action's position.
+function guardBarPress(e: MouseEvent, spot: Guard["spot"]): boolean {
+  const continuing = !guard && e.timeStamp - barLastIgnored <= SERIES_MS && onBar(e) && nearSpot(e, barLastIgnoredSpot);
+  const unready = guard && onNewBar(guard, e) && e.timeStamp - guard.at < TOAST_TOUCH_GUARD_MS;
+  if (beforeBar(e) || continuing) {
+    barLastIgnored = e.timeStamp;
+    barLastIgnoredSpot = spot;
+  } else if (!unready) {
+    return false;
+  }
+  if (guard) {
+    guard.spot = spot;
+    guard.lastIgnored = e.timeStamp;
+  }
+  return true;
+}
+
+function watchTap(e: PointerEvent): void {
+  suspect = { id: e.pointerId, x: e.clientX, y: e.clientY, at: e.timeStamp };
+  dropClick = true;
+}
+
 function onPointerDown(e: PointerEvent): void {
   if (!e.isTrusted) return;
   suspect = null;
   dropClick = false;
   activeKey = null;
   lastDown = { x: e.clientX, y: e.clientY };
+  lastDownAt = e.timeStamp;
+  lastPointerId = e.pointerId;
+  if (guardBarPress(e, lastDown)) return watchTap(e);
   if (!guard || isAllowed(guard, e)) return;
+  if (e.pointerType === "touch" && e.isPrimary && onNewBar(guard, e) &&
+      e.timeStamp >= guard.bar!.openedAt && e.timeStamp - guard.at >= TOAST_TOUCH_GUARD_MS &&
+      e.timeStamp - guard.lastIgnored > SERIES_MS &&
+      e.target instanceof Element && e.target.closest("#undoBtn:enabled, #sendNowBtn:enabled")) {
+    endDoublePress();
+    return;
+  }
   if (guard.key !== null || !isNear(guard, e) || !inTime(guard, e)) {
     guard = null;
     return;
   }
-  suspect = { id: e.pointerId, x: e.clientX, y: e.clientY, at: e.timeStamp };
-  dropClick = true;
+  watchTap(e);
 }
 
 function onPointerUp(e: PointerEvent): void {
@@ -99,16 +149,32 @@ function onPointerUp(e: PointerEvent): void {
   e.target?.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true, pointerId, pointerType, isPrimary, clientX, clientY }));
 }
 
+function clearPress(): void {
+  lastDownAt = Infinity;
+  lastPointerId = undefined;
+  dropClick = false;
+}
+
+function onPointerCancel(e: PointerEvent): void {
+  // Our own synthetic cancellation still needs to suppress the following click.
+  if (!e.isTrusted || e.pointerId !== lastPointerId) return;
+  suspect = null;
+  clearPress();
+}
+
 function onClick(e: MouseEvent): void {
   if (!e.isTrusted) return;
   // A screen reader's activation comes with neither a pointer nor a key.
   const spoken = e.detail === 0 && guard?.key === "" && !isAllowed(guard, e) && inTime(guard, e);
   if (spoken) ignore(e, e.timeStamp);
-  else if (dropClick && e.detail > 0) {
+  else if (e.detail > 0 && (dropClick || guardBarPress(e, { x: e.clientX, y: e.clientY }))) {
     e.preventDefault();
     e.stopImmediatePropagation();
+  } else if (e.detail > 0 && guard?.key === null && !isAllowed(guard, e) && isNear(guard, e) && inTime(guard, e)) {
+    // Several pointerdowns may already have arrived before the first click armed the guard.
+    ignore(e, e.timeStamp);
   }
-  dropClick = false;
+  clearPress();
 }
 
 function onKeyDown(e: KeyboardEvent): void {
@@ -148,20 +214,53 @@ export function endDoublePress(): void {
  * The undo bar opened for a new answer. When the guarded press gave that answer, the bar's buttons are what
  * came up under the finger. After a press on the bar itself, the next one is about this new answer.
  */
-export function undoBarOpened(): void {
+export function undoBarOpened(): number | undefined {
+  const seq = ++barOpenSeq;
+  barOpenedAt = Infinity;
+  barLastIgnored = -Infinity;
   if (guard?.onBar) guard = null;
-  else if (guard) guard.barSince = Infinity;
+  else if (guard) guard.bar = { openedAt: Infinity, readyAt: Infinity, seq };
+
+  // A mutation observer or even a later callback in this frame can delay first paint.
+  // Take the timestamp in a task after the frame, on the same clock as the queued input.
+  const painted = () => {
+    if (seq !== barOpenSeq) return;
+    const paintedAt = performance.now();
+    barOpenedAt = paintedAt;
+    if (guard?.bar?.seq === seq) guard.bar.openedAt = paintedAt;
+  };
+  if (typeof requestAnimationFrame !== "function") painted();
+  else requestAnimationFrame(() => {
+    if (typeof MessageChannel !== "function") {
+      setTimeout(painted, 0);
+      return;
+    }
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => {
+      port1.close();
+      port2.close();
+      painted();
+    };
+    port2.postMessage(null);
+  });
+  return guard?.key === null ? guard.at : undefined;
 }
 
 /** The bar's buttons take presses from now on. */
 export function undoBarReady(): void {
-  if (guard?.barSince === Infinity) guard.barSince = performance.now();
+  if (guard?.bar?.readyAt === Infinity) guard.bar.readyAt = performance.now();
+}
+
+/** Keep the physical release time intact, including when input was queued. */
+export function shortenDoublePress(ms: number): void {
+  if (guard) guard.duration = Math.min(guard.duration, ms);
 }
 
 /** Watches presses from the start: the key behind the very first click is needed too. */
 export function bindDoublePress(): void {
   window.addEventListener("pointerdown", onPointerDown, true);
   window.addEventListener("pointerup", onPointerUp, true);
+  window.addEventListener("pointercancel", onPointerCancel, true);
   window.addEventListener("click", onClick, true);
   window.addEventListener("keydown", onKeyDown, true);
   window.addEventListener("keyup", onKeyUp, true);
@@ -180,7 +279,7 @@ export function guardDoublePress(e: Event | null | undefined, button: Element, a
   const key = byPointer ? null : (activeKey ?? "");
   guard = {
     at: e?.timeStamp ?? performance.now(), key, allow, area: button.getBoundingClientRect(), spot: lastDown,
-    onBar: !!button.closest(BAR), barSince: null, lastIgnored: -Infinity,
+    duration: DOUBLE_PRESS_MS, onBar: !!button.closest(BAR), bar: null, lastIgnored: -Infinity,
   };
   // Enter works a button on the way down, Space on the way up. A hold ends with the key still down.
   heldKey = key === "Enter" || !e ? key : null;
