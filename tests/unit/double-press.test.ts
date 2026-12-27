@@ -26,12 +26,13 @@ class Press {
 
 type Fire = (type: string, at: number, bar?: boolean, distance?: number) => boolean;
 
-function fixture(run: (release: number, press: Fire) => void, openAfter = 700) {
+function fixture(run: (release: number, press: Fire) => void, openAfter = 700, overrides = {}) {
   const release = 20;
   const listeners = new Map<string, (e: Press) => void>();
   const globals = {
     window: { addEventListener: listeners.set.bind(listeners) }, Element: Button, MouseEvent: Press, PointerEvent: Press,
     performance: { now: () => release + openAfter },
+    ...overrides,
   };
   const saved = Object.getOwnPropertyDescriptors(globalThis);
   try {
@@ -45,6 +46,7 @@ function fixture(run: (release: number, press: Fire) => void, openAfter = 700) {
       return event.blocked;
     };
     press("pointerdown", release - 10);
+    press("click", release);
     guardDoublePress(new Press("click", release, button) as unknown as Event, button as unknown as Element);
     run(release, press);
   } finally {
@@ -148,6 +150,91 @@ function barTap(press: Fire, down: number, distance: number, blocked: boolean) {
   expect(press("pointerup", down + 10, true, distance)).toBe(blocked);
   expect(press("click", down + 10, true, distance)).toBe(blocked);
 }
+
+// Advance the frame and the task it posts independently, without relying on a real browser clock.
+function paintClock() {
+  let now = 720;
+  const frames: (() => void)[] = [], tasks: (() => void)[] = [];
+  const globals = {
+    performance: { now: () => now },
+    requestAnimationFrame: (fn: () => void) => frames.push(fn),
+    MessageChannel: class {
+      port1 = { onmessage: () => {}, close() {} };
+      port2 = { postMessage: () => tasks.push(this.port1.onmessage), close() {} };
+    },
+  };
+  return {
+    globals,
+    frame(at: number) { now = at; frames.shift()!(); },
+    paint(at: number) { now = at; tasks.shift()!(); },
+  };
+}
+
+test("bar input stays blocked through the first frame, including delayed delivery after paint", () => {
+  const clock = paintClock();
+  fixture((_, press) => {
+    undoBarOpened();
+    undoBarReady();
+    barTap(press, 750, 120, true);
+    clock.frame(800);
+    expect(press("click", 1250, true, 180)).toBe(true);
+    clock.paint(1600);
+    barTap(press, 1300, 120, true);
+    expect(press("click", 1350, true, 180)).toBe(true);
+    barTap(press, 1601, 0, false);
+  }, 700, clock.globals);
+});
+
+test("a superseded bar's post-frame task cannot open the next bar", () => {
+  const clock = paintClock();
+  fixture((_, press) => {
+    endDoublePress();
+    undoBarOpened();
+    clock.frame(730);
+    undoBarOpened();
+    clock.paint(740);
+    barTap(press, 750, 120, true);
+    clock.frame(770);
+    clock.paint(780);
+    barTap(press, 781, 0, false);
+  }, 700, clock.globals);
+});
+
+test("a ready button accepts the first intentional tap after the frame, including the timer fallback", () => {
+  for (const channel of [true, false]) {
+    const clock = paintClock();
+    let timer!: () => void;
+    const fallback = { MessageChannel: undefined, setTimeout: (fn: () => void) => { timer = fn; } };
+    fixture((_, press) => {
+      undoBarOpened();
+      undoBarReady();
+      clock.frame(730);
+      if (channel) clock.paint(740);
+      else timer();
+      barTap(press, 741, 0, false);
+    }, 700, channel ? clock.globals : { ...clock.globals, ...fallback });
+  }
+});
+
+test("a press starting off the bar before opening cannot click it after release", () => {
+  fixture((at, press) => {
+    press("pointerdown", at + 600, false, 120);
+    undoBarOpened();
+    expect(press("pointerup", at + 720)).toBe(false);
+    expect(press("click", at + 720, true, 120)).toBe(true);
+    expect(press("click", at + 730, true, 0)).toBe(false);
+    barTap(press, at + 1150, 120, false);
+  });
+});
+
+test("a canceled press leaves neither a stale down nor a click to drop", () => {
+  for (const suspect of [false, true]) fixture((at, press) => {
+    press("pointerdown", at + 100, false, suspect ? 0 : 120);
+    press("pointercancel", at + 120);
+    undoBarOpened();
+    expect(press("click", at + 720, true, 120)).toBe(false);
+  });
+});
 
 test("a swipe has no button guard but blocks a queued bar tap and its same-spot series", () => {
   fixture((at, press) => {

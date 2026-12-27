@@ -8,7 +8,7 @@
 //   3. within 0.4 s of the press ignored just before it (a series that is still going on).
 // Anything else the owner does (a press elsewhere, another key, a swipe) ends the guard at once. A press
 // counts from when the finger or the key went down.
-// A queued tap cannot have aimed at a bar that did not exist yet, even after a swipe or a press elsewhere.
+// A queued tap cannot have aimed at a bar that hadn't painted yet, even after a swipe or a press elsewhere.
 // A primary touch can use an enabled action on a new bar 350 ms after release, provided the bar
 // was already open when the finger went down and the touch is outside any ignored series.
 // Touch Undo guards the restored card for only 280 ms.
@@ -41,7 +41,7 @@ interface Guard {
   /** The button is one of the undo bar's own. */
   onBar: boolean;
   /** Both times are on the same clock as event.timeStamp. */
-  bar: { openedAt: number; readyAt: number } | null;
+  bar: { openedAt: number; readyAt: number; seq: number } | null;
   lastIgnored: number;
 }
 
@@ -52,6 +52,9 @@ let guard: Guard | null = null;
 let activeKey: string | null = null;
 /** Where the latest press went down. */
 let lastDown = { x: 0, y: 0 };
+/** A click is stamped at release. Its down may have preceded the bar. */
+let lastDownAt = Infinity;
+let lastPointerId: number | undefined;
 /** The Enter that worked the button, or an ignored Enter / Space, while it is still down. */
 let heldKey: string | null = null;
 /** A press that began as a possible second half; its release tells a tap from a swipe or a hold. */
@@ -59,12 +62,14 @@ let suspect: { id: number; x: number; y: number; at: number } | null = null;
 let dropClick = false;
 
 // The bar can outlive a button guard or open without one (a swipe).
+let barOpenSeq = 0;
 let barOpenedAt = -Infinity;
 let barLastIgnored = -Infinity;
 let barLastIgnoredSpot = lastDown;
 
 const onBar = (e: Event): boolean => e.target instanceof Element && !!e.target.closest(BAR);
-const beforeBar = (e: Event): boolean => e.timeStamp < barOpenedAt && onBar(e);
+const beforeBar = (e: Event): boolean =>
+  (e.timeStamp < barOpenedAt || (e.type === "click" && lastDownAt < barOpenedAt)) && onBar(e);
 const onNewBar = (g: Guard, e: Event): boolean => g.bar !== null && onBar(e);
 const nearSpot = (e: MouseEvent, spot: Guard["spot"]): boolean =>
   Math.hypot(e.clientX - spot.x, e.clientY - spot.y) <= SPOT_PX;
@@ -112,6 +117,8 @@ function onPointerDown(e: PointerEvent): void {
   dropClick = false;
   activeKey = null;
   lastDown = { x: e.clientX, y: e.clientY };
+  lastDownAt = e.timeStamp;
+  lastPointerId = e.pointerId;
   if (guardBarPress(e, lastDown)) return watchTap(e);
   if (!guard || isAllowed(guard, e)) return;
   if (e.pointerType === "touch" && e.isPrimary && onNewBar(guard, e) &&
@@ -142,6 +149,19 @@ function onPointerUp(e: PointerEvent): void {
   e.target?.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true, pointerId, pointerType, isPrimary, clientX, clientY }));
 }
 
+function clearPress(): void {
+  lastDownAt = Infinity;
+  lastPointerId = undefined;
+  dropClick = false;
+}
+
+function onPointerCancel(e: PointerEvent): void {
+  // Our own synthetic cancellation still needs to suppress the following click.
+  if (!e.isTrusted || e.pointerId !== lastPointerId) return;
+  suspect = null;
+  clearPress();
+}
+
 function onClick(e: MouseEvent): void {
   if (!e.isTrusted) return;
   // A screen reader's activation comes with neither a pointer nor a key.
@@ -154,7 +174,7 @@ function onClick(e: MouseEvent): void {
     // Several pointerdowns may already have arrived before the first click armed the guard.
     ignore(e, e.timeStamp);
   }
-  dropClick = false;
+  clearPress();
 }
 
 function onKeyDown(e: KeyboardEvent): void {
@@ -195,11 +215,34 @@ export function endDoublePress(): void {
  * came up under the finger. After a press on the bar itself, the next one is about this new answer.
  */
 export function undoBarOpened(): number | undefined {
-  const now = performance.now();
-  barOpenedAt = now;
+  const seq = ++barOpenSeq;
+  barOpenedAt = Infinity;
   barLastIgnored = -Infinity;
   if (guard?.onBar) guard = null;
-  else if (guard) guard.bar = { openedAt: now, readyAt: Infinity };
+  else if (guard) guard.bar = { openedAt: Infinity, readyAt: Infinity, seq };
+
+  // A mutation observer or even a later callback in this frame can delay first paint.
+  // Take the timestamp in a task after the frame, on the same clock as the queued input.
+  const painted = () => {
+    if (seq !== barOpenSeq) return;
+    const paintedAt = performance.now();
+    barOpenedAt = paintedAt;
+    if (guard?.bar?.seq === seq) guard.bar.openedAt = paintedAt;
+  };
+  if (typeof requestAnimationFrame !== "function") painted();
+  else requestAnimationFrame(() => {
+    if (typeof MessageChannel !== "function") {
+      setTimeout(painted, 0);
+      return;
+    }
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => {
+      port1.close();
+      port2.close();
+      painted();
+    };
+    port2.postMessage(null);
+  });
   return guard?.key === null ? guard.at : undefined;
 }
 
@@ -217,6 +260,7 @@ export function shortenDoublePress(ms: number): void {
 export function bindDoublePress(): void {
   window.addEventListener("pointerdown", onPointerDown, true);
   window.addEventListener("pointerup", onPointerUp, true);
+  window.addEventListener("pointercancel", onPointerCancel, true);
   window.addEventListener("click", onClick, true);
   window.addEventListener("keydown", onKeyDown, true);
   window.addEventListener("keyup", onKeyUp, true);

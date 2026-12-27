@@ -42,7 +42,8 @@ async function live(browser: Browser, locale: string, name: string, run: (rig: L
     const { page, sends, errors } = rig;
     const posts: number[] = [];
     page.on("request", (req) => {
-      if (req.method() === "POST" && new URL(req.url()).pathname === "/api/decide") posts.push(req.postDataJSON().itemNumber);
+      if (req.method() === "POST" && ["/api/decide", "/api/comment"].includes(new URL(req.url()).pathname))
+        posts.push(req.postDataJSON().itemNumber);
     });
     await waitFor(page, card(51));
     assert.equal(await page.evaluate(() => document.documentElement.lang), locale.slice(0, 2));
@@ -360,17 +361,47 @@ async function queued(rig: Live, at: Point, action: string, before: boolean, gap
   return { actual, distance, beforeOpen: opened - seen.presses.at(-1)!.at, targets: seen.presses.map(p => p.on), clicks: seen.clickTargets };
 }
 
+// Removing hidden is only a DOM change. Signal the first completed frame to the driver
+// without waiting for a second frame, a fixed grace period or the application's guard.
+async function watchFirstFrame(page: Page, stall?: "MO" | "rAF") {
+  await page.evaluate(phase => {
+    const toast = document.getElementById("undoToast")!;
+    const freeze = () => {
+      const start = performance.mark("stall-start").startTime;
+      while (performance.now() < start + 750) { /* the CDP driver keeps sending touches */ }
+      performance.mark("stall-end");
+    };
+    const observer = new MutationObserver(() => {
+      if (toast.hidden || !toast.getBoundingClientRect().width) return;
+      observer.disconnect();
+      if (phase === "MO") freeze();
+      requestAnimationFrame(() => {
+        if (phase === "rAF") freeze();
+        setTimeout(() => console.log("bar painted", performance.now()), 0);
+      });
+    });
+    observer.observe(toast, { attributes: true, attributeFilter: ["hidden"] });
+  }, stall);
+  const painted = page.waitForEvent("console", { predicate: m => m.text().startsWith("bar painted "), timeout: 3000 })
+    .then(m => Number(m.text().split(" ").at(-1)));
+  return { painted };
+}
+
 async function immediateSwipe(rig: Live, at: Point, action: string) {
   const { page, cdp, posts } = rig;
+  const { painted } = await watchFirstFrame(page);
   await beginSwipe(rig);
   await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-  await page.waitForFunction(() => !document.getElementById("undoToast")!.hidden);
+  const frame = await painted;
   const sent = action === "sendNowBtn" ? page.waitForResponse(r => r.url().endsWith("/api/decide"), { timeout: 3000 }) : null;
   await tap(page, at);
   const seen = await seenBy(page);
   const afterOpen = seen.presses[1]!.at - seen.decided[0]!;
   assert.equal(seen.presses[1]!.on, action);
-  assert(afterOpen >= 0 && afterOpen < 350, JSON.stringify(seen));
+  const afterFrame = seen.presses[1]!.at - frame;
+  assert(afterFrame >= 0 && afterOpen < 350, JSON.stringify(seen));
+  assert.equal(seen.presses.length, 2);
+  assert.equal(seen.clickTargets.at(-1), action);
   if (sent) {
     assert.equal((await sent).status(), 200);
     assert.deepEqual(posts, [51]);
@@ -378,19 +409,20 @@ async function immediateSwipe(rig: Live, at: Point, action: string) {
     await restored(page);
     assert.deepEqual(posts, []);
   }
-  return { afterOpen };
+  return { afterOpen, afterFrame };
 }
 
-// Keep sending real touches while the release that would open the bar is stuck in capture.
+// Send real touches while the renderer is stuck in release capture, layout or the first frame.
 async function stalled(rig: Live, at: Point, action: string,
-  scenario: "swipe" | "elsewhere" | "confirm series" | "swipe series", gap: number) {
+  scenario: "swipe" | "elsewhere" | "confirm series" | "swipe series", gap: number, phase?: "MO" | "rAF") {
   const { page, cdp } = rig;
   const swipe = scenario === "swipe" || scenario === "swipe series";
   const series = scenario === "confirm series" || scenario === "swipe series";
   const first = swipe ? null : await farConfirm(page, at);
   const distance = first && Math.hypot(first.x - at.x, first.y - at.y);
   if (distance !== null) assert(distance > 48);
-  await page.evaluate(type => window.addEventListener(type, () => {
+  const frame = phase && await watchFirstFrame(page, phase);
+  if (!phase) await page.evaluate(type => window.addEventListener(type, () => {
     const end = performance.now() + 750;
     while (performance.now() < end) { /* stall only the page */ }
   }, { capture: true, once: true }), swipe ? "pointerup" : "click");
@@ -402,7 +434,9 @@ async function stalled(rig: Live, at: Point, action: string,
   touches.push(cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }));
   const start = performance.now();
   const taps = [{ time: gap, point: at }];
-  if (scenario === "elsewhere") taps.unshift({ time: 200, point: { x: 195, y: 120 } });
+  if (scenario === "elsewhere") taps.unshift(phase
+    ? { time: 115, point: { x: 177, y: 219 } }
+    : { time: 200, point: { x: 195, y: 120 } });
   if (series) taps.push({ time: gap + 300, point: at });
   for (const { time, point } of taps) {
     await Bun.sleep(Math.max(0, start + time - performance.now()));
@@ -422,6 +456,18 @@ async function stalled(rig: Live, at: Point, action: string,
   assert.deepEqual(targets, scenario === "elsewhere" ? ["", action] : series ? [action, action] : [action], info);
   assert(actual.every((ms, i) => Math.abs(ms - taps[i]!.time) < 25), info);
   const relativeToOpen = later.map(p => p.at - opened);
+  if (frame) {
+    const painted = await frame.painted;
+    const { start, end } = await page.evaluate(() => ({
+      start: performance.getEntriesByName("stall-start")[0]!.startTime,
+      end: performance.getEntriesByName("stall-end")[0]!.startTime,
+    }));
+    assert(start >= opened && end >= start + 750 && painted >= end, info);
+    assert(later.every(p => p.at >= start && p.at < end), info);
+    assert(seen.ups.at(-1)! < end, info);
+    await stillPending(rig);
+    return { actual, relativeToOpen, targets, stall: end - start, beforePaint: painted - later.at(-1)!.at };
+  }
   assert(relativeToOpen[0]! < 0, info);
   if (series) {
     assert(relativeToOpen[1]! >= 0 && relativeToOpen[1]! <= 300, info);
@@ -429,6 +475,45 @@ async function stalled(rig: Live, at: Point, action: string,
   } else assert(relativeToOpen.at(-1)! < 0, info);
   await stillPending(rig);
   return { actual, relativeToOpen, distance, targets };
+}
+
+async function straddle(rig: Live, action: string, target: Point, overlap: boolean) {
+  const { page, cdp } = rig;
+  await page.locator("#openNoteDock").tap();
+  await waitFor(page, "#drawerBackdrop:not([hidden])");
+  await page.locator("#commentInput").fill("See attachment");
+  await page.locator("#commentAttachInput").setInputFiles({
+    name: "note.txt", mimeType: "text/plain", buffer: Buffer.from("attachment"),
+  });
+  await waitFor(page, "#commentSend:enabled");
+  const send = page.locator("#commentSend");
+  await send.tap({ trial: true });
+  // In landscape the upper edge of Comment Send overlaps both future actions.
+  const box = (await send.boundingBox())!;
+  const at = overlap ? { x: action === "undoBtn" ? 520 : 596, y: box.y + 4 } : target;
+  const first = overlap ? at : await centerOf(page, "#commentSend");
+  const { painted } = await watchFirstFrame(page);
+  const check = page.waitForRequest(r => r.method() === "HEAD" && r.url().includes("/api/comment/attachment/"), { timeout: 3000 });
+  await page.route("**/api/comment/attachment/*", async route => {
+    if (route.request().method() === "HEAD") await Bun.sleep(650);
+    await route.continue();
+  });
+  await tap(page, first);
+  await check;
+  await Bun.sleep(550);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at] });
+  const frame = await painted;
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  const seen = await seenBy(page);
+  const info = JSON.stringify(seen);
+  assert.equal(seen.decided.length, 1, info);
+  const opened = seen.decided[0]!;
+  const down = seen.presses.at(-1)!.at, up = seen.ups.at(-1)!;
+  assert.deepEqual(seen.clickTargets.slice(-2), ["commentSend", action], info);
+  assert(down < opened && up >= frame && seen.clicks.at(-1)! >= frame, info);
+  assert(opened - seen.clicks.at(-2)! >= 600, info);
+  await stillPending(rig);
+  return { at, overlap, downToOpen: opened - down, upAfterFrame: up - frame, clicks: seen.clickTargets.slice(-2) };
 }
 
 async function verify(browser: Browser, locale: string) {
@@ -440,7 +525,15 @@ async function verify(browser: Browser, locale: string) {
   });
   for (const action of ["undoBtn", "sendNowBtn"] as const) {
     const at = targets[action];
-    await live(browser, locale, action + " immediate swipe", rig => immediateSwipe(rig, at, action));
+    const trials = action === "undoBtn" ? 10 : 1;
+    for (let trial = 1; trial <= trials; trial++)
+      await live(browser, locale, action + " immediate swipe " + trial, rig => immediateSwipe(rig, at, action));
+    for (const phase of ["MO", "rAF"] as const) for (const scenario of ["swipe", "elsewhere"] as const)
+      for (const gap of [250, 450])
+        await live(browser, locale, `${action} pre-paint ${phase} ${scenario} ${gap}`,
+          rig => stalled(rig, at, action, scenario, gap, phase));
+    for (const size of [phone, { width: 740, height: 360 }])
+      await live(browser, locale, action + " attachment straddle", rig => straddle(rig, action, at, size !== phone), size);
     for (const gap of [250, 450])
       await live(browser, locale, `${action} stalled swipe ${gap}`, rig => stalled(rig, at, action, "swipe", gap));
     await live(browser, locale, action + " stalled elsewhere", rig => stalled(rig, at, action, "elsewhere", 400));
