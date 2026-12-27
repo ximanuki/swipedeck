@@ -141,3 +141,79 @@ test("toast disables actions only for the balance of 350 ms from release, never 
   expect(remainingTouchGuard(100, 900)).toBe(0);
   expect(remainingTouchGuard(undefined, 100)).toBe(0);
 });
+
+// A suppressed down still reaches the button. Its release must cancel the press and drop the click.
+function barTap(press: Fire, down: number, distance: number, blocked: boolean) {
+  press("pointerdown", down, true, distance);
+  expect(press("pointerup", down + 10, true, distance)).toBe(blocked);
+  expect(press("click", down + 10, true, distance)).toBe(blocked);
+}
+
+test("a swipe has no button guard but blocks a queued bar tap and its same-spot series", () => {
+  fixture((at, press) => {
+    endDoublePress();
+    expect(undoBarOpened()).toBeUndefined();
+    barTap(press, at + 600, 120, true);
+    barTap(press, at + 900, 120, true);
+    barTap(press, at + 1300, 120, true);
+    barTap(press, at + 1701, 120, false);
+  });
+});
+
+test("a guardless click queued before opening starts a series only at its own spot", () => {
+  fixture((at, press) => {
+    endDoublePress();
+    undoBarOpened();
+    expect(press("click", at + 600, true, 120)).toBe(true);
+    barTap(press, at + 800, 168, true);
+    barTap(press, at + 900, 30, false);
+  });
+});
+
+test("the first tap after a swipe works immediately, even on a fresh clock or a new bar", () => {
+  fixture((at, press) => {
+    endDoublePress();
+    undoBarOpened();
+    barTap(press, at + 10, 0, false);
+  }, 10);
+  fixture((at, press) => {
+    endDoublePress();
+    undoBarOpened();
+    expect(press("click", at + 90, true)).toBe(true);
+    undoBarOpened();
+    barTap(press, at + 101, 0, false);
+  }, 100);
+});
+
+test("pressing elsewhere after Confirm cannot erase the bar opening time", () => {
+  fixture((at, press) => {
+    undoBarOpened();
+    press("pointerdown", at + 200, false, 180);
+    expect(press("click", at + 210, false, 180)).toBe(false);
+    barTap(press, at + 400, 100, true);
+  });
+});
+
+for (const clickOnly of [false, true]) {
+  test(`far pre-open ${clickOnly ? "click" : "tap"} anchors a follow-up 300 ms later`, () => {
+    fixture((at, press) => {
+      undoBarOpened();
+      undoBarReady();
+      if (clickOnly) expect(press("click", at + 570, true, 120)).toBe(true);
+      else barTap(press, at + 570, 120, true);
+      barTap(press, at + 870, 120, true);
+    });
+  });
+}
+
+test("a far tap on the disabled bar at 200 ms blocks a repeat at 380 ms without a stall", () => {
+  fixture((at, press) => {
+    undoBarOpened();
+    // Disabled controls may deliver pointer events without a click.
+    press("pointerdown", at + 200, true, 120);
+    expect(press("pointerup", at + 210, true, 120)).toBe(true);
+    undoBarReady();
+    barTap(press, at + 380, 120, true);
+    barTap(press, at + 781, 120, false);
+  }, 10);
+});

@@ -8,6 +8,7 @@
 //   3. within 0.4 s of the press ignored just before it (a series that is still going on).
 // Anything else the owner does (a press elsewhere, another key, a swipe) ends the guard at once. A press
 // counts from when the finger or the key went down.
+// A queued tap cannot have aimed at a bar that did not exist yet, even after a swipe or a press elsewhere.
 // A primary touch can use an enabled action on a new bar 350 ms after release, provided the bar
 // was already open when the finger went down and the touch is outside any ignored series.
 // Touch Undo guards the restored card for only 280 ms.
@@ -57,16 +58,22 @@ let heldKey: string | null = null;
 let suspect: { id: number; x: number; y: number; at: number } | null = null;
 let dropClick = false;
 
-const onNewBar = (g: Guard, e: Event): boolean => g.bar !== null && e.target instanceof Element && !!e.target.closest(BAR);
+// The bar can outlive a button guard or open without one (a swipe).
+let barOpenedAt = -Infinity;
+let barLastIgnored = -Infinity;
+let barLastIgnoredSpot = lastDown;
+
+const onBar = (e: Event): boolean => e.target instanceof Element && !!e.target.closest(BAR);
+const beforeBar = (e: Event): boolean => e.timeStamp < barOpenedAt && onBar(e);
+const onNewBar = (g: Guard, e: Event): boolean => g.bar !== null && onBar(e);
+const nearSpot = (e: MouseEvent, spot: Guard["spot"]): boolean =>
+  Math.hypot(e.clientX - spot.x, e.clientY - spot.y) <= SPOT_PX;
 const inTime = (g: Guard, e: Event): boolean =>
   e.timeStamp - g.at <= g.duration || e.timeStamp - g.lastIgnored <= SERIES_MS ||
   (onNewBar(g, e) && e.timeStamp - g.bar!.readyAt <= DOUBLE_PRESS_MS);
 const isAllowed = (g: Guard, e: Event): boolean => !!g.allow?.isConnected && g.allow.contains(e.target as Node | null);
-// A queued tap cannot have aimed at a bar that did not exist yet, even at its far end.
 const isNear = (g: Guard, e: MouseEvent): boolean =>
-  onNewBar(g, e)
-    ? e.timeStamp < g.bar!.openedAt || Math.hypot(e.clientX - g.spot.x, e.clientY - g.spot.y) <= SPOT_PX
-    : isOver(g, e);
+  onNewBar(g, e) ? nearSpot(e, g.spot) : isOver(g, e);
 const isOver = ({ area }: Guard, { clientX: x, clientY: y }: MouseEvent): boolean =>
   x >= area.left - NEAR_PX && x <= area.right + NEAR_PX && y >= area.top - NEAR_PX && y <= area.bottom + NEAR_PX;
 
@@ -76,14 +83,37 @@ function ignore(e: Event, at: number): void {
   if (guard) guard.lastIgnored = at;
 }
 
+// Check both downs and clicks: a queued down may have reached the page before the bar opened.
+// A tap on an unavailable action moves the series to that action's position.
+function guardBarPress(e: MouseEvent, spot: Guard["spot"]): boolean {
+  const continuing = !guard && e.timeStamp - barLastIgnored <= SERIES_MS && onBar(e) && nearSpot(e, barLastIgnoredSpot);
+  const unready = guard && onNewBar(guard, e) && e.timeStamp - guard.at < TOAST_TOUCH_GUARD_MS;
+  if (beforeBar(e) || continuing) {
+    barLastIgnored = e.timeStamp;
+    barLastIgnoredSpot = spot;
+  } else if (!unready) {
+    return false;
+  }
+  if (guard) {
+    guard.spot = spot;
+    guard.lastIgnored = e.timeStamp;
+  }
+  return true;
+}
+
+function watchTap(e: PointerEvent): void {
+  suspect = { id: e.pointerId, x: e.clientX, y: e.clientY, at: e.timeStamp };
+  dropClick = true;
+}
+
 function onPointerDown(e: PointerEvent): void {
   if (!e.isTrusted) return;
   suspect = null;
   dropClick = false;
   activeKey = null;
   lastDown = { x: e.clientX, y: e.clientY };
+  if (guardBarPress(e, lastDown)) return watchTap(e);
   if (!guard || isAllowed(guard, e)) return;
-  // During a stall, even a slow second tap can have happened before the bar existed.
   if (e.pointerType === "touch" && e.isPrimary && onNewBar(guard, e) &&
       e.timeStamp >= guard.bar!.openedAt && e.timeStamp - guard.at >= TOAST_TOUCH_GUARD_MS &&
       e.timeStamp - guard.lastIgnored > SERIES_MS &&
@@ -95,8 +125,7 @@ function onPointerDown(e: PointerEvent): void {
     guard = null;
     return;
   }
-  suspect = { id: e.pointerId, x: e.clientX, y: e.clientY, at: e.timeStamp };
-  dropClick = true;
+  watchTap(e);
 }
 
 function onPointerUp(e: PointerEvent): void {
@@ -118,7 +147,7 @@ function onClick(e: MouseEvent): void {
   // A screen reader's activation comes with neither a pointer nor a key.
   const spoken = e.detail === 0 && guard?.key === "" && !isAllowed(guard, e) && inTime(guard, e);
   if (spoken) ignore(e, e.timeStamp);
-  else if (e.detail > 0 && dropClick) {
+  else if (e.detail > 0 && (dropClick || guardBarPress(e, { x: e.clientX, y: e.clientY }))) {
     e.preventDefault();
     e.stopImmediatePropagation();
   } else if (e.detail > 0 && guard?.key === null && !isAllowed(guard, e) && isNear(guard, e) && inTime(guard, e)) {
@@ -166,8 +195,11 @@ export function endDoublePress(): void {
  * came up under the finger. After a press on the bar itself, the next one is about this new answer.
  */
 export function undoBarOpened(): number | undefined {
+  const now = performance.now();
+  barOpenedAt = now;
+  barLastIgnored = -Infinity;
   if (guard?.onBar) guard = null;
-  else if (guard) guard.bar = { openedAt: performance.now(), readyAt: Infinity };
+  else if (guard) guard.bar = { openedAt: now, readyAt: Infinity };
   return guard?.key === null ? guard.at : undefined;
 }
 

@@ -150,12 +150,16 @@ async function restored(page: Page) {
   assert.equal(await page.locator("#undoToast").getAttribute("data-pending-id"), null);
 }
 
+async function beginSwipe({ cdp }: Live) {
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 90, y: 400 }] });
+  for (let x = 120; x <= 300; x += 30)
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: 400 }] });
+}
+
 async function undo(rig: Live, swipe = false) {
   const { page, cdp, posts } = rig;
   if (swipe) {
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 90, y: 400 }] });
-    for (let x = 120; x <= 300; x += 30)
-      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: 400 }] });
+    await beginSwipe(rig);
     await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     await waitFor(page, bar);
     assert(await page.locator("#undoBtn").isEnabled());
@@ -247,26 +251,40 @@ async function stillPending({ page, posts }: Live) {
   assert.deepEqual(posts, []);
 }
 
-async function triple(rig: Live, at: Point, action: string, gap: number) {
+async function farConfirm(page: Page, at: Point) {
+  // On narrow decks the left edge of Confirm may still be within 48 px of Undo.
+  return page.locator(CONFIRM).evaluate((el, target) => {
+    const box = el.getBoundingClientRect();
+    const x = target.x < box.x + box.width / 2 ? box.right - 16 : box.left + 16;
+    return { x, y: box.y + box.height / 2 };
+  }, at);
+}
+
+async function triple(rig: Live, at: Point, action: string, times: [number, number], far = false) {
   const { page } = rig;
-  await tap(page, at);
-  for (let i = 0; i < 2; i++) {
-    const down = (await seenBy(page)).presses[i]!.at;
-    const elapsed = await page.evaluate(() => performance.now()) - down;
-    await Bun.sleep(Math.max(0, gap - elapsed));
+  const first = far ? await farConfirm(page, at) : at;
+  const distance = Math.hypot(first.x - at.x, first.y - at.y);
+  if (far) assert(distance > 48);
+  await tap(page, first);
+  const start = (await seenBy(page)).presses[0]!.at;
+  for (const time of times) {
+    const elapsed = await page.evaluate(() => performance.now()) - start;
+    await Bun.sleep(Math.max(0, time - elapsed));
     await tap(page, at);
   }
   await Bun.sleep(450);
   const seen = await seenBy(page);
   const actual = seen.presses.slice(1).map((p, i) => p.at - seen.presses[i]!.at);
   assert.deepEqual(seen.presses.map(p => p.on), ["", action, action]);
-  assert(actual.every(ms => Math.abs(ms - gap) < 25), JSON.stringify(seen));
+  assert(seen.presses.slice(1).every((p, i) => Math.abs(p.at - start - times[i]!) < 25), JSON.stringify(seen));
+  const second = seen.presses[1]!.at;
+  assert(second >= seen.decided[0]! && second - seen.ups[0]! < 350 && second < seen.barReady, JSON.stringify(seen));
   const third = seen.presses[2]!.at;
   const afterRelease = third - seen.ups[0]!;
   assert(afterRelease >= 350 && third >= seen.barReady, JSON.stringify(seen));
   assert.equal(seen.decided.length, 1);
   await stillPending(rig);
-  return { actual, afterRelease, targets: seen.presses.map(p => p.on) };
+  return { actual, distance, afterRelease, targets: seen.presses.map(p => p.on) };
 }
 
 // Give the guard a fresh page clock, independent of the time Chrome took to load the deck.
@@ -299,12 +317,7 @@ async function earlyAction({ page, posts }: Live, at: Point, action: string) {
 // here would put the second finger down only after the page was responsive again.
 async function queued(rig: Live, at: Point, action: string, before: boolean, gaps: number[], far = false) {
   const { page, cdp } = rig;
-  // On narrow decks the left edge of Confirm may still be within 48 px of Undo.
-  const first = far ? await page.locator(CONFIRM).evaluate((el, target) => {
-    const box = el.getBoundingClientRect();
-    const x = target.x < box.x + box.width / 2 ? box.right - 16 : box.left + 16;
-    return { x, y: box.y + box.height / 2 };
-  }, at) : at;
+  const first = far ? await farConfirm(page, at) : at;
   const distance = Math.hypot(first.x - at.x, first.y - at.y);
   if (far) assert(distance > 48, JSON.stringify({ first, at, distance }));
   const freeze = gaps[0]! >= 350 ? 700 : 550;
@@ -347,6 +360,77 @@ async function queued(rig: Live, at: Point, action: string, before: boolean, gap
   return { actual, distance, beforeOpen: opened - seen.presses.at(-1)!.at, targets: seen.presses.map(p => p.on), clicks: seen.clickTargets };
 }
 
+async function immediateSwipe(rig: Live, at: Point, action: string) {
+  const { page, cdp, posts } = rig;
+  await beginSwipe(rig);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await page.waitForFunction(() => !document.getElementById("undoToast")!.hidden);
+  const sent = action === "sendNowBtn" ? page.waitForResponse(r => r.url().endsWith("/api/decide"), { timeout: 3000 }) : null;
+  await tap(page, at);
+  const seen = await seenBy(page);
+  const afterOpen = seen.presses[1]!.at - seen.decided[0]!;
+  assert.equal(seen.presses[1]!.on, action);
+  assert(afterOpen >= 0 && afterOpen < 350, JSON.stringify(seen));
+  if (sent) {
+    assert.equal((await sent).status(), 200);
+    assert.deepEqual(posts, [51]);
+  } else {
+    await restored(page);
+    assert.deepEqual(posts, []);
+  }
+  return { afterOpen };
+}
+
+// Keep sending real touches while the release that would open the bar is stuck in capture.
+async function stalled(rig: Live, at: Point, action: string,
+  scenario: "swipe" | "elsewhere" | "confirm series" | "swipe series", gap: number) {
+  const { page, cdp } = rig;
+  const swipe = scenario === "swipe" || scenario === "swipe series";
+  const series = scenario === "confirm series" || scenario === "swipe series";
+  const first = swipe ? null : await farConfirm(page, at);
+  const distance = first && Math.hypot(first.x - at.x, first.y - at.y);
+  if (distance !== null) assert(distance > 48);
+  await page.evaluate(type => window.addEventListener(type, () => {
+    const end = performance.now() + 750;
+    while (performance.now() < end) { /* stall only the page */ }
+  }, { capture: true, once: true }), swipe ? "pointerup" : "click");
+  const touches = [];
+  if (first) {
+    touches.push(cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [first] }));
+    await Bun.sleep(12);
+  } else await beginSwipe(rig);
+  touches.push(cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }));
+  const start = performance.now();
+  const taps = [{ time: gap, point: at }];
+  if (scenario === "elsewhere") taps.unshift({ time: 200, point: { x: 195, y: 120 } });
+  if (series) taps.push({ time: gap + 300, point: at });
+  for (const { time, point } of taps) {
+    await Bun.sleep(Math.max(0, start + time - performance.now()));
+    touches.push(cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] }));
+    await Bun.sleep(12);
+    touches.push(cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }));
+  }
+  await Promise.all(touches);
+  await Bun.sleep(450);
+  const seen = await seenBy(page);
+  const info = JSON.stringify(seen);
+  assert.equal(seen.decided.length, 1, info);
+  const opened = seen.decided[0]!;
+  const later = seen.presses.slice(1);
+  const targets = later.map(p => p.on);
+  const actual = later.map(p => p.at - seen.ups[0]!);
+  assert.deepEqual(targets, scenario === "elsewhere" ? ["", action] : series ? [action, action] : [action], info);
+  assert(actual.every((ms, i) => Math.abs(ms - taps[i]!.time) < 25), info);
+  const relativeToOpen = later.map(p => p.at - opened);
+  assert(relativeToOpen[0]! < 0, info);
+  if (series) {
+    assert(relativeToOpen[1]! >= 0 && relativeToOpen[1]! <= 300, info);
+    assert(Math.abs(later[1]!.at - later[0]!.at - 300) < 25, info);
+  } else assert(relativeToOpen.at(-1)! < 0, info);
+  await stillPending(rig);
+  return { actual, relativeToOpen, distance, targets };
+}
+
 async function verify(browser: Browser, locale: string) {
   let targets!: Awaited<ReturnType<typeof undo>>["points"];
   await live(browser, locale, "cold Undo", async rig => {
@@ -355,19 +439,27 @@ async function verify(browser: Browser, locale: string) {
     return cold;
   });
   for (const action of ["undoBtn", "sendNowBtn"] as const) {
-    await live(browser, locale, action + " early action", rig => earlyAction(rig, targets[action], action));
+    const at = targets[action];
+    await live(browser, locale, action + " immediate swipe", rig => immediateSwipe(rig, at, action));
+    for (const gap of [250, 450])
+      await live(browser, locale, `${action} stalled swipe ${gap}`, rig => stalled(rig, at, action, "swipe", gap));
+    await live(browser, locale, action + " stalled elsewhere", rig => stalled(rig, at, action, "elsewhere", 400));
+    for (const scenario of ["confirm series", "swipe series"] as const)
+      await live(browser, locale, action + " stalled " + scenario, rig => stalled(rig, at, action, scenario, 570));
+    await live(browser, locale, action + " far triple", rig => triple(rig, at, action, [200, 380], true));
+    await live(browser, locale, action + " early action", rig => earlyAction(rig, at, action));
     for (const gap of [200, 250])
-      await live(browser, locale, `${action} triple ${gap}`, rig => triple(rig, targets[action], action, gap));
+      await live(browser, locale, `${action} triple ${gap}`, rig => triple(rig, at, action, [gap, 2 * gap]));
     for (const before of [true, false]) {
       const phase = before ? "before" : "during";
       for (const gap of [200, 360, 480, 600])
-        await live(browser, locale, `${action} far ${phase} ${gap}`, rig => queued(rig, targets[action], action, before, [gap], true));
+        await live(browser, locale, `${action} far ${phase} ${gap}`, rig => queued(rig, at, action, before, [gap], true));
       for (const taps of [[120], [250], [130, 160]]) {
         await live(browser, locale, `${action} freeze ${phase} ${taps}`,
-          rig => queued(rig, targets[action], action, before, taps));
+          rig => queued(rig, at, action, before, taps));
       }
       for (const gap of [360, 420, 480, 540, 600])
-        await live(browser, locale, `${action} pre-toast ${phase} ${gap}`, rig => queued(rig, targets[action], action, before, [gap]));
+        await live(browser, locale, `${action} pre-toast ${phase} ${gap}`, rig => queued(rig, at, action, before, [gap]));
     }
   }
   await live(browser, locale, "warm Undo", rig => undo(rig));
