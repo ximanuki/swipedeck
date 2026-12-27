@@ -22351,8 +22351,11 @@ html[data-lite="true"] #app #arena .risk-hard .risk-band .line-icon {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
 }
 
-/* The title breaks after the dash or not at all. */
-#clarifySheet .cl-title > span { display: inline-block; max-width: 100%; }
+/* Leave room for the avatar and Close, including the wider English monospace faces. */
+#clarifySheet #clarifyTitle:lang(en) { font-size: clamp(14px, 4.3vw, 18px); }
+html:is([data-design="eight"], [data-design="terminal"]) #clarifySheet #clarifyTitle:lang(en) {
+  font-size: clamp(13px, 3.8vw, 18px);
+}
 
 /* Where it goes, and how many reasons are picked. */
 #clarifySheet .cl-target-row { display: flex; align-items: center; gap: 8px; }

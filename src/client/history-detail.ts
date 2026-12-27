@@ -38,8 +38,9 @@ const KIND_KEY: Record<HistoryKind, string> = {
   cancelled: "history.kind.cancelled",
 };
 
-/** Localizes server-stored Japanese comment/attachment summary tokens for the active UI locale. */
-export function localizeHistorySummary(raw: string): string {
+/** Only translate the generated prefix on Clarify records. Notes and user answers may contain the same words. */
+export function localizeHistorySummary(raw: string, kind?: HistoryKind): string {
+  if (kind === "clarify") return raw.replace(/^分からん: /, t("history.kind.clarify") + ": ");
   if (!raw || getLocale() === "ja") return raw;
   return raw
     .replace(/添付ファイル\s*(\d+)\s*件を送信しました/g, (_, n: string) =>
@@ -190,7 +191,7 @@ export function renderHistoryDetailBody(container: HTMLElement, state: HistoryDe
 
   const answerText = document.createElement("p");
   answerText.className = "hd-answer-text";
-  answerText.textContent = record.summary ? localizeHistorySummary(record.summary) : t(KIND_KEY[record.kind]);
+  answerText.textContent = record.summary ? localizeHistorySummary(record.summary, record.kind) : t(KIND_KEY[record.kind]);
   answerSec.appendChild(answerText);
   if (record.actionOutcome) {
     const row = document.createElement("p");

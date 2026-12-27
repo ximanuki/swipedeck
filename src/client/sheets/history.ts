@@ -107,7 +107,7 @@ export function historyRow(
     pill.textContent = historyHandling(r);
     sum.append(" ", pill);
   }
-  sum.append(document.createTextNode(` ${localizeHistorySummary(r.summary)}`));
+  sum.append(document.createTextNode(` ${localizeHistorySummary(r.summary, r.kind)}`));
 
   main.append(head, title, sum);
   if (r.codexReceipt) main.append(receiptView(r.codexReceipt));

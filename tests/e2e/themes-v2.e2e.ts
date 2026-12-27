@@ -204,7 +204,7 @@ async function checkDomInvariants(page: Page, label: string, expectedScheme: Col
   // Unified Smoked Slate shell in EVERY scheme: stacked rear cards, in-card switcher + confirm, 4-button capsule.
   assert(m.backs.every(Boolean), `${label}: stacked rear cards .card-back-1/.card-back-2 must be visible (${JSON.stringify(m.backs)})`);
   assert(m.dockVisCount === 4 && m.dockRows === 1 && m.dockH <= 64, `${label}: capsule dock must be single-row 4 buttons (${JSON.stringify(m)})`);
-  assert(JSON.stringify(m.dockLabels) === JSON.stringify(["チャット", "辞書", "分からん", "コメント"]), `${label}: dock labels ${JSON.stringify(m.dockLabels)}`);
+  assert(JSON.stringify(m.dockLabels) === JSON.stringify(["チャット", "辞書", "わからん", "コメント"]), `${label}: dock labels ${JSON.stringify(m.dockLabels)}`);
   assert(m.cardConfirmVis && !m.dockConfirmExists, `${label}: ONLY the in-card confirm bar exists (zero #dockConfirm)`);
   assert(m.cardSwitcherVis && !m.dockSwitcherExists, `${label}: ONLY the in-card switcher exists (zero #dockSwitcher)`);
 }

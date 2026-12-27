@@ -461,7 +461,7 @@ async function main(): Promise<void> {
         distinctIcons: chatD !== commentD && chatD.length > 0 && commentD.length > 0,
       };
     });
-    assert.deepEqual(baseMetrics.labels, ["チャット", "辞書", "分からん", "コメント"]);
+    assert.deepEqual(baseMetrics.labels, ["チャット", "辞書", "わからん", "コメント"]);
     assert.ok(baseMetrics.dockHeight >= 44 && baseMetrics.dockHeight <= 46, `mobile dock height expected 44-45px, got ${baseMetrics.dockHeight}`);
     assert.equal(baseMetrics.chatDisabled, false);
     assert.equal(baseMetrics.chatUnread, "false");
