@@ -5,7 +5,14 @@ import { JA, resetLocaleForTests, setLocale } from "../../src/client/i18n";
 
 test("the first Clarify heading is fixed, all translations are short and distinct", () => {
   expect(CLARIFY_HEADINGS[0]).toEqual({ ja: "どこがわからんかな？", en: "What's unclear here?" });
-  expect(CLARIFY_HEADINGS.length).toBeGreaterThanOrEqual(5);
+  expect(CLARIFY_HEADINGS.map(h => h.ja)).toEqual([
+    "どこがわからんかな？",
+    "どのへんがモヤる？",
+    "どこがきになる？",
+    "なにがひっかかる？",
+    "どのへんがまよう？",
+    "どこがピンとこない？",
+  ]);
   for (const lang of ["ja", "en"] as const) {
     const pool = CLARIFY_HEADINGS.map(h => h[lang]);
     expect(new Set(pool).size).toBe(pool.length);

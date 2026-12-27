@@ -2,10 +2,10 @@
 export const CLARIFY_HEADINGS = [
   { ja: "どこがわからんかな？", en: "What's unclear here?" },
   { ja: "どのへんがモヤる？", en: "Which part feels fuzzy?" },
-  { ja: "どこを噛み砕こうか？", en: "Where should we zoom in?" },
-  { ja: "なにが引っかかった？", en: "What's tripping this up?" },
-  { ja: "どのあたりが迷う？", en: "Want a closer look?" },
-  { ja: "どこから見直そうか？", en: "Where should we start?" },
+  { ja: "どこがきになる？", en: "Where should we zoom in?" },
+  { ja: "なにがひっかかる？", en: "What's tripping this up?" },
+  { ja: "どのへんがまよう？", en: "Want a closer look?" },
+  { ja: "どこがピンとこない？", en: "Where should we start?" },
 ] as const;
 
 export type ClarifyHeading = (typeof CLARIFY_HEADINGS)[number];
