@@ -144,6 +144,14 @@ html body .app .top .top-left .wordmark[data-logo], #logoPreview[data-logo] {
   padding-left: var(--logo-duck-gap, 0);
   color: inherit;
 }
+.te-symbol-mark, .te-symbol-mark .hdr-duck-dark { display: none; }
+.te-symbol-mark img { image-rendering: pixelated; }
+body[data-user-logo="symbol"] #logoPreview { display: none; }
+body[data-user-logo="symbol"] .te-symbol-mark { display: inline-flex; }
+html:is([data-surface="dark"], [data-mode="dark"]:not([data-surface])) .te-symbol-mark {
+  .hdr-duck-light { display: none; }
+  .hdr-duck-dark { display: block; }
+}
 #logoPreview[data-logo] { font-size: 15px !important; }
 #logoPreview[data-logo="standard"] {
   --logo-font: 490 15px/1 "SD Inter",sans-serif;
@@ -156,13 +164,15 @@ html body .app .top .top-left .wordmark[data-logo], #logoPreview[data-logo] {
    Adjust only where the base orange misses AA on the painted surface. */
 html:is([data-surface="light"], [data-mode="light"]:not([data-surface])) {
   --logo-accent: #B8420E;
-  &:is([data-design="dawn"], [data-design="stack"]) .wordmark { --logo-accent: #A03809; }
+  &:not([data-design]):is([data-scheme="smoke"], [data-scheme="sage"], [data-scheme="cobalt"], [data-scheme="sand"], [data-scheme="plum"]) .wordmark,
+  &:is([data-design="dawn"], [data-design="stack"]) .wordmark,
+  &[data-design="onair"] #logoPreview { --logo-accent: #A03809; }
 }
 html:is([data-surface="dark"], [data-mode="dark"]:not([data-surface])) {
   --logo-accent: #FF9248;
   &[data-design="marine"] .wordmark { --logo-accent: #FFC088; }
   &[data-design="sky"] .wordmark { --logo-accent: #FFECD6; }
-  &:is([data-design="mist"], [data-design="marine"], [data-design="sky"]) #logoPreview { --logo-accent: #FFBA80; }
+  &:is([data-design="mist"], [data-design="marine"], [data-design="sky"], [data-design="eight"]) #logoPreview { --logo-accent: #FFBA80; }
 }
 body:not([data-own-bg], [data-own-photo], [data-own-selection], [data-variant]) {
   html:not([data-scheme="custom"]) & :is(.wordmark, #logoPreview)[data-logo="standard"] .wm-duck { color: var(--logo-accent, inherit); }

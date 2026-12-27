@@ -9,6 +9,8 @@ import { startServer } from "../../src/server/index";
 import { buildAllowedHosts } from "../../src/server/security";
 import { decodePngRgba } from "../../scripts/build";
 import { contrastRatio } from "../../src/shared/color-engine";
+import { PRESET_SCHEME_IDS } from "../../src/shared/themes";
+import { ASSET_VERSION } from "../../src/client/build-meta";
 
 const ROOT = resolve(import.meta.dir, "../..");
 const SHOTS_DIR = process.env.SWIPEDECK_SHOTS_DIR || "";
@@ -152,10 +154,11 @@ async function checkHeaderWordmark(
 
 // The header is transparent over gradients and sometimes a photograph. Measure
 // the least favorable pixel under Duck at each width, with only the glyphs hidden.
-async function checkHeaderContrast(page: Page, label: string, ink: string, minimum: number) {
-  const clip = await page.locator("#headerWordmark .wm-duck").boundingBox();
+async function checkContrast(page: Page, label: string, target: "header" | "preview", ink: string, minimum: number) {
+  const selector = target === "header" ? "#headerWordmark" : "#logoPreview";
+  const clip = await page.locator(selector + " .wm-duck").boundingBox();
   assert(clip, label);
-  const { rgba } = decodePngRgba(await page.screenshot({ clip, style: "#headerWordmark { visibility: hidden !important }" }));
+  const { rgba } = decodePngRgba(await page.screenshot({ clip, style: `${selector} { visibility: hidden !important }` }));
   let worst = Infinity;
   let background = "";
   for (let i = 0; i < rgba.length; i += 4) {
@@ -166,7 +169,7 @@ async function checkHeaderContrast(page: Page, label: string, ink: string, minim
       background = hex;
     }
   }
-  const result = `${label} header ${ink} on ${background} = ${worst.toFixed(3)}:1`;
+  const result = `${label} ${target} ${ink} on ${background} = ${worst.toFixed(3)}:1`;
   assert(worst >= minimum, result);
   console.log(result);
 }
@@ -194,7 +197,7 @@ async function checkPreview(page: Page, label: string, accent: string, minimum: 
       ink: swipe.color,
       primary: getComputedStyle(choice).color,
       accent: duck.color,
-      bg: getComputedStyle(choice).backgroundColor,
+      logo: (el as HTMLElement).dataset.logo,
       fits: rect.width > 0 && rect.left >= box.left && rect.right <= box.right && rect.top >= box.top && rect.bottom <= box.bottom,
     };
   });
@@ -205,16 +208,44 @@ async function checkPreview(page: Page, label: string, accent: string, minimum: 
   assert.equal(preview.ink, preview.primary, label);
   assert.equal(preview.fits, true, label);
   assert.equal(rgbToHex(preview.accent), accent, label);
-  const bg = rgbToHex(preview.bg);
-  const ratio = contrastRatio(accent, bg);
-  const result = `${label} preview ${accent} on ${bg} = ${ratio.toFixed(3)}:1`;
-  assert(ratio >= minimum, result);
-  console.log(result);
+  assert.equal(preview.logo, "standard", label);
+  assert(await page.locator(".te-choice .te-symbol-mark").isHidden(), label);
+  await checkContrast(page, label, "preview", rgbToHex(preview.accent), minimum);
+}
+
+async function checkSymbol(page: Page, label: string, mode: string) {
+  const select = page.locator('[data-appearance="logo"]');
+  const mark = page.locator("#themeEditor .te-choice .te-symbol-mark");
+  const image = mark.locator("img:visible");
+  const src = `/icons/01-yellow-duckie-header-18-${mode}.png?v=${ASSET_VERSION}`;
+  const autoVisible = await page.locator("#sampleTag").isVisible();
+  for (const value of ["standard", ""]) {
+    await select.selectOption("symbol");
+    await checkHeaderWordmark(page, { label, logo: "standard", expectVisible: false });
+    assert(await page.locator("#logoPreview").isHidden(), label);
+    assert.equal(await image.count(), 1, label);
+    assert.equal(await image.getAttribute("src"), src, label);
+    assert.equal(await page.locator("#showDesign .hdr-mark img:visible").getAttribute("src"), src, label);
+    const geometry = await image.evaluate(async (el: HTMLImageElement) => {
+      await el.decode();
+      const rect = el.getBoundingClientRect();
+      return [el.naturalWidth, el.naturalHeight, rect.width, rect.height, getComputedStyle(el).imageRendering];
+    });
+    assert.deepEqual(geometry, [18, 18, 18, 18, "pixelated"], label);
+
+    await select.selectOption(value);
+    assert(await mark.isHidden(), label);
+    assert(await page.locator("#logoPreview").isVisible(), label);
+    assert.equal(await page.locator("#logoPreview").innerText(), "SwipeDuck", label);
+    assert.equal(await page.locator("#headerWordmark").isVisible(), value === "standard" || autoVisible, label);
+  }
+  console.log(`${label} symbol ${mode} 18×18, text hidden, Standard and Auto restored`);
 }
 
 const errors: string[] = [];
 const normal = [
-  ["standard", "light"], ["standard", "dark"], ["carbon", "dark"], ["daily", "light"],
+  ...PRESET_SCHEME_IDS.flatMap(scheme => [["standard", "light", scheme], ["standard", "dark", scheme]] as const),
+  ["carbon", "dark"], ["daily", "light"],
   ["mist", "dark"], ["mist", "light"], ["dawn", "light"], ["marine", "dark"],
   ["night", "dark"], ["sky", "dark"], ["bloom", "light"], ["stack", "light"],
   ["porcelain", "light"], ["halo", "dark"],
@@ -267,17 +298,19 @@ try {
       await page.unroute("**/dist/app.js*");
     }
 
-    for (const [design, mode] of normal) {
-      const label = `${width}-${design}-${mode}`;
-      await load(`${design === "standard" ? "scheme=ink" : "theme=" + design}&mode=${mode}`);
+    for (const [design, mode, scheme] of normal) {
+      const label = [width, design, scheme, mode].filter(Boolean).join("-");
+      await load(`${scheme ? "scheme=" + scheme : "theme=" + design}&mode=${mode}`);
+      if (scheme) assert.equal(await page.getAttribute("html", "data-scheme"), scheme, label);
       // Mist is a dark-only edition. Its light URL falls back to Standard.
       const active = design === "mist" && mode === "light" ? "standard" : design;
       assert.deepEqual(await page.evaluate(() => [document.documentElement.dataset.design ?? "standard", document.documentElement.dataset.mode]), [active, mode], label);
       const baseAccent = mode === "light" ? "#B8420E" : "#FF9248";
       const minimum = active === "carbon" ? 7 : 4.5;
       const color = await checkVisibility(label, "standard", "SD Inter", "480", "760");
-      assert.equal(color, headerAccents[active] ?? baseAccent, label);
-      await checkHeaderContrast(page, label, color, minimum);
+      const tintedLight = scheme && scheme !== "ink" && mode === "light";
+      assert.equal(color, tintedLight ? "#A03809" : headerAccents[active] ?? baseAccent, label);
+      await checkContrast(page, label, "header", color, scheme && mode === "dark" ? 6.9 : minimum);
       if (SHOTS_DIR) await page.screenshot({ path: join(SHOTS_DIR, `header-${label}.png`) });
       if (width === 412) assert.equal(await page.getAttribute("#showDesign", "aria-label"), "SwipeDuck · Change theme");
       await openEditor(page);
@@ -285,6 +318,11 @@ try {
       await checkPreview(page, label, ["marine", "mist", "sky"].includes(active) ? "#FFBA80" : baseAccent, minimum);
       if (SHOTS_DIR) await page.screenshot({ path: join(SHOTS_DIR, `studio-${label}.png`) });
 
+      if (scheme) {
+        const auto = await page.locator('[data-appearance="logo"] option[value=""]').textContent();
+        assert.equal(auto, width === 412 ? "Automatic (symbol in inbox)" : "自動（受信箱はシンボルのみ）", label);
+        await checkSymbol(page, label, mode);
+      }
       if (active === "mist") {
         // An explicit light surface wins over the edition's dark mode.
         await page.evaluate(() => { document.documentElement.dataset.surface = "light"; });
@@ -297,8 +335,9 @@ try {
         const select = page.locator('[data-appearance="logo"]');
         await select.selectOption("carbon");
         await checkHeaderWordmark(page, { label, logo: "carbon", expectVisible: true, expectedFontIncludes: "SD carbon", expectMonochrome: true });
-        await select.selectOption("symbol");
-        await checkHeaderWordmark(page, { label, logo: "standard", expectVisible: false });
+        assert(await page.locator("#logoPreview").isVisible(), label);
+        assert(await page.locator(".te-symbol-mark").isHidden(), label);
+        await checkSymbol(page, label, mode);
         await select.selectOption("standard");
         await checkHeaderWordmark(page, { label, logo: "standard", expectVisible: true, expectedFontIncludes: "SD Inter" });
         assert.equal(await page.getAttribute("#themeEditorTitle", "data-logo"), "carbon");
@@ -323,6 +362,11 @@ try {
       await load("theme=" + logo);
       await checkVisibility(`${width}-${logo}`, logo, font, swipe, duck);
       if (SHOTS_DIR) await page.screenshot({ path: join(SHOTS_DIR, `header-${width}-${logo}.png`) });
+      if (logo === "eight" || logo === "onair") {
+        await openEditor(page);
+        await page.selectOption('[data-appearance="logo"]', "standard");
+        await checkPreview(page, `${width}-${logo}-explicit-standard`, logo === "eight" ? "#FFBA80" : "#A03809", 4.5);
+      }
     }
     await ctx.close();
   }

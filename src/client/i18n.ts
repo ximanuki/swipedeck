@@ -150,7 +150,7 @@ export const JA = {
   "studio.heading": "見出し",
   "studio.copy": "本文",
   "studio.logo": "ロゴ表示",
-  "studio.logoAuto": "自動（通常はシンボルのみ）",
+  "studio.logoAuto": "自動（受信箱はシンボルのみ）",
   "studio.withLogo": "シンボル＋{name}",
   "brand.change": "SwipeDuck · テーマを変更",
   "studio.layoutMotion": "表示と動き",
