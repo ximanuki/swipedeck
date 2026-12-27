@@ -8,7 +8,7 @@
 //   S6  sent: the bot gets only the picked steps, in the language of the screen; the words reach the lexicon
 //   S7  On Air keeps its own words; 8-Bit / Terminal have square corners; largest text is never cut
 //   S8  dictation: a 52px microphone, a status line only while it matters, nothing at all without support
-//   S10, S11 only a talk: the button and the message afterwards say so, in every theme and language
+//   S10, S11 discuss alone: the button, receipt and card request, in every theme and language
 //   S12 the bar that waits to send shows the whole reason, on every width, without growing
 //   S9  taken back before it is sent; names for a screen reader; no motion when the owner asked for none
 // Real Chrome + real server + fake Orca CLI. Synthetic fixtures only.
@@ -162,10 +162,14 @@ const layout = (page: Page) =>
   });
 
 /** One card each: picks "discuss", then checks the button and what is said once it is sent. */
-async function talk({ open }: Rig, cases: Array<{ locale: string; design?: string; send: string; two: string; sent: RegExp }>): Promise<void> {
+async function talk({ open, sends }: Rig, cases: Array<{ locale: string; design?: string; send: string; two: string; sent: RegExp }>): Promise<void> {
   for (const { locale, design, send, two, sent } of cases) {
     const page = await open(412, 915, { design, context: { locale } });
     await page.click(reason("discuss"));
+    expect((await preview(page)).includes(locale === "ja-JP" ? "カード" : "card"), await preview(page));
+    if (process.env.SWIPEDECK_SHOTS_DIR) {
+      await page.screenshot({ path: join(process.env.SWIPEDECK_SHOTS_DIR, `discuss-${locale}-${design ?? "default"}.png`) });
+    }
     expect((await page.innerText(SEND)) === send && (await page.getAttribute(SEND, "aria-label")) === send, `talk ${await page.innerText(SEND)}`);
     await page.click(reason("dense"));
     expect((await page.innerText(SEND)) === two, `with another reason ${await page.innerText(SEND)}`);
@@ -173,6 +177,9 @@ async function talk({ open }: Rig, cases: Array<{ locale: string; design?: strin
     await page.click(SEND);
     await page.click("#sendNowBtn");
     await page.waitForFunction((text) => new RegExp(text).test(document.body.innerText), sent.source, { timeout: 8000 });
+    const body = sends.at(-1)!.body;
+    expect(body.includes('"reasons":["discuss"]') && /--status in-progress.*--status needs-you.*--ask .*--option .*--option /s.test(body), body);
+    expect(body.includes(locale === "ja-JP" ? "返事を待たずに" : "without waiting for a reply"), body);
     await page.context().close();
   }
 }
@@ -404,7 +411,7 @@ const steps: Record<string, (rig: Rig) => Promise<void>> = {
     if (process.env.SWIPEDECK_SHOW === "1") console.log(`${args.filter((a) => !a.startsWith("/")).join("\n")}\n${body}`);
     expect(args[args.indexOf("--subject") + 1]!.endsWith("言葉が難しい ほか2件"), `subject ${args}`);
     expect(body.includes("分からない理由: 言葉が難しい、画面・図で見たい（短い動画）、どう思う？ 相談したい"), body);
-    expect((body.match(/^\d+\. /gm) ?? []).join("") === "1. 2. 3. " && body.includes("短い動画: 動き") && !body.includes("一次情報") && body.includes("お願い: まずチャットで考えを返し、次のとおり直して"), `only the picked steps\n${body}`);
+    expect((body.match(/^\d+\. /gm) ?? []).join("") === "1. 2. 3. " && body.includes("短い動画: 動き") && !body.includes("一次情報") && body.includes("返事を待たずに必ず選択肢付きのカード") && body.includes("--status needs-you"), `only the picked steps\n${body}`);
     expect(body.includes('"reasons":["term","visual","discuss"],"visualStyle":"video"'), body);
     for (let i = 0; i < 30 && !lexicon().includes("npm"); i++) await page.waitForTimeout(100);
     expect(/npm.*言い直し待ち/.test(lexicon()), `lexicon ${lexicon()}`);

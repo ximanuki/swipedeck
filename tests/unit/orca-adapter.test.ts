@@ -976,6 +976,25 @@ describe("Round 19: bounded parallel fetchQueue", () => {
     expect(again.errors).toEqual(errors);
   });
 
+  test("discuss hides only the previous ask, then shows a new ask on the same item immediately", async () => {
+    const item = structuredClone(ITEM);
+    let body = "";
+    const adapter = new OrcaAdapter(fakeRunner([], (args) => {
+      if (args[2] === "show") return Promise.resolve(ok({ item, events: [] }));
+      if (args[0] === "orchestration") body = readFileSync(args[args.indexOf("--body-file") + 1]!, "utf8");
+    }), register);
+    const card = (await adapter.fetchQueue()).cards[0]!;
+    const result = await adapter.dispatchClarify({
+      cardId: card.id, botName: card.botName, itemNumber: card.itemNumber,
+      mode: "live", confirmLive: true, reason: "context", reasons: ["discuss"],
+    }, "live");
+    expect(result.sent).toBe(true);
+    expect(body).toContain("orca bot item set 89 --status needs-you");
+    expect((await adapter.fetchQueue()).cards).toHaveLength(0);
+    item.question!.eventId = "e1334";
+    expect((await adapter.fetchQueue()).cards.map(c => [c.id, c.eventId])).toEqual([[card.id, "e1334"]]);
+  });
+
   test("sent suppression still releases only for bots whose list succeeded", async () => {
     let failRelease = false;
     const calls: string[][] = [];

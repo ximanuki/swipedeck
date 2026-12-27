@@ -23,7 +23,7 @@ On your phone, follow the arrows on a card and swipe up, down, left, or right. *
 
 ### Decide or ask for more detail
 
-Swipe toward an answer to queue it. If you need more information, open **Clarify** and pick any combination of nine reasons. For example, ask for a shorter comparison and a fact check in one request. Review the instructions, add an optional note, and send them together. **Show me** lets you choose a visual format. **What do you think?** asks the agent to reply in Chat first.
+Swipe toward an answer to queue it. If you need more information, open **Clarify** and pick any combination of nine reasons. For example, ask for a shorter comparison and a fact check in one request. Review the instructions, add an optional note, and send them together. **Show me** lets you choose a visual format. **What do you think?** asks the agent to share its view in Chat and send a new card with its recommendation, trade-offs and choices.
 
 ![A design review card next to the nine Clarify tiles with two reasons selected](public/brand/feature-card-workflow-en.png)
 

@@ -82,28 +82,30 @@ export function clarifySteps(r: ClarifyDetail): string[] {
 }
 
 type ReasonsOnly = { reason: string; reasons?: readonly string[] };
-const wantsChat = (r: ReasonsOnly) => (r.reasons?.length ? r.reasons : [r.reason]).map((id) => !!clarifyRow(id as ClarifyReasonId)?.chatFirst);
+const picked = (r: ReasonsOnly) => r.reasons?.length ? r.reasons : [r.reason];
 
 /** True when the agent should reply in chat before it sends the card again. */
-export const chatFirst = (r: ReasonsOnly): boolean => wantsChat(r).includes(true);
+export const chatFirst = (r: ReasonsOnly): boolean => picked(r).some((id) => clarifyRow(id as ClarifyReasonId)?.chatFirst);
 
-/** True when a reply in chat is all that was asked for. */
-export const chatOnly = (r: ReasonsOnly): boolean => !wantsChat(r).includes(false);
+/** Only the UI label differs for a standalone discussion. It still requires a new card. */
+export const discussOnly = (r: ReasonsOnly): boolean => picked(r).every((id) => id === "discuss");
 
 /** The sentence above the steps; "" when the one step already says everything. */
 export function clarifyLead(r: ClarifyDetail): string {
   const en = r.lang === "en";
   if (clarifyReasons(r).every((id) => clarifyRow(id).oldOnly)) return "";
-  if (chatOnly(r)) return en ? "First, reply in chat with what you think." : "まずチャットで考えを返してください。";
-  if (chatFirst(r)) return en ? "First, reply in chat with what you think; then fix it as follows and ask again." : "まずチャットで考えを返し、次のとおり直して、問いを出し直してください。";
-  return en ? "Please fix it as follows and ask again." : "次のとおり直して、問いを出し直してください。";
+  if (chatFirst(r)) return en
+    ? "Address every step below. Share your view in chat, then send a new swipeable card with choices without waiting for a reply."
+    : "以下をすべて反映し、チャットで考えを伝えたら、返事を待たずに必ず選択肢付きのカードを出し直してください。";
+  return en ? "Address every step below and send a new swipeable card with choices." : "次のとおり直して、選択肢付きのカードで問いを出し直してください。";
 }
 
-/** `request` for agents that read fields instead of the message: the steps, led by "reply in chat first" when that applies. */
+/** `request` for agents that read fields instead of the message: include the card request as well as the steps. */
 export function clarifyRequestText(r: ClarifyDetail): string {
   const steps = clarifySteps(r);
   const lines = steps.length > 1 ? steps.map((step, i) => `${i + 1}. ${step}`) : steps;
-  return (chatFirst(r) ? [clarifyLead(r), ...lines] : lines).join("\n");
+  const lead = clarifyLead(r);
+  return (lead ? [lead, ...lines] : lines).join("\n");
 }
 
 /** Max length of one lexicon word / its note. */

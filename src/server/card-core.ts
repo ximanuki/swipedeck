@@ -584,7 +584,10 @@ export function formatClarifyMessage(
   if (r.unknownTerms.length) lines.push(en ? `Words not understood: ${r.unknownTerms.join(", ")}` : `分からなかった言葉: ${r.unknownTerms.join("、")}`);
   const lead = clarifyLead(r);
   const steps = clarifySteps(r);
-  lines.push(`${en ? "" : "お願い: "}${lead || steps[0]!}`);
+  const clearFirst = opts.audience === "agent" ? "" : en
+    ? "First clear the old Needs you by moving this item to in-progress. "
+    : "まず古い Needs you を解除し、in-progress にしてください。";
+  lines.push(`${en ? "" : "お願い: "}${clearFirst}${lead || steps[0]!}`);
   if (lead) lines.push(...steps.map((step, i) => `${i + 1}. ${step}`));
   if (r.unknownTerms.length) {
     const sample = r.unknownTerms[0]!;
@@ -601,7 +604,17 @@ export function formatClarifyMessage(
   }
   if (r.note) lines.push("", en ? `Note: ${r.note}` : `ひとこと: ${r.note}`);
   lines.push("", en ? "(from SwipeDuck · 分からん)" : "（SwipeDuck から · 分からん）");
-  if (opts.audience !== "agent") lines.push("", clearDirective(card.itemNumber, `分からん（${short}）`, "clarify", chatFirst(r)));
+  if (opts.audience !== "agent") {
+    const n = card.itemNumber;
+    lines.push("", clearDirective(n, `分からん（${short}）`, "clarify", chatFirst(r)));
+    const fields = en
+      ? "--comment '<context>' --ask '<question?>' --option '<choice A>' --option '<choice B>'"
+      : "--comment '<背景>' --ask '<問い？>' --option '<選択肢A>' --option '<選択肢B>'";
+    const reissue = `\`orca bot item show ${n}\`→\`orca bot item set ${n} --status needs-you --expected-version <NEW_V> ${fields}\``;
+    lines.push(en
+      ? `Then use the latest version to reissue a swipeable Needs you card on the same item: ${reissue}`
+      : `続いて最新のバージョンで、同じ項目にスワイプできる Needs you カードを必ず出し直す: ${reissue}`);
+  }
   const hint = wikiHint(r);
   if (hint) lines.push(hint);
   lines.push("");

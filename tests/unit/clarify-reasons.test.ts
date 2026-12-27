@@ -10,7 +10,7 @@ import { buildSandboxDeck } from "../../src/server/sandbox-deck";
 import { EN, JA } from "../../src/client/i18n";
 import { icons } from "../../src/client/icons";
 import { CLARIFY_GROUPS, CLARIFY_KNOWN_IDS, CLARIFY_REASON_IDS, CLARIFY_ROWS, clarifyRow, type ClarifyReasonId, type ClarifyRow } from "../../src/shared/clarify-reasons";
-import { chatFirst, chatOnly, CLARIFY_VISUAL_TEXT, clarifyLead, clarifyRequestText, legacyReason, reasonTitles, shortTitle } from "../../src/shared/clarify";
+import { clarifySteps, CLARIFY_VISUAL_TEXT, clarifyRequestText, legacyReason, reasonTitles, shortTitle } from "../../src/shared/clarify";
 import { CLARIFY_REASONS, CLARIFY_VISUAL_STYLES, type ClarifyLang, type ClarifyPayload } from "../../src/shared/types";
 
 type Json = Record<string, any>;
@@ -120,7 +120,7 @@ describe("what the server accepts", () => {
   });
 
   test("おまかせ asks again with images first, and once more when the slow things are ready; `verify` ends with a pick", () => {
-    const steps = (lang: ClarifyLang) => clarifyRequestText({ reason: "visual", reasons: ["visual", "verify"], visualStyle: "auto", lang }).split("\n");
+    const steps = (lang: ClarifyLang) => clarifySteps({ reason: "visual", reasons: ["visual", "verify"], visualStyle: "auto", lang });
     const [ja, en] = [steps("ja"), steps("en")];
     expect(ja[0]).toMatch(/おまかせ: まず原寸の画像.*すぐ問いを出し直す。.*続けて作り、画像と一緒に付けて同じ問いを出し直す。/);
     expect(en[0]).toMatch(/Attach full-size images first .* ask again right away\. .* make it next and ask the same question again/);
@@ -175,37 +175,32 @@ describe("the message the agent receives", () => {
   test("one reason: one numbered step", () => {
     const m = message({ reasons: ["dense"] });
     expect(m.subject).toBe("SWIPEDUCK 分からん #93: 文字だらけで重い");
-    expect(m.body).toContain("分からない理由: 文字だらけで重い\nお願い: 次のとおり直して、問いを出し直してください。\n1. 要点 3 行と短い比較表に縮め、1 画面で違いが読める形にする。\n\n（SwipeDuck から · 分からん）");
+    expect(m.body).toContain("分からない理由: 文字だらけで重い\nお願い: まず古い Needs you を解除し、in-progress にしてください。次のとおり直して、選択肢付きのカードで問いを出し直してください。\n1. 要点 3 行と短い比較表に縮め、1 画面で違いが読める形にする。\n\n（SwipeDuck から · 分からん）");
     expect(machine(m.body)).toEqual({ v: 1, item: 93, ask: "e1591", kind: "clarify", reason: "context", reasons: ["dense"], unknownTerms: [], note: null });
   });
 
   test("an older screen's `context` alone: its title and its request, as before", () => {
     const m = message({ note: "急ぎ？" });
     expect(m.subject).toBe("SWIPEDUCK 分からん #93: 前提・背景が見えない");
-    expect(m.body).toContain("分からない理由: 前提・背景が見えない\nお願い: なぜ今決めるのか、決まらないと何が止まるのかを書き直して、問いを出し直してください。\n\nひとこと: 急ぎ？");
+    expect(m.body).toContain("分からない理由: 前提・背景が見えない\nお願い: まず古い Needs you を解除し、in-progress にしてください。なぜ今決めるのか、決まらないと何が止まるのかを書き直して、問いを出し直してください。\n\nひとこと: 急ぎ？");
     expect(m.body).not.toContain("1. ");
     expect(clarifyRequestText(check({ note: "急ぎ？" }))).toBe(clarifyRow("context").ja.step);
     expect(CLARIFY_REASON_IDS).not.toContain("context");
   });
 
-  test("`discuss`: chat first, alone or with others, the same in every form", () => {
-    const only = message({ reasons: ["discuss"] }).body;
-    expect(only).toContain("お願い: まずチャットで考えを返してください。\n1. 自分の考えを");
-    expect(only).not.toContain("問いを出し直してください");
-    const both = message({ reasons: ["dense", "discuss"] }).body;
-    expect(both).toContain("お願い: まずチャットで考えを返し、次のとおり直して、問いを出し直してください。\n1. 要点 3 行");
-    for (const body of [only, both]) {
-      expect(body).toContain("手順(未決定・言直): `orca bot item show 93`");
-      expect(body).toContain("。チャットで考えを返す(NO_REPLY不可)・SwipeDuck宛orca orchestration reply不要");
-      expect(body).not.toContain("1〜3行");
-    }
-    expect(message({ reasons: ["dense"] }).body).toContain("。チャット1〜3行報告(NO_REPLY不可)・");
-    expect(message({ reasons: ["discuss"], lang: "en" }).body).toContain("\nFirst, reply in chat with what you think.\n1. ");
+  test("discuss alone and with other reasons: give advice on a new card without waiting for chat", () => {
     for (const lang of LANGS) {
-      for (const reasons of [["discuss"], ["dense", "discuss"], ["dense"]] as ClarifyReasonId[][]) {
+      const advice = lang === "ja"
+        ? ["返事を待たずに", "率直なおすすめ", "理由と良い点・悪い点", "やさしい言葉", "おすすめで進める／別の角度から考える／保留する"]
+        : ["without waiting for a reply", "honest recommendation", "trade-offs", "plain language", "taking your recommendation", "exploring another angle", "on hold"];
+      for (const reasons of [["discuss"], ["discuss", "verify", "remix"], ["dense", "discuss"]]) {
         const r = check({ reasons, lang });
-        expect([chatFirst(r), chatOnly(r)]).toEqual([reasons.includes("discuss"), reasons.length === 1 && reasons[0] === "discuss"]);
-        expect(clarifyRequestText(r).startsWith(clarifyLead(r))).toBe(chatFirst(r));
+        const { body } = message({ reasons, lang });
+        for (const text of [body, message({ reasons, lang }, "agent").body, clarifyRequestText(r)]) {
+          for (const part of advice) expect(text).toContain(part);
+        }
+        expect(body).toContain("チャットで考えを返す(NO_REPLY不可)");
+        expect(machine(body).reasons).toEqual(r.reasons);
       }
     }
   });
@@ -224,7 +219,7 @@ describe("the message the agent receives", () => {
     const m = message({ reasons: ["visual", "verify"], visualStyle: "compare", lang: "en", unknownTerms: ["npm"], note: "include competitors" });
     expect(m.subject).toBe("SWIPEDUCK 分からん #93: Show me +1");
     expect(m.body).toStartWith("The owner could not decide on #93 \"");
-    expect(m.body).toContain("Reasons: Show me (Compare images), Are you sure? Check again\nWords not understood: npm\nPlease fix it as follows and ask again.\n1. Attach the real thing (never a shrunken collage). One full-size image per option.\n2. Separate what you have verified");
+    expect(m.body).toContain("Reasons: Show me (Compare images), Are you sure? Check again\nWords not understood: npm\nFirst clear the old Needs you by moving this item to in-progress. Address every step below and send a new swipeable card with choices.\n1. Attach the real thing (never a shrunken collage). One full-size image per option.\n2. Separate what you have verified");
     expect(m.body).toContain("用語: npm = ");
     expect(m.body).toContain("\nNote: include competitors\n");
     expect(m.body).toContain("手順(未決定・言直): `orca bot item show 93`");
@@ -236,10 +231,19 @@ describe("the message the agent receives", () => {
     for (const lang of LANGS) {
       for (let bits = 1; bits < 1 << CLARIFY_REASON_IDS.length; bits++) {
         const reasons = CLARIFY_REASON_IDS.filter((_, i) => bits & (1 << i));
+        const cardRequest = lang === "ja" ? "選択肢付きのカード" : "swipeable card with choices";
+        expect(clarifyRequestText(check({ reasons, lang, note: "x" }))).toContain(cardRequest);
         for (const audience of [undefined, "agent"] as const) {
           const { subject, body } = message({ reasons, lang, note: "x" }, audience);
           expect(CLARIFY_REASON_IDS.filter((id) => body.includes(clarifyRow(id)[lang].step))).toEqual(reasons);
           expect(body.split("\n").filter((l) => /^\d+\. /.test(l))).toHaveLength(reasons.length);
+          expect(body).toContain(cardRequest);
+          if (audience === "agent") {
+            expect(body).not.toContain("orca bot item");
+          } else {
+            expect(body.match(/--status [a-z-]+/g)).toEqual(["--status in-progress", "--status needs-you"]);
+            expect(body).toMatch(/orca bot item show 93.*orca bot item set 93 --status needs-you --expected-version <NEW_V> .*--ask .*--option .*--option /);
+          }
           expect(body.trim().split("\n").at(-1)).toStartWith("swipedeck: {");
           expect(subject.length).toBeLessThanOrEqual(SUBJECT_MAX);
           expect(subject).not.toContain("…");
@@ -296,9 +300,9 @@ describe("summaries", () => {
     expect(logs.some((l) => l.startsWith("[clarify]") && l.includes(" visual+verify sent=true"))).toBe(true);
 
     const one = await send({ reasons: ["dense"] });
-    expect((await call(`/api/inbox/asks/${one.id}`)).json.ask.resolution.clarify.request).toBe(clarifyRow("dense").ja.step);
+    expect((await call(`/api/inbox/asks/${one.id}`)).json.ask.resolution.clarify.request).toBe(clarifyRequestText(check({ reasons: ["dense"] })));
     const talk = await send({ reasons: ["discuss"] });
-    expect((await call(`/api/inbox/asks/${talk.id}?view=minimal`)).json.ask.clarify.request).toBe(`まずチャットで考えを返してください。\n${clarifyRow("discuss").ja.step}`);
+    expect((await call(`/api/inbox/asks/${talk.id}?view=minimal`)).json.ask.clarify.request).toContain("返事を待たずに必ず選択肢付きのカードを出し直してください。");
     for (const [bad, want] of [[{ reasons: ["why"] }, "bad_reason"], [{ visualStyle: "hologram" }, "bad_visual"]] as const) {
       const r = await send(bad);
       expect([r.status, r.json.code, app.inbox!.get(r.id)!.status]).toEqual([400, want, "pending"]);
