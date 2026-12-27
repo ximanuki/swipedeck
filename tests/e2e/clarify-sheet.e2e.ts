@@ -8,9 +8,10 @@
 //   S6  sent: the bot gets only the picked steps, in the language of the screen; the words reach the lexicon
 //   S7  On Air keeps its own words; 8-Bit / Terminal have square corners; largest text is never cut
 //   S8  dictation: a 52px microphone, a status line only while it matters, nothing at all without support
-//   S10, S11 only a talk: the button and the message afterwards say so, in every theme and language
+//   S10, S11 discuss alone: the button, receipt and card request, in every theme and language
 //   S12 the bar that waits to send shows the whole reason, on every width, without growing
 //   S9  taken back before it is sent; names for a screen reader; no motion when the owner asked for none
+//   S13 first heading, rotation, language changes and phone widths
 // Real Chrome + real server + fake Orca CLI. Synthetic fixtures only.
 
 import "../isolate-data-dir";
@@ -18,6 +19,7 @@ import { chromium, type Browser, type BrowserContextOptions, type Page } from "p
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { CLARIFY_HEADINGS } from "../../src/client/clarify-heading";
 import { BotAvatars } from "../../src/server/bot-avatars";
 import { startServer } from "../../src/server/index";
 import type { Runner } from "../../src/server/orca-adapter";
@@ -162,10 +164,14 @@ const layout = (page: Page) =>
   });
 
 /** One card each: picks "discuss", then checks the button and what is said once it is sent. */
-async function talk({ open }: Rig, cases: Array<{ locale: string; design?: string; send: string; two: string; sent: RegExp }>): Promise<void> {
+async function talk({ open, sends }: Rig, cases: Array<{ locale: string; design?: string; send: string; two: string; sent: RegExp }>): Promise<void> {
   for (const { locale, design, send, two, sent } of cases) {
     const page = await open(412, 915, { design, context: { locale } });
     await page.click(reason("discuss"));
+    expect((await preview(page)).includes(locale === "ja-JP" ? "カード" : "card"), await preview(page));
+    if (process.env.SWIPEDECK_SHOTS_DIR) {
+      await page.screenshot({ path: join(process.env.SWIPEDECK_SHOTS_DIR, `discuss-${locale}-${design ?? "default"}.png`) });
+    }
     expect((await page.innerText(SEND)) === send && (await page.getAttribute(SEND, "aria-label")) === send, `talk ${await page.innerText(SEND)}`);
     await page.click(reason("dense"));
     expect((await page.innerText(SEND)) === two, `with another reason ${await page.innerText(SEND)}`);
@@ -173,6 +179,9 @@ async function talk({ open }: Rig, cases: Array<{ locale: string; design?: strin
     await page.click(SEND);
     await page.click("#sendNowBtn");
     await page.waitForFunction((text) => new RegExp(text).test(document.body.innerText), sent.source, { timeout: 8000 });
+    const body = sends.at(-1)!.body;
+    expect(body.includes('"reasons":["discuss"]') && /--status in-progress.*--status needs-you.*--ask .*--option .*--option /s.test(body), body);
+    expect(body.includes(locale === "ja-JP" ? "返事を待たずに" : "without waiting for a reply"), body);
     await page.context().close();
   }
 }
@@ -404,7 +413,7 @@ const steps: Record<string, (rig: Rig) => Promise<void>> = {
     if (process.env.SWIPEDECK_SHOW === "1") console.log(`${args.filter((a) => !a.startsWith("/")).join("\n")}\n${body}`);
     expect(args[args.indexOf("--subject") + 1]!.endsWith("言葉が難しい ほか2件"), `subject ${args}`);
     expect(body.includes("分からない理由: 言葉が難しい、画面・図で見たい（短い動画）、どう思う？ 相談したい"), body);
-    expect((body.match(/^\d+\. /gm) ?? []).join("") === "1. 2. 3. " && body.includes("短い動画: 動き") && !body.includes("一次情報") && body.includes("お願い: まずチャットで考えを返し、次のとおり直して"), `only the picked steps\n${body}`);
+    expect((body.match(/^\d+\. /gm) ?? []).join("") === "1. 2. 3. " && body.includes("短い動画: 動き") && !body.includes("一次情報") && body.includes("返事を待たずに必ず選択肢付きのカード") && body.includes("--status needs-you"), `only the picked steps\n${body}`);
     expect(body.includes('"reasons":["term","visual","discuss"],"visualStyle":"video"'), body);
     for (let i = 0; i < 30 && !lexicon().includes("npm"); i++) await page.waitForTimeout(100);
     expect(/npm.*言い直し待ち/.test(lexicon()), `lexicon ${lexicon()}`);
@@ -452,30 +461,12 @@ const steps: Record<string, (rig: Rig) => Promise<void>> = {
       expect(sheet === settings, `${design}: corners of the sheet ${sheet}, of the settings ${settings}`);
       await page.context().close();
     }
-    // The title of the wide pixel and terminal faces takes two lines on a small phone: it breaks after the dash.
+    // The wider pixel and terminal faces must also fit beside Close.
     await Promise.all(["eight", "terminal"].flatMap((design) => ["ja-JP", "en-US"].map(async (locale) => {
       const page = await open(360, 800, { design, context: { locale } });
       for (const fontScale of ["md", "lg", "xl"]) {
-        const lines = await page.evaluate(async (scale) => {
-          (window as any).swipedeckPrefs.set({ fontScale: scale }, { animate: false });
-          await document.fonts.ready;
-          const text = document.createTreeWalker(document.getElementById("clarifyTitle")!, NodeFilter.SHOW_TEXT);
-          const out: Array<{ at: number; text: string }> = [];
-          for (let n = text.nextNode(); n; n = text.nextNode()) {
-            for (let i = 0; i < n.textContent!.length; i++) {
-              const range = document.createRange();
-              range.setStart(n, i);
-              range.setEnd(n, i + 1);
-              const r = range.getBoundingClientRect();
-              if (!r.width) continue;
-              const at = (r.top + r.bottom) / 2;
-              if (!out.length || Math.abs(out.at(-1)!.at - at) > 9) out.push({ at, text: "" });
-              out.at(-1)!.text += n.textContent![i];
-            }
-          }
-          return out.map((l) => l.text.trim());
-        }, fontScale);
-        expect(lines.length === 1 || (lines.length === 2 && lines[0]!.endsWith("—")), `title ${design} ${locale} ${fontScale} ${JSON.stringify(lines)}`);
+        await page.evaluate((scale) => (window as any).swipedeckPrefs.set({ fontScale: scale }, { animate: false }), fontScale);
+        await checkHeading(page, `${design} ${locale} ${fontScale}`);
       }
       await page.context().close();
     })));
@@ -590,6 +581,60 @@ steps.S12 = async ({ open }) => {
     expect(short.lines === 1 && short.geometry === seen.geometry, `the bar moves: ${at} / ${short.geometry}`);
     await page.context().close();
   }));
+};
+
+async function checkHeading(page: Page, label: string): Promise<string> {
+  const seen = await page.evaluate(async () => {
+    const sheet = document.getElementById("clarifySheet")!;
+    await Promise.all(sheet.getAnimations().map(animation => animation.finished));
+    await document.fonts.ready;
+    const title = document.getElementById("clarifyTitle")!;
+    const close = document.getElementById("clarifyClose")!.getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(title);
+    const rects = [...range.getClientRects()];
+    return {
+      text: title.textContent!, lines: new Set(rects.map(r => Math.round(r.top + r.height / 2))).size,
+      overflow: Math.max(document.documentElement.scrollWidth - innerWidth, title.scrollWidth - title.clientWidth),
+      fits: range.getBoundingClientRect().right <= close.left && close.right <= innerWidth && close.top >= 0 && close.bottom <= innerHeight,
+    };
+  });
+  expect(seen.lines === 1 && seen.overflow === 0 && seen.fits, `${label}: ${JSON.stringify(seen)}`);
+  return seen.text;
+}
+
+steps.S13 = async ({ open }) => {
+  for (const width of [360, 390]) for (const lang of ["ja", "en"] as const) {
+    const page = await open(width, 844, { context: { locale: lang === "ja" ? "ja-JP" : "en-US" } });
+    const switchTo = (locale: string) => page.evaluate(l => document.querySelector<HTMLElement>(`[data-lang-opt="${l}"]`)!.click(), locale);
+    const other = lang === "ja" ? "en" : "ja";
+    const seen = new Set<string>();
+    for (let i = 0; i < CLARIFY_HEADINGS.length; i++) {
+      const text = await checkHeading(page, `${width} ${lang} open ${i + 1}`);
+      const entry = CLARIFY_HEADINGS.find(pair => pair[lang] === text);
+      expect(entry && !seen.has(text), `unknown or repeated heading ${text}`);
+      seen.add(text);
+      if (i < 2 && process.env.SWIPEDECK_SHOTS_DIR) {
+        // On reduced motion there may be no animation to await before Chrome paints the new sheet.
+        await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+        await page.screenshot({ path: join(process.env.SWIPEDECK_SHOTS_DIR, `heading-${width}-${lang}-${i + 1}.png`) });
+      }
+      if (!i) {
+        expect(entry === CLARIFY_HEADINGS[0], text);
+        await page.click(reason("discuss"));
+        expect(await page.innerText("#clarifyTitle") === text, "a reason pick must not rotate the heading");
+        await switchTo(other);
+        expect(await checkHeading(page, "language switch") === entry[other], "translation keeps the same draw");
+        await switchTo(lang);
+      }
+      await page.click("#clarifyClose");
+      if (i === CLARIFY_HEADINGS.length - 1) await switchTo(other);
+      await openSheet(page);
+    }
+    expect(await checkHeading(page, "switch between opens") === CLARIFY_HEADINGS[0][other], "next cycle follows the locale");
+    console.log(`${width}px ${lang} one line, 0px overflow: ${[...seen].join(" / ")}`);
+    await page.context().close();
+  }
 };
 
 export async function runClarifySheetE2E(): Promise<void> {

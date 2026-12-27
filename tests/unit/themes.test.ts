@@ -527,7 +527,7 @@ describe("Kid Duckie 01 icon, favicon, and zero-noise discipline", () => {
     const dock = /<footer class="dock" id="dock" data-testid="bottom-dock">([\s\S]*?)<\/footer>/.exec(html)![1]!;
     const ids = [...dock.matchAll(/<button[^>]*\sid="([^"]+)"/g)].map((m) => m[1]);
     expect(ids).toEqual(["dockChat", "openLexicon", "openClarify", "openNoteDock"]);
-    for (const [testid, label] of [["dock-chat-btn", "チャット"], ["open-lexicon-btn", "辞書"], ["open-clarify-btn", "分からん"], ["dock-comment-btn", "コメント"]] as const) {
+    for (const [testid, label] of [["dock-chat-btn", "チャット"], ["open-lexicon-btn", "辞書"], ["open-clarify-btn", "わからん"], ["dock-comment-btn", "コメント"]] as const) {
       expect(dock).toContain(`data-testid="${testid}"`);
       expect(dock).toContain(label);
     }

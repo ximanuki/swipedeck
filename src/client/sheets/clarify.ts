@@ -2,11 +2,12 @@
 // bot through the undo window. The reason buttons are built once; a press only changes their state.
 // Wave 3 adds dictation here through the shared SpeechController (src/client/speech.ts).
 
+import { clarifyHeadings, type ClarifyHeading } from "../clarify-heading";
 import { bindBackdropDismiss } from "../backdrop";
 import type { Card, ClarifyPayload, ClarifyReasonId, ClarifyVisualStyle } from "../../shared/types";
 import { CLARIFY_GROUPS, CLARIFY_REASON_IDS, CLARIFY_ROWS, clarifyRow, type ClarifyPickId } from "../../shared/clarify-reasons";
 import { CLARIFY_VISUAL_STYLES, NOTE_MAX, UNKNOWN_TERMS_MAX } from "../../shared/types";
-import { chatOnly, cleanWord, legacyReason, sameWord, shortTitle, termCandidates } from "../../shared/clarify";
+import { discussOnly, cleanWord, legacyReason, sameWord, shortTitle, termCandidates } from "../../shared/clarify";
 import { setSheetAvatar } from "../avatars";
 import { addCustomChip, CUSTOM_CHIP_MAX_LEN, CUSTOM_CHIPS_MAX, loadCustomChips, removeCustomChip } from "../custom-chips";
 import { $ } from "../dom";
@@ -43,6 +44,9 @@ export interface ClarifyDeps {
    */
   send: (snap: TargetSnapshot, body: ClarifyPayload, reasonTitle: string) => boolean;
 }
+
+const headings = clarifyHeadings();
+let heading: ClarifyHeading | undefined;
 
 let deps: ClarifyDeps | null = null;
 let clarifyBackdrop: HTMLElement | null = null;
@@ -388,8 +392,8 @@ function renderClarify(): void {
   $("clarifyPreviewLabel").hidden = !ok;
   $("clarifyPreviewText").textContent = ok ? previewText(ids, show) : t(ids.length ? "clarify.previewTerm" : "clarify.previewNone");
   const send = $("clarifySend") as HTMLButtonElement;
-  const talkOnly = chatOnly({ reason: "", reasons: ids });
-  const action = ids.length && (show || talkOnly) ? showAction(ids) : "";
+  const discussion = discussOnly({ reason: "", reasons: ids });
+  const action = ids.length && (show || discussion) ? showAction(ids) : "";
   send.textContent = action || t("clarify.send");
   send.setAttribute("aria-label", action || t("clarify.sendAria"));
   send.disabled = !ok || clarifyStatus !== "live";
@@ -444,6 +448,8 @@ export function openClarify(): void {
 function presentClarify(d: ClarifyDeps, backdrop: HTMLElement): void {
   renderClarifyTarget();
   d.closeViewer();
+  if (backdrop.hidden || !heading) heading = headings.next().value;
+  $("clarifyTitle").textContent = heading[getLocale()];
   showSheet(backdrop);
   // The note's height and the row's fade can only be measured once the sheet is on screen.
   renderClarify();
@@ -603,7 +609,8 @@ export function initClarifySheet(d: ClarifyDeps): HTMLElement {
   document.addEventListener("swipedeck:locale", () => {
     clarifySpeech?.refreshIdle();
     renderClarifyQuickChips();
-    if (!clarifySnap) return;
+    if (!clarifySnap || !heading) return;
+    $("clarifyTitle").textContent = heading[getLocale()];
     renderClarifyTarget();
     renderClarify();
   });

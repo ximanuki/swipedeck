@@ -55,6 +55,7 @@ import { findNewDividerIndex } from "./session-switcher-model";
 import { bindAgentHeaderPull } from "./sheet-header-pull";
 import { receiptView } from "./codex-receipt";
 import { formatAnsweredAt } from "./sheets/history";
+import { localizeHistorySummary } from "./history-detail";
 import { renderHistoryMedia } from "./history-media";
 import type { DeckState } from "./state";
 
@@ -805,7 +806,7 @@ export function initAgentDialog(d: DialogOptions) {
         main.append(
           text("thread-meta", "#" + item.itemNumber + "　" + kind + "　" + formatAnsweredAt(item.answeredAt)),
           text("thread-subject", item.title),
-          text("thread-answer", item.summary),
+          text("thread-answer", item.kind === "clarify" ? localizeHistorySummary(item.summary, item.kind) : item.summary),
         );
         if (item.codexReceipt) main.append(receiptView(item.codexReceipt));
         const chev = document.createElement("span");

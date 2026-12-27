@@ -23,7 +23,7 @@ import { envValue } from "../server/brand-env";
 import { wikiHint } from "../server/wiki";
 import { DEFAULT_PREAMBLE, defaultMcpLexiconSource, formatLexicon, isPendingNote, LexiconError, validateAddWordInput } from "../server/lexicon";
 import { INBOX_FIELDS_MAX, INBOX_PROJECTABLE_FIELDS, INBOX_VIEW_MODES, type InboxProjectableField, type InboxViewMode } from "../shared/inbox-projection";
-import { chatFirst, chatOnly, cleanNote, cleanWord } from "../shared/clarify";
+import { chatFirst, cleanNote, cleanWord } from "../shared/clarify";
 import { ACTION_IDS, type ActionOutcome } from "../shared/types";
 import { validateAskKeys } from "../server/action-input";
 import type { LexiconEntry, OptionOnSelect, OptionWake, ResolutionHandling } from "../shared/types";
@@ -727,12 +727,12 @@ export function readableFor(ask: AskView, opts: { timedOut?: boolean; waitSliceE
     }
     case "clarify": {
       const c = r?.clarify;
-      const lines = [`${head}: the owner did NOT decide; ${c && chatOnly(c) ? "they want to hear what you think" : "they asked you to rephrase"} (${reasonCodes(c)}: ${c?.reasonText ?? ""}).`];
+      const lines = [`${head}: the owner did NOT decide; ${c && chatFirst(c) ? "they want to hear what you think" : "they asked you to rephrase"} (${reasonCodes(c)}: ${c?.reasonText ?? ""}).`];
       if (c?.unknownTerms.length) {
         lines.push(`Unknown words: ${c.unknownTerms.join(", ")} (explain or replace them; pass terms: [{ word, note }] on ask_owner or call fill_lexicon_note to fill pending lexicon entries).`);
       }
       if (c?.note) lines.push(`Owner's note: ${c.note}`);
-      const ask = c && chatOnly(c) ? "Reply in chat first, before you call ask_owner again" : c && chatFirst(c) ? "Reply in chat first, then fix it as follows and call ask_owner again" : "Fix it as follows and call ask_owner again";
+      const ask = c && chatFirst(c) ? "Share your view in chat and call ask_owner again with choices without waiting for a reply" : "Fix it as follows and call ask_owner again";
       lines.push(c?.request ? `${ask}:\n${c.request}` : "Rewrite the question in plainer words and call ask_owner again.");
       const hint = c && wikiHint(c);
       if (hint) lines.push(hint);

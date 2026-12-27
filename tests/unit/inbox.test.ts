@@ -375,7 +375,7 @@ describe("inbox card lifecycle", () => {
     const w = (await (await waiting).json()) as Json;
     expect(w.status).toBe("clarify");
     expect(w.ask.resolution.clarify).toMatchObject({ reason: "term", reasons: ["term"], lang: "ja", reasonText: "言葉が難しい", unknownTerms: ["OIDC"], note: "やさしく" });
-    expect(w.ask.resolution.clarify.request).toBe(clarifyRow("term").ja.step);
+    expect(w.ask.resolution.clarify.request).toEndWith(clarifyRow("term").ja.step);
     expect(w.ask.resolution.summary).not.toContain("orca bot item");
     expect(app.inbox!.waiterCount).toBe(0);
     const lex = readFileSync(join(dir, "LEXICON.md"), "utf8");

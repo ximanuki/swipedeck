@@ -39,7 +39,7 @@ interface Wording {
   noteExample?: string;
   /**
    * On Air theme: name, "To the bot" line, and the send button when it is the only one picked. For a `chatFirst`
-   * row that button says `action` in every theme, because no new card is asked for.
+   * row that button says `action` in every theme, to highlight the request for advice.
    */
   show: { lines: readonly [string, string]; hint: string; action: string };
 }
@@ -181,16 +181,16 @@ export const CLARIFY_TABLE = [
     ja: {
       title: "どう思う？ 相談したい",
       lines: ["どう思う？", "相談したい"],
-      hint: "自分の考えを言い、相談に乗る",
-      step: "自分の考えを理由つきで 1 つ言い、反対の見方も添える。カードの出し直しより先に、チャットで返す。",
-      show: { lines: ["ぶっちゃけ、", "どう思う？"], hint: "Bot の考えを聞いて相談する", action: "この内容で相談する" },
+      hint: "おすすめと理由をカードで返す",
+      step: "率直なおすすめを 1 つ選び、理由と良い点・悪い点、反対の見方をやさしい言葉でカードに書く。具体的な選択肢を付ける（例：おすすめで進める／別の角度から考える／保留する）。",
+      show: { lines: ["ぶっちゃけ、", "どう思う？"], hint: "おすすめと理由をカードで聞く", action: "この内容で相談する" },
     },
     en: {
       title: "What do you think?",
       lines: ["What do", "you think?"],
-      hint: "give your own view and talk it over",
-      step: "Give one view of your own with the reason, and add the opposing view. Reply in chat before you send the card again.",
-      show: { lines: ["Honestly,", "your take?"], hint: "Hear the bot’s view and talk it over", action: "Talk this over" },
+      hint: "put your recommendation and reasons on the card",
+      step: "Give one honest recommendation on the card. Explain why, the trade-offs and the opposing view in plain language. Offer concrete choices such as taking your recommendation, exploring another angle or putting it on hold.",
+      show: { lines: ["Honestly,", "your take?"], hint: "Get a card with the bot’s recommendation", action: "Talk this over" },
     },
   },
   {

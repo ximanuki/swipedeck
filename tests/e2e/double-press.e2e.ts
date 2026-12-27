@@ -246,10 +246,10 @@ async function snoozeFirst({ page }: Rig): Promise<void> {
   await sleep(700);
 }
 
-/** The two ways the 分からん sheet sends: asking for the card again, and only talking it over. */
+/** The two ways the 分からん sheet sends: asking for the card again, and asking for advice on the new card. */
 const CLARIFY_WAYS = [
   { name: "分からん（出し直し）", tile: "dense", button: "この内容で出し直しを頼む", says: "問いを出し直してください" },
-  { name: "分からん（相談だけ）", tile: "discuss", button: "この内容で相談する", says: "まずチャットで考えを返してください" },
+  { name: "分からん（相談）", tile: "discuss", button: "この内容で相談する", says: "返事を待たずに必ず選択肢付きのカード" },
 ] as const;
 type ClarifyWay = (typeof CLARIFY_WAYS)[number];
 
