@@ -174,14 +174,14 @@ describe("the one old reason", () => {
 describe("the message the agent receives", () => {
   test("one reason: one numbered step", () => {
     const m = message({ reasons: ["dense"] });
-    expect(m.subject).toBe("SWIPEDECK 分からん #93: 文字だらけで重い");
-    expect(m.body).toContain("分からない理由: 文字だらけで重い\nお願い: 次のとおり直して、問いを出し直してください。\n1. 要点 3 行と短い比較表に縮め、1 画面で違いが読める形にする。\n\n（SWIPEDECK から · 分からん）");
+    expect(m.subject).toBe("SWIPEDUCK 分からん #93: 文字だらけで重い");
+    expect(m.body).toContain("分からない理由: 文字だらけで重い\nお願い: 次のとおり直して、問いを出し直してください。\n1. 要点 3 行と短い比較表に縮め、1 画面で違いが読める形にする。\n\n（SwipeDuck から · 分からん）");
     expect(machine(m.body)).toEqual({ v: 1, item: 93, ask: "e1591", kind: "clarify", reason: "context", reasons: ["dense"], unknownTerms: [], note: null });
   });
 
   test("an older screen's `context` alone: its title and its request, as before", () => {
     const m = message({ note: "急ぎ？" });
-    expect(m.subject).toBe("SWIPEDECK 分からん #93: 前提・背景が見えない");
+    expect(m.subject).toBe("SWIPEDUCK 分からん #93: 前提・背景が見えない");
     expect(m.body).toContain("分からない理由: 前提・背景が見えない\nお願い: なぜ今決めるのか、決まらないと何が止まるのかを書き直して、問いを出し直してください。\n\nひとこと: 急ぎ？");
     expect(m.body).not.toContain("1. ");
     expect(clarifyRequestText(check({ note: "急ぎ？" }))).toBe(clarifyRow("context").ja.step);
@@ -196,7 +196,7 @@ describe("the message the agent receives", () => {
     expect(both).toContain("お願い: まずチャットで考えを返し、次のとおり直して、問いを出し直してください。\n1. 要点 3 行");
     for (const body of [only, both]) {
       expect(body).toContain("手順(未決定・言直): `orca bot item show 93`");
-      expect(body).toContain("。チャットで考えを返す(NO_REPLY不可)・SWIPEDECK宛orca orchestration reply不要");
+      expect(body).toContain("。チャットで考えを返す(NO_REPLY不可)・SwipeDuck宛orca orchestration reply不要");
       expect(body).not.toContain("1〜3行");
     }
     expect(message({ reasons: ["dense"] }).body).toContain("。チャット1〜3行報告(NO_REPLY不可)・");
@@ -212,7 +212,7 @@ describe("the message the agent receives", () => {
 
   test("three reasons, a style, words and a note", () => {
     const m = message({ reasons: ["consequence", "term", "visual"], visualStyle: "compare", unknownTerms: ["npm", "OIDC"], note: "別案を3つ" });
-    expect(m.subject).toBe("SWIPEDECK 分からん #93: 言葉が難しい ほか2件");
+    expect(m.subject).toBe("SWIPEDUCK 分からん #93: 言葉が難しい ほか2件");
     expect(m.body).toContain("分からない理由: 言葉が難しい、画面・図で見たい（比較画像）、選ぶと何が起きるか\n分からなかった言葉: npm、OIDC\n");
     expect(m.body).toContain("\n2. 実物を直接添付して出し直す（縮小の詰め込みはしない）。比較画像: 1 案 1 枚・原寸。\n3. 起きること、困る場面");
     expect(m.body).toContain("\nひとこと: 別案を3つ\n");
@@ -222,7 +222,7 @@ describe("the message the agent receives", () => {
 
   test("English, with the parts agents match on unchanged", () => {
     const m = message({ reasons: ["visual", "verify"], visualStyle: "compare", lang: "en", unknownTerms: ["npm"], note: "include competitors" });
-    expect(m.subject).toBe("SWIPEDECK 分からん #93: Show me +1");
+    expect(m.subject).toBe("SWIPEDUCK 分からん #93: Show me +1");
     expect(m.body).toStartWith("The owner could not decide on #93 \"");
     expect(m.body).toContain("Reasons: Show me (Compare images), Are you sure? Check again\nWords not understood: npm\nPlease fix it as follows and ask again.\n1. Attach the real thing (never a shrunken collage). One full-size image per option.\n2. Separate what you have verified");
     expect(m.body).toContain("用語: npm = ");

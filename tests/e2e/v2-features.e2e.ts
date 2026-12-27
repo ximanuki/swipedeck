@@ -374,7 +374,7 @@ async function main(): Promise<void> {
     }));
     expect(mcpContent.endpoint === `${mcpContent.origin}/mcp`, `MCP endpoint matches origin/mcp (${mcpContent.endpoint})`);
     expect(mcpContent.doctor === "bun src/cli.ts doctor", `MCP doctor cmd rendered (${mcpContent.doctor})`);
-    expect(mcpContent.json.includes("<TOKEN_FROM_~/.swipedeck/inbox-token>"), `MCP JSON snippet shows token placeholder (${mcpContent.json})`);
+    expect(mcpContent.json.includes("<TOKEN_FROM_SWIPEDUCK_DATA_DIR/inbox-token>"), `MCP JSON snippet shows token placeholder (${mcpContent.json})`);
     expect(JSON.parse(mcpContent.json).url === `${mcpContent.origin}/mcp`, "MCP JSON snippet is valid JSON with origin/mcp");
     // Click copy buttons -> コピーしました in JA, then live-switch to EN -> Copied and localized labels.
     await page.locator("[data-testid=mcp-copy-endpoint]").click();

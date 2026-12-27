@@ -257,7 +257,7 @@ describe("Item #384: card comment attachments (Orca, Inbox, Security, History De
         join(attDir, `${pdf.id}.pdf`),
         join(attDir, `${md.id}.md`),
       ]);
-      expect(sent.body).toContain("SWIPEDECK で #84");
+      expect(sent.body).toContain("SwipeDuck で #84");
       expect(sent.body).toContain("[添付ファイル]");
       expect(sent.body).toContain(`- screen-mock.png (image/png,`);
       expect(sent.body).toContain("review-spec.pdf");

@@ -1,4 +1,4 @@
-# SwipeDeck developer reference
+# SwipeDuck developer reference
 
 [Start here](../README.md) · [Integrations](INTEGRATIONS.md) · [Writing questions](ASKING.md) · [Security](../SECURITY.md)
 
@@ -60,7 +60,7 @@ Color scheme, light/dark tone, **JA / EN language**, text density, sound/haptics
 - **Live Updates, History, and Settings**
   - **Live SSE (`GET /api/events`) + visibility refresh:** New inbox asks arrive immediately over SSE (and Orca queues poll a lightweight fingerprint every 10 s only while at least one client stream is open, or while an iPhone is subscribed to the optional Home Screen Web Push — see [iPhone Home Screen notifications](#iphone-home-screen-notifications)). Background refreshes diff-merge via `DeckState.sync()`, keeping your active card, selection, memo draft, sequence progress, and combo intact while never resurrecting undo-pending cards.
   - **App badge & optional notifications:** Updates the PWA app badge count automatically and optionally plays an arrival cue or triggers browser notifications (only after an explicit click on the Settings toggle).
-  - **Answer History (`GET /api/history`):** Review recent decisions, clarifies, comments, and cancellations across Orca and Inbox from **Settings** or the **Queue Zero** screen (`history.json`, bounded to 500 records, `0600`). The media of the newest 10 answered questions overall **or** the newest 3 per bot (union; pictures, video, audio, PDF) stays viewable as thumbnails that open the card's fullscreen viewer; older media is deleted and the row says so (`SWIPEDECK_HISTORY_MEDIA_KEEP_GLOBAL`, `SWIPEDECK_HISTORY_MEDIA_KEEP`; bounded by 200 MiB total and 500 entries).
+  - **Answer History (`GET /api/history`):** Review recent decisions, clarifies, comments, and cancellations across Orca and Inbox from **Settings** or the **Queue Zero** screen (`history.json`, bounded to 500 records, `0600`). The media of the newest 10 answered questions overall **or** the newest 3 per bot (union; pictures, video, audio, PDF) stays viewable as thumbnails that open the card's fullscreen viewer; older media is deleted and the row says so (`SWIPEDUCK_HISTORY_MEDIA_KEEP_GLOBAL`, `SWIPEDUCK_HISTORY_MEDIA_KEEP`; bounded by 200 MiB total and 500 entries).
   - **Settings live status, 1-tap Test Card & JA/EN toggle:** Inspect live status for `Orca`, `汎用受信箱 / Inbox`, and SSE (`ライブ接続中 / Live`), dispatch a harmless sample card via `POST /api/test-card`, and toggle **日本語 / English** live without reloading.
 - **Lower Thumb-Zone Controls & Clarify Voice Input**
   - **分からん / Unclear (Clarify):** Send structured feedback — one or more reasons (`term`, `visual`, `dense`, `access`, `consequence`, `verify`, `discuss`, `remix`, `reframe`), and for `visual` how to show it. The agent gets one fix-it step per picked reason; `discuss` asks it to reply in chat first — with optional **Web Speech API voice dictation** (automatically matched to the active JA/EN UI locale) and grow your owner glossary (`lexicon.md`).
@@ -79,44 +79,44 @@ Color scheme, light/dark tone, **JA / EN language**, text density, sound/haptics
 Requires [Bun](https://bun.sh/) (`>= 1.2`). For PDF page preview rendering and running the full unit test suite (`tests/unit/pdf-render.test.ts`), install **Poppler** (`brew install poppler` on macOS, `sudo apt-get install -y poppler-utils` on Debian/Ubuntu).
 
 ```bash
-git clone https://github.com/ximanuki/swipedeck.git
-cd swipedeck
+git clone https://github.com/ximanuki/swipedeck.git SwipeDuck
+cd SwipeDuck
 bun install --frozen-lockfile
 bun run build
 bun src/cli.ts start                  # LIVE: HTTP Inbox + /mcp + Orca queue (when `orca` CLI is present)
 bun run demo                         # separate, sample-only preview at 127.0.0.1:4178
 bun src/cli.ts mcp                    # stdio MCP server (ask_owner / get_answer / list_asks / cancel_ask / get_lexicon / fill_lexicon_note / add_lexicon_word)
 bun src/cli.ts doctor                 # verify setup & print copy-pasteable MCP client snippets (no raw token)
-bun src/cli.ts token                  # check ~/.swipedeck/inbox-token status
-bun src/cli.ts qr [--url <url>]       # print a terminal QR for the sanitized server origin (auto-prefers SWIPEDECK_PUBLIC_URL / Tailscale)
+bun src/cli.ts token                  # check ~/.swipeduck/inbox-token status
+bun src/cli.ts qr [--url <url>]       # print a terminal QR for the sanitized server origin (auto-prefers SWIPEDUCK_PUBLIC_URL / Tailscale)
 bun src/cli.ts demo-share [--port 4179] [--minutes 30]     # isolated 30-min LAN guest demo with QR (no Tailscale, zero live access)
 bun src/cli.ts service <install|uninstall|restart|status>  # macOS LaunchAgent background service manager (--dry-run supported)
 bun src/cli.ts hook <claude|exec|snippet>                  # fail-safe execution-approval bridge for Claude Code / CLI
 ```
 
-`package.json` also registers `"bin": { "swipedeck": "./src/cli.ts" }` so after linking (`bun link` or package install) you can run `swipedeck start`, `swipedeck mcp`, `swipedeck doctor`, `swipedeck token`, `swipedeck qr`, `swipedeck demo-share`, `swipedeck service`, and `swipedeck hook` directly. Equivalent npm/Bun scripts (`bun run start`, `bun run mcp`) remain available.
+`package.json` also registers `"bin": { "swipeduck": "./src/cli.ts", "swipedeck": "./src/cli.ts" }` so after linking (`bun link` or package install) you can run `swipeduck start`, `swipeduck mcp`, `swipeduck doctor`, `swipeduck token`, `swipeduck qr`, `swipeduck demo-share`, `swipeduck service`, and `swipeduck hook` directly. Equivalent npm/Bun scripts (`bun run start`, `bun run mcp`) remain available.
 
-Open `http://127.0.0.1:4177/`. The UI always boots directly into LIVE and loads your queue immediately (never silently falling back to sample cards). With `SWIPEDECK_DEMO=1` or `--demo`, the server answers every route from 8 synthetic demo cards and an in-memory lexicon without calling Orca or writing files.
+Open `http://127.0.0.1:4177/`. The UI always boots directly into LIVE and loads your queue immediately (never silently falling back to sample cards). With `SWIPEDUCK_DEMO=1` or `--demo`, the server answers every route from 8 synthetic demo cards and an in-memory lexicon without calling Orca or writing files.
 
-### Unified Data Directory (`~/.swipedeck/`)
+### Unified Data Directory (`~/.swipeduck/`)
 
-All persistent SWIPEDECK state lives in `~/.swipedeck/` (override with `SWIPEDECK_DATA_DIR`, created `0700`):
+The paths below show a fresh installation. An existing `~/.swipedeck/` remains the active directory when it is the only one. New installations store state in `~/.swipeduck/` (override with `SWIPEDUCK_DATA_DIR`, created `0700`):
 
 | File | Mode | Purpose |
 |---|---|---|
-| `~/.swipedeck/config.env` | regular (`≤ 64 KiB`) | Optional `SWIPEDECK_*` defaults read by `start`, `mcp`, `doctor`, and `token` (shell env vars always win). |
-| `~/.swipedeck/inbox-token` | `0600` | 256-bit Bearer token minted on first start for `/api/inbox/*` and `/mcp`. |
-| `~/.swipedeck/inbox.json` | `0600` | Pending and settled inbox asks (atomic temp file + rename). |
-| `~/.swipedeck/agent-tokens.json` | `0600` | Per-agent access tokens: SHA-256 hashes, display prefixes, scopes, expiry, and the shared-token switch. Never plaintext. |
-| `~/.swipedeck/metrics-events.jsonl` | `0600` | Zero-secret telemetry event log (`card_created`, `card_settled`, `delivery_dispatched`, `inbox_poll`; counts/enums/sizes only, size-rotated at 1 MiB). |
-| `~/.swipedeck/history.json` | `0600` | Bounded (500 newest) answer history for Orca answers across restarts. |
-| `~/.swipedeck/history-media/` | `0700` dir, `0600` files | Copies of the media of the newest answered questions (union of newest 10 overall and newest 3 per bot by default), stored as random `<32 hex><ext>` names with an `index.json`; older copies are deleted automatically. |
-| `~/.swipedeck/chat-attachments/` | `0700` dir, `0600` files | Unified store for owner-uploaded chat and card-comment attachments (stored strictly as `<32 hex><ext>` + `index.json`, 200 MiB LRU cap, 30-day retention for referenced files, 24 h for unreferenced files). |
-| `~/.swipedeck/rail-prefs.json` | `0600` | Bot rail order, hidden bots and per-bot custom name/picture. |
-| `~/.swipedeck/rail-avatars/` | dir `0700`, files `0600` | Pictures uploaded in SWIPEDECK for the bot rail (PNG/JPEG/WebP, ≤ 2 MiB each). |
-| `~/.swipedeck/orca-avatar-copies/` | dir `0700`, files `0600` | Kept copies of pictures uploaded in Orca, named by the `upload:<hash>` in `bot.json` and served only while their bytes still match it. Shown when the file in `~/.orca/bots/<bot>/` goes missing; an unused copy is removed after 30 days. |
-| `~/.swipedeck/web-push-state` | `0600` | Only with `SWIPEDECK_WEB_PUSH_SUBJECT`: the VAPID signing key and the device subscriptions (push service endpoint and its `p256dh` / `auth` encryption keys; max 32). Never share or commit; a group/world-readable file or a symlink stops Web Push from starting, and Web Push refuses to start when the data directory is inside a git work tree. A first-release (v1) file is migrated in place with the same key. |
-| `~/.swipedeck/lexicon.md` | `0600` | Persistent owner glossary Markdown. If a legacy `~/.agents/owner-lexicon/LEXICON.md` already exists (and `SWIPEDECK_LEXICON_PATH` is unset), SWIPEDECK reads and updates that file automatically with zero migration. |
+| `~/.swipeduck/config.env` | regular (`≤ 64 KiB`) | Optional `SWIPEDUCK_*` and `SWIPEDECK_*` defaults read by `start`, `mcp`, `doctor`, and `token` (shell env vars always win). |
+| `~/.swipeduck/inbox-token` | `0600` | 256-bit Bearer token minted on first start for `/api/inbox/*` and `/mcp`. |
+| `~/.swipeduck/inbox.json` | `0600` | Pending and settled inbox asks (atomic temp file + rename). |
+| `~/.swipeduck/agent-tokens.json` | `0600` | Per-agent access tokens: SHA-256 hashes, display prefixes, scopes, expiry, and the shared-token switch. Never plaintext. |
+| `~/.swipeduck/metrics-events.jsonl` | `0600` | Zero-secret telemetry event log (`card_created`, `card_settled`, `delivery_dispatched`, `inbox_poll`; counts/enums/sizes only, size-rotated at 1 MiB). |
+| `~/.swipeduck/history.json` | `0600` | Bounded (500 newest) answer history for Orca answers across restarts. |
+| `~/.swipeduck/history-media/` | `0700` dir, `0600` files | Copies of the media of the newest answered questions (union of newest 10 overall and newest 3 per bot by default), stored as random `<32 hex><ext>` names with an `index.json`; older copies are deleted automatically. |
+| `~/.swipeduck/chat-attachments/` | `0700` dir, `0600` files | Unified store for owner-uploaded chat and card-comment attachments (stored strictly as `<32 hex><ext>` + `index.json`, 200 MiB LRU cap, 30-day retention for referenced files, 24 h for unreferenced files). |
+| `~/.swipeduck/rail-prefs.json` | `0600` | Bot rail order, hidden bots and per-bot custom name/picture. |
+| `~/.swipeduck/rail-avatars/` | dir `0700`, files `0600` | Pictures uploaded in SwipeDuck for the bot rail (PNG/JPEG/WebP, ≤ 2 MiB each). |
+| `~/.swipeduck/orca-avatar-copies/` | dir `0700`, files `0600` | Kept copies of pictures uploaded in Orca, named by the `upload:<hash>` in `bot.json` and served only while their bytes still match it. Shown when the file in `~/.orca/bots/<bot>/` goes missing; an unused copy is removed after 30 days. |
+| `~/.swipeduck/web-push-state` | `0600` | Only with `SWIPEDUCK_WEB_PUSH_SUBJECT`: the VAPID signing key and the device subscriptions (push service endpoint and its `p256dh` / `auth` encryption keys; max 32). Never share or commit; a group/world-readable file or a symlink stops Web Push from starting, and Web Push refuses to start when the data directory is inside a git work tree. A first-release (v1) file is migrated in place with the same key. |
+| `~/.swipeduck/lexicon.md` | `0600` | Persistent owner glossary Markdown. If a legacy `~/.agents/owner-lexicon/LEXICON.md` already exists (and `SWIPEDUCK_LEXICON_PATH` is unset), SwipeDuck reads and updates that file automatically with zero migration. |
 
 ### Development & Test Commands
 
@@ -130,34 +130,34 @@ bun run test:e2e   # Run the main browser suites against isolated loopback fixtu
 bun run mcp        # Start the stdio MCP server
 ```
 
-E2E and unit tests use a temporary home and data directory. They ignore inherited `SWIPEDECK_*`, `ORCA_*` and `CODEX_*` settings, including server URLs and test filters. Browser tests use local Chrome/Chromium via `playwright-core`, ephemeral loopback servers or intercepted requests, and synthetic agents. Unit tests preload `tests/setup.ts` via `bunfig.toml`.
+E2E and unit tests use a temporary home and data directory. They ignore inherited `SWIPEDUCK_*` and `SWIPEDECK_*`, `ORCA_*` and `CODEX_*` settings, including server URLs and test filters. Browser tests use local Chrome/Chromium via `playwright-core`, ephemeral loopback servers or intercepted requests, and synthetic agents. Unit tests preload `tests/setup.ts` via `bunfig.toml`.
 
 If Chrome or Chromium is outside the usual locations and PATH, pass its path explicitly. The runner forwards options to every suite, including child suites, and stops at the first failure.
 
 ```sh
-bun tests/e2e/mobile.e2e.ts --SWIPEDECK_CHROME=/path/to/chrome
-bun run test:e2e -- --SWIPEDECK_CHROME=/path/to/chrome
+bun tests/e2e/mobile.e2e.ts --SWIPEDUCK_CHROME=/path/to/chrome
+bun run test:e2e -- --SWIPEDUCK_CHROME=/path/to/chrome
 ```
 
-Use the same `--NAME=value` form for capture options such as `--SWIPEDECK_SHOTS=0` or the mobile element-bounds adapter `--SWIPEDECK_ELEMENTS_ADAPTER=/path/to/adapter.ts`. Application settings such as `SWIPEDECK_URL` cannot override the test server.
+Use the same `--NAME=value` form for capture options such as `--SWIPEDUCK_SHOTS=0` or the mobile element-bounds adapter `--SWIPEDUCK_ELEMENTS_ADAPTER=/path/to/adapter.ts`. Application settings such as `SWIPEDUCK_URL` cannot override the test server.
 
 ---
 
 ## Connect Any AI Agent (MCP & HTTP Inbox)
 
-With the default `SWIPEDECK_PROVIDERS=auto`, `swipedeck start` always serves the **HTTP Inbox** (`/api/inbox/*`) and **Streamable HTTP MCP** (`/mcp`), and automatically adds the Orca queue when the `orca` CLI is installed.
+With the default `SWIPEDUCK_PROVIDERS=auto`, `swipeduck start` always serves the **HTTP Inbox** (`/api/inbox/*`) and **Streamable HTTP MCP** (`/mcp`), and automatically adds the Orca queue when the `orca` CLI is installed.
 
-On first start SWIPEDECK mints `~/.swipedeck/inbox-token` (256-bit, `0600`). This **Bearer token** is completely separate from the browser CSRF token: neither credential can access the other's routes.
+On first start SwipeDuck mints `~/.swipeduck/inbox-token` (256-bit, `0600`). This **Bearer token** is completely separate from the browser CSRF token: neither credential can access the other's routes.
 
-**1. Stdio MCP (`swipedeck mcp`).** Exposes 7 tools (`ask_owner`, `get_answer`, `list_asks`, `cancel_ask`, `get_lexicon`, `fill_lexicon_note`, `add_lexicon_word`) and 1 resource (`swipedeck://lexicon`). The bridge reads `~/.swipedeck/inbox-token` directly so no secret needs to be placed in your agent config:
+**1. Stdio MCP (`swipeduck mcp`).** Exposes 7 tools (`ask_owner`, `get_answer`, `list_asks`, `cancel_ask`, `get_lexicon`, `fill_lexicon_note`, `add_lexicon_word`) and 1 resource (`swipeduck://lexicon`). The bridge reads `~/.swipeduck/inbox-token` directly so no secret needs to be placed in your agent config:
 
 `add_lexicon_word` adds one term with a plain explanation when the owner asks to add it or says they do not know it. If the term already exists, the tool returns `added: false` with its current state.
 
-> **Universal 60 s / 120 s / 180 s MCP client timeout safety (Zed, Claude Code HTTP `/mcp`, Codex, Cursor, Grok Build, OpenCode, Cline, Windsurf, Antigravity, `@modelcontextprotocol/sdk`):** Prefer `ask_owner(..., wait: false, idempotencyKey: "<stable-key>")` to receive `askId` immediately, then call `get_answer({ askId, waitSeconds: 45 })` in a loop. Even with `wait: true`, a single RPC call blocks at most **45 s** (with 15 s `notifications/progress` heartbeats over stdio; override via `SWIPEDECK_MCP_MAX_WAIT_SECONDS`, clamped `5..120`) while keeping the full card lifetime open on the phone (default **300 s** / 5 min, max 3600 s) and cleanly returning `{ status: "pending", askId, expiresAt, waitedSeconds, hint }` without cancelling the card. After any restart or timeout, call `list_asks({ session, status: "pending" })` (or `status: "all"`) to recover `askId` and check answers without creating duplicate cards.
+> **Universal 60 s / 120 s / 180 s MCP client timeout safety (Zed, Claude Code HTTP `/mcp`, Codex, Cursor, Grok Build, OpenCode, Cline, Windsurf, Antigravity, `@modelcontextprotocol/sdk`):** Prefer `ask_owner(..., wait: false, idempotencyKey: "<stable-key>")` to receive `askId` immediately, then call `get_answer({ askId, waitSeconds: 45 })` in a loop. Even with `wait: true`, a single RPC call blocks at most **45 s** (with 15 s `notifications/progress` heartbeats over stdio; override via `SWIPEDUCK_MCP_MAX_WAIT_SECONDS`, clamped `5..120`) while keeping the full card lifetime open on the phone (default **300 s** / 5 min, max 3600 s) and cleanly returning `{ status: "pending", askId, expiresAt, waitedSeconds, hint }` without cancelling the card. After any restart or timeout, call `list_asks({ session, status: "pending" })` (or `status: "all"`) to recover `askId` and check answers without creating duplicate cards.
 
 ```bash
-claude mcp add swipedeck -e SWIPEDECK_AGENT_NAME="Claude Code" -- bun /path/to/swipedeck/src/cli.ts mcp
-codex mcp add swipedeck --env SWIPEDECK_AGENT_NAME=Codex -- bun /path/to/swipedeck/src/cli.ts mcp
+claude mcp add swipeduck -e SWIPEDUCK_AGENT_NAME="Claude Code" -- bun /path/to/swipeduck/src/cli.ts mcp
+codex mcp add swipeduck --env SWIPEDUCK_AGENT_NAME=Codex -- bun /path/to/swipeduck/src/cli.ts mcp
 ```
 
 The bridge ends within 5 seconds once its client is gone (stdin closed or nobody reading stdout). A client that closed stdin and is still reading gets every finished answer first, however long it takes to read them; one that takes nothing for 2 seconds is not waited for. Cards already on the deck stay there. It never exits just because it is quiet.
@@ -165,8 +165,8 @@ The bridge ends within 5 seconds once its client is gone (stdin closed or nobody
 **2. Streamable HTTP MCP (`/mcp`).** Connect directly to the running server without spawning a separate bridge process:
 
 ```bash
-claude mcp add --transport http swipedeck http://127.0.0.1:4177/mcp \
-  --header "Authorization: Bearer $(cat ~/.swipedeck/inbox-token)"
+claude mcp add --transport http swipeduck http://127.0.0.1:4177/mcp \
+  --header "Authorization: Bearer $(cat ~/.swipeduck/inbox-token)"
 ```
 
 Run `bun src/cli.ts doctor` to print ready-to-paste stdio and Streamable HTTP configs for Claude Code, Codex, and Cursor (with a safe token placeholder). Full copy-paste setup guides for all **27 supported tools** — **1 Native** (`Orca`), **21 Local Direct MCP** (`Google Antigravity`, `Google Gemini CLI`, `Claude Code`, `Claude Desktop`, `OpenAI Codex`, `Cursor` / `Grok Build`, `Meta Muse` — local CLI stdio + Cloud/VM via private Tailscale Serve, `Devin`, `OpenClaw`, `Hermes`, `T3 Code`, `Conductor`, `OpenCode`, `GitHub Copilot`, `Zed`, `Amp`, `Factory`, `Kiro`, `Goose`, `Windsurf`, `Cline` — zero public URL or OAuth needed), and **5 Cloud Agents via Tunnel / Tailscale** (`Hark / Hark Pro` via private Tailscale Serve `tailnet only`, `Grok Bot`, `Grok`, `OpenAI / ChatGPT`, `OpenAI Dots` — with explicit `/mcp`-only HTTPS tunnel and token-hygiene requirements) — are in [docs/INTEGRATIONS.md](INTEGRATIONS.md).
@@ -174,7 +174,7 @@ Run `bun src/cli.ts doctor` to print ready-to-paste stdio and Streamable HTTP co
 **3. HTTP Inbox (`curl` / CI / Webhooks).**
 
 ```bash
-TOKEN="$(cat ~/.swipedeck/inbox-token)"; [ -n "$TOKEN" ] && echo "token set"
+TOKEN="$(cat ~/.swipeduck/inbox-token)"; [ -n "$TOKEN" ] && echo "token set"
 curl -sS -X POST http://127.0.0.1:4177/api/inbox/asks \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"agent":"BuildBot","title":"Release go/no-go","decide":"Ship v1.4 today?","question":"Ship it?","options":[{"label":"Ship","effect":"Publishes release","reversible":false,"why":"Published tags cannot be reused"},{"label":"Wait until tomorrow","reversible":true}]}'
@@ -203,7 +203,7 @@ curl -sS "http://127.0.0.1:4177/api/inbox/asks/<askId>/wait?timeoutMs=60000" -H 
 | `GET /api/inbox/clarify-events?status=&reason=&limit=` | Bearer (`clarify`) | Saved "分からん" records, newest first: `{ enabled, events, total }` (`status=open\|promoted\|dismissed`, `reason=term\|consequence\|context\|visual`, `limit` 1..200, default 50). A per-agent token (the `clarify` scope is off by default) sees only records of its own cards (`events` and `total`); the shared token sees all |
 | `PATCH /api/inbox/clarify-events/:id` | Bearer (`clarify`) | Set `{ status, promotedRecordPath? }` on one record: `{ ok, event }` / `404`. For a per-agent token, a record of another agent is the same `404` as an unknown ID |
 | `GET /api/summary?mode=live\|demo` | Browser guard | Lightweight pending + urgent summary (`topCards` ≤ 5, `pending` = every card worth a notification, `activeWork` ≤ 8, `Cache-Control: no-store`) for Android widgets/notifications & Web live monitor |
-| `GET /api/connect-qr?url=` | Browser guard | Zero-dependency ISO QR SVG for the sanitized server origin only (`{ ok, url, svg, note, reachability, requiresTailscale, fallbackUsed }`). On Mac loopback, auto-resolves via `SWIPEDECK_PUBLIC_URL` → `*.ts.net` / non-loopback `SWIPEDECK_ALLOWED_HOSTS` → loopback; rejects disallowed hosts & credentials with `400 bad_url`. |
+| `GET /api/connect-qr?url=` | Browser guard | Zero-dependency ISO QR SVG for the sanitized server origin only (`{ ok, url, svg, note, reachability, requiresTailscale, fallbackUsed }`). On Mac loopback, auto-resolves via `SWIPEDUCK_PUBLIC_URL` → `*.ts.net` / non-loopback `SWIPEDUCK_ALLOWED_HOSTS` → loopback; rejects disallowed hosts & credentials with `400 bad_url`. |
 | `GET /api/demo-share/status` | Browser guard | Status of the isolated LAN guest demo share (`{ ok, active, url, svg, expiresAt, remainingSec, lanAvailable, note }`); `403 demo_share_disabled` in `--demo` mode. |
 | `POST /api/demo-share/start` | Browser CSRF | Starts (or reuses) a strictly isolated LAN guest demo listener on `0.0.0.0` (1–60 min, default 30 min) with zero access to Orca, Inbox, lexicon, or media roots. |
 | `POST /api/demo-share/stop` | Browser CSRF | Immediately stops the isolated LAN guest demo listener (`{ ok: true, active: false }`). |
@@ -244,7 +244,7 @@ Executable, web-script, HTML, and generic archive formats (`.exe`, `.html`, `.ht
 | 200 pending inbox cards (`429` beyond) | Prevents runaway loops from burying real human decisions. |
 | 500 settled inbox records / 500 history records | Bounds store size on rewrite; pending asks are never dropped. `idempotencyKey` deduplication is scoped per agent and holds across pending and retained settled asks (last 500). |
 | 120 s per HTTP wait call (default 60 s) | Stays under proxy/client idle timeouts; MCP long-polls in 15 s slices (`notifications/progress` heartbeat). |
-| `ask_owner` default `timeoutSeconds` 300 s (5 min card lifetime, max 3600 s); single-RPC wait capped at 45 s (`SWIPEDECK_MCP_MAX_WAIT_SECONDS` 5..120) | Safely below 60 s, 120 s, and 180 s MCP client cutoffs; returns `{ status: "pending", askId, expiresAt, waitedSeconds, hint }` cleanly while the card stays open. Continue with `get_answer({ askId, waitSeconds: 45 })` or recover via `list_asks`. |
+| `ask_owner` default `timeoutSeconds` 300 s (5 min card lifetime, max 3600 s); single-RPC wait capped at 45 s (`SWIPEDUCK_MCP_MAX_WAIT_SECONDS` 5..120) | Safely below 60 s, 120 s, and 180 s MCP client cutoffs; returns `{ status: "pending", askId, expiresAt, waitedSeconds, hint }` cleanly while the card stays open. Continue with `get_answer({ askId, waitSeconds: 45 })` or recover via `list_asks`. |
 | Card deadline: `timeoutSeconds` max 3600 s on MCP `ask_owner`, `expiresAt` / `timeoutSeconds` up to 7 days on HTTP (raised to at least 5 s ahead) | The MCP 3600 s cap is kept because `ask_owner` with `wait: true` ties the card lifetime to the call it is waiting in. A longer deadline is still possible over MCP: send `expiresAt` (epoch ms), which is passed through and capped at 7 days like HTTP. |
 | Title 200 chars · 8 questions · 12 terms · 8 code blocks | Keeps mobile cards scannable and predictable. |
 
@@ -277,7 +277,7 @@ A card with a deadline (`expiresAt` / `timeoutSeconds`) may say what happens if 
 
 - **Response projection (`view` / `fields`):** Both HTTP (`GET /api/inbox/asks`, `GET /api/inbox/asks/:id`, `/wait`) and MCP (`get_answer`, `list_asks`) accept optional `view: "minimal" | "standard" | "full"` and `fields` (comma-separated in HTTP, string array in MCP). Omitting both keeps the full HTTP payload backward-compatible; `view: "minimal"` returns only the core status/answer/note/handling/timestamp fields (~90% smaller). Over MCP, `content[0].text` no longer appends a duplicate formatted JSON block by default (only explicit `view: "full"` includes it), `view: "standard"` drops verbose `summary`/metadata bloat, and `view: "minimal"` emits a 1–2 line summary alongside projected `structuredContent`.
 - **Zero-token record-only options (`wake` / `onSelect`):** Individual options on Inbox / MCP (`POST /api/inbox/asks`, `ask_owner`) accept optional `wake: "default" | "immediate" | "none"` and `onSelect: "none" | "done"`. When the owner selects a `wake: "none"` option on an Inbox card with **no** `note`, **no** per-question free comment, and **no** `comment` / `clarify`, the ask settles with `handling: "record_only"` (and optional `onSelect: "done"`), displays a localized 1-line receipt and History pill, and sets `readBackAt` when later read back with answer/resolution data (or via `agent`-scoped `list_asks`). **Safety guard:** attaching a `note`, sending a `comment`, or requesting `clarify` always upgrades `handling` to `"action_required"`. Orca keeps its usual handoff and chat watch for these legacy hints. Use an explicit option action for local execution.
-- **Zero-secret telemetry (`GET /api/inbox/metrics`):** Server events (`card_created`, `card_settled`, `delivery_dispatched`, `inbox_poll`) are logged to `<dataDir>/metrics-events.jsonl` (override with `SWIPEDECK_METRICS_PATH`; mode `0600`, size-rotated at 1 MiB, graceful in-memory fallback on invalid path) using only timestamps, enums, integer counts/sizes, booleans, and sanitized agent names — never card text, notes, paths, or tokens. Query `GET /api/inbox/metrics?window=7d|all&agent=<name>` with the Inbox Bearer token.
+- **Zero-secret telemetry (`GET /api/inbox/metrics`):** Server events (`card_created`, `card_settled`, `delivery_dispatched`, `inbox_poll`) are logged to `<dataDir>/metrics-events.jsonl` (override with `SWIPEDUCK_METRICS_PATH`; mode `0600`, size-rotated at 1 MiB, graceful in-memory fallback on invalid path) using only timestamps, enums, integer counts/sizes, booleans, and sanitized agent names — never card text, notes, paths, or tokens. Query `GET /api/inbox/metrics?window=7d|all&agent=<name>` with the Inbox Bearer token.
 
 ### Explicit option actions
 
@@ -294,7 +294,7 @@ Set `options[i].action` on HTTP asks or MCP `ask_owner`. A choice like `{"label"
 
 Item notes and reasons are single lines of 1–200 characters. Orca options may omit the item and version to use the current card and its loaded version. Bare Orca `action:item_cancel` and `action:item_wait` record a fixed explanation of the owner’s request. Supply an explicit reason or note when available. A standalone detail segment also works, such as `Effect: Close / action:item_done(item=12,version=8)`, `action:item_wait(note=Await CI)`, `action:item_cancel(reason=Duplicate)`, `action:record_only`, `action:gh_pr_merge(repo=acme/widget,pr=77,sha=0123456789abcdef0123456789abcdef01234567)` or `action:preset_runbook(preset=report)`. Separate segments with a newline, ` / ` or `／`.
 
-Only the server reads `<dataDir>/action-presets.json` or `SWIPEDECK_ACTION_PRESETS_PATH`. Restrict write access to the operator. An example registry follows.
+Only the server reads `<dataDir>/action-presets.json` or `SWIPEDUCK_ACTION_PRESETS_PATH`. Restrict write access to the operator. An example registry follows.
 
 ```json
 {"presets":[{
@@ -305,7 +305,7 @@ Only the server reads `<dataDir>/action-presets.json` or `SWIPEDECK_ACTION_PRESE
 }]}
 ```
 
-Use a trusted absolute executable or the binary name `orca` or `gh`. Each argument stays one argument. Presets without parameters may omit `paramsSchema`. Every placeholder and supplied parameter must be declared. Patterns match the whole value and support literals, a single repeated character or class, and literal alternatives. Leading dashes require `allowLeadingDash: true`. Execution is capped at 30 seconds. Omit `preflight` or use `itemVersion` as above or `{"type":"ghPrClean","repo":"acme/widget","prNumber":77}`. Irreversible presets require a hold. Set `SWIPEDECK_ACTION_ALLOWED_REPOS` to a comma-separated list to restrict GitHub checks.
+Use a trusted absolute executable or the binary name `orca` or `gh`. Each argument stays one argument. Presets without parameters may omit `paramsSchema`. Every placeholder and supplied parameter must be declared. Patterns match the whole value and support literals, a single repeated character or class, and literal alternatives. Leading dashes require `allowLeadingDash: true`. Execution is capped at 30 seconds. Omit `preflight` or use `itemVersion` as above or `{"type":"ghPrClean","repo":"acme/widget","prNumber":77}`. Irreversible presets require a hold. Set `SWIPEDUCK_ACTION_ALLOWED_REPOS` to a comma-separated list to restrict GitHub checks.
 
 A note, comment, clarification, attachment, multiple picks or a multi-question card with side effects skips execution. Only all-record answers can settle a sequence locally. A deadline never runs commands. `actionOutcome.status` is `executed`, `escalated`, `fallback_preflight` or `fallback_error`. Only success sets `wakeTriggered: false` and `handling` to `action_executed` or `record_only`. Otherwise handle the original answer (`action_required`). Check live state after an error or timeout before taking further action. Reuse `requestId` on transport retries. Compact views omit duration, and full views include it.
 
@@ -324,7 +324,7 @@ The authenticated metrics response adds `actions` with `totalAttempted` (includi
 - **Batching (`batchThreshold`, default `1`; `batchMaxWaitMin`, default `30`):** When `batchThreshold >= 2`, normal cards wait until either `batchThreshold` eligible cards accumulate or `batchMaxWaitMin` minutes elapse from the first held card. Urgent cards (`priority: "high"`, irreversible options, cards near expiry, or `onTimeout: "renotify"`) bypass batching immediately and cancel any waiting timer. If all held cards resolve before the timer fires, the timer is cancelled and no empty notification is sent. Quiet Hours are intentionally omitted in favor of the phone's OS Do Not Disturb / Focus modes.
 - **Card priority (`priority`: `"high"` | `"normal"` | `"low"`, optional, default `"normal"`):** `"high"` bypasses batching; `"low"` stays on the deck without ringing push notifications or counting toward batching. Invalid values return `400 bad_priority`.
 - **Muted agents (`mutedAgents`, default `[]`):** Opt-out list matched case-insensitively (trimmed). Muted agents' cards and chat replies never trigger notifications or count toward batching, while remaining visible in the deck, chat, and Inbox API.
-- **Known limitation:** Outbound Web Push requires the host machine running SWIPEDECK (`127.0.0.1`) to be awake; notifications cannot be sent while the host is asleep.
+- **Known limitation:** Outbound Web Push requires the host machine running SwipeDuck (`127.0.0.1`) to be awake; notifications cannot be sent while the host is asleep.
 - **Rollback / reset:** Delete `<dataDir>/notify-settings.json` (or reset values in Settings) to return immediately to safe defaults (`showPreview: false`, `batchThreshold: 1`, `batchMaxWaitMin: 30`, `mutedAgents: []`). Turning notifications off on a device never affects Inbox API, MCP, `onTimeout` deadlines, or persistent Agent Chat inboxes.
 
 ---
@@ -333,26 +333,26 @@ The authenticated metrics response adds `actions` with `totalAttempted` (includi
 
 To triage live Orca bot queues (requires the local `orca` CLI):
 
-1. Ensure the `orca` CLI is on your `PATH` (or set `SWIPEDECK_ORCA_BIN`).
-2. Keep SWIPEDECK bound to loopback (`127.0.0.1:4177`) and expose it to your phone over **HTTPS** via a private tunnel (such as Tailscale Serve) or an authenticated HTTPS reverse proxy:
+1. Ensure the `orca` CLI is on your `PATH` (or set `SWIPEDUCK_ORCA_BIN`).
+2. Keep SwipeDuck bound to loopback (`127.0.0.1:4177`) and expose it to your phone over **HTTPS** via a private tunnel (such as Tailscale Serve) or an authenticated HTTPS reverse proxy:
 
    ```bash
-   # Example: expose local SWIPEDECK over private HTTPS
+   # Example: expose local SwipeDuck over private HTTPS
    tailscale serve --https=8443 http://127.0.0.1:4177
 
    # Set your canonical public origin (automatically trusted in allowedHosts & used by Smart Live QR)
-   SWIPEDECK_PUBLIC_URL="https://my-mac.tail-example.ts.net:8443" bun src/cli.ts start
+   SWIPEDUCK_PUBLIC_URL="https://my-mac.tail-example.ts.net:8443" bun src/cli.ts start
    ```
 
 3. Open `https://my-mac.tail-example.ts.net:8443` on your phone (or scan **Settings → Connect phone via QR → My phone (Live)**) and install it as a PWA ("Add to Home Screen").
 
 > **Tailscale & owner-device restriction for live mobile access:** The browser UI has no separate login screen, and **QR codes contain only the server origin URL (the QR code itself provides no authentication)**. Anyone who can reach the exposed live origin can read pending cards and submit decisions. Therefore, live mobile access must be limited strictly to **your own personal devices** — e.g. a private Tailscale tailnet where only your own devices are authorized (configure Tailnet ACLs if your tailnet is shared with other people) or an authenticated HTTPS reverse proxy. Never expose the browser UI (`/`) via public tunnels (Tailscale Funnel or Cloudflare Tunnel without `/mcp`-only path filtering + 404 catch-all).
 >
-> **Want to let a friend or guest try swiping without Tailscale?** Open **Settings → Connect phone via QR → Guest demo (Wi-Fi)** (or run `bun src/cli.ts demo-share [--port 4179] [--minutes 30]`). It launches a strictly isolated 30-minute LAN demo listener on your home Wi-Fi IP (`192.168.x.x` / `10.x.x.x` / `172.16.x.x`, excluding Tailscale CGNAT `100.64.0.0/10`) with **zero access** to Orca CLI, Inbox, Bearer tokens, `LEXICON.md`, `history.json`, or `SWIPEDECK_MEDIA_ROOTS`, and auto-stops after expiry.
+> **Want to let a friend or guest try swiping without Tailscale?** Open **Settings → Connect phone via QR → Guest demo (Wi-Fi)** (or run `bun src/cli.ts demo-share [--port 4179] [--minutes 30]`). It launches a strictly isolated 30-minute LAN demo listener on your home Wi-Fi IP (`192.168.x.x` / `10.x.x.x` / `172.16.x.x`, excluding Tailscale CGNAT `100.64.0.0/10`) with **zero access** to Orca CLI, Inbox, Bearer tokens, `LEXICON.md`, `history.json`, or `SWIPEDUCK_MEDIA_ROOTS`, and auto-stops after expiry.
 >
 > **Why HTTPS matters on mobile:** Mobile browsers require a secure context (`https://` or `localhost`) for **PWA installation** (Service Worker registration) and **Web Speech API** microphone dictation. Never bind the live server directly to `0.0.0.0` on an untrusted or shared LAN — always terminate TLS behind a private owner-only tunnel or authenticated reverse proxy.
 
-For writing agent questions that render cleanly in SWIPEDECK's 3-layer format — including structured options, code/diff blocks, and the lexicon loop — see [docs/ASKING.md](ASKING.md).
+For writing agent questions that render cleanly in SwipeDuck's 3-layer format — including structured options, code/diff blocks, and the lexicon loop — see [docs/ASKING.md](ASKING.md).
 
 ---
 
@@ -360,7 +360,7 @@ For writing agent questions that render cleanly in SWIPEDECK's 3-layer format �
 
 Open the private HTTPS inbox in Safari and choose **Share → Add to Home Screen**. Leave **Open as Web App** enabled if shown. Launch from the icon. See the [Japanese setup guide](IPHONE.md).
 
-**Experimental — not yet verified on a physical iPhone with Apple's push service.** Optional iOS/iPadOS 16.4+ alerts require `SWIPEDECK_WEB_PUSH_SUBJECT` on the server. Set it to an operator contact such as `mailto:operator@example.com` (replace with your own address) or a public HTTPS contact URL and restart. This contact is disclosed to Apple's push service. Then enable **Arrival notifications** in Settings on the installed device. A page opened in a regular tab cannot subscribe on iOS.
+**Experimental — not yet verified on a physical iPhone with Apple's push service.** Optional iOS/iPadOS 16.4+ alerts require `SWIPEDUCK_WEB_PUSH_SUBJECT` on the server. Set it to an operator contact such as `mailto:operator@example.com` (replace with your own address) or a public HTTPS contact URL and restart. This contact is disclosed to Apple's push service. Then enable **Arrival notifications** in Settings on the installed device. A page opened in a regular tab cannot subscribe on iOS.
 
 While any device is subscribed, new Inbox/MCP asks and agent chat replies trigger a notification and the Orca poller keeps running without an open tab every 10 seconds (the same interval as an open tab): it lists bots and each bot's pending items, and reads details only for items whose revision changed (more bots mean more local `orca` calls per poll; `orca worktree ps` runs only while a tab is open). It establishes a baseline before reporting new pending requests. The server must remain online. Each notification is encrypted for the device (RFC 8291) and carries only the sender and the question title, or the sender and the first 80 characters of a reply, plus the ids that open that card or chat on tap. Alerts carry `TTL: 86400` and `Topic: card` / `chat`: the push service replaces an undelivered alert of the same kind and discards one it cannot deliver within 24 hours. Up to 32 devices can subscribe. Behind a reverse proxy that rewrites `Host`, open the allowlisted public HTTPS origin. Notifications are best effort and do not acknowledge a question, submit an answer, or resume a stopped agent session. The hosted and local sample decks never enroll devices.
 
@@ -372,13 +372,14 @@ If you prefer a dedicated launcher icon, full-screen edge-to-edge display, and n
 cd android
 ./scripts/build-apk.sh
 # Optional: pre-fill a default server URL at build time without editing tracked files
-# SWIPEDECK_DEFAULT_URL="https://your-host.ts.net:7443" ./scripts/build-apk.sh
+# The Android build script retains its existing input. Forward the new variable at build time.
+# SWIPEDECK_DEFAULT_URL="${SWIPEDUCK_DEFAULT_URL-${SWIPEDECK_DEFAULT_URL-}}" ./scripts/build-apk.sh
 ```
 
 The build outputs `android/dist/swipedeck-android.apk` (requires JDK 21 and Android SDK platform 36.1).
 
-- **First launch & health check:** Enter your SWIPEDECK server URL (`https://…` or private loopback/LAN/Tailscale `http://…`); the app verifies `GET /api/health` before opening the full-screen deck.
-- **Change server anytime without chrome clutter:** Long-press the SWIPEDECK launcher icon and choose **サーバー設定 / Server URL**.
+- **First launch & health check:** Enter your SwipeDuck server URL (`https://…` or private loopback/LAN/Tailscale `http://…`); the app verifies `GET /api/health` before opening the full-screen deck.
+- **Change server anytime without chrome clutter:** Long-press the SwipeDuck launcher icon and choose **サーバー設定 / Server URL**.
 - **Native Android dictation & theme sync:** Exposes an origin-verified `SwipedeckAndroid` bridge so **Comment** and **分からん (Clarify)** voice buttons work via `RecognizerIntent.ACTION_RECOGNIZE_SPEECH` even when WebView omits `SpeechRecognition`, and Android status/navigation bar contrast tracks Light / Dark switches live.
 - **Version line:** Near the end of the settings sheet, the version line shows the app version next to the web build (a browser shows the web build only). The page reads it through `SwipedeckAndroid.getAppVersion()`, which answers the deck's own origin only; v0.6.0 and earlier, which have no such method, are recognised by the bridges they do have.
 - **Notifications:** The page cannot switch the app's notifications, so the app shows no notification switch, only a button that opens the app's own settings. It leaves out **Batch pending cards** as well: the app builds its notifications from `GET /api/summary`, which follows the title preview and the muted agents but not the batch size.
@@ -393,11 +394,11 @@ cd android && ./gradlew :app:testDebugUnitTest
 
 ### Optional Android updates on a private server
 
-Leave updates off for public or shared deployments. Anyone who can load the deck can receive its session cookie. Restrict the HTTPS endpoint to the owner’s devices, keep the backend private, and configure `SWIPEDECK_PUBLIC_URL` with the external HTTPS origin. Have the trusted proxy set the original Host and HTTPS scheme. The Android app uses the configured server root and the system trust store.
+Leave updates off for public or shared deployments. Anyone who can load the deck can receive its session cookie. Restrict the HTTPS endpoint to the owner’s devices, keep the backend private, and configure `SWIPEDUCK_PUBLIC_URL` with the external HTTPS origin. Have the trusted proxy set the original Host and HTTPS scheme. The Android app uses the configured server root and the system trust store.
 
 1. Bootstrap a signed, single-APK build manually. Pass `-PswipedeckSelfUpdate=true` and `-PswipedeckUpdateCertSha256=<lowercase SHA-256 hex of the signing certificate>` to Gradle. Use your existing signing process and keep the private key offline. The standard build omits installer access. The self-distribution build fails during Gradle configuration if the certificate pin is missing or invalid.
 2. Sign each new monolithic APK with the same key, application ID and a strictly higher version code. Check the APK with `apksigner verify --print-certs`. Confirm the certificate fingerprint matches the pin. Read the version fields from the signed APK.
-3. Set `SWIPEDECK_ANDROID_UPDATE_DIR` to a private directory outside `public/`. Put the complete APK there as `<versionCode>.apk` (for example, `8.apk`). Publish `release.json` by atomic rename after the APK is in place. Never reuse a version code. Use the actual APK byte count and SHA-256 hex digest. The server accepts up to 64 KiB for the JSON file and 128 MiB for the APK. The example below shows the field types with placeholders for the file measurements.
+3. Set `SWIPEDUCK_ANDROID_UPDATE_DIR` to a private directory outside `public/`. Put the complete APK there as `<versionCode>.apk` (for example, `8.apk`). Publish `release.json` by atomic rename after the APK is in place. Never reuse a version code. Use the actual APK byte count and SHA-256 hex digest. The server accepts up to 64 KiB for the JSON file and 128 MiB for the APK. The example below shows the field types with placeholders for the file measurements.
 
 ```json
 {
@@ -416,52 +417,52 @@ The server generates the download path. Removing `release.json` withdraws both a
 
 ## Environment Variables
 
-Settings can be exported in your shell or saved in `~/.swipedeck/config.env` (`SWIPEDECK_*` keys only; shell environment variables always take precedence).
+Settings can be exported in your shell or saved in `~/.swipeduck/config.env` (`SWIPEDUCK_*` and `SWIPEDECK_*` keys only; shell environment variables always take precedence).
 
 | Variable | Default | Description |
 |---|---|---|
-| `SWIPEDECK_HOST` | `127.0.0.1` | Server bind address. Non-loopback binding prints a startup security warning. |
-| `SWIPEDECK_PORT` | `4177` | Server listen port. |
-| `SWIPEDECK_ALLOWED_HOSTS` | *(none)* | Extra comma-separated hostnames added to loopback defaults (`localhost`, `127.0.0.1`, `[::1]`, `::1`). |
-| `SWIPEDECK_PUBLIC_URL` | *(none)* | Optional canonical public `http(s)://host[:port]` origin (e.g. `https://my-mac.tail-example.ts.net:8443`). Strips path/query/hash, rejects credentials (`@`), automatically trusts its host in `allowedHosts`, and auto-resolves the live QR when opened from Mac loopback. |
-| `SWIPEDECK_DATA_DIR` | `~/.swipedeck` | Unified state directory (`0700`) for `config.env`, `inbox.json`, `inbox-token`, `history.json`, `lexicon.md`, and (with Web Push) `web-push-state`. |
-| `SWIPEDECK_CONFIG_ENV` | `<data dir>/config.env` | Override path for `config.env` (absolute, regular non-symlink file, `≤ 64 KiB`, outside credential dirs). |
-| `SWIPEDECK_PROVIDERS` | `auto` | Card sources: `auto` (inbox always, Orca when CLI is installed), `all`, `orca`, or `inbox`. |
-| `SWIPEDECK_QUESTION_GATE` | `on` | Initial position of the question gate switch (`off` to start disabled). After that the value saved from Settings wins. See [ASKING.md §9](ASKING.md#9-問いの自動チェック差し戻し). |
-| `SWIPEDECK_QUESTION_GATE_STORE` | `<data dir>/question-gate.json` | Question gate state (switch, per-question decisions, counters). The block log is `question-gate-events.jsonl` next to it. |
-| `SWIPEDECK_INBOX_STORE` | `<data dir>/inbox.json` | Inbox store (`0600`, atomic temp file + `rename`). |
-| `SWIPEDECK_ACTION_ALLOWED_REPOS` | unset | Comma-separated GitHub repositories allowed for PR checks and merges. |
-| `SWIPEDECK_ACTION_PRESETS_PATH` | `<data dir>/action-presets.json` | Trusted server-side [option actions](#explicit-option-actions). |
-| `SWIPEDECK_METRICS_PATH` | `<data dir>/metrics-events.jsonl` | Zero-secret telemetry JSONL log (`0600`, size-rotated at 1 MiB). |
-| `SWIPEDECK_HISTORY_MEDIA_KEEP` | `3` | How many answered questions per bot keep their media in the answer history (`0`–`100`). Setting `0` without `SWIPEDECK_HISTORY_MEDIA_KEEP_GLOBAL` disables history media completely. |
-| `SWIPEDECK_HISTORY_MEDIA_KEEP_GLOBAL` | `10` | How many newest answered questions overall keep their media in the answer history (`0`–`100`; kept set is the union of global `keepGlobal` and per-bot `keep`; `0` uses the per-bot rule only). |
-| `SWIPEDECK_INBOX_TOKEN` / `SWIPEDECK_INBOX_TOKEN_FILE` | `<data dir>/inbox-token` | Bearer token for `/api/inbox/*` and `/mcp`. Env value must be `≥ 32` chars with no whitespace/control chars; file is minted (256-bit, `0600`) on first start. |
-| `SWIPEDECK_WEB_PUSH_SUBJECT` | *(none: Web Push off)* | Optional, experimental. VAPID operator contact (`mailto:` or public `https:` URL, sent to Apple) that enables Web Push (installed iPhone/iPad web apps, desktop and Android browsers). Unset = no notification is ever sent to a push service. See [iPhone Home Screen notifications](#iphone-home-screen-notifications). |
-| `SWIPEDECK_AGENT_NAME` | `Agent` | Default display name for inbox / MCP asks that omit `agent`. |
-| `SWIPEDECK_MCP_MAX_WAIT_SECONDS` | `45` | Optional single-RPC wait cap override for stdio MCP and `/mcp` (clamped `5..120` s; default `45` s stays safely under 60 s / 120 s / 180 s MCP client timeouts). |
-| `SWIPEDECK_LEXICON_PATH` | `~/.swipedeck/lexicon.md` (fallback: existing `~/.agents/owner-lexicon/LEXICON.md`) | Override path for the persistent owner glossary Markdown file (absolute, `.md`, non-symlink, outside credential dirs). |
-| `SWIPEDECK_MEDIA_ROOTS` | `~/.orca/bots`, `~/orca`, `~/Library/Application Support/orca`, OS `tmpdir()` | Allowed canonical directories for LIVE media and Bot reply attachment delivery (platform path delimiter). Under `~/.orca`, only `~/.orca/bots/<bot>/{memory,work,scratch,tmp,artifacts,outputs,deliverables}/**` and top-level `~/.orca/bots/<bot>/*.md` are permitted (never dot-segments, `.json`, `bot.json`, `~/.orca/config.json`, tokens, credentials, sessions, or DBs). |
-| `SWIPEDECK_ORCA_BIN` | `orca` on `PATH` | Explicit path to the Orca CLI executable. |
-| `SWIPEDECK_ORCA_FROM` | `swipedeck` | Sender handle passed via `--from` to `orca orchestration send`. Must match `^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`. |
-| `SWIPEDECK_ORCA_BOTS_DIR` | `~/.orca/bots` | Read-only directory scanned for per-bot `bot.json` avatar metadata. |
-| `SWIPEDECK_ORCA_ASSETS_DIR` | `/Applications/Orca.app/.../assets` | Read-only directory scanned for allowlisted bot mascot SVGs. |
-| `SWIPEDECK_LIVE` | `1` | Set to `0` to hard-disable LIVE queue polling, dispatches, SSE, history, and persistent lexicon writes. |
-| `SWIPEDECK_DEMO` | `0` | Set to `1` for offline preview with 8 synthetic demo cards and an in-memory lexicon. |
-| `SWIPEDECK_SENT_TTL_MS` | `900000` (15 min) | Double-display guard TTL in milliseconds for freshly answered Orca asks. |
-| `SWIPEDECK_URL` | `http://127.0.0.1:4177` (MCP) | Target server URL for the stdio MCP bridge (`http:` / `https:` only, no `user:password@`). |
+| `SWIPEDUCK_HOST` | `127.0.0.1` | Server bind address. Non-loopback binding prints a startup security warning. |
+| `SWIPEDUCK_PORT` | `4177` | Server listen port. |
+| `SWIPEDUCK_ALLOWED_HOSTS` | *(none)* | Extra comma-separated hostnames added to loopback defaults (`localhost`, `127.0.0.1`, `[::1]`, `::1`). |
+| `SWIPEDUCK_PUBLIC_URL` | *(none)* | Optional canonical public `http(s)://host[:port]` origin (e.g. `https://my-mac.tail-example.ts.net:8443`). Strips path/query/hash, rejects credentials (`@`), automatically trusts its host in `allowedHosts`, and auto-resolves the live QR when opened from Mac loopback. |
+| `SWIPEDUCK_DATA_DIR` | `~/.swipeduck` | Unified state directory (`0700`) for `config.env`, `inbox.json`, `inbox-token`, `history.json`, `lexicon.md`, and (with Web Push) `web-push-state`. |
+| `SWIPEDUCK_CONFIG_ENV` | `<data dir>/config.env` | Override path for `config.env` (absolute, regular non-symlink file, `≤ 64 KiB`, outside credential dirs). |
+| `SWIPEDUCK_PROVIDERS` | `auto` | Card sources: `auto` (inbox always, Orca when CLI is installed), `all`, `orca`, or `inbox`. |
+| `SWIPEDUCK_QUESTION_GATE` | `on` | Initial position of the question gate switch (`off` to start disabled). After that the value saved from Settings wins. See [ASKING.md §9](ASKING.md#9-問いの自動チェック差し戻し). |
+| `SWIPEDUCK_QUESTION_GATE_STORE` | `<data dir>/question-gate.json` | Question gate state (switch, per-question decisions, counters). The block log is `question-gate-events.jsonl` next to it. |
+| `SWIPEDUCK_INBOX_STORE` | `<data dir>/inbox.json` | Inbox store (`0600`, atomic temp file + `rename`). |
+| `SWIPEDUCK_ACTION_ALLOWED_REPOS` | unset | Comma-separated GitHub repositories allowed for PR checks and merges. |
+| `SWIPEDUCK_ACTION_PRESETS_PATH` | `<data dir>/action-presets.json` | Trusted server-side [option actions](#explicit-option-actions). |
+| `SWIPEDUCK_METRICS_PATH` | `<data dir>/metrics-events.jsonl` | Zero-secret telemetry JSONL log (`0600`, size-rotated at 1 MiB). |
+| `SWIPEDUCK_HISTORY_MEDIA_KEEP` | `3` | How many answered questions per bot keep their media in the answer history (`0`–`100`). Setting `0` without `SWIPEDUCK_HISTORY_MEDIA_KEEP_GLOBAL` disables history media completely. |
+| `SWIPEDUCK_HISTORY_MEDIA_KEEP_GLOBAL` | `10` | How many newest answered questions overall keep their media in the answer history (`0`–`100`; kept set is the union of global `keepGlobal` and per-bot `keep`; `0` uses the per-bot rule only). |
+| `SWIPEDUCK_INBOX_TOKEN` / `SWIPEDUCK_INBOX_TOKEN_FILE` | `<data dir>/inbox-token` | Bearer token for `/api/inbox/*` and `/mcp`. Env value must be `≥ 32` chars with no whitespace/control chars; file is minted (256-bit, `0600`) on first start. |
+| `SWIPEDUCK_WEB_PUSH_SUBJECT` | *(none: Web Push off)* | Optional, experimental. VAPID operator contact (`mailto:` or public `https:` URL, sent to Apple) that enables Web Push (installed iPhone/iPad web apps, desktop and Android browsers). Unset = no notification is ever sent to a push service. See [iPhone Home Screen notifications](#iphone-home-screen-notifications). |
+| `SWIPEDUCK_AGENT_NAME` | `Agent` | Default display name for inbox / MCP asks that omit `agent`. |
+| `SWIPEDUCK_MCP_MAX_WAIT_SECONDS` | `45` | Optional single-RPC wait cap override for stdio MCP and `/mcp` (clamped `5..120` s; default `45` s stays safely under 60 s / 120 s / 180 s MCP client timeouts). |
+| `SWIPEDUCK_LEXICON_PATH` | `~/.agents/owner-lexicon/LEXICON.md` if present, otherwise `<data dir>/lexicon.md` | Override path for the persistent owner glossary Markdown file (absolute, `.md`, non-symlink, outside credential dirs). |
+| `SWIPEDUCK_MEDIA_ROOTS` | `~/.orca/bots`, `~/orca`, `~/Library/Application Support/orca`, OS `tmpdir()` | Allowed canonical directories for LIVE media and Bot reply attachment delivery (platform path delimiter). Under `~/.orca`, only `~/.orca/bots/<bot>/{memory,work,scratch,tmp,artifacts,outputs,deliverables}/**` and top-level `~/.orca/bots/<bot>/*.md` are permitted (never dot-segments, `.json`, `bot.json`, `~/.orca/config.json`, tokens, credentials, sessions, or DBs). |
+| `SWIPEDUCK_ORCA_BIN` | `orca` on `PATH` | Explicit path to the Orca CLI executable. |
+| `SWIPEDUCK_ORCA_FROM` | `swipeduck` | Sender handle passed via `--from` to `orca orchestration send`. Must match `^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`. |
+| `SWIPEDUCK_ORCA_BOTS_DIR` | `~/.orca/bots` | Read-only directory scanned for per-bot `bot.json` avatar metadata. |
+| `SWIPEDUCK_ORCA_ASSETS_DIR` | `/Applications/Orca.app/.../assets` | Read-only directory scanned for allowlisted bot mascot SVGs. |
+| `SWIPEDUCK_LIVE` | `1` | Set to `0` to hard-disable LIVE queue polling, dispatches, SSE, history, and persistent lexicon writes. |
+| `SWIPEDUCK_DEMO` | `0` | Set to `1` for offline preview with 8 synthetic demo cards and an in-memory lexicon. |
+| `SWIPEDUCK_SENT_TTL_MS` | `900000` (15 min) | Double-display guard TTL in milliseconds for freshly answered Orca asks. |
+| `SWIPEDUCK_URL` | `http://127.0.0.1:4177` (MCP) | Target server URL for the stdio MCP bridge (`http:` / `https:` only, no `user:password@`). |
 
 ---
 
 ## Security Summary
 
-SWIPEDECK applies defense in depth across every API and filesystem boundary (see [SECURITY.md](../SECURITY.md) for the full threat model):
+SwipeDuck applies defense in depth across every API and filesystem boundary (see [SECURITY.md](../SECURITY.md) for the full threat model):
 
 - **Loopback default + Host/Origin allowlist:** Blocks DNS rebinding and cross-site requests.
 - **Session CSRF token (`X-SwipeDeck-Token`):** 256-bit per-process random token required on all mutating browser routes (including `POST /api/test-card`).
-- **Separate Bearer token for `/api/inbox/*` and `/mcp`:** Constant-time compare, `≥ 32` chars / no-whitespace enforcement on `SWIPEDECK_INBOX_TOKEN`, `0600` token file, never exposed in HTML, `/api/health`, API responses, or logs. `/mcp` additionally refuses any cross-origin browser `Origin` (`Origin` must equal `Host`).
-- **Resilient atomic state & config boundaries:** `inbox.json` and `history.json` write atomically (`0600`), roll back memory on persist failure (`inbox.ts`), and switch to read-only fallback instead of overwriting unreadable files when backup rename fails. `config.env` accepts only regular non-symlink files (`≤ 64 KiB`) and `SWIPEDECK_*` keys.
+- **Separate Bearer token for `/api/inbox/*` and `/mcp`:** Constant-time compare, `≥ 32` chars / no-whitespace enforcement on `SWIPEDUCK_INBOX_TOKEN`, `0600` token file, never exposed in HTML, `/api/health`, API responses, or logs. `/mcp` additionally refuses any cross-origin browser `Origin` (`Origin` must equal `Host`).
+- **Resilient atomic state & config boundaries:** `inbox.json` and `history.json` write atomically (`0600`), roll back memory on persist failure (`inbox.ts`), and switch to read-only fallback instead of overwriting unreadable files when backup rename fails. `config.env` accepts only regular non-symlink files (`≤ 64 KiB`) and `SWIPEDUCK_*` and `SWIPEDECK_*` keys.
 - **SSE cap & clean teardown:** `GET /api/events` enforces same-origin guards and a 32-client cap (`429`), cleaning up timers and Orca fingerprint polling on disconnect.
-- **One Orca read per poll:** each 10 s poll reads every bot's needs-you and in-progress items in one `orca` call per bot. For 5 s from its start (`FLEET_REUSE_MS`) that read also answers `GET /api/queue?reuse=1`, the refetch a page makes after a `queue_changed` event with `reason: "poll"`, and for 2 s after such an event `GET /api/summary`. `/api/queue` without `reuse=1` (a refresh by hand) always asks Orca, and so does everything after an answer: a read that began before the answer is never used after it. A read that begins after the answer can still be out of date: its list may name an item the bot takes up a moment later. So every read opens each listed item, and one whose status is no longer needs-you is neither a card nor counted (`bots[].needsYou`, `pendingCount`); a status Orca does not report leaves the card as it is. An answered card comes back before `SWIPEDECK_SENT_TTL_MS` only with another ask id, or after its item was seen to leave needs-you; a card without an ask id (the item could not be opened, for one) is not taken for a new question.
+- **One Orca read per poll:** each 10 s poll reads every bot's needs-you and in-progress items in one `orca` call per bot. For 5 s from its start (`FLEET_REUSE_MS`) that read also answers `GET /api/queue?reuse=1`, the refetch a page makes after a `queue_changed` event with `reason: "poll"`, and for 2 s after such an event `GET /api/summary`. `/api/queue` without `reuse=1` (a refresh by hand) always asks Orca, and so does everything after an answer: a read that began before the answer is never used after it. A read that begins after the answer can still be out of date: its list may name an item the bot takes up a moment later. So every read opens each listed item, and one whose status is no longer needs-you is neither a card nor counted (`bots[].needsYou`, `pendingCount`); a status Orca does not report leaves the card as it is. An answered card comes back before `SWIPEDUCK_SENT_TTL_MS` only with another ask id, or after its item was seen to leave needs-you; a card without an ask id (the item could not be opened, for one) is not taken for a new question.
 - **Smaller answers:** the build's text files and the lists the page asks for again and again (`/api/queue`, `/api/agent/thread`, `/api/history`, …; the exact set is `GZIP_JSON_PATHS`) are sent with gzip to clients that ask for it, and a build file that did not change is answered with `304`. The page itself is never a `304`: it carries the session token. Attachments, media, ranges and the live stream are always sent as they are.
 - **Shell-free CLI execution & media sandbox:** `Bun.spawn([orcaBin, ...args])` with `0600` `--body-file`; opaque 128-bit media IDs (`/api/media/<32-hex>`) with `realpathSync` + `lstatSync` checks, credential directory denylist, `.env*` refusal, and SVG `sandbox` CSP.
 - **Strict DOM rendering & Service Worker isolation:** Cards, glossary terms, and code/diff blocks are constructed via `textContent` (zero `innerHTML` for untrusted content); Service Worker never caches `/api/*`.
@@ -486,7 +487,7 @@ src/
   cli/     macOS LaunchAgent service manager (service.ts) & fail-safe execution-approval hook bridge (hook.ts)
   client/  modular UI orchestrator, state/sync, SSE client, i18n (JA/EN), speech, media-card, gestures,
            undo queue, fullscreen viewer, voice drawer, styles/, sheets/ (settings/history/clarify/lexicon/hold/original)
-  mcp/     zero-dependency MCP protocol handler (7 tools + swipedeck://lexicon) & stdio bridge
+  mcp/     zero-dependency MCP protocol handler (7 tools + swipeduck://lexicon) & stdio bridge
   server/  HTTP server, security, summary (/api/summary), providers/ (QueueProvider registry, Orca, Inbox, Sandbox),
            mcp-http (/mcp), events (SSE), history, config-env, ask/card-core, lexicon, bot-avatars, agent-icons
   shared/  types, qr (zero-dep ISO QR v1–10 M encoder), answers, clarify, links, bot-name, themes, color-engine (OKLCH / WCAG)
@@ -498,4 +499,4 @@ tests/
 
 ## Third-Party Trademarks
 
-Product names, brand marks, and product-native logos bundled as local static SVGs in `src/server/agent-icons.ts` (26 brand marks covering 27 supported products) are trademarks or registered trademarks of their respective owners (Google LLC for Google Antigravity and Google Gemini CLI; Anthropic, PBC for Claude Code and Claude Desktop; OpenAI, Inc. for OpenAI Codex, OpenAI, ChatGPT, and OpenAI Dots; Anysphere / xAI / SpaceX for Cursor / Grok Build, Grok Bot, and Grok; Meta Platforms, Inc. for Meta Muse; Hark Pro (`hark.com`) for Hark and Hark Pro; Cognition AI, Inc. for Devin; OpenClaw; Nous Research, Inc. for Hermes; Orca; Ping Labs for T3 Code; Melty Labs / Conductor for Conductor; Anomaly for OpenCode; GitHub, Inc. for GitHub Copilot; Zed Industries, Inc. for Zed; Sourcegraph, Inc. for Amp; Factory AI, Inc. for Factory / Droid; Amazon Web Services, Inc. for Kiro; Block, Inc. for Goose; Exafunction / Windsurf for Windsurf; and Cline Bot Inc. for Cline). They are used solely to identify connected AI agents inside SWIPEDECK and do not imply endorsement or affiliation. See [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) for the full scope and asset licensing carve-out.
+Product names, brand marks, and product-native logos bundled as local static SVGs in `src/server/agent-icons.ts` (26 brand marks covering 27 supported products) are trademarks or registered trademarks of their respective owners (Google LLC for Google Antigravity and Google Gemini CLI; Anthropic, PBC for Claude Code and Claude Desktop; OpenAI, Inc. for OpenAI Codex, OpenAI, ChatGPT, and OpenAI Dots; Anysphere / xAI / SpaceX for Cursor / Grok Build, Grok Bot, and Grok; Meta Platforms, Inc. for Meta Muse; Hark Pro (`hark.com`) for Hark and Hark Pro; Cognition AI, Inc. for Devin; OpenClaw; Nous Research, Inc. for Hermes; Orca; Ping Labs for T3 Code; Melty Labs / Conductor for Conductor; Anomaly for OpenCode; GitHub, Inc. for GitHub Copilot; Zed Industries, Inc. for Zed; Sourcegraph, Inc. for Amp; Factory AI, Inc. for Factory / Droid; Amazon Web Services, Inc. for Kiro; Block, Inc. for Goose; Exafunction / Windsurf for Windsurf; and Cline Bot Inc. for Cline). They are used solely to identify connected AI agents inside SwipeDuck and do not imply endorsement or affiliation. See [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) for the full scope and asset licensing carve-out.

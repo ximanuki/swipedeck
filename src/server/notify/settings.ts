@@ -7,6 +7,7 @@
 //     batchMaxWaitMin: 30, mutedAgents: []); unreadable regular files are moved aside.
 //   - No secrets live in this file; defaults are always safe (no lock-screen preview).
 
+import { envValue } from "../brand-env";
 import { lstatSync, renameSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -31,7 +32,7 @@ export function resolveNotifySettingsPath(
   env: NodeJS.ProcessEnv = process.env,
 ): string | null {
   if (opt === null) return null;
-  const p = opt ?? (env.SWIPEDECK_NOTIFY_SETTINGS_PATH?.trim() || join(resolveDataDir(env), NOTIFY_SETTINGS_FILE));
+  const p = opt ?? (envValue("NOTIFY_SETTINGS_PATH", env)?.trim() || join(resolveDataDir(env), NOTIFY_SETTINGS_FILE));
   return checkStatePath(p, "notify settings store");
 }
 

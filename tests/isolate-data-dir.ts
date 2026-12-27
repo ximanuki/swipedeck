@@ -10,7 +10,7 @@ process.once("exit", () => rmSync(home, { recursive: true, force: true }));
 process.once("SIGINT", () => process.exit(130));
 process.once("SIGTERM", () => process.exit(143));
 for (const key of Object.keys(process.env)) {
-  if (/^(SWIPEDECK_|ORCA_|FAKE_ORCA_|CODEX_|PANEL_|ACTION_TEST_LOG$)/i.test(key)) delete process.env[key];
+  if (/^(SWIPE(?:DECK|DUCK)_|ORCA_|FAKE_ORCA_|CODEX_|PANEL_|ACTION_TEST_LOG$)/i.test(key)) delete process.env[key];
 }
 process.env.HOME = process.env.USERPROFILE = home;
 // Bun caches the startup home. Cover both require("os") and named ESM imports.
@@ -29,8 +29,11 @@ const flags = new Set([
   "BOLD_PHASE", "MD_POLISH_PHASE", "MD_SHOWCASE_PHASE",
 ]);
 for (const arg of process.argv.slice(2)) {
-  const option = /^--(SWIPEDECK_([A-Z0-9_]+)|PANEL_(?:PARTS|ONLY))=(.*)$/.exec(arg);
+  const option = /^--(SWIPE(?:DECK|DUCK)_([A-Z0-9_]+)|PANEL_(?:PARTS|ONLY))=(.*)$/.exec(arg);
   if (!option) continue;
   const [, key, name, value] = option;
-  if (!name || flags.has(name) || /^(?:[A-Z0-9_]+_)?SHOTS(?:_DIR)?$/.test(name)) process.env[key!] = value;
+  if (!name) process.env[key!] = value;
+  else if (flags.has(name) || /^(?:[A-Z0-9_]+_)?SHOTS(?:_DIR)?$/.test(name)) {
+    process.env["SWIPEDUCK_" + name] = process.env["SWIPEDECK_" + name] = value;
+  }
 }

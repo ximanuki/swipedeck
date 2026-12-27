@@ -14,8 +14,8 @@ On your phone, follow the arrows on a card and swipe up, down, left, or right. *
 
 ## Features
 
-- **Claude Code approvals** — Forward Bash, Write, and Edit prompts to your phone with `swipedeck hook claude`. Risky actions such as `rm -rf`, `git push --force`, and writes to `.env` trigger a red button that you must hold for 0.65 seconds. SwipeDuck masks secrets such as tokens and keys with `<REDACTED>`. Run `bun src/cli.ts hook snippet claude` to print the configuration JSON.
-- **MCP and HTTP Inbox** — Connect Claude Code, Codex, Cursor, Gemini CLI, OpenCode, Zed, and other agents over stdio MCP (`swipedeck mcp`), Streamable HTTP (`POST /mcp`), or HTTP Inbox (`/api/inbox/asks`). The [integration guide](docs/INTEGRATIONS.md) covers 27 tools. Codex users can [retrieve replies](docs/CODEX.md) or resume a dedicated conversation with `bun run codex:desk`.
+- **Claude Code approvals** — Forward Bash, Write, and Edit prompts to your phone with `swipeduck hook claude`. Risky actions such as `rm -rf`, `git push --force`, and writes to `.env` trigger a red button that you must hold for 0.65 seconds. SwipeDuck masks secrets such as tokens and keys with `<REDACTED>`. Run `bun src/cli.ts hook snippet claude` to print the configuration JSON.
+- **MCP and HTTP Inbox** — Connect Claude Code, Codex, Cursor, Gemini CLI, OpenCode, Zed, and other agents over stdio MCP (`swipeduck mcp`), Streamable HTTP (`POST /mcp`), or HTTP Inbox (`/api/inbox/asks`). The [integration guide](docs/INTEGRATIONS.md) covers 27 tools. Codex users can [retrieve replies](docs/CODEX.md) or resume a dedicated conversation with `bun run codex:desk`.
 - **Chat and attachments** — Open **Chat** in the bottom dock to talk directly to an agent. A flashing icon signals unread replies. Both sides can attach images, PDFs, and text files. An in-memory cache lets you reopen conversations instantly, and outgoing messages appear while they’re being sent.
 - **Media review** — Open images, video, audio, and PDFs from a card. Enter native fullscreen, rotate video by 90°, tap to toggle the top and bottom toolbars, or drag a before-and-after slider across two images.
 - **15 designs and 65 palettes** — Customize colors, background photos, type, logos, motion, and sounds for each theme.
@@ -96,8 +96,8 @@ Use **Settings → Edit** to save colors, background photos, fonts, logos, motio
 The [ten-card guided demo](https://swipedeck-demo.ximanuki-qota.workers.dev/?theme=onair&tour=1) needs no installation. To run the eight-card developer sample on your computer, install [Bun](https://bun.sh/) (`>= 1.2`) and Git. For PDF page previews and the full unit test suite (`bun test`), also install Poppler with `brew install poppler` on macOS or `sudo apt-get install -y poppler-utils` on Debian or Ubuntu.
 
 ```sh
-git clone https://github.com/ximanuki/swipedeck.git
-cd swipedeck
+git clone https://github.com/ximanuki/swipedeck.git SwipeDuck
+cd SwipeDuck
 bun install --frozen-lockfile
 bun run demo
 ```
@@ -112,6 +112,20 @@ Press `Ctrl+C` in the terminal to stop the demo.
 
 ## Connect your agents
 
+### Upgrading an existing installation
+
+| Interface | Current name | Compatibility |
+|---|---|---|
+| CLI | `swipeduck` | `swipedeck` runs the same executable. This alias does not publish another npm package. |
+| Settings | `SWIPEDUCK_*` | `SWIPEDECK_*` still works. Explicit arguments win, then the process, then `config.env`. Within each layer the new spelling wins. Conflicting credentials stop startup. |
+| Data | `~/.swipeduck/` | If only `~/.swipedeck/` exists, keep using it for every path below. No files move automatically. |
+| MCP | `swipeduck://lexicon` | `swipedeck://lexicon` remains readable. Keep just one MCP registration. |
+| macOS | `com.ximanuki.swipeduck` | `service status`, `restart` and `uninstall` detect the old label. Existing plists stay unchanged. |
+
+Run `bun src/cli.ts doctor` to see the active directory. If both folders exist, stop all writers and back up both before selecting one with an absolute `SWIPEDUCK_DATA_DIR`. Set this and `SWIPEDUCK_CONFIG_ENV` in the process environment. To roll back, stop the new service and point the old executable at the same directory with `SWIPEDECK_DATA_DIR` and the corresponding legacy file settings. Restore the previous MCP registration and service label without starting a second copy. To retain the old Orca sender and subjects during the transition, set `SWIPEDUCK_ORCA_FROM=swipedeck`.
+
+### First start
+
 Stop the local demo and start your own inbox from the same directory.
 
 ```sh
@@ -119,7 +133,7 @@ bun run build
 bun src/cli.ts start
 ```
 
-Open `http://127.0.0.1:4177/` on that computer. The first `start` creates `~/.swipedeck/` and an `inbox-token` file with permissions `0600`. Run `doctor` in a second terminal from the same directory to check the connection and see client configuration examples. Running it before the first start is fine. Expect warnings about the missing data directory, token, and server.
+Open `http://127.0.0.1:4177/` on that computer. On a fresh installation, the first `start` creates `~/.swipeduck/` and an `inbox-token` file with permissions `0600`. Run `doctor` in a second terminal from the same directory to check the connection and see client configuration examples. Running it before the first start is fine. Expect warnings about the missing data directory, token, and server.
 
 ```sh
 # Check the server and print MCP settings for Claude Code, Codex, and Cursor
@@ -129,8 +143,8 @@ bun src/cli.ts doctor
 bun src/cli.ts hook snippet claude
 
 # To register SwipeDuck as a local stdio MCP server for Claude Code
-# The server reads ~/.swipedeck/inbox-token automatically
-claude mcp add swipedeck -e SWIPEDECK_AGENT_NAME="Claude Code" -- bun "$(pwd)/src/cli.ts" mcp
+# The server reads ~/.swipeduck/inbox-token automatically
+claude mcp add swipeduck -e SWIPEDUCK_AGENT_NAME="Claude Code" -- bun "$(pwd)/src/cli.ts" mcp
 ```
 
 HTTP Inbox and MCP (stdio and Streamable HTTP at `/mcp`) are enabled by default. If the Orca CLI is installed, its pending decisions appear automatically. Orca is optional.
@@ -155,16 +169,16 @@ All of these features are off by default. Set the variables you need in the serv
 
 | Variable | Behavior |
 | --- | --- |
-| `SWIPEDECK_LEXICON_SYNC_BIN` | Absolute path to a trusted executable, such as `/usr/local/bin/llm-wiki`. An empty or unset value disables sync. |
-| `SWIPEDECK_LEXICON_SYNC_ARGS` | JSON array of string arguments. Defaults to `[]`. For example, `["lexicon","sync","--local","{{LEXICON_PATH}}","--json"]`. The glossary path replaces `{{LEXICON_PATH}}` only when it occupies an entire argument. |
-| `SWIPEDECK_LEXICON_SYNC_DEBOUNCE_MS` | Delay after the last change. Defaults to 1,500 ms. Range is 0–60,000 ms. |
-| `SWIPEDECK_LEXICON_SYNC_TIMEOUT_MS` | Execution timeout. Defaults to 30,000 ms. Range is 1,000–120,000 ms. |
-| `SWIPEDECK_CLARIFY_CAPTURE_ENABLED` | Set to `1` or `true` to save successfully sent clarification requests in `clarify-events.jsonl` in the data directory. |
-| `SWIPEDECK_CLARIFY_CAPTURE_PATH` | Use a dedicated file for records. Setting this path alone enables capture. |
-| `SWIPEDECK_WIKI_WAKARAN_HINT` | Set to `1` or `true` to include instructions for recording a resolution in Orca handoffs and MCP `get_answer` responses. A term-only request needs a note to trigger the hint. |
-| `SWIPEDECK_WIKI_CLI_NAME` | Command name shown in the instructions. Use letters, numbers, `.`, `_`, or `-`. Defaults to `llm-wiki`. |
+| `SWIPEDUCK_LEXICON_SYNC_BIN` | Absolute path to a trusted executable, such as `/usr/local/bin/llm-wiki`. An empty or unset value disables sync. |
+| `SWIPEDUCK_LEXICON_SYNC_ARGS` | JSON array of string arguments. Defaults to `[]`. For example, `["lexicon","sync","--local","{{LEXICON_PATH}}","--json"]`. The glossary path replaces `{{LEXICON_PATH}}` only when it occupies an entire argument. |
+| `SWIPEDUCK_LEXICON_SYNC_DEBOUNCE_MS` | Delay after the last change. Defaults to 1,500 ms. Range is 0–60,000 ms. |
+| `SWIPEDUCK_LEXICON_SYNC_TIMEOUT_MS` | Execution timeout. Defaults to 30,000 ms. Range is 1,000–120,000 ms. |
+| `SWIPEDUCK_CLARIFY_CAPTURE_ENABLED` | Set to `1` or `true` to save successfully sent clarification requests in `clarify-events.jsonl` in the data directory. |
+| `SWIPEDUCK_CLARIFY_CAPTURE_PATH` | Use a dedicated file for records. Setting this path alone enables capture. |
+| `SWIPEDUCK_WIKI_WAKARAN_HINT` | Set to `1` or `true` to include instructions for recording a resolution in Orca handoffs and MCP `get_answer` responses. A term-only request needs a note to trigger the hint. |
+| `SWIPEDUCK_WIKI_CLI_NAME` | Command name shown in the instructions. Use letters, numbers, `.`, `_`, or `-`. Defaults to `llm-wiki`. |
 
-Saving a glossary change schedules a sync without delaying the response. SwipeDuck runs the program directly without a shell. It passes the server environment, excluding variables whose names start with `SWIPEDECK_INBOX_TOKEN`, `SWIPEDECK_SESSION_SECRET`, or `SWIPEDECK_AUTH_TOKEN`, and sets `SWIPEDECK_LEXICON_PATH` and `SWIPEDECK_SYNC_REASON`. Changes made during a run are grouped into one follow-up run. Exit code 2 or a nonempty `conflicts` array in the JSON output indicates a conflict. After a conflict or error, sync waits for the next change.
+Saving a glossary change schedules a sync without delaying the response. SwipeDuck runs the program directly without a shell. It passes the server environment, excluding variables whose names start with `SWIPEDUCK_INBOX_TOKEN`, `SWIPEDUCK_SESSION_SECRET`, or `SWIPEDUCK_AUTH_TOKEN`, and sets `SWIPEDUCK_LEXICON_PATH` and `SWIPEDUCK_SYNC_REASON`. Both prefixes are filtered and both spellings of the path and reason are passed to the same child process. Changes made during a run are grouped into one follow-up run. Exit code 2 or a nonempty `conflicts` array in the JSON output indicates a conflict. After a conflict or error, sync waits for the next change.
 
 Records include excerpts from questions, notes, and terms. SwipeDuck masks common credentials and stores up to 500 records or 512 KiB, whichever comes first, in an owner-only file (`0600`). At the limit, it removes the oldest processed records first. Masking can miss sensitive information, so review the contents before sharing. Copying a resolution to the wiki is manual. Only quote the original text if it contains no secrets and documents context, a failure, a decision, or a measurement.
 

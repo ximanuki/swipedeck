@@ -5,6 +5,7 @@
 // filesystem paths, or tokens — only timestamps, enums, integer counts/sizes, booleans, and
 // sanitized agent display names.
 
+import { envValue } from "./brand-env";
 import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { normalizeAgentKey, sanitizeAgentName, writeFileAtomic } from "./inbox";
@@ -255,7 +256,7 @@ function sanitizeEvent(raw: unknown): MetricsEvent | null {
 
 export function resolveMetricsPath(opt: string | null | undefined, env: NodeJS.ProcessEnv = process.env): string | null {
   if (opt === null) return null;
-  const p = opt ?? (env.SWIPEDECK_METRICS_PATH?.trim() || join(resolveDataDir(env), "metrics-events.jsonl"));
+  const p = opt ?? (envValue("METRICS_PATH", env)?.trim() || join(resolveDataDir(env), "metrics-events.jsonl"));
   return checkStatePath(p, "metrics store");
 }
 

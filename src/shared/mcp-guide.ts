@@ -1,7 +1,7 @@
 // Pure helpers for the Settings in-app MCP connection guide (zero DOM or Node dependencies).
 // Never reads or returns a real token — always uses MCP_TOKEN_PLACEHOLDER.
 
-export const MCP_TOKEN_PLACEHOLDER = "<TOKEN_FROM_~/.swipedeck/inbox-token>";
+export const MCP_TOKEN_PLACEHOLDER = "<TOKEN_FROM_SWIPEDUCK_DATA_DIR/inbox-token>";
 export const MCP_DOCTOR_CMD = "bun src/cli.ts doctor";
 export const MCP_TOKEN_PRINT_CMD = "bun src/cli.ts token --print";
 export const CLAUDE_HOOK_CMD = "bun src/cli.ts hook claude --timeout 120 --on-timeout ask";

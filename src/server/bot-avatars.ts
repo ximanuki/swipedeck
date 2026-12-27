@@ -30,6 +30,7 @@
 //   SWIPEDECK_ORCA_BOTS_DIR    default ~/.orca/bots
 //   SWIPEDECK_ORCA_ASSETS_DIR  default /Applications/Orca.app/Contents/Resources/app.asar.unpacked/out/renderer/assets
 
+import { envValue } from "./brand-env";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -250,11 +251,11 @@ export interface BotAvatarsOptions {
 }
 
 export function resolveBotsDir(env: Record<string, string | undefined> = process.env): string {
-  return env.SWIPEDECK_ORCA_BOTS_DIR || join(homedir(), ".orca", "bots");
+  return envValue("ORCA_BOTS_DIR", env) || join(homedir(), ".orca", "bots");
 }
 
 export function resolveAssetsDir(env: Record<string, string | undefined> = process.env): string {
-  return env.SWIPEDECK_ORCA_ASSETS_DIR || DEFAULT_ORCA_ASSETS_DIR;
+  return envValue("ORCA_ASSETS_DIR", env) || DEFAULT_ORCA_ASSETS_DIR;
 }
 
 export class BotAvatars {

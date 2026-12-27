@@ -156,12 +156,12 @@ test("burst coalesces, argv stays literal and only standalone placeholders expan
   const out = join(dir, "runs");
   const sync = make(command(`
     import { appendFileSync } from "node:fs";
-    appendFileSync(process.argv[2], JSON.stringify([...process.argv.slice(3), process.env.SWIPEDECK_LEXICON_PATH, process.env.SWIPEDECK_SYNC_REASON]));
+    appendFileSync(process.argv[2], JSON.stringify([...process.argv.slice(3), process.env.SWIPEDECK_LEXICON_PATH, process.env.SWIPEDECK_SYNC_REASON, process.env.SWIPEDUCK_LEXICON_PATH, process.env.SWIPEDUCK_SYNC_REASON]));
   `, out, arg, "{{LEXICON_PATH}}", "pre{{LEXICON_PATH}}"));
   const lex = new Lexicon(path, undefined, (e) => sync.schedule(e.reason));
   await Promise.all([lex.add("one", ""), lex.add("two", ""), lex.setKnown("two", true)]);
   await sync.flush();
-  expect(JSON.parse(readFileSync(out, "utf8"))).toEqual([arg, path, "pre{{LEXICON_PATH}}", path, "setKnown"]);
+  expect(JSON.parse(readFileSync(out, "utf8"))).toEqual([arg, path, "pre{{LEXICON_PATH}}", path, "setKnown", path, "setKnown"]);
   expect(existsSync(marker)).toBe(false);
   const status = sync.getStatus();
   expect(Object.isFrozen(status)).toBe(true);
@@ -192,7 +192,8 @@ test("writes complete while a child is gated, one latest-reason rerun follows wi
 });
 
 test("sync child gets the normal environment without SwipeDeck credentials", async () => {
-  const keys = ["SWIPEDECK_INBOX_TOKEN", "SWIPEDECK_INBOX_TOKEN_FILE", "SWIPEDECK_SESSION_SECRET_V2", "SWIPEDECK_AUTH_TOKEN"];
+  const keys = ["SWIPEDECK_INBOX_TOKEN", "SWIPEDECK_INBOX_TOKEN_FILE", "SWIPEDECK_SESSION_SECRET_V2", "SWIPEDECK_AUTH_TOKEN",
+    "SWIPEDUCK_INBOX_TOKEN", "SWIPEDUCK_INBOX_TOKEN_FILE", "SWIPEDUCK_SESSION_SECRET_V2", "SWIPEDUCK_AUTH_TOKEN_EXTRA"];
   const old = { ...process.env };
   const out = join(dir, "environment");
   const sync = make(command(`

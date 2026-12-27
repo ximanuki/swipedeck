@@ -338,9 +338,8 @@ describe("web-push-state (store v2, v1 migration)", () => {
     const logs: string[] = [];
     try {
       process.env.SWIPEDECK_DATA_DIR = inside;
-      const app = createApp({ providers: "inbox", token: "t", inboxStorePath: null, lexiconPath: null, historyStorePath: null, mediaPolicy: { roots: [], denied: [] }, webPush: { subject }, log: (s) => logs.push(s) });
-      expect(app.webPush).toBeNull();
-      expect(logs.join("\n")).toContain("[web-push] disabled: the data directory is inside a git work tree");
+      expect(() => createApp({ providers: "inbox", token: "t", inboxStorePath: null, lexiconPath: null, historyStorePath: null, mediaPolicy: { roots: [], denied: [] }, webPush: { subject }, log: (s) => logs.push(s) })).toThrow("git work tree");
+      expect(() => new WebPushService({ subject }, () => {})).toThrow();
       expect(existsSync(join(inside, "web-push-state"))).toBe(false);
     } finally {
       if (saved === undefined) delete process.env.SWIPEDECK_DATA_DIR;
@@ -364,9 +363,8 @@ describe("web-push-state (store v2, v1 migration)", () => {
     const logs: string[] = [];
     try {
       process.env.SWIPEDECK_DATA_DIR = link;
-      const app = createApp({ providers: "inbox", token: "t", inboxStorePath: null, lexiconPath: null, historyStorePath: null, mediaPolicy: { roots: [], denied: [] }, webPush: { subject }, log: (s) => logs.push(s) });
-      expect(app.webPush).toBeNull();
-      expect(logs.join("\n")).toContain("[web-push] disabled: the data directory is inside a git work tree");
+      expect(() => createApp({ providers: "inbox", token: "t", inboxStorePath: null, lexiconPath: null, historyStorePath: null, mediaPolicy: { roots: [], denied: [] }, webPush: { subject }, log: (s) => logs.push(s) })).toThrow("symlink");
+      expect(() => new WebPushService({ subject }, () => {})).toThrow();
       expect(existsSync(join(repo, "data", "web-push-state"))).toBe(false);
     } finally {
       if (saved === undefined) delete process.env.SWIPEDECK_DATA_DIR;

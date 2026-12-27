@@ -8,7 +8,7 @@ import type { ClarifyOutcome, FingerprintOptions, ProviderQueue, QueueOptions, Q
 
 export const ORCA_CARD_PREFIX = "orca:";
 
-export const ORCA_DISABLED_REASON = "the Orca provider is off on this server (Orca CLI not found or SWIPEDECK_PROVIDERS)";
+export const ORCA_DISABLED_REASON = "the Orca provider is off on this server (Orca CLI not found or SWIPEDUCK_PROVIDERS)";
 
 export class OrcaProvider implements QueueProvider {
   readonly id = "orca" as const;

@@ -954,7 +954,7 @@
             <p class="qr-notice" id="qrLiveTailscaleNotice" data-testid="qr-live-tailscale-notice" data-i18n="settings.qrLiveTailscaleNotice">この本番 QR は、同じ Tailscale に入っている自分のスマホ専用です。Tailscale が入っていない携帯からは接続できません（本番 Bot を守る安全設計）。</p>
             <div class="qr-local-warn" id="qrLiveLocalWarn" data-testid="qr-live-local-warn" role="note" hidden>
               <strong class="qr-local-warn-title" data-i18n="settings.qrLiveLocalWarnTitle">スマホからは 127.0.0.1 に接続できません</strong>
-              <p class="qr-local-warn-body" data-i18n="settings.qrLiveLocalWarnBody">Tailscale Serve を有効にし、~/.swipedeck/config.env に SWIPEDECK_PUBLIC_URL="https://&lt;端末名&gt;.ts.net:7443" を設定すると本番 QR が自動反映されます。</p>
+              <p class="qr-local-warn-body" data-i18n="settings.qrLiveLocalWarnBody">Tailscale Serve を有効にし、データフォルダ/config.env に SWIPEDUCK_PUBLIC_URL="https://&lt;端末名&gt;.ts.net:7443" を設定すると本番 QR が自動反映されます。</p>
             </div>
             <div class="qr-stage" id="settingsQrSvg" data-testid="settings-qr-svg" role="img" aria-label="接続用 QR コード" data-i18n-aria="settings.qrAria"></div>
             <div class="mcp-guide-sec">
@@ -1007,7 +1007,7 @@
           <div class="at-alert" id="agentTokensAlert" data-testid="agent-tokens-alert" role="alert" hidden>
             <p class="at-alert-text" id="agentTokensAlertText"></p>
             <div class="at-fix" id="agentTokensFix" data-testid="agent-tokens-fix" hidden>
-              <p class="at-alert-text" id="agentTokensFixSteps">Mac で SWIPEDECK のフォルダを開き、下のコマンドを実行してから SWIPEDECK を再起動してください。ファイルが壊れていた場合、いままでの個別の鍵は戻りません。再起動のあとで作り直してください。</p>
+              <p class="at-alert-text" id="agentTokensFixSteps">Mac で SwipeDuck のフォルダを開き、下のコマンドを実行してから SwipeDuck を再起動してください。ファイルが壊れていた場合、いままでの個別の鍵は戻りません。再起動のあとで作り直してください。</p>
               <code class="at-cmd" id="agentTokensFixCmd" data-testid="agent-tokens-fix-cmd"></code>
               <button type="button" class="at-btn at-btn-ghost" id="agentTokensFixCopy" data-testid="agent-tokens-fix-copy" data-i18n="agentTokens.fixCopy">コマンドをコピー</button>
               <p class="at-status" id="agentTokensFixMsg" data-testid="agent-tokens-fix-msg" role="alert" hidden>コピーできませんでした。コマンドを長押ししてコピーするか、Mac で直接入力してください。</p>
@@ -1113,15 +1113,15 @@
           <span class="mcp-guide-badge">MCP</span>
         </summary>
         <div class="mcp-guide-body">
-          <p class="mcp-guide-intro" data-i18n="settings.mcpGuideIntro">SWIPEDECK は待ち受け側の MCP サーバーです。Claude Code・Codex・Cursor・OpenCode などの AI ツール側に一度だけ登録すると、確認カードが届きます。</p>
+          <p class="mcp-guide-intro" data-i18n="settings.mcpGuideIntro">SwipeDuck は待ち受け側の MCP サーバーです。Claude Code・Codex・Cursor・OpenCode などの AI ツール側に一度だけ登録すると、確認カードが届きます。</p>
 
           <div class="mcp-guide-sec">
             <div class="mcp-guide-row-head">
-              <span class="mcp-guide-label" data-i18n="settings.mcpHookLabel">Claude Code 実行許可フック（swipedeck hook claude）</span>
+              <span class="mcp-guide-label" data-i18n="settings.mcpHookLabel">Claude Code 実行許可フック（swipeduck hook claude）</span>
               <button type="button" class="mcp-copy-btn" data-mcp-copy="claude-hook" data-testid="mcp-copy-claude-hook" data-i18n="settings.mcpCopy">コピー</button>
             </div>
             <pre class="mcp-code-pre"><code id="mcpClaudeHookJson" data-testid="mcp-claude-hook-json"></code></pre>
-            <p class="mcp-guide-note" data-i18n="settings.mcpHookNote">トークンは ~/.swipedeck/inbox-token を自動参照するため、設定ファイルへの記載不要です。</p>
+            <p class="mcp-guide-note" data-i18n="settings.mcpHookNote">トークンは データフォルダ/inbox-token を自動参照するため、設定ファイルへの記載不要です。</p>
           </div>
 
           <div class="mcp-guide-sec">
@@ -1138,7 +1138,7 @@
               <button type="button" class="mcp-copy-btn" data-mcp-copy="doctor" data-testid="mcp-copy-doctor" data-i18n="settings.mcpCopy">コピー</button>
             </div>
             <code class="mcp-code-line" id="mcpDoctorCmd" data-testid="mcp-doctor-cmd">bun src/cli.ts doctor</code>
-            <p class="mcp-guide-note" data-i18n="settings.mcpCliNote">stdio MCP は ~/.swipedeck/inbox-token を自動で読むため、トークンの手貼り不要です。</p>
+            <p class="mcp-guide-note" data-i18n="settings.mcpCliNote">stdio MCP は データフォルダ/inbox-token を自動で読むため、トークンの手貼り不要です。</p>
           </div>
 
           <div class="mcp-guide-sec">

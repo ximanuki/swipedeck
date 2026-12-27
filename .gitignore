@@ -1,5 +1,7 @@
 node_modules/
 .swipedeck/
+.swipedeck
+.swipeduck/
 public/dist/
 .DS_Store
 *.log

@@ -130,7 +130,7 @@ export async function startDesk(opts: { mode: Mode; port?: number; dir?: string;
 }
 
 const usage = [
-  "SwipeDeck · Codex   開発版",
+  "SwipeDuck · Codex   開発版",
   "  bun run codex:desk --preview                送信しない動作見本",
   "  bun run codex:desk --preview-failure        接続失敗の動作見本",
   "  bun run codex:desk --new DIR < brief.txt    新規の専用会話で相談",

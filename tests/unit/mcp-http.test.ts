@@ -69,7 +69,7 @@ describe("Streamable HTTP /mcp", () => {
     const j = (await r.json()) as Json;
     expect(j.result.protocolVersion).toBe("2025-03-26");
     expect(j.result.capabilities).toEqual({ tools: {}, resources: {} });
-    expect(j.result.serverInfo.name).toBe("swipedeck");
+    expect(j.result.serverInfo.name).toBe("swipeduck");
     const bad = await mcp({ jsonrpc: "2.0", id: 2, method: "ping" }, { "mcp-protocol-version": "1999-01-01" });
     expect(bad.status).toBe(400);
     const echoed = await mcp({ jsonrpc: "2.0", id: 3, method: "ping" }, { "mcp-protocol-version": "2025-06-18" });
@@ -169,7 +169,9 @@ describe("Streamable HTTP /mcp", () => {
     const list = await rpc("resources/list");
     expect(list.result.resources).toEqual([expect.objectContaining({ uri: LEXICON_URI, name: "Owner Lexicon", mimeType: "text/markdown" })]);
     const read = await rpc("resources/read", { uri: LEXICON_URI });
+    expect(LEXICON_URI).toBe("swipeduck://lexicon");
     const c = read.result.contents[0];
+    expect((await rpc("resources/read", { uri: "swipedeck://lexicon" })).result.contents).toEqual([{ ...c, uri: "swipedeck://lexicon" }]);
     expect(c).toMatchObject({ uri: LEXICON_URI, mimeType: "text/markdown" });
     // Same grammar as LEXICON.md: it parses back to the same words.
     const parsed = parseLexicon(c.text);

@@ -18,10 +18,12 @@ import { ASSET_VERSION } from "../../src/client/build-meta";
 
 const ROOT = resolve(import.meta.dir, "../..");
 const ADAPTER = process.env.SWIPEDECK_ELEMENTS_ADAPTER;
-const SHOTS = join(ROOT, ".swipedeck", "screenshots");
-const CLARIFY_SHOTS = join(ROOT, "tmp", "clarify-shots");
-const ROUND19C = join(ROOT, "tmp", "round19c-shots");
-const R21 = join(ROOT, "tmp", "r21-shots");
+const captureDir = process.env.SWIPEDECK_SHOTS_DIR;
+const SHOTS = captureDir ? join(captureDir, "mobile") : join(ROOT, ".swipedeck", "screenshots");
+const auxiliary = captureDir ? SHOTS : join(ROOT, "tmp");
+const CLARIFY_SHOTS = join(auxiliary, "clarify-shots");
+const ROUND19C = join(auxiliary, "round19c-shots");
+const R21 = join(auxiliary, "r21-shots");
 const SKINS = [
   { scheme: "ink", mode: "light", theme: "#ECEBE8" },
   { scheme: "smoke", mode: "light", theme: "#D6D6D6" },
@@ -390,9 +392,13 @@ async function main(): Promise<number> {
   const captureWithElements: CaptureFn = ADAPTER
     ? ((await import(ADAPTER)) as { captureWithElements: CaptureFn }).captureWithElements
     : builtinCaptureWithElements;
-  rmSync(SHOTS, { recursive: true, force: true });
+  // Only clean the suite's built-in paths. An explicit directory can be shared
+  // by multiple suites or contain captures the caller wants to keep.
+  if (!captureDir) {
+    rmSync(SHOTS, { recursive: true, force: true });
+    rmSync(CLARIFY_SHOTS, { recursive: true, force: true });
+  }
   mkdirSync(SHOTS, { recursive: true });
-  rmSync(CLARIFY_SHOTS, { recursive: true, force: true });
   mkdirSync(CLARIFY_SHOTS, { recursive: true });
   const homeLexiconBefore = existsSync(HOME_LEXICON) ? statSync(HOME_LEXICON).mtimeMs : null;
 

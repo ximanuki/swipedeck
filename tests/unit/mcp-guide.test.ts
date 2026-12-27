@@ -12,7 +12,7 @@ describe("in-app MCP connection guide helpers", () => {
   test("CLI constants match expected setup commands and placeholder", () => {
     expect(MCP_DOCTOR_CMD).toBe("bun src/cli.ts doctor");
     expect(MCP_TOKEN_PRINT_CMD).toBe("bun src/cli.ts token --print");
-    expect(MCP_TOKEN_PLACEHOLDER).toBe("<TOKEN_FROM_~/.swipedeck/inbox-token>");
+    expect(MCP_TOKEN_PLACEHOLDER).toBe("<TOKEN_FROM_SWIPEDUCK_DATA_DIR/inbox-token>");
     expect(MCP_TOKEN_PLACEHOLDER).toBe(TOKEN_PLACEHOLDER);
   });
 
@@ -22,7 +22,7 @@ describe("in-app MCP connection guide helpers", () => {
     expect(parsed).toEqual({
       url: "https://demo.example.com/mcp",
       headers: {
-        Authorization: "Bearer <TOKEN_FROM_~/.swipedeck/inbox-token>",
+        Authorization: "Bearer <TOKEN_FROM_SWIPEDUCK_DATA_DIR/inbox-token>",
       },
     });
     expect(raw).not.toMatch(/\/Users\/|100\.\d+\.\d+\.\d+|\.ts\.net/);

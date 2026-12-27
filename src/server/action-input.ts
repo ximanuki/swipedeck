@@ -96,8 +96,8 @@ export function actionDirective(segment: string, inbox: boolean): WhitelistedAct
   }
   // Bare Orca shorthand has a fixed audit reason, never text inferred from a label.
   if (!inbox && !m[2]) {
-    if (raw.id === "item_cancel") raw.reason = "Owner requested cancellation via SWIPEDECK";
-    if (raw.id === "item_wait") raw.note = "Owner requested waiting via SWIPEDECK";
+    if (raw.id === "item_cancel") raw.reason = "Owner requested cancellation via SwipeDuck";
+    if (raw.id === "item_wait") raw.note = "Owner requested waiting via SwipeDuck";
   }
   return validateAction(raw, inbox);
 }

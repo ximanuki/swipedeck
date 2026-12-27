@@ -1694,7 +1694,7 @@ export function renderCardContent(
   if (card.chatTitle) {
     // Side-chat source: one-line pill beside the bot name (Home cards keep the plain name row).
     const top = el("div", "who-top");
-    const dedicated = card.erabo?.questionId === "owner-decision" && card.chatTitle === "SwipeDeck 専用";
+    const dedicated = card.erabo?.questionId === "owner-decision" && (card.chatTitle === "SwipeDuck 専用" || card.chatTitle === "SwipeDeck 専用");
     const pill = el("span", "chat-pill", dedicated ? t("receipt.dedicated") : card.chatTitle);
     pill.setAttribute("data-testid", "card-chat-pill");
     pill.title = t("card.session", { title: card.chatTitle });

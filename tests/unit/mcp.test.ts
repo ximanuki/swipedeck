@@ -134,12 +134,27 @@ afterAll(async () => {
 });
 
 describe("MCP stdio server (real process)", () => {
+  test("stdio advertises one resource and echoes either lexicon URI", async () => {
+    const c = new McpClient({ SWIPEDUCK_URL: base, SWIPEDUCK_INBOX_TOKEN: TOKEN });
+    try {
+      const list = await c.request("resources/list");
+      expect(list.result.resources).toEqual([expect.objectContaining({ uri: "swipeduck://lexicon" })]);
+      for (const uri of ["swipeduck://lexicon", "swipedeck://lexicon"]) {
+        const msg = await c.request("resources/read", { uri });
+        expect(msg.result.contents[0].uri).toBe(uri);
+      }
+      expect((await c.request("resources/read", { uri: "swipeduck://unknown" })).error.code).toBe(-32002);
+    } finally {
+      await c.close();
+    }
+  });
+
   test("initialize, initialized, ping, tools/list and protocol errors; stdout is JSON-RPC only", async () => {
     const c = new McpClient({ SWIPEDECK_URL: base, SWIPEDECK_INBOX_TOKEN: TOKEN });
     const init = await c.request("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "1" } });
     expect(init.result.protocolVersion).toBe("2025-03-26");
     expect(init.result.capabilities).toEqual({ tools: {}, resources: {} });
-    expect(init.result.serverInfo).toEqual({ name: "swipedeck", version: "0.1.0" });
+    expect(init.result.serverInfo).toEqual({ name: "swipeduck", version: "0.1.0" });
     const latest = await c.request("initialize", { protocolVersion: "2025-11-25" });
     expect(latest.result.protocolVersion).toBe("2025-11-25");
     const old = await c.request("initialize", { protocolVersion: "2024-11-05" });
@@ -173,7 +188,7 @@ describe("MCP stdio server (real process)", () => {
     await parseErr;
     expect(await c.close()).toBe(0);
     for (const l of c.lines) expect(() => JSON.parse(l)).not.toThrow();
-    expect(c.stderr).toContain("[swipedeck-mcp] ready");
+    expect(c.stderr).toContain("[swipeduck-mcp] ready");
     expect(c.stderr).not.toContain(TOKEN);
   });
 
@@ -378,7 +393,7 @@ describe("MCP stdio server (real process)", () => {
     expect((await c.request("ping")).result).toEqual({});
     await c.close();
 
-    const wrong = new McpClient({ SWIPEDECK_URL: base, SWIPEDECK_INBOX_TOKEN: "wrong-token" });
+    const wrong = new McpClient({ SWIPEDECK_URL: base, SWIPEDECK_INBOX_TOKEN: "wrong-token".padEnd(48, "x") });
     const denied = await wrong.call("get_answer", { askId: "a".repeat(24) });
     expect(denied.result.isError).toBe(true);
     expect(denied.result.content[0].text).toContain("401");

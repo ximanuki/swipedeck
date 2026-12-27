@@ -1,6 +1,7 @@
 // Real Orca CLI bridge.
 // Every call goes through `Bun.spawn([orcaBin, ...args])` — an argv array, never a shell string.
 
+import { envValue, orcaSubjectBrand } from "./brand-env";
 import { createHash } from "node:crypto";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -84,7 +85,7 @@ class OrcaTimeoutError extends Error {}
 export const ORCA_TIMEOUT_MS = 20_000;
 
 export function resolveOrcaBin(): string {
-  const env = process.env.SWIPEDECK_ORCA_BIN;
+  const env = envValue("ORCA_BIN");
   if (env) return env;
   return Bun.which("orca") ?? "/Applications/Orca.app/Contents/Resources/bin/orca";
 }
@@ -536,7 +537,7 @@ export const QUEUE_CONCURRENCY = 6;
  * an Orca terminal, so Orca cannot infer the sender; this handle identifies SWIPEDECK instead.
  * Override with `SWIPEDECK_ORCA_FROM`.
  */
-export const DEFAULT_ORCA_FROM = "swipedeck";
+export const DEFAULT_ORCA_FROM = "swipeduck";
 /** Sender handles are plain tokens: no spaces, no leading dash (never parsed as a flag). */
 const SENDER_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 
@@ -759,12 +760,12 @@ export class OrcaAdapter {
     this.now = opts.now ?? Date.now;
     this.gate = opts.gate;
     this.actionRunners = opts.actionRunners ?? { orca: runner };
-    const envTtl = Number(process.env.SWIPEDECK_SENT_TTL_MS);
-    this.sentTtlMs = opts.sentTtlMs ?? (Number.isFinite(envTtl) && envTtl >= 0 && process.env.SWIPEDECK_SENT_TTL_MS ? envTtl : SENT_TTL_MS);
+    const envTtl = Number(envValue("SENT_TTL_MS"));
+    this.sentTtlMs = opts.sentTtlMs ?? (Number.isFinite(envTtl) && envTtl >= 0 && envValue("SENT_TTL_MS") ? envTtl : SENT_TTL_MS);
     this.activeWorkTtlMs = opts.activeWorkTtlMs ?? ACTIVE_WORK_TTL_MS;
     this.botsTtlMs = Math.max(0, opts.botsTtlMs ?? BOTS_TTL_MS);
-    this.sender = (opts.from ?? process.env.SWIPEDECK_ORCA_FROM ?? DEFAULT_ORCA_FROM).trim();
-    if (!SENDER_RE.test(this.sender)) throw new Error("invalid SWIPEDECK_ORCA_FROM sender handle");
+    this.sender = (opts.from ?? envValue("ORCA_FROM") ?? DEFAULT_ORCA_FROM).trim();
+    if (!SENDER_RE.test(this.sender)) throw new Error("invalid SWIPEDUCK_ORCA_FROM sender handle");
   }
 
   /** Subscribes to bot-list/queue cache invalidations (used by OrcaChats to evict stale routes). */
@@ -1630,7 +1631,7 @@ export class OrcaAdapter {
       if (f && !f.startsWith("-")) fileArgs.push("--file", f);
     }
     const res = await this.sendBody(body, [
-      "--to", `bot:${botName}`, "--item", String(itemNumber), "--type", "handoff", "--subject", subject, ...fileArgs,
+      "--to", `bot:${botName}`, "--item", String(itemNumber), "--type", "handoff", "--subject", subject.replace(/^SWIPE(?:DECK|DUCK) /, orcaSubjectBrand(this.sender) + " "), ...fileArgs,
     ]);
     // Killed at the timeout: Orca may already have accepted the message, so the outcome is unknown
     // (504, never retried). Any other non-zero exit is a definitive failure (502).

@@ -45,8 +45,10 @@ async function cacheOfflinePage(cache) {
   if (!html.includes('src="/dist/app.js?v=__ASSET_VER__"')) throw Error("Version mismatch");
   // Offline launch has no authority to submit. After reconnect the normal
   // CSRF challenge fetches a fresh token with a no-store GET.
-  const body = html.replace(/<meta name="swipedeck-token"[^>]*>/gi, "");
-  if (body.includes("swipedeck-token")) throw Error("Unrecognized shell");
+  // Only strip complete tags. A quoted '>' is data, not the end of the tag.
+  const body = html.replace(/<meta\b(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi, tag =>
+    /\sname\s*=\s*(?:"swipe(?:deck|duck)-token"|'swipe(?:deck|duck)-token'|swipe(?:deck|duck)-token(?=[\s/>]))/i.test(tag) ? "" : tag);
+  if (/swipe(?:deck|duck)-token|__SWIPE(?:DECK|DUCK)_TOKEN__/i.test(body)) throw Error("Unrecognized shell");
   const headers = new Headers({ "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
   for (const key of ["Content-Security-Policy", "X-Content-Type-Options", "Referrer-Policy", "X-Frame-Options"]) {
     if (res.headers.has(key)) headers.set(key, res.headers.get(key));

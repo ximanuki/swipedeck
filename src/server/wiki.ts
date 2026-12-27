@@ -1,3 +1,4 @@
+import { envValue } from "./brand-env";
 import { CLARIFY_REASONS, type ClarifyReason } from "../shared/types";
 
 export const suggestedWikiKind = {
@@ -24,11 +25,11 @@ export function redactSecrets(text: string): string {
 }
 
 export function wikiHint({ reason, note, unknownTerms }: { reason: string; note: string | null; unknownTerms: string[] }): string {
-  const enabled = process.env.SWIPEDECK_WIKI_WAKARAN_HINT;
+  const enabled = envValue("WIKI_WAKARAN_HINT");
   if (enabled !== "1" && enabled !== "true") return "";
   const key = CLARIFY_REASONS.find((r) => r === reason);
   if (!key || (key === "term" && !note?.trim())) return "";
-  const label = process.env.SWIPEDECK_WIKI_CLI_NAME ?? "";
+  const label = envValue("WIKI_CLI_NAME") ?? "";
   const cli = /^[a-zA-Z0-9._-]+$/.test(label) ? label : "llm-wiki";
   const terms = unknownTerms.map(redactSecrets).filter((t) => t && !t.includes("[REDACTED]"));
   const crossRef = terms.length ? " --terms '" + terms.join(",").replaceAll("'", "'\\''") + "'" : "";

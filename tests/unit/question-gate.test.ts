@@ -352,7 +352,7 @@ describe("Orca entrance", () => {
     expect(args[args.indexOf("--item") + 1]).toBe("7");
     expect(args[args.indexOf("--type") + 1]).toBe("handoff");
     expect(args[args.indexOf("--subject") + 1]).toBe("SWIPEDECK 差し戻し #7: 選択肢の結果を書いて");
-    expect(body).toContain("送り主はオーナーではなく SWIPEDECK です");
+    expect(body).toContain("送り主はオーナーではなく SwipeDuck です");
     expect(body).toContain("B. 選択肢に、選ぶと何が変わるかが書かれていない");
     expect(body).toContain("対象: 1 問目「保存先はどれにしますか?」");
     expect(body).toContain("選択肢ごとに、選ぶと何が変わるかを主語から書いて出し直して");
@@ -528,7 +528,7 @@ describe("HTTP inbox and MCP entrance", () => {
     const body = (await res.json()) as { ok: boolean; code: string; error: string; gate: { rules: string[]; findings: Array<{ rule: string; questions: number[]; fix: string }> } };
     expect(body.ok).toBe(false);
     expect(body.code).toBe("question_gate");
-    expect(body.error).toContain("SWIPEDECK 差し戻し");
+    expect(body.error).toContain("SwipeDuck 差し戻し");
     expect(body.gate.rules).toEqual(["options_without_outcomes"]);
     expect(body.gate.findings[0]!.questions).toEqual([0]);
     expect(body.gate.findings[0]!.fix).toContain("選ぶと何が変わるか");

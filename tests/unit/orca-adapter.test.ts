@@ -233,7 +233,7 @@ describe("OrcaAdapter dispatch", () => {
     expect(calls).toHaveLength(2);
     expect(calls[0]).toEqual(["bot", "item", "show", "89", "--json"]);
     const args = calls[1]!;
-    expect(args.slice(0, 11)).toEqual(["orchestration", "send", "--from", "swipedeck", "--to", "bot:ReleaseBot", "--item", "89", "--type", "handoff", "--subject"]);
+    expect(args.slice(0, 11)).toEqual(["orchestration", "send", "--from", "swipeduck", "--to", "bot:ReleaseBot", "--item", "89", "--type", "handoff", "--subject"]);
     expect(args[12]).toBe("--body-file");
     expect(seen!.mode).toBe(0o600);
     expect(seen!.body).toContain("統合してよいですか? → B マージで止める");
@@ -291,7 +291,7 @@ describe("OrcaAdapter dispatch", () => {
     expect(r.sent).toBe(true);
     expect(calls).toHaveLength(2);
     expect(calls[0]).toEqual(["bot", "item", "show", "89", "--json"]);
-    expect(calls[1]!.slice(0, 6)).toEqual(["orchestration", "send", "--from", "swipedeck", "--to", "bot:ReleaseBot"]);
+    expect(calls[1]!.slice(0, 6)).toEqual(["orchestration", "send", "--from", "swipeduck", "--to", "bot:ReleaseBot"]);
   });
 
   test("--from sender: opts.from, then SWIPEDECK_ORCA_FROM, then the default", async () => {
@@ -299,7 +299,7 @@ describe("OrcaAdapter dispatch", () => {
     try {
       delete process.env.SWIPEDECK_ORCA_FROM;
       expect(new OrcaAdapter(fakeRunner([]), register).sender).toBe(DEFAULT_ORCA_FROM);
-      expect(DEFAULT_ORCA_FROM).toBe("swipedeck");
+      expect(DEFAULT_ORCA_FROM).toBe("swipeduck");
 
       const calls: string[][] = [];
       const a = new OrcaAdapter(fakeRunner(calls), register, { from: " deck-bridge.1 " });
@@ -323,10 +323,10 @@ describe("OrcaAdapter dispatch", () => {
     const prev = process.env.SWIPEDECK_ORCA_FROM;
     try {
       for (const bad of ["--to", "bad sender", "", "   ", "-x", "a;b", "x".repeat(65)]) {
-        expect(() => new OrcaAdapter(fakeRunner([]), register, { from: bad })).toThrow("invalid SWIPEDECK_ORCA_FROM sender handle");
+        expect(() => new OrcaAdapter(fakeRunner([]), register, { from: bad })).toThrow("invalid SWIPEDUCK_ORCA_FROM sender handle");
       }
       process.env.SWIPEDECK_ORCA_FROM = "--to";
-      expect(() => new OrcaAdapter(fakeRunner([]), register)).toThrow("invalid SWIPEDECK_ORCA_FROM sender handle");
+      expect(() => new OrcaAdapter(fakeRunner([]), register)).toThrow("invalid SWIPEDUCK_ORCA_FROM sender handle");
     } finally {
       if (prev === undefined) delete process.env.SWIPEDECK_ORCA_FROM;
       else process.env.SWIPEDECK_ORCA_FROM = prev;
@@ -529,7 +529,7 @@ describe("Step-1 clear directive", () => {
   const card = () => mapItemToCard("ReleaseBot", ITEM, [], register);
   const lastLine = (body: string) => body.trim().split("\n").at(-1)!;
   const SHOW89 = "`orca bot item show 89`";
-  const CHAT_AND_NO_REPLY = "チャット1〜3行報告(NO_REPLY不可)・SWIPEDECK宛orca orchestration reply不要";
+  const CHAT_AND_NO_REPLY = "チャット1〜3行報告(NO_REPLY不可)・SwipeDuck宛orca orchestration reply不要";
 
   test("clearDirective is a compact 1-line directive that strips quotes/breaks and clips the summary", () => {
     const d = clearDirective(89, "it's \u2018x\u2019\n`rm`\\ done");
@@ -560,7 +560,7 @@ describe("Step-1 clear directive", () => {
     expect(cl.body.indexOf("手順(未決定・言直):")).toBeLessThan(cl.body.indexOf("swipedeck: {"));
 
     const cm = formatCommentMessage(c, "it's\n'急ぎ'", ["もっと短く"]);
-    expect(cm.body).toContain("オーナーが SWIPEDECK で #89");
+    expect(cm.body).toContain("オーナーが SwipeDuck で #89");
     expect(cm.body).toContain(SHOW89);
     const dirLine = cm.body.split("\n").find((l) => l.startsWith("手順("))!;
     expect(dirLine.match(/'/g)).toHaveLength(2);
@@ -591,7 +591,7 @@ describe("Step-1 clear directive", () => {
 });
 
 describe("chat report step (compact directive)", () => {
-  const CHAT_AND_NO_REPLY = "チャット1〜3行報告(NO_REPLY不可)・SWIPEDECK宛orca orchestration reply不要";
+  const CHAT_AND_NO_REPLY = "チャット1〜3行報告(NO_REPLY不可)・SwipeDuck宛orca orchestration reply不要";
   const card = () => mapItemToCard("ReleaseBot", ITEM, [], register);
   const base = (c: Card) => ({ cardId: c.id, botName: "ReleaseBot", itemNumber: 89, mode: "sandbox" as const });
   const multiCard = (): Card => {

@@ -1,8 +1,8 @@
 // The owner's lexicon. Path, in priority order (resolveLexiconPath):
-//   1. SWIPEDECK_LEXICON_PATH (validated)
+//   1. SWIPEDUCK_LEXICON_PATH (validated)
 //   2. the legacy ~/.agents/owner-lexicon/LEXICON.md, only when that file already exists
 //      (existing setups keep working with zero migration)
-//   3. <data dir>/lexicon.md, i.e. ~/.swipedeck/lexicon.md (SWIPEDECK_DATA_DIR moves it)
+//   3. <data dir>/lexicon.md (SWIPEDUCK_DATA_DIR moves it)
 // Plain Markdown that people and other bots read as is:
 //
 //   ## 知らない言葉（注を付ける・言い換える）
@@ -15,6 +15,8 @@
 // against the same credential denylist as media (security.ts). SANDBOX uses `path: null`
 // (memory only) and never touches a file.
 
+import { migratedPath } from "./data-dir";
+import { envValue } from "./brand-env";
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -108,7 +110,7 @@ function lineContainsSecret(text: string): boolean {
 export const DEFAULT_PREAMBLE = [
   "# オーナーの用語辞書",
   "",
-  "SWIPEDECK の「分からん」から育つ辞書です。Bot は問いを書く前にここを読みます。",
+  "SwipeDuck の「分からん」から育つ辞書です。Bot は問いを書く前にここを読みます。",
   "「知らない言葉」にある語を問いに使うときは、必ず注を付けるか平易に言い換えてください。",
   "書式: `- **言葉** — 説明 〔登録 YYYY-MM-DD · 回数 回 · 出典 Bot#番号〕`（説明が未定なら「（言い直し待ち）」）",
 ].join("\n");
@@ -201,7 +203,7 @@ export function legacyLexiconPath(home = homedir()): string {
   return join(home, ".agents", "owner-lexicon", "LEXICON.md");
 }
 
-/** Default lexicon in SWIPEDECK's own data directory. */
+/** Default lexicon in SwipeDuck's own data directory. */
 export function defaultLexiconPath(env: NodeJS.ProcessEnv = process.env, home = homedir()): string {
   return join(resolveDataDir(env, home), "lexicon.md");
 }
@@ -215,12 +217,13 @@ export function formatDisplayPath(fullPath: string, home = homedir()): string {
 
 /**
  * Lexicon path, validated. Throws LexiconError("bad_lexicon_path").
- * Explicit path (SWIPEDECK_LEXICON_PATH) -> legacy ~/.agents/owner-lexicon/LEXICON.md if it exists ->
- * <data dir>/lexicon.md (~/.swipedeck/lexicon.md).
+ * Explicit path (SWIPEDUCK_LEXICON_PATH) -> legacy ~/.agents/owner-lexicon/LEXICON.md if it exists ->
+ * <data dir>/lexicon.md.
  */
-export function resolveLexiconPath(raw: string | undefined = process.env.SWIPEDECK_LEXICON_PATH, home = homedir(), env: NodeJS.ProcessEnv = process.env): string {
+export function resolveLexiconPath(raw?: string, home = homedir(), env: NodeJS.ProcessEnv = process.env): string {
   let p: string;
-  if (raw && raw.trim()) p = raw.trim();
+  raw ??= envValue("LEXICON_PATH", env);
+  if (raw && raw.trim()) p = migratedPath(raw.trim(), home);
   else {
     const legacy = legacyLexiconPath(home);
     p = existsSync(legacy) ? legacy : defaultLexiconPath(env, home);

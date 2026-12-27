@@ -17,6 +17,7 @@
 // - Memory mode (`dir: null`: tests, memory-only servers) keeps the copied bytes in memory with the
 //   same retention. The demo deck's sample media is static and public, so it is referenced, not copied.
 
+import { envValue } from "./brand-env";
 import { randomBytes } from "node:crypto";
 import { chmodSync, constants as fsc, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { open, rename, rm } from "node:fs/promises";
@@ -103,7 +104,7 @@ function parseHistoryMediaKeep(raw: unknown): number | null {
  * `SWIPEDECK_HISTORY_MEDIA_KEEP`: how many answered questions per bot keep their media (0 = none).
  * Anything that is not an integer in 0..HISTORY_MEDIA_KEEP_MAX is the default (3).
  */
-export function resolveHistoryMediaKeep(raw: unknown = process.env.SWIPEDECK_HISTORY_MEDIA_KEEP): number {
+export function resolveHistoryMediaKeep(raw: unknown = envValue("HISTORY_MEDIA_KEEP")): number {
   return parseHistoryMediaKeep(raw) ?? HISTORY_MEDIA_KEEP_DEFAULT;
 }
 
@@ -116,7 +117,7 @@ export function resolveHistoryMediaKeep(raw: unknown = process.env.SWIPEDECK_HIS
  * stays completely disabled.
  */
 export function resolveHistoryMediaKeepGlobal(
-  raw: unknown = process.env.SWIPEDECK_HISTORY_MEDIA_KEEP_GLOBAL,
+  raw: unknown = envValue("HISTORY_MEDIA_KEEP_GLOBAL"),
   perBotKeep?: number,
 ): number {
   const parsed = parseHistoryMediaKeep(raw);
@@ -255,7 +256,7 @@ export class HistoryMediaStore {
     this.keep = opts.keep === undefined ? resolveHistoryMediaKeep() : resolveHistoryMediaKeep(opts.keep);
     this.keepGlobal =
       opts.keepGlobal === undefined
-        ? resolveHistoryMediaKeepGlobal(process.env.SWIPEDECK_HISTORY_MEDIA_KEEP_GLOBAL, this.keep)
+        ? resolveHistoryMediaKeepGlobal(envValue("HISTORY_MEDIA_KEEP_GLOBAL"), this.keep)
         : resolveHistoryMediaKeepGlobal(opts.keepGlobal, this.keep);
     this.maxBytes = Math.max(1, Math.floor(opts.maxBytes ?? MAX_MEDIA_FILE_BYTES));
     this.totalMaxBytes = Math.max(1, Math.floor(opts.totalMaxBytes ?? HISTORY_MEDIA_TOTAL_MAX_BYTES));

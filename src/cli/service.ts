@@ -1,13 +1,15 @@
-// macOS LaunchAgent service manager (`swipedeck service <install|uninstall|restart|status>`).
+// macOS LaunchAgent service manager (`swipeduck service <install|uninstall|restart|status>`).
 // Never embeds secrets from config.env or inbox-token into the plist; the server reads
-// ~/.swipedeck/config.env and ~/.swipedeck/inbox-token itself at startup.
+// <data dir>/config.env and <data dir>/inbox-token itself at startup.
 
+import { envValue } from "../server/brand-env";
 import { chmodSync, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { resolveDataDir } from "../server/security";
 
-export const DEFAULT_SERVICE_LABEL = "com.ximanuki.swipedeck";
+export const LEGACY_SERVICE_LABEL = "com.ximanuki.swipedeck";
+export const DEFAULT_SERVICE_LABEL = "com.ximanuki.swipeduck";
 export const ORCA_APP_BIN_DIR = "/Applications/Orca.app/Contents/Resources/bin";
 
 const LABEL_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -54,13 +56,14 @@ export interface ServicePaths {
   workingDirectory: string;
   cliEntry: string;
   bunPath: string;
+  dataDir?: string;
 }
 
 export const SERVICE_USAGE = `Usage:
-  swipedeck service install [--label <label>] [--dry-run]
-  swipedeck service uninstall [--label <label>]
-  swipedeck service restart [--label <label>]
-  swipedeck service status [--label <label>]`;
+  swipeduck service install [--label <label>] [--dry-run]
+  swipeduck service uninstall [--label <label>]
+  swipeduck service restart [--label <label>]
+  swipeduck service status [--label <label>]`;
 
 export function validateServiceLabel(raw: unknown): string {
   if (raw === undefined || raw === null || raw === "") return DEFAULT_SERVICE_LABEL;
@@ -96,6 +99,13 @@ export function buildServicePath(bunPath: string): string {
   return [...new Set(dirs)].join(":");
 }
 
+// launchctl and plist identity do not depend on a usable data directory.
+function serviceTarget(label: string, home: string, uid: number) {
+  const domain = `gui/${uid}`;
+  const launchAgentsDir = join(home, "Library", "LaunchAgents");
+  return { label, domain, target: `${domain}/${label}`, launchAgentsDir, plistPath: join(launchAgentsDir, `${label}.plist`) };
+}
+
 export function resolveServicePaths(opts: {
   label: string;
   home: string;
@@ -106,17 +116,13 @@ export function resolveServicePaths(opts: {
 }): ServicePaths {
   const dataDir = resolveDataDir(opts.env, opts.home);
   const logsDir = join(dataDir, "logs");
-  const launchAgentsDir = join(opts.home, "Library", "LaunchAgents");
-  const domain = `gui/${opts.uid}`;
+  const logName = opts.label === LEGACY_SERVICE_LABEL ? "swipedeck" : "swipeduck";
   return {
-    label: opts.label,
-    domain,
-    target: `${domain}/${opts.label}`,
-    launchAgentsDir,
-    plistPath: join(launchAgentsDir, `${opts.label}.plist`),
+    ...serviceTarget(opts.label, opts.home, opts.uid),
+    dataDir: envValue("DATA_DIR", opts.env) !== undefined ? dataDir : undefined,
     logsDir,
-    stdoutPath: join(logsDir, "swipedeck.out.log"),
-    stderrPath: join(logsDir, "swipedeck.err.log"),
+    stdoutPath: join(logsDir, logName + ".out.log"),
+    stderrPath: join(logsDir, logName + ".err.log"),
     workingDirectory: resolve(opts.root),
     cliEntry: join(resolve(opts.root), "src", "cli.ts"),
     bunPath: opts.bunPath,
@@ -125,7 +131,7 @@ export function resolveServicePaths(opts: {
 
 /**
  * Generates the macOS LaunchAgent plist XML.
- * Deliberately contains ONLY non-secret runtime paths (`HOME`, `PATH`) — never tokens or config.env values.
+ * Deliberately contains only non-secret runtime paths (home, search path and explicit data root) — never tokens or config.env values.
  */
 export function buildLaunchAgentPlist(paths: ServicePaths, home: string): string {
   const envPath = buildServicePath(paths.bunPath);
@@ -154,6 +160,7 @@ export function buildLaunchAgentPlist(paths: ServicePaths, home: string): string
     "  <dict>",
     "    <key>HOME</key>",
     `    <string>${xmlEscape(home)}</string>`,
+    ...(paths.dataDir ? ["    <key>SWIPEDUCK_DATA_DIR</key>", "    <string>" + xmlEscape(paths.dataDir) + "</string>"] : []),
     "    <key>PATH</key>",
     `    <string>${xmlEscape(envPath)}</string>`,
     "  </dict>",
@@ -198,25 +205,25 @@ const DEFAULT_FS: ServiceFs = {
 };
 
 function resolveHealthBaseUrl(env: NodeJS.ProcessEnv): string {
-  const rawHost = env.SWIPEDECK_HOST?.trim() || "127.0.0.1";
+  const rawHost = envValue("HOST", env)?.trim() || "127.0.0.1";
   const host =
     rawHost === "0.0.0.0" || rawHost === "::"
       ? "127.0.0.1"
       : rawHost.includes(":") && !rawHost.startsWith("[")
         ? `[${rawHost}]`
         : rawHost;
-  const port = Number(env.SWIPEDECK_PORT ?? 4177) || 4177;
+  const port = Number(envValue("PORT", env) ?? 4177) || 4177;
   return `http://${host}:${port}`;
 }
 
 export function nonDarwinGuidance(platform: string): string {
   return [
-    `swipedeck service manages macOS LaunchAgents and is not supported on "${platform}".`,
-    "Alternatives for running SWIPEDECK as a background service:",
-    "  - Linux (systemd user service): create ~/.config/systemd/user/swipedeck.service",
-    "    with ExecStart=bun /path/to/swipedeck/src/cli.ts start and enable via `systemctl --user enable --now swipedeck`.",
+    `swipeduck service manages macOS LaunchAgents and is not supported on "${platform}".`,
+    "Alternatives for running SwipeDuck as a background service:",
+    "  - Linux (systemd user service): create ~/.config/systemd/user/swipeduck.service",
+    "    with ExecStart=bun /path/to/swipeduck/src/cli.ts start and enable via `systemctl --user enable --now swipeduck`.",
     "  - Docker / container: run `bun src/cli.ts start` with restart policy `unless-stopped`.",
-    "  - Foreground: run `swipedeck start` directly.",
+    "  - Foreground: run `swipeduck start` directly.",
   ].join("\n");
 }
 
@@ -262,9 +269,40 @@ export async function runService(
   const fs = deps.fs ?? DEFAULT_FS;
   const exec = deps.exec ?? defaultExec;
   const doFetch = deps.fetch ?? fetch;
-  const paths = resolveServicePaths({ label, home, uid, root, bunPath, env });
+  let agent = serviceTarget(label, home, uid);
+  let printed: ServiceRunResult | undefined;
+  // A dry run stays entirely offline. Never rewrite an existing agent or infer a
+  // target when launchd and the files on disk disagree.
+  if (flags.label === undefined || action === "install") {
+    const registered = [];
+    for (const name of [DEFAULT_SERVICE_LABEL, LEGACY_SERVICE_LABEL]) {
+      const candidate = serviceTarget(name, home, uid);
+      const present = fs.existsSync(candidate.plistPath);
+      const print = action === "install" && flags["dry-run"] === true
+        ? undefined : await exec(["launchctl", "print", candidate.target]);
+      if (print && print.code !== 0 && ![3, 113].includes(print.code) && !/could not find service|no such process/i.test(print.stderr)) {
+        err("Cannot determine launchctl status for " + name);
+        return 1;
+      }
+      if (print && (print.code === 0) !== present) {
+        err("LaunchAgent plist and loaded state disagree for " + name);
+        return 1;
+      }
+      if (present) registered.push({ candidate, print });
+    }
+    if (registered.length > 1 || (action === "install" && (registered.length || fs.existsSync(agent.plistPath)))) {
+      err("LaunchAgent already installed or ambiguous. Check both labels before installing.");
+      return 1;
+    }
+    if (registered[0]) {
+      agent = registered[0].candidate;
+      printed = registered[0].print;
+    }
+  }
 
+  const pathsForTarget = () => resolveServicePaths({ label: agent.label, home, uid, root, bunPath, env });
   if (action === "install") {
+    const paths = pathsForTarget();
     const plist = buildLaunchAgentPlist(paths, home);
     const dryRun = flags["dry-run"] === true;
     if (dryRun) {
@@ -306,27 +344,27 @@ export async function runService(
   }
 
   if (action === "uninstall") {
-    await exec(["launchctl", "bootout", paths.target]);
-    const existed = fs.existsSync(paths.plistPath);
-    if (existed) fs.rmSync(paths.plistPath, { force: true });
-    out(`uninstalled LaunchAgent: ${paths.label}${existed ? ` (removed ${paths.plistPath})` : " (plist not present)"}`);
+    await exec(["launchctl", "bootout", agent.target]);
+    const existed = fs.existsSync(agent.plistPath);
+    if (existed) fs.rmSync(agent.plistPath, { force: true });
+    out(`uninstalled LaunchAgent: ${agent.label}${existed ? ` (removed ${agent.plistPath})` : " (plist not present)"}`);
     return 0;
   }
 
   if (action === "restart") {
-    const res = await exec(["launchctl", "kickstart", "-k", paths.target]);
+    const res = await exec(["launchctl", "kickstart", "-k", agent.target]);
     if (res.code !== 0) {
       err(`launchctl kickstart failed: ${(res.stderr || res.stdout).trim()}`);
-      err("hint: run `swipedeck service install` if the service is not loaded yet");
+      err("hint: run `swipeduck service install` if the service is not loaded yet");
       return 1;
     }
-    out(`restarted LaunchAgent: ${paths.label}`);
+    out(`restarted LaunchAgent: ${agent.label}`);
     return 0;
   }
 
   // status
-  const plistExists = fs.existsSync(paths.plistPath);
-  const print = await exec(["launchctl", "print", paths.target]);
+  const plistExists = fs.existsSync(agent.plistPath);
+  const print = printed ?? await exec(["launchctl", "print", agent.target]);
   const loaded = print.code === 0;
   const pidMatch = /\bpid\s*=\s*(\d+)/i.exec(print.stdout);
   const stateMatch = /\bstate\s*=\s*([a-zA-Z0-9_-]+)/i.exec(print.stdout);
@@ -350,13 +388,18 @@ export async function runService(
     healthSummary = "unreachable";
   }
 
-  out(`LaunchAgent: ${paths.label}`);
-  out(`plist:       ${paths.plistPath} (${plistExists ? "present" : "missing"})`);
+  out(`LaunchAgent: ${agent.label}`);
+  out(`plist:       ${agent.plistPath} (${plistExists ? "present" : "missing"})`);
   out(
     `launchctl:   ${loaded ? "loaded" : "not loaded"}${stateMatch ? ` (state=${stateMatch[1]})` : ""}${pidMatch ? ` (pid=${pidMatch[1]})` : ""}`,
   );
   out(`health:      ${base}/api/health -> ${healthSummary}`);
-  out(`stdout log:  ${paths.stdoutPath} (${fs.existsSync(paths.stdoutPath) ? "exists" : "not created yet"})`);
-  out(`stderr log:  ${paths.stderrPath} (${fs.existsSync(paths.stderrPath) ? "exists" : "not created yet"})`);
+  try {
+    const paths = pathsForTarget();
+    out(`stdout log:  ${paths.stdoutPath} (${fs.existsSync(paths.stdoutPath) ? "exists" : "not created yet"})`);
+    out(`stderr log:  ${paths.stderrPath} (${fs.existsSync(paths.stderrPath) ? "exists" : "not created yet"})`);
+  } catch (e) {
+    out(`logs:        unavailable (${(e as Error).message})`);
+  }
   return loaded && healthy ? 0 : 1;
 }

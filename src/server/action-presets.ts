@@ -1,5 +1,6 @@
 // Trusted, server-local configuration. Validate the whole file before looking up a
 // preset, including unused definitions. Never interpolate a command or re-split argv.
+import { envValue } from "./brand-env";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { basename, isAbsolute, join } from "node:path";
 import { checkStatePath, resolveDataDir } from "./security";
@@ -92,7 +93,7 @@ function parsePreset(v: unknown): Preset {
 
 export function loadPreset(id: string): Preset | undefined {
   try {
-    const path = process.env.SWIPEDECK_ACTION_PRESETS_PATH ?? join(resolveDataDir(), "action-presets.json");
+    const path = envValue("ACTION_PRESETS_PATH") ?? join(resolveDataDir(), "action-presets.json");
     if (!lstatSync(checkStatePath(path, "action presets")).isFile()) return;
     const file: unknown = JSON.parse(readFileSync(path, "utf8"));
     const rows = object(file) && only(file, ["presets"]) ? file.presets : file;

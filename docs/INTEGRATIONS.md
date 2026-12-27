@@ -4,71 +4,73 @@
 
 質問への回答と別にメッセージを受け取るには、[エージェントへのメッセージ](AGENT-MESSAGES.md)の Inbox 接続を参照してください。
 
-SWIPEDECK は Orca の Bot に加えて、MCP（stdio または Streamable HTTP）か HTTP を話せるエージェントなら何からでも判断カードを受け取れます。この文書は、接続方式・CLI・設定例・API リファレンス・動作確認をまとめたものです。
+SwipeDuck は Orca の Bot に加えて、MCP（stdio または Streamable HTTP）か HTTP を話せるエージェントなら何からでも判断カードを受け取れます。この文書は、接続方式・CLI・設定例・API リファレンス・動作確認をまとめたものです。
 
-- **MCP（stdio）**：`bun src/cli.ts mcp`（`"bin"` 経由の `swipedeck mcp`、従来の `bun run mcp` も同じ）が stdio の MCP サーバーです。ツールは `ask_owner`・`get_answer`・`list_asks`・`cancel_ask`・`get_lexicon`・`fill_lexicon_note`・`add_lexicon_word` の 7 つ、リソースは `swipedeck://lexicon`（Markdown）です。
-- **MCP（Streamable HTTP）**：起動中の SWIPEDECK の `POST /mcp` に `Authorization: Bearer <inbox-token>` を付けて直接つなぎます（別プロセス不要）。
+- **MCP（stdio）**：`bun src/cli.ts mcp`（`"bin"` 経由の `swipeduck mcp`、従来の `bun run mcp` も同じ）が stdio の MCP サーバーです。ツールは `ask_owner`・`get_answer`・`list_asks`・`cancel_ask`・`get_lexicon`・`fill_lexicon_note`・`add_lexicon_word` の 7 つ、リソースは `swipeduck://lexicon`（Markdown）です。
+- **MCP（Streamable HTTP）**：起動中の SwipeDuck の `POST /mcp` に `Authorization: Bearer <inbox-token>` を付けて直接つなぎます（別プロセス不要）。
 - **HTTP Inbox**：MCP を使わない環境（CI・Webhook・シェル）は `POST /api/inbox/asks` に直接送ります。
 
-設定の確認と各クライアント向けの設定例（トークンは伏せ字）は `bun src/cli.ts doctor`（`swipedeck doctor`）が表示します。トークンファイルの状態は `bun src/cli.ts token` で確かめられます（値そのものは `--print` を付けたときだけ出力）。
+設定の確認と各クライアント向けの設定例（トークンは伏せ字）は `bun src/cli.ts doctor`（`swipeduck doctor`）が表示します。トークンファイルの状態は `bun src/cli.ts token` で確かめられます（値そのものは `--print` を付けたときだけ出力）。
 
-下の例の `/path/to/swipedeck` は、このリポジトリを置いた場所の絶対パスに置き換えてください。
+下の例の `/path/to/swipeduck` は、このリポジトリを置いた場所の絶対パスに置き換えてください。
 
 ---
 
-## 0. SWIPEDECK の起動・CLI・`config.env`
+## 0. SwipeDuck の起動・CLI・`config.env`
 
 ```bash
-cd /path/to/swipedeck
+cd /path/to/swipeduck
 bun install --frozen-lockfile
 bun run build
 bun src/cli.ts start                  # http://127.0.0.1:4177（Orca が無いマシンでも Inbox + /mcp だけで動く）
 bun src/cli.ts doctor                 # 環境診断 & MCP スニペット出力（トークン本体は出さない）
-bun src/cli.ts token                  # ~/.swipedeck/inbox-token の権限・文字数チェック（--print で出力）
+bun src/cli.ts token                  # ~/.swipeduck/inbox-token の権限・文字数チェック（--print で出力）
 bun src/cli.ts qr                     # 接続先オリジン URL のみの端末 QR を表示（資格情報は含めない）
 bun src/cli.ts service install        # macOS LaunchAgent 常駐登録（--dry-run で事前確認）
 bun src/cli.ts hook snippet claude    # Claude Code 実行許可フック用の設定 JSON を出力
 ```
 
-初回の起動で `~/.swipedeck/`（`0700`）配下に `~/.swipedeck/inbox-token`（`0600`、256-bit）が自動生成されます。stdio MCP サーバーは同じユーザーのこのファイルを自動で読むため、クライアント設定にトークンを書く必要はありません。別ユーザーや別マシンから接続するときだけ `SWIPEDECK_INBOX_TOKEN` または `SWIPEDECK_INBOX_TOKEN_FILE` を渡します。
+初回の起動で `~/.swipeduck/`（`0700`）配下に `~/.swipeduck/inbox-token`（`0600`、256-bit）が自動生成されます。stdio MCP サーバーは同じユーザーのこのファイルを自動で読むため、クライアント設定にトークンを書く必要はありません。別ユーザーや別マシンから接続するときだけ `SWIPEDUCK_INBOX_TOKEN` または `SWIPEDUCK_INBOX_TOKEN_FILE` を渡します。
 
-### `~/.swipedeck/config.env`（任意）
+既存の `~/.swipedeck/` だけがある場合、以下の保存先はすべてそのまま旧フォルダを使います。MCP は一度だけ登録してください。辞書は `swipedeck://lexicon` でも読めます。
 
-シェル設定を汚さずに既定値を永続化したい場合、`~/.swipedeck/config.env`（または `SWIPEDECK_CONFIG_ENV` で指定した絶対パス）に `KEY=VALUE` 形式で書けます。
+### `~/.swipeduck/config.env`（任意）
+
+シェル設定を汚さずに既定値を永続化したい場合、`~/.swipeduck/config.env`（または `SWIPEDUCK_CONFIG_ENV` で指定した絶対パス）に `KEY=VALUE` 形式で書けます。
 
 ```dotenv
 # コメント可。export 接頭辞も解釈される
-SWIPEDECK_PORT=4177
-SWIPEDECK_ALLOWED_HOSTS="deck.example.com"
-SWIPEDECK_PUBLIC_URL="https://my-mac.tail-example.ts.net:7443"
-SWIPEDECK_AGENT_NAME="Claude Code"
+SWIPEDUCK_PORT=4177
+SWIPEDUCK_ALLOWED_HOSTS="deck.example.com"
+SWIPEDUCK_PUBLIC_URL="https://my-mac.tail-example.ts.net:7443"
+SWIPEDUCK_AGENT_NAME="Claude Code"
 ```
 
-- 適用されるのは **`SWIPEDECK_*` キーのみ** です（`PATH` 等は変更されません）。
+- 適用されるのは **`SWIPEDUCK_*` と `SWIPEDECK_*` キーのみ** です（`PATH` 等は変更されません）。
 - シェルの環境変数にすでに設定されているキーは常にそちらが優先されます。
 - 通常ファイル（非シンボリックリンク、最大 64 KiB、認証情報ディレクトリ外）のみ読み込み、値はログや `doctor` に出力されません。
-- 用語辞書の既定パスは `~/.swipedeck/lexicon.md` です。既存の `~/.agents/owner-lexicon/LEXICON.md` がある場合は（`SWIPEDECK_LEXICON_PATH` 未指定時）自動でそちらを使い続けます。
+- 用語辞書の既定パスは `~/.swipeduck/lexicon.md` です。既存の `~/.agents/owner-lexicon/LEXICON.md` がある場合は（`SWIPEDUCK_LEXICON_PATH` 未指定時）自動でそちらを使い続けます。
 
 MCP サーバー（stdio）が読む環境変数：
 
 | 変数 | 既定 | 意味 |
 |---|---|---|
-| `SWIPEDECK_URL` | `http://127.0.0.1:4177` | SWIPEDECK の URL（`http:`／`https:` のみ、`user:pass@` 不可） |
-| `SWIPEDECK_INBOX_TOKEN` | なし | トークン本体（32 文字以上、空白・制御文字不可） |
-| `SWIPEDECK_INBOX_TOKEN_FILE` | `~/.swipedeck/inbox-token` | トークンファイル（`SWIPEDECK_DATA_DIR` に追従） |
-| `SWIPEDECK_AGENT_NAME` | `Agent` | カードに出す名前（`ask_owner` の `agent` を省いたとき） |
-| `SWIPEDECK_MCP_MAX_WAIT_SECONDS` | `45` | 1 回の MCP RPC 待機上限（`5..120` 秒に丸め。既定 `45` 秒は 60 秒／120 秒／180 秒のあらゆる MCP クライアントで安全） |
+| `SWIPEDUCK_URL` | `http://127.0.0.1:4177` | SwipeDuck の URL（`http:`／`https:` のみ、`user:pass@` 不可） |
+| `SWIPEDUCK_INBOX_TOKEN` | なし | トークン本体（32 文字以上、空白・制御文字不可） |
+| `SWIPEDUCK_INBOX_TOKEN_FILE` | `~/.swipeduck/inbox-token` | トークンファイル（`SWIPEDUCK_DATA_DIR` に追従） |
+| `SWIPEDUCK_AGENT_NAME` | `Agent` | カードに出す名前（`ask_owner` の `agent` を省いたとき） |
+| `SWIPEDUCK_MCP_MAX_WAIT_SECONDS` | `45` | 1 回の MCP RPC 待機上限（`5..120` 秒に丸め。既定 `45` 秒は 60 秒／120 秒／180 秒のあらゆる MCP クライアントで安全） |
 
 ### 長く待つときの注意（60 秒／120 秒／180 秒 全 MCP クライアント共通タイムアウト耐性）
 
-Zed（60 秒）・Claude Code HTTP `/mcp`（60 秒）・Cursor／Grok Build／OpenCode／Cline／`@modelcontextprotocol/sdk`（60 秒）・Codex（60〜120 秒）・Antigravity（180 秒）など、あらゆる MCP クライアントで `askId` や回答を取りこぼさないよう、SWIPEDECK は **カードの有効期限（`timeoutSeconds` / `expiresAt`、既定 300 秒・最長 3600 秒）** と **1 回の RPC 待機上限（既定 45 秒、`SWIPEDECK_MCP_MAX_WAIT_SECONDS` で 5〜120 秒に変更可）** を分離しています。
+Zed（60 秒）・Claude Code HTTP `/mcp`（60 秒）・Cursor／Grok Build／OpenCode／Cline／`@modelcontextprotocol/sdk`（60 秒）・Codex（60〜120 秒）・Antigravity（180 秒）など、あらゆる MCP クライアントで `askId` や回答を取りこぼさないよう、SwipeDuck は **カードの有効期限（`timeoutSeconds` / `expiresAt`、既定 300 秒・最長 3600 秒）** と **1 回の RPC 待機上限（既定 45 秒、`SWIPEDUCK_MCP_MAX_WAIT_SECONDS` で 5〜120 秒に変更可）** を分離しています。
 
 - **比べる欄**：`options[]` に `change`（誰の何がどう変わるか）/ `pros` / `cons` / `effort` を書くと、カードに比較表で出ます。画像のない前後の比較は `before` / `after`。すべて任意です（[ASKING.md §3.4](ASKING.md#34-比べる欄カードに比較表で出る)）。
 - **問いの自動チェック**：見た目を選ばせるのに画像も前後の比較も無い問いと、選択肢に何が変わるかが無い問いは、カードにせず一度だけ送り返します（MCP は `status: "sent_back"`、HTTP は `422 question_gate`）。条件と直し方は [ASKING.md §9](ASKING.md#9-問いの自動チェック差し戻し)、オフにするのは設定画面からです。
 - **推奨パターン（全クライアント共通）**：`ask_owner(..., wait: false, idempotencyKey: "<安定キー>")` で即座に `askId` を受け取り、`get_answer({ askId, waitSeconds: 45 })` をループ呼び出しする。
 - **`wait: true` でも安全**：既定の `timeoutSeconds: 300`（5 分）や `timeoutSeconds: 600`（10 分）を指定しても、1 回の RPC 呼び出しは最長 **45 秒** で正常応答 `{ status: "pending", askId, expiresAt, waitedSeconds, hint }` を返します（stdio では 15 秒ごとに `notifications/progress` ハートビートも送信。`expiresAt` が未来に残っている間は `cancelOnTimeout: true` でもカードを消さず、実際に `expiresAt` を過ぎた時点でサーバー側が自動取り下げします）。
 - **中断・再起動後の復旧**：保管した `askId` ごとに `get_answer({ askId, waitSeconds: 0 })` で再確認します。ID を探すときは `list_asks({ session, status: "all" })` を使います（`limit` は `1..100` に丸め）。未回答だけを返す `pending` では、すでに届いたコメントや聞き返しが見つかりません。同じエージェント名で同じ `idempotencyKey` を付けて再送すれば重複カードを作らず既存カードを返します（`deduplicated: true`、未回答および直近 500 件の保持済み確定カードで有効）。
-- クライアント側のタイムアウトを明示的に延ばしている場合（例：Codex の `tool_timeout_sec`、Claude Code の `MCP_TOOL_TIMEOUT`）は、`SWIPEDECK_MCP_MAX_WAIT_SECONDS` を最大 `120` まで引き上げることもできます。未回答時は `get_answer({ askId, waitSeconds: 45 })`（または設定した上限値）で継続します。
+- クライアント側のタイムアウトを明示的に延ばしている場合（例：Codex の `tool_timeout_sec`、Claude Code の `MCP_TOOL_TIMEOUT`）は、`SWIPEDUCK_MCP_MAX_WAIT_SECONDS` を最大 `120` まで引き上げることもできます。未回答時は `get_answer({ askId, waitSeconds: 45 })`（または設定した上限値）で継続します。
 
 期限切れでもカードはデッキに残ります。不要になったら `cancel_ask` で取り下げるか、`cancelOnTimeout: true`（かつ期限到達時）で取り下げられます。期限が来たときの扱い（止める・推奨案で進める・取り下げる）は `onTimeout` でも指定できます（[ASKING.md §8.1](ASKING.md)）。
 
@@ -80,16 +82,16 @@ stdio（`bun src/cli.ts mcp`）と Streamable HTTP（`/mcp`）は同じプロト
 
 | 種別 | 名前 / URI | 役割 |
 |---|---|---|
-| Tool | `ask_owner` | カードを作成してデッキへ載せ、既定（`wait: true`）で待機する（既定のカード期限 `timeoutSeconds: 300`＝5 分・最長 `3600` 秒、1 回の RPC 待機は既定最長 `45` 秒・`SWIPEDECK_MCP_MAX_WAIT_SECONDS` で `5..120` 秒）。45 秒経過時にまだ `expiresAt` が未来ならカードを消さず `{ status: "pending", askId, expiresAt, waitedSeconds, hint }` を返す。`idempotencyKey`（1〜128 文字）で重複作成を防止。`terms: [{ word, note }]` で辞書の `（言い直し待ち）` 欄も自動補完。 |
-| Tool | `get_answer` | `askId` の状態を取得（既定 `waitSeconds: 0` は即時返却）。`waitSeconds > 0`（推奨 `45`、既定では `45` 秒または `SWIPEDECK_MCP_MAX_WAIT_SECONDS` に丸め）でロングポーリング待機し、未回答時は `{ status: "pending", askId, expiresAt, waitedSeconds, hint }` を返す。 |
+| Tool | `ask_owner` | カードを作成してデッキへ載せ、既定（`wait: true`）で待機する（既定のカード期限 `timeoutSeconds: 300`＝5 分・最長 `3600` 秒、1 回の RPC 待機は既定最長 `45` 秒・`SWIPEDUCK_MCP_MAX_WAIT_SECONDS` で `5..120` 秒）。45 秒経過時にまだ `expiresAt` が未来ならカードを消さず `{ status: "pending", askId, expiresAt, waitedSeconds, hint }` を返す。`idempotencyKey`（1〜128 文字）で重複作成を防止。`terms: [{ word, note }]` で辞書の `（言い直し待ち）` 欄も自動補完。 |
+| Tool | `get_answer` | `askId` の状態を取得（既定 `waitSeconds: 0` は即時返却）。`waitSeconds > 0`（推奨 `45`、既定では `45` 秒または `SWIPEDUCK_MCP_MAX_WAIT_SECONDS` に丸め）でロングポーリング待機し、未回答時は `{ status: "pending", askId, expiresAt, waitedSeconds, hint }` を返す。 |
 | Tool | `list_asks` | 最近の問い合わせを新しい順に一覧取得（`status: "pending" \| "answered" \| "all"` 既定 `"all"`、`session`／`agent` 大文字小文字を区別しない部分一致、整数 `limit` は `1..100` に丸め・既定 20）。タイムアウト・再起動後の `askId` 回収と回答確認に使う。 |
 | Tool | `cancel_ask` | 未回答のカードをデッキから取り下げる（`status: "cancelled"`）。回答済みならそのまま返す。 |
 | Tool | `get_lexicon` | オーナーの用語辞書を取得（`section: "all" \| "unknown" \| "known"`）。`unknown` の語は平易に言い換えるか `terms` に注を付ける。 |
 | Tool | `fill_lexicon_note` | 辞書にすでにある語の `（言い直し待ち）` 欄だけへ平易な説明を書き戻す（既存説明の上書き・新規語追加・`known` 変更は行わない）。 |
 | Tool | `add_lexicon_word` | オーナーが追加を依頼した語、または知らないと示した語だけを説明付きで新規登録する。推測した語の一括追加は禁止。既存語は上書き・回数変更・known からの降格をしない。 |
-| Resource | `swipedeck://lexicon` | オーナーの用語辞書を `LEXICON.md` 形式の `text/markdown` として読む。 |
+| Resource | `swipeduck://lexicon` | オーナーの用語辞書を `LEXICON.md` 形式の `text/markdown` として読む。 |
 
-新規登録では `word`（1〜40文字）と `note`（1〜200文字）が必須で、`source`（1〜40文字）は任意です。各欄は1行で、説明には `（言い直し待ち）` や認証情報を入れないでください。`source` を省略すると `SWIPEDECK_AGENT_NAME` が使われ、使える名前がなければ MCP は `MCP`、HTTP Inbox は `API` を使います。既存語への MCP 呼び出しは `added: false` を返します。説明待ちの語に対しては `fill_lexicon_note` を案内します。
+新規登録では `word`（1〜40文字）と `note`（1〜200文字）が必須で、`source`（1〜40文字）は任意です。各欄は1行で、説明には `（言い直し待ち）` や認証情報を入れないでください。`source` を省略すると `SWIPEDUCK_AGENT_NAME` が使われ、使える名前がなければ MCP は `MCP`、HTTP Inbox は `API` を使います。既存語への MCP 呼び出しは `added: false` を返します。説明待ちの語に対しては `fill_lexicon_note` を案内します。
 
 ### カードに渡せる構造化フィールド
 
@@ -102,21 +104,21 @@ stdio（`bun src/cli.ts mcp`）と Streamable HTTP（`/mcp`）は同じプロト
 
 ## 2. Streamable HTTP MCP（`/mcp`）
 
-SWIPEDECK サーバー自身が MCP Streamable HTTP（対応バージョン `2025-11-25`・`2025-06-18`・`2025-03-26`・`2024-11-05`、ステートレス JSON 応答）を `/mcp` で提供しています。
+SwipeDuck サーバー自身が MCP Streamable HTTP（対応バージョン `2025-11-25`・`2025-06-18`・`2025-03-26`・`2024-11-05`、ステートレス JSON 応答）を `/mcp` で提供しています。
 
 - **`POST /mcp`**：単一またはバッチの JSON-RPC 2.0 メッセージを受け付け、`200 application/json`（通知・レスポンスのみの場合は空ボディ `202`）を返します。`initialize` でネゴシエートしたバージョン（またはリクエストの `MCP-Protocol-Version`）をレスポンスヘッダ `MCP-Protocol-Version` に返します。未対応バージョンは `400`、`Content-Type: application/json` 以外は `415`、64 KiB 超は `413`。クライアント切断（`AbortSignal`）は待機中の `ask_owner` ロングポーリングにも即伝播します。
 - **`GET /mcp`**：サーバー起点のストリームを提供しないため `405 Method Not Allowed`（`Allow: POST, DELETE`）。
 - **`DELETE /mcp`**：ステートレスのため常に `200 {"ok":true}`。
 - **認証と防御**：`/api/inbox/*` と同じ Host 許可リスト＋定数時間 `Authorization: Bearer <inbox-token>` チェックに加え、ブラウザの `Origin` ヘッダが付いている場合は **`Origin` がリクエストの `Host` と完全一致すること**を要求します（不一致は `403 bad_origin`、DNS リバインディング／クロスオリジン操作を遮断）。
-- **リモート／Tailscale 越しの利用**：非ループバックから `/mcp` へつなぐ場合は、必ず `tailscale serve` や認証付き HTTPS リバースプロキシで TLS を終端し、サーバー起動時に `SWIPEDECK_ALLOWED_HOSTS="deck.example.com"` を設定してください（平文 HTTP で Bearer トークンを流さない）。
+- **リモート／Tailscale 越しの利用**：非ループバックから `/mcp` へつなぐ場合は、必ず `tailscale serve` や認証付き HTTPS リバースプロキシで TLS を終端し、サーバー起動時に `SWIPEDUCK_ALLOWED_HOSTS="deck.example.com"` を設定してください（平文 HTTP で Bearer トークンを流さない）。
 
 ### Streamable HTTP のクライアント設定例
 
 **Claude Code：**
 
 ```bash
-claude mcp add --transport http swipedeck http://127.0.0.1:4177/mcp \
-  --header "Authorization: Bearer $(cat ~/.swipedeck/inbox-token)"
+claude mcp add --transport http swipeduck http://127.0.0.1:4177/mcp \
+  --header "Authorization: Bearer $(cat ~/.swipeduck/inbox-token)"
 ```
 
 **Cursor（`.cursor/mcp.json`）：**
@@ -124,10 +126,10 @@ claude mcp add --transport http swipedeck http://127.0.0.1:4177/mcp \
 ```json
 {
   "mcpServers": {
-    "swipedeck": {
+    "swipeduck": {
       "url": "http://127.0.0.1:4177/mcp",
       "headers": {
-        "Authorization": "Bearer <TOKEN_FROM_~/.swipedeck/inbox-token>"
+        "Authorization": "Bearer <TOKEN_FROM_~/.swipeduck/inbox-token>"
       }
     }
   }
@@ -137,7 +139,7 @@ claude mcp add --transport http swipedeck http://127.0.0.1:4177/mcp \
 **`curl` で `/mcp` を単体検証：**
 
 ```bash
-TOKEN="$(cat ~/.swipedeck/inbox-token)"
+TOKEN="$(cat ~/.swipeduck/inbox-token)"
 curl -sS -X POST http://127.0.0.1:4177/mcp \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
@@ -147,22 +149,22 @@ curl -sS -X POST http://127.0.0.1:4177/mcp \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -H "MCP-Protocol-Version: 2025-06-18" \
-  -d '{"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"swipedeck://lexicon"}}'
+  -d '{"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"swipeduck://lexicon"}}'
 ```
 
 ---
 
 ## 3. 対応 27 ツールの接続ガイド（コピペ設定例）
 
-SWIPEDECK は公式ブランドアイコン（26 ブランド × Light/Dark ＝ 52 SVG）とあわせて、次の **27 ツール**を接続方式ごとに明確に分けてサポートします。ローカル実行ツールは公開 URL や OAuth なしでそのままつながり、クラウド／VM 実行ツールは必要な Tailscale Serve（tailnet 限定）や HTTPS トンネル要件とセキュリティ注意点を明記しています。
+SwipeDuck は公式ブランドアイコン（26 ブランド × Light/Dark ＝ 52 SVG）とあわせて、次の **27 ツール**を接続方式ごとに明確に分けてサポートします。ローカル実行ツールは公開 URL や OAuth なしでそのままつながり、クラウド／VM 実行ツールは必要な Tailscale Serve（tailnet 限定）や HTTPS トンネル要件とセキュリティ注意点を明記しています。
 
 | 区分 | 件数 | 対象ツール | 接続方式・ネットワーク要件 |
 |---|---:|---|---|
-| **Native 統合** | 1 | `Orca` | ローカル `orca` CLI（`SWIPEDECK_PROVIDERS=auto` で自動統合。MCP 設定不要） |
-| **Local Direct MCP** | 21 | `Claude Code` / `Claude Desktop` / `OpenAI Codex` / `Cursor`（`Grok Build` 名も対応） / `Google Gemini CLI` / `Google Antigravity` / `GitHub Copilot` / `Zed` / `Windsurf` / `Cline` / `OpenCode` / その他の対応エージェント（`Meta Muse`・`Devin`・`OpenClaw`・`Hermes`・`T3 Code`・`Conductor`・`Amp`・`Factory`・`Kiro`・`Goose`） | ローカル Stdio MCP（`bun /path/to/swipedeck/src/cli.ts mcp`）またはループバック Streamable HTTP（`http://127.0.0.1:4177/mcp`）。**公開 URL・OAuth 不要** |
-| **Cloud Agents via Tunnel / Tailscale** | 5 | `Hark / Hark Pro`（Tailscale Serve・`tailnet only`） / `Grok Bot` / `Grok` / `OpenAI / ChatGPT` / `OpenAI Dots` | クラウド／VM 側からローカル SWIPEDECK へ到達するための Tailscale Serve（private tailnet）または HTTPS トンネルが必要（下記 3.3 に要件と注意点を明記） |
+| **Native 統合** | 1 | `Orca` | ローカル `orca` CLI（`SWIPEDUCK_PROVIDERS=auto` で自動統合。MCP 設定不要） |
+| **Local Direct MCP** | 21 | `Claude Code` / `Claude Desktop` / `OpenAI Codex` / `Cursor`（`Grok Build` 名も対応） / `Google Gemini CLI` / `Google Antigravity` / `GitHub Copilot` / `Zed` / `Windsurf` / `Cline` / `OpenCode` / その他の対応エージェント（`Meta Muse`・`Devin`・`OpenClaw`・`Hermes`・`T3 Code`・`Conductor`・`Amp`・`Factory`・`Kiro`・`Goose`） | ローカル Stdio MCP（`bun /path/to/swipeduck/src/cli.ts mcp`）またはループバック Streamable HTTP（`http://127.0.0.1:4177/mcp`）。**公開 URL・OAuth 不要** |
+| **Cloud Agents via Tunnel / Tailscale** | 5 | `Hark / Hark Pro`（Tailscale Serve・`tailnet only`） / `Grok Bot` / `Grok` / `OpenAI / ChatGPT` / `OpenAI Dots` | クラウド／VM 側からローカル SwipeDuck へ到達するための Tailscale Serve（private tailnet）または HTTPS トンネルが必要（下記 3.3 に要件と注意点を明記） |
 
-> **全 27 ツール共通のアイコン自動認識**: `SWIPEDECK_AGENT_NAME`（または `ask_owner` の `agent`）に各ツール名を指定すると、対応する公式 Light/Dark ブランドアイコンが自動適用されます（Orca の `~/.orca/bots/<slug>/bot.json` に独自アバターがある場合はそちらが常に優先されます）。
+> **全 27 ツール共通のアイコン自動認識**: `SWIPEDUCK_AGENT_NAME`（または `ask_owner` の `agent`）に各ツール名を指定すると、対応する公式 Light/Dark ブランドアイコンが自動適用されます（Orca の `~/.orca/bots/<slug>/bot.json` に独自アバターがある場合はそちらが常に優先されます）。
 
 ---
 
@@ -174,7 +176,7 @@ SWIPEDECK は公式ブランドアイコン（26 ブランド × Light/Dark ＝ 
 
 ```bash
 # 任意: orca のパスや送信者ハンドルを明示する場合
-SWIPEDECK_ORCA_BIN="$(which orca)" SWIPEDECK_ORCA_FROM="swipedeck" bun src/cli.ts start
+SWIPEDUCK_ORCA_BIN="$(which orca)" SWIPEDUCK_ORCA_FROM="swipeduck" bun src/cli.ts start
 ```
 
 - カスタムアバター（`~/.orca/bots/<slug>/bot.json` の `mascot:` / `upload:` / `emoji:`）が常に最優先され、未設定の `Orca` / `orca-cli` には公式 Orca マークが付きます。
@@ -183,7 +185,7 @@ SWIPEDECK_ORCA_BIN="$(which orca)" SWIPEDECK_ORCA_FROM="swipedeck" bun src/cli.t
 
 ### 3.2 Local Direct MCP（21 ツール — 公開 URL・OAuth 不要）
 
-すべて手元のマシン上で完結し、`~/.swipedeck/inbox-token` を stdio ブリッジが自動参照するため、設定ファイルに秘密鍵を書かずに接続できます。
+すべて手元のマシン上で完結し、`~/.swipeduck/inbox-token` を stdio ブリッジが自動参照するため、設定ファイルに秘密鍵を書かずに接続できます。
 
 #### Google
 
@@ -194,21 +196,21 @@ SWIPEDECK_ORCA_BIN="$(which orca)" SWIPEDECK_ORCA_FROM="swipedeck" bun src/cli.t
 ```json
 {
   "mcpServers": {
-    "swipedeck": {
+    "swipeduck": {
       "command": "bun",
-      "args": ["/path/to/swipedeck/src/cli.ts", "mcp"],
-      "env": { "SWIPEDECK_AGENT_NAME": "Google Antigravity" }
+      "args": ["/path/to/swipeduck/src/cli.ts", "mcp"],
+      "env": { "SWIPEDUCK_AGENT_NAME": "Google Antigravity" }
     }
   }
 }
 ```
 
-保存後、`swipedeck` と 7 つのツール（および `swipedeck://lexicon` リソース）が表示されれば完了です（180 秒タイムアウト下でも 45 秒上限の待機スライスにより安全に継続できます）。
+保存後、`swipeduck` と 7 つのツール（および `swipeduck://lexicon` リソース）が表示されれば完了です（180 秒タイムアウト下でも 45 秒上限の待機スライスにより安全に継続できます）。
 
 ##### 3. Google Gemini CLI
 
 ```bash
-gemini mcp add swipedeck -e SWIPEDECK_AGENT_NAME="Gemini CLI" -- bun /path/to/swipedeck/src/cli.ts mcp
+gemini mcp add swipeduck -e SWIPEDUCK_AGENT_NAME="Gemini CLI" -- bun /path/to/swipeduck/src/cli.ts mcp
 gemini mcp list
 ```
 
@@ -217,10 +219,10 @@ gemini mcp list
 ```json
 {
   "mcpServers": {
-    "swipedeck": {
+    "swipeduck": {
       "command": "bun",
-      "args": ["/path/to/swipedeck/src/cli.ts", "mcp"],
-      "env": { "SWIPEDECK_AGENT_NAME": "Gemini CLI" }
+      "args": ["/path/to/swipeduck/src/cli.ts", "mcp"],
+      "env": { "SWIPEDUCK_AGENT_NAME": "Gemini CLI" }
     }
   }
 }
@@ -231,8 +233,8 @@ gemini mcp list
 ##### 4. Claude Code
 
 ```bash
-claude mcp add swipedeck -e SWIPEDECK_AGENT_NAME="Claude Code" -- bun /path/to/swipedeck/src/cli.ts mcp
-claude mcp list        # swipedeck: ... - ✓ Connected
+claude mcp add swipeduck -e SWIPEDUCK_AGENT_NAME="Claude Code" -- bun /path/to/swipeduck/src/cli.ts mcp
+claude mcp list        # swipeduck: ... - ✓ Connected
 ```
 
 プロジェクト共有の `.mcp.json`（T3 Code や Conductor 等のワークスペース共有でも再利用可）：
@@ -240,10 +242,10 @@ claude mcp list        # swipedeck: ... - ✓ Connected
 ```json
 {
   "mcpServers": {
-    "swipedeck": {
+    "swipeduck": {
       "command": "bun",
-      "args": ["/path/to/swipedeck/src/cli.ts", "mcp"],
-      "env": { "SWIPEDECK_AGENT_NAME": "Claude Code" }
+      "args": ["/path/to/swipeduck/src/cli.ts", "mcp"],
+      "env": { "SWIPEDUCK_AGENT_NAME": "Claude Code" }
     }
   }
 }
@@ -258,10 +260,10 @@ macOS の `~/Library/Application Support/Claude/claude_desktop_config.json`（Wi
 ```json
 {
   "mcpServers": {
-    "swipedeck": {
+    "swipeduck": {
       "command": "bun",
-      "args": ["/path/to/swipedeck/src/cli.ts", "mcp"],
-      "env": { "SWIPEDECK_AGENT_NAME": "Claude Desktop" }
+      "args": ["/path/to/swipeduck/src/cli.ts", "mcp"],
+      "env": { "SWIPEDUCK_AGENT_NAME": "Claude Desktop" }
     }
   }
 }
@@ -276,17 +278,17 @@ macOS の `~/Library/Application Support/Claude/claude_desktop_config.json`（Wi
 通常のMCPでは、回答を待っている呼び出しに結果が返ります。待機を終えた会話は自動で再開しません。長い待ち時間には同じ `askId` で `get_answer` を繰り返すか、後で回答を読み直します。開発版の[専用会話での再開](CODEX-DESK.md)は、明示的に作成した一問だけが対象です。
 
 ```bash
-codex mcp add swipedeck --env SWIPEDECK_AGENT_NAME="OpenAI Codex" -- bun /path/to/swipedeck/src/cli.ts mcp
+codex mcp add swipeduck --env SWIPEDUCK_AGENT_NAME="OpenAI Codex" -- bun /path/to/swipeduck/src/cli.ts mcp
 codex mcp list
 ```
 
 `~/.codex/config.toml` に直接書く場合：
 
 ```toml
-[mcp_servers.swipedeck]
+[mcp_servers.swipeduck]
 command = "bun"
-args = ["/path/to/swipedeck/src/cli.ts", "mcp"]
-env = { SWIPEDECK_AGENT_NAME = "OpenAI Codex" }
+args = ["/path/to/swipeduck/src/cli.ts", "mcp"]
+env = { SWIPEDUCK_AGENT_NAME = "OpenAI Codex" }
 # 任意: 長時間ツール待機を許可する場合
 tool_timeout_sec = 3700
 ```
@@ -295,21 +297,21 @@ tool_timeout_sec = 3700
 
 ##### 7. Cursor
 
-`~/.cursor/mcp.json`（全プロジェクト共通）またはプロジェクト直下の `.cursor/mcp.json` に追記します（`SWIPEDECK_AGENT_NAME` に `"Cursor"` または `"Grok Build"` を指定すると対応するアイコンが表示されます）。
+`~/.cursor/mcp.json`（全プロジェクト共通）またはプロジェクト直下の `.cursor/mcp.json` に追記します（`SWIPEDUCK_AGENT_NAME` に `"Cursor"` または `"Grok Build"` を指定すると対応するアイコンが表示されます）。
 
 ```json
 {
   "mcpServers": {
-    "swipedeck": {
+    "swipeduck": {
       "command": "bun",
-      "args": ["/path/to/swipedeck/src/cli.ts", "mcp"],
-      "env": { "SWIPEDECK_AGENT_NAME": "Cursor" }
+      "args": ["/path/to/swipeduck/src/cli.ts", "mcp"],
+      "env": { "SWIPEDUCK_AGENT_NAME": "Cursor" }
     }
   }
 }
 ```
 
-Settings → MCP で `swipedeck` が有効になり、7 ツールが並べば完了です。
+Settings → MCP で `swipeduck` が有効になり、7 ツールが並べば完了です。
 
 #### その他の対応エージェント（自律型・個人クラウド・ワークスペース向け）
 
@@ -320,18 +322,18 @@ Settings → MCP で `swipedeck` が有効になり、7 ツールが並べば完
 **方式 A — ローカル `muse` CLI（Stdio MCP、公開 URL・OAuth 不要）：**
 
 ```bash
-muse mcp add swipedeck -e SWIPEDECK_AGENT_NAME="Meta Muse" -- bun /path/to/swipedeck/src/cli.ts mcp
-muse mcp get swipedeck
+muse mcp add swipeduck -e SWIPEDUCK_AGENT_NAME="Meta Muse" -- bun /path/to/swipeduck/src/cli.ts mcp
+muse mcp get swipeduck
 ```
 
 **方式 B — Cloud / VM 環境から Tailscale Serve（`tailnet only`）経由で接続（疎通検証済み）：**
 
-ローカル側で SWIPEDECK をループバック起動したまま Tailscale Serve（公開 Funnel ではなく同一 tailnet 内限定）を張り、Cloud/VM 上の Meta Muse から **HTTP Inbox** または **Streamable HTTP MCP** で直接呼び出します。
+ローカル側で SwipeDuck をループバック起動したまま Tailscale Serve（公開 Funnel ではなく同一 tailnet 内限定）を張り、Cloud/VM 上の Meta Muse から **HTTP Inbox** または **Streamable HTTP MCP** で直接呼び出します。
 
 ```bash
 # ローカル Mac / ホスト側（tailnet のみへ HTTPS 公開・インターネット非公開）
 tailscale serve --bg --https=7443 http://127.0.0.1:4177
-SWIPEDECK_PUBLIC_URL="https://<your-host>.ts.net:7443" bun src/cli.ts start
+SWIPEDUCK_PUBLIC_URL="https://<your-host>.ts.net:7443" bun src/cli.ts start
 ```
 
 - **HTTP Inbox（`POST /api/inbox/asks` ＋ `GET .../wait`）：**
@@ -387,7 +389,7 @@ curl -sS -X POST "https://<your-host>.ts.net:7443/mcp" \
 Devin CLI で登録する場合：
 
 ```bash
-devin mcp add swipedeck --env SWIPEDECK_AGENT_NAME="Devin Desktop" -- bun /path/to/swipedeck/src/cli.ts mcp
+devin mcp add swipeduck --env SWIPEDUCK_AGENT_NAME="Devin Desktop" -- bun /path/to/swipeduck/src/cli.ts mcp
 ```
 
 Devin Desktop の MCP 設定 JSON（Settings → MCP Servers）に直接追加する場合：
@@ -395,22 +397,22 @@ Devin Desktop の MCP 設定 JSON（Settings → MCP Servers）に直接追加�
 ```json
 {
   "mcpServers": {
-    "swipedeck": {
+    "swipeduck": {
       "command": "bun",
-      "args": ["/path/to/swipedeck/src/cli.ts", "mcp"],
-      "env": { "SWIPEDECK_AGENT_NAME": "Devin Desktop" }
+      "args": ["/path/to/swipeduck/src/cli.ts", "mcp"],
+      "env": { "SWIPEDUCK_AGENT_NAME": "Devin Desktop" }
     }
   }
 }
 ```
 
-> クラウド版 Devin から手元の SWIPEDECK へ送る場合は、下記「3.3 Cloud Agents via Tunnel」と同様に **`/mcp` パスのみを転送し他パスを 404 で遮断する** HTTPS トンネル＋`POST /mcp`（Bearer 認証）を使用してください（ポート全体の公開転送は禁止）。
+> クラウド版 Devin から手元の SwipeDuck へ送る場合は、下記「3.3 Cloud Agents via Tunnel」と同様に **`/mcp` パスのみを転送し他パスを 404 で遮断する** HTTPS トンネル＋`POST /mcp`（Bearer 認証）を使用してください（ポート全体の公開転送は禁止）。
 
 ##### 10. OpenClaw
 
 ```bash
-openclaw mcp add swipedeck --command bun --arg /path/to/swipedeck/src/cli.ts --arg mcp --env SWIPEDECK_AGENT_NAME=OpenClaw
-openclaw mcp probe     # swipedeck のツール 7 つが出る
+openclaw mcp add swipeduck --command bun --arg /path/to/swipeduck/src/cli.ts --arg mcp --env SWIPEDUCK_AGENT_NAME=OpenClaw
+openclaw mcp probe     # swipeduck のツール 7 つが出る
 ```
 
 ##### 11. Hermes（Nous Research）
@@ -419,19 +421,19 @@ openclaw mcp probe     # swipedeck のツール 7 つが出る
 
 ```yaml
 mcp_servers:
-  swipedeck:
+  swipeduck:
     command: bun
     args:
-      - /path/to/swipedeck/src/cli.ts
+      - /path/to/swipeduck/src/cli.ts
       - mcp
     env:
-      SWIPEDECK_AGENT_NAME: Hermes
+      SWIPEDUCK_AGENT_NAME: Hermes
 ```
 
 ```bash
 # CLI から登録・テストする場合
-hermes mcp add swipedeck --command bun --env SWIPEDECK_AGENT_NAME=Hermes --args /path/to/swipedeck/src/cli.ts mcp
-hermes mcp test swipedeck
+hermes mcp add swipeduck --command bun --env SWIPEDUCK_AGENT_NAME=Hermes --args /path/to/swipeduck/src/cli.ts mcp
+hermes mcp test swipeduck
 ```
 
 #### Multi-Agent Orchestrators & Workspaces（ローカル）
@@ -442,20 +444,20 @@ T3 Code はプロジェクト共有の `.mcp.json`（Claude Code / Codex プロ�
 
 | 欄 | 値 |
 |---|---|
-| Name | `swipedeck` |
+| Name | `swipeduck` |
 | Command | `bun` |
-| Arguments | `/path/to/swipedeck/src/cli.ts mcp` |
-| Environment | `SWIPEDECK_AGENT_NAME=T3 Code` |
+| Arguments | `/path/to/swipeduck/src/cli.ts mcp` |
+| Environment | `SWIPEDUCK_AGENT_NAME=T3 Code` |
 
 ワークスペース直下の `.mcp.json` で共有する場合：
 
 ```json
 {
   "mcpServers": {
-    "swipedeck": {
+    "swipeduck": {
       "command": "bun",
-      "args": ["/path/to/swipedeck/src/cli.ts", "mcp"],
-      "env": { "SWIPEDECK_AGENT_NAME": "T3 Code" }
+      "args": ["/path/to/swipeduck/src/cli.ts", "mcp"],
+      "env": { "SWIPEDUCK_AGENT_NAME": "T3 Code" }
     }
   }
 }
@@ -463,15 +465,15 @@ T3 Code はプロジェクト共有の `.mcp.json`（Claude Code / Codex プロ�
 
 ##### 13. Conductor（ワークスペース共有 MCP）
 
-Conductor は各ワークツリー内でベースエージェント（Claude Code / Codex 等）の MCP 設定をそのまま読み込みます。リポジトリ直下の `.mcp.json`（または `~/.claude.json` / `~/.codex/config.toml`）に `swipedeck` を定義すると、Conductor が起動するすべてのワークスペースへ自動共有されます。
+Conductor は各ワークツリー内でベースエージェント（Claude Code / Codex 等）の MCP 設定をそのまま読み込みます。リポジトリ直下の `.mcp.json`（または `~/.claude.json` / `~/.codex/config.toml`）に `swipeduck` を定義すると、Conductor が起動するすべてのワークスペースへ自動共有されます。
 
 ```json
 {
   "mcpServers": {
-    "swipedeck": {
+    "swipeduck": {
       "command": "bun",
-      "args": ["/path/to/swipedeck/src/cli.ts", "mcp"],
-      "env": { "SWIPEDECK_AGENT_NAME": "Conductor" }
+      "args": ["/path/to/swipeduck/src/cli.ts", "mcp"],
+      "env": { "SWIPEDUCK_AGENT_NAME": "Conductor" }
     }
   }
 }
@@ -482,7 +484,7 @@ Conductor は各ワークツリー内でベースエージェント（Claude Cod
 ##### 14. OpenCode
 
 ```bash
-opencode mcp add swipedeck --global --env SWIPEDECK_AGENT_NAME=OpenCode -- bun /path/to/swipedeck/src/cli.ts mcp
+opencode mcp add swipeduck --global --env SWIPEDUCK_AGENT_NAME=OpenCode -- bun /path/to/swipeduck/src/cli.ts mcp
 opencode mcp list
 ```
 
@@ -491,10 +493,10 @@ opencode mcp list
 ```json
 {
   "mcp": {
-    "swipedeck": {
+    "swipeduck": {
       "type": "local",
-      "command": ["bun", "/path/to/swipedeck/src/cli.ts", "mcp"],
-      "environment": { "SWIPEDECK_AGENT_NAME": "OpenCode" },
+      "command": ["bun", "/path/to/swipeduck/src/cli.ts", "mcp"],
+      "environment": { "SWIPEDUCK_AGENT_NAME": "OpenCode" },
       "enabled": true
     }
   }
@@ -508,11 +510,11 @@ VS Code のワークスペース `.vscode/mcp.json`（またはユーザー設�
 ```json
 {
   "servers": {
-    "swipedeck": {
+    "swipeduck": {
       "type": "stdio",
       "command": "bun",
-      "args": ["/path/to/swipedeck/src/cli.ts", "mcp"],
-      "env": { "SWIPEDECK_AGENT_NAME": "GitHub Copilot" }
+      "args": ["/path/to/swipeduck/src/cli.ts", "mcp"],
+      "env": { "SWIPEDUCK_AGENT_NAME": "GitHub Copilot" }
     }
   }
 }
@@ -520,16 +522,16 @@ VS Code のワークスペース `.vscode/mcp.json`（またはユーザー設�
 
 ##### 16. Zed
 
-`~/.config/zed/settings.json` の `context_servers` に追加します（Zed の 60 秒ツールタイムアウトに対しても、SWIPEDECK 側の 45 秒スライス上限で安全に待機できます）。
+`~/.config/zed/settings.json` の `context_servers` に追加します（Zed の 60 秒ツールタイムアウトに対しても、SwipeDuck 側の 45 秒スライス上限で安全に待機できます）。
 
 ```json
 {
   "context_servers": {
-    "swipedeck": {
+    "swipeduck": {
       "source": "custom",
       "command": "bun",
-      "args": ["/path/to/swipedeck/src/cli.ts", "mcp"],
-      "env": { "SWIPEDECK_AGENT_NAME": "Zed" }
+      "args": ["/path/to/swipeduck/src/cli.ts", "mcp"],
+      "env": { "SWIPEDUCK_AGENT_NAME": "Zed" }
     }
   }
 }
@@ -538,7 +540,7 @@ VS Code のワークスペース `.vscode/mcp.json`（またはユーザー設�
 ##### 17. Amp（Sourcegraph）
 
 ```bash
-amp mcp add swipedeck --env SWIPEDECK_AGENT_NAME="Amp" -- bun /path/to/swipedeck/src/cli.ts mcp
+amp mcp add swipeduck --env SWIPEDUCK_AGENT_NAME="Amp" -- bun /path/to/swipeduck/src/cli.ts mcp
 ```
 
 `~/.config/amp/settings.json` に直接書く場合：
@@ -546,10 +548,10 @@ amp mcp add swipedeck --env SWIPEDECK_AGENT_NAME="Amp" -- bun /path/to/swipedeck
 ```json
 {
   "amp.mcpServers": {
-    "swipedeck": {
+    "swipeduck": {
       "command": "bun",
-      "args": ["/path/to/swipedeck/src/cli.ts", "mcp"],
-      "env": { "SWIPEDECK_AGENT_NAME": "Amp" }
+      "args": ["/path/to/swipeduck/src/cli.ts", "mcp"],
+      "env": { "SWIPEDUCK_AGENT_NAME": "Amp" }
     }
   }
 }
@@ -558,7 +560,7 @@ amp mcp add swipedeck --env SWIPEDECK_AGENT_NAME="Amp" -- bun /path/to/swipedeck
 ##### 18. Factory（Droid）
 
 ```bash
-droid mcp add swipedeck --env SWIPEDECK_AGENT_NAME="Factory Droid" -- bun /path/to/swipedeck/src/cli.ts mcp
+droid mcp add swipeduck --env SWIPEDUCK_AGENT_NAME="Factory Droid" -- bun /path/to/swipeduck/src/cli.ts mcp
 ```
 
 `~/.factory/mcp.json`（またはプロジェクトの `.factory/mcp.json`）に直接書く場合：
@@ -566,11 +568,11 @@ droid mcp add swipedeck --env SWIPEDECK_AGENT_NAME="Factory Droid" -- bun /path/
 ```json
 {
   "mcpServers": {
-    "swipedeck": {
+    "swipeduck": {
       "type": "stdio",
       "command": "bun",
-      "args": ["/path/to/swipedeck/src/cli.ts", "mcp"],
-      "env": { "SWIPEDECK_AGENT_NAME": "Factory Droid" }
+      "args": ["/path/to/swipeduck/src/cli.ts", "mcp"],
+      "env": { "SWIPEDUCK_AGENT_NAME": "Factory Droid" }
     }
   }
 }
@@ -583,10 +585,10 @@ droid mcp add swipedeck --env SWIPEDECK_AGENT_NAME="Factory Droid" -- bun /path/
 ```json
 {
   "mcpServers": {
-    "swipedeck": {
+    "swipeduck": {
       "command": "bun",
-      "args": ["/path/to/swipedeck/src/cli.ts", "mcp"],
-      "env": { "SWIPEDECK_AGENT_NAME": "Kiro" }
+      "args": ["/path/to/swipeduck/src/cli.ts", "mcp"],
+      "env": { "SWIPEDUCK_AGENT_NAME": "Kiro" }
     }
   }
 }
@@ -598,16 +600,16 @@ droid mcp add swipedeck --env SWIPEDECK_AGENT_NAME="Factory Droid" -- bun /path/
 
 ```yaml
 extensions:
-  swipedeck:
-    name: SWIPEDECK
+  swipeduck:
+    name: SwipeDuck
     type: stdio
     enabled: true
     cmd: bun
     args:
-      - /path/to/swipedeck/src/cli.ts
+      - /path/to/swipeduck/src/cli.ts
       - mcp
     envs:
-      SWIPEDECK_AGENT_NAME: Goose
+      SWIPEDUCK_AGENT_NAME: Goose
 ```
 
 ##### 21. Windsurf
@@ -617,10 +619,10 @@ extensions:
 ```json
 {
   "mcpServers": {
-    "swipedeck": {
+    "swipeduck": {
       "command": "bun",
-      "args": ["/path/to/swipedeck/src/cli.ts", "mcp"],
-      "env": { "SWIPEDECK_AGENT_NAME": "Windsurf" }
+      "args": ["/path/to/swipeduck/src/cli.ts", "mcp"],
+      "env": { "SWIPEDUCK_AGENT_NAME": "Windsurf" }
     }
   }
 }
@@ -633,10 +635,10 @@ Cline の **MCP Servers → Configure MCP Servers**（`cline_mcp_settings.json`�
 ```json
 {
   "mcpServers": {
-    "swipedeck": {
+    "swipeduck": {
       "command": "bun",
-      "args": ["/path/to/swipedeck/src/cli.ts", "mcp"],
-      "env": { "SWIPEDECK_AGENT_NAME": "Cline" }
+      "args": ["/path/to/swipeduck/src/cli.ts", "mcp"],
+      "env": { "SWIPEDUCK_AGENT_NAME": "Cline" }
     }
   }
 }
@@ -646,19 +648,19 @@ Cline の **MCP Servers → Configure MCP Servers**（`cline_mcp_settings.json`�
 
 ### 3.3 Cloud Agents via Tunnel / Tailscale（5 ツール — HTTPS トンネル／Tailscale 要件あり）
 
-クラウドやリモート VM 上で実行されるエージェントは手元の `127.0.0.1:4177` へ直接到達できないため、**Tailscale Serve（`tailnet only`）** または **暗号化された HTTPS トンネル**経由でローカル SWIPEDECK へ接続します。SWIPEDECK 本体は常にループバック（`127.0.0.1:4177`）にバインドしたままにしてください。
+クラウドやリモート VM 上で実行されるエージェントは手元の `127.0.0.1:4177` へ直接到達できないため、**Tailscale Serve（`tailnet only`）** または **暗号化された HTTPS トンネル**経由でローカル SwipeDuck へ接続します。SwipeDuck 本体は常にループバック（`127.0.0.1:4177`）にバインドしたままにしてください。
 
 #### 23. Hark / Hark Pro（Cloud/VM via Tailscale Serve — `tailnet only`・疎通検証済み）
 
-Hark / Hark Pro のクラウド／VM エージェント環境では、ローカル SWIPEDECK を **Tailscale Serve（同一 tailnet 内のみ到達可能、インターネット非公開）** で終端し、**HTTP Inbox** または **Streamable HTTP MCP（`/mcp`）** から `Authorization: Bearer <token>` で接続します（`agent` に `"Hark"` / `"Hark Pro"` / `"hark-pro"` / `"Hark Agent"` を指定すると、Light / Dark 両対応の公式 Hark マークが自動表示されます）。
+Hark / Hark Pro のクラウド／VM エージェント環境では、ローカル SwipeDuck を **Tailscale Serve（同一 tailnet 内のみ到達可能、インターネット非公開）** で終端し、**HTTP Inbox** または **Streamable HTTP MCP（`/mcp`）** から `Authorization: Bearer <token>` で接続します（`agent` に `"Hark"` / `"Hark Pro"` / `"hark-pro"` / `"Hark Agent"` を指定すると、Light / Dark 両対応の公式 Hark マークが自動表示されます）。
 
-1. **ローカル側で Tailscale Serve（`tailnet only`）と SWIPEDECK を起動**：
+1. **ローカル側で Tailscale Serve（`tailnet only`）と SwipeDuck を起動**：
    ```bash
    # 同一 tailnet の端末・VM からのみ HTTPS 到達（公開 Funnel は不要）
    tailscale serve --bg --https=7443 http://127.0.0.1:4177
 
-   # ホスト名を SWIPEDECK_PUBLIC_URL に渡すと allowedHosts へ自動登録される
-   SWIPEDECK_PUBLIC_URL="https://<your-host>.ts.net:7443" bun src/cli.ts start
+   # ホスト名を SWIPEDUCK_PUBLIC_URL に渡すと allowedHosts へ自動登録される
+   SWIPEDUCK_PUBLIC_URL="https://<your-host>.ts.net:7443" bun src/cli.ts start
    ```
 2. **Hark / Hark Pro 側から HTTP Inbox で送信・待機**：
    ```bash
@@ -709,7 +711,7 @@ Hark / Hark Pro のクラウド／VM エージェント環境では、ローカ�
    ```json
    {
      "mcpServers": {
-       "swipedeck": {
+       "swipeduck": {
          "url": "https://<your-host>.ts.net:7443/mcp",
          "headers": {
            "Authorization": "Bearer <token>"
@@ -719,22 +721,22 @@ Hark / Hark Pro のクラウド／VM エージェント環境では、ローカ�
    }
    ```
 
-> **Tailscale Serve（`tailnet only`）の利点**: `tailscale funnel` と異なりインターネットへ公開されないため、同じ tailnet に所属する自分の端末・Cloud/VM からのみ HTTPS 到達できます。トークンは `~/.swipedeck/inbox-token`（256-bit、`0600`）を環境変数・シークレットマネージャ経由で渡し、リポジトリやログには決して保存しないでください（**Meta Muse の Cloud/VM 環境**でも `"agent": "Meta Muse"` として同一手順が利用できます）。
+> **Tailscale Serve（`tailnet only`）の利点**: `tailscale funnel` と異なりインターネットへ公開されないため、同じ tailnet に所属する自分の端末・Cloud/VM からのみ HTTPS 到達できます。トークンは `~/.swipeduck/inbox-token`（256-bit、`0600`）を環境変数・シークレットマネージャ経由で渡し、リポジトリやログには決して保存しないでください（**Meta Muse の Cloud/VM 環境**でも `"agent": "Meta Muse"` として同一手順が利用できます）。
 
 #### 24. Grok Bot & 25. Grok（Remote Streamable HTTP `/mcp` via Path-Scoped HTTPS Tunnel）
 
-Grok Bot や Grok のカスタム MCP 接続では、SWIPEDECK の Streamable HTTP エンドポイント（`POST /mcp`）**のみ**を公開 HTTPS トンネル経由で公開し、`Authorization: Bearer <token>` で認証します。
+Grok Bot や Grok のカスタム MCP 接続では、SwipeDuck の Streamable HTTP エンドポイント（`POST /mcp`）**のみ**を公開 HTTPS トンネル経由で公開し、`Authorization: Bearer <token>` で認証します。
 
 > **重要（禁止例 — ポート全体転送は絶対に行わないこと）**:
-> SWIPEDECK のブラウザ操作画面（`/`・`/api/queue`・`/api/decide` 等）はローカル／所有者専用ネットワーク前提であり、画面自体にログイン認証はありません。以下のような **ポート全体転送（ルート `/` を含む転送）は未認証のブラウザ操作画面全体をインターネットへ露出する重大な危険** があるため **厳禁** です：
+> SwipeDuck のブラウザ操作画面（`/`・`/api/queue`・`/api/decide` 等）はローカル／所有者専用ネットワーク前提であり、画面自体にログイン認証はありません。以下のような **ポート全体転送（ルート `/` を含む転送）は未認証のブラウザ操作画面全体をインターネットへ露出する重大な危険** があるため **厳禁** です：
 > - 禁止例 1: `tailscale funnel --bg http://127.0.0.1:4177`（`/` 全体がインターネットへ露出）
 > - 禁止例 2: `cloudflared tunnel run --url http://127.0.0.1:4177 <your-tunnel-name>`（`/` 全体がインターネットへ露出）
 >
 > 公開トンネルを使う場合は、必ず **パスを `/mcp` のみに厳格限定し、それ以外のすべてのパスを `404` で遮断** してください（`/mcp` 自体は `Authorization: Bearer <token>` 必須です）。
 
-1. **公開ホスト名を許可リストへ追加して SWIPEDECK を起動**（ループバック維持）：
+1. **公開ホスト名を許可リストへ追加して SwipeDuck を起動**（ループバック維持）：
    ```bash
-   SWIPEDECK_ALLOWED_HOSTS="swipedeck.example.com" bun src/cli.ts start
+   SWIPEDUCK_ALLOWED_HOSTS="swipeduck.example.com" bun src/cli.ts start
    ```
 2. **`/mcp` パス限定＋他パス 404 遮断で HTTPS トンネルを構成**（Tailscale Funnel または Cloudflare Tunnel のいずれか）：
    ```bash
@@ -748,7 +750,7 @@ Grok Bot や Grok のカスタム MCP 接続では、SWIPEDECK の Streamable HT
    tunnel: <your-tunnel-id>
    credentials-file: /path/to/<your-tunnel-id>.json
    ingress:
-     - hostname: swipedeck.example.com
+     - hostname: swipeduck.example.com
        path: ^/mcp$
        service: http://127.0.0.1:4177
      - service: http_status:404
@@ -756,31 +758,31 @@ Grok Bot や Grok のカスタム MCP 接続では、SWIPEDECK の Streamable HT
    ```bash
    cloudflared tunnel run <your-tunnel-name>
    ```
-   設定後は必ず別回線または `curl -i https://swipedeck.example.com/` で `/` が `404` になること、および認証なしの `POST /mcp` が `401` になることを確認してください。
+   設定後は必ず別回線または `curl -i https://swipeduck.example.com/` で `/` が `404` になること、および認証なしの `POST /mcp` が `401` になることを確認してください。
 
 3. **Grok Bot / Grok の Remote MCP 設定に入力**：
-   - **Endpoint URL**: `https://swipedeck.example.com/mcp`（Tailscale Funnel の場合は `https://<your-node>.<your-tailnet>.ts.net/mcp`）
+   - **Endpoint URL**: `https://swipeduck.example.com/mcp`（Tailscale Funnel の場合は `https://<your-node>.<your-tailnet>.ts.net/mcp`）
    - **Transport**: Streamable HTTP
    - **Header**: `Authorization: Bearer <OUTPUT_OF_bun_src/cli.ts_token_--print>`
    - **推奨 Agent 名**: `Grok Bot`（または `Grok` — `ask_owner` の `agent` 引数に指定）
 
 > **セキュリティ上の注意（トークン管理とローテーション）**:
 > - 公開トンネル上では `/` や `/api/*` を絶対に転送しないでください。`/mcp` のみに限定してはじめて Bearer 認証境界が機能します。
-> - トークンは必ず 256-bit 以上（`~/.swipedeck/inbox-token` の既定値）を使い、平文 HTTP では決して流さないでください。
-> - トークン漏洩の疑いがある場合やクラウド連携を終了した際は、トンネルを停止したうえで `~/.swipedeck/inbox-token` を削除し `swipedeck start` で再発行（ローテーション）してください。
+> - トークンは必ず 256-bit 以上（`~/.swipeduck/inbox-token` の既定値）を使い、平文 HTTP では決して流さないでください。
+> - トークン漏洩の疑いがある場合やクラウド連携を終了した際は、トンネルを停止したうえで `~/.swipeduck/inbox-token` を削除し `swipeduck start` で再発行（ローテーション）してください。
 
 #### 26. OpenAI / ChatGPT & 27. OpenAI Dots（OpenAI 公式 Secure MCP Tunnels）
 
-ChatGPT（Web / Desktop）および OpenAI Dots から手元の SWIPEDECK へ接続する場合、**インバウンドポートを開けずに** OpenAI 公式の **[OpenAI Secure MCP Tunnels](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels/)** でアウトバウンド中継できます。
+ChatGPT（Web / Desktop）および OpenAI Dots から手元の SwipeDuck へ接続する場合、**インバウンドポートを開けずに** OpenAI 公式の **[OpenAI Secure MCP Tunnels](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels/)** でアウトバウンド中継できます。
 
-1. **ローカル SWIPEDECK をループバックで起動**（公開ホスト設定やポート開放は不要）：
+1. **ローカル SwipeDuck をループバックで起動**（公開ホスト設定やポート開放は不要）：
    ```bash
-   SWIPEDECK_AGENT_NAME="OpenAI Dots" bun src/cli.ts start
+   SWIPEDUCK_AGENT_NAME="OpenAI Dots" bun src/cli.ts start
    ```
-   （または `~/.swipedeck/config.env` に `SWIPEDECK_AGENT_NAME="OpenAI Dots"` もしくは `"ChatGPT"` を設定しておくと公式 OpenAI ブランドアイコンが付きます）
+   （または `~/.swipeduck/config.env` に `SWIPEDUCK_AGENT_NAME="OpenAI Dots"` もしくは `"ChatGPT"` を設定しておくと公式 OpenAI ブランドアイコンが付きます）
 2. **OpenAI 公式ガイドに従ってトンネルを作成し、`tunnel-client` を起動**：
    - 最新オプションと認証フローは [OpenAI Secure MCP Tunnels 公式ドキュメント](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels/) を参照し、発行された `--tunnel-id` を指定してください。
-   - **推奨（ローカル stdio 経由・`--mcp-command`）**: `tunnel-client` の `--tunnel-id` と `--mcp-command` で `bun /path/to/swipedeck/src/cli.ts mcp` を直接起動する構成を推奨します。stdio ブリッジが `~/.swipedeck/inbox-token`（`0600`）を内部で直接読み込むため、**Bearer トークンがシェル引数（`argv` / `ps`）やコマンド履歴へ一切露出しません**。
+   - **推奨（ローカル stdio 経由・`--mcp-command`）**: `tunnel-client` の `--tunnel-id` と `--mcp-command` で `bun /path/to/swipeduck/src/cli.ts mcp` を直接起動する構成を推奨します。stdio ブリッジが `~/.swipeduck/inbox-token`（`0600`）を内部で直接読み込むため、**Bearer トークンがシェル引数（`argv` / `ps`）やコマンド履歴へ一切露出しません**。
    - **HTTP 経由（`--mcp-server-url`）を使う場合**: 転送先は必ずループバックの `http://127.0.0.1:4177/mcp` に限定し、トークンをコマンドライン引数（`argv`）へ直接展開しないでください（環境変数・シークレットファイル経由のヘッダ設定等、公式ドキュメントが定める安全な渡し方を使用してください）。
 3. **ChatGPT / OpenAI Dots の Connector（MCP）設定で作成したトンネルを紐付け**ます。
    - すべての通信はローカルマシンからのアウトバウンド接続で張られるため、ルーターのポート開放や公開ドメインは不要です。利用しないときはトンネルプロセスを終了してください。
@@ -797,7 +799,7 @@ printf '%s\n' \
   '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
   '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
   '{"jsonrpc":"2.0","id":3,"method":"resources/list"}' \
-  | bun /path/to/swipedeck/src/cli.ts mcp
+  | bun /path/to/swipeduck/src/cli.ts mcp
 ```
 
 `ask_owner` の結果は、読める要約（`content[0].text`）と構造化データ（`structuredContent`）の両方で返ります。
@@ -851,7 +853,7 @@ printf '%s\n' \
 ### 4.1 エージェント向け HTTP Inbox（Bearer 認証）
 
 ```bash
-TOKEN="$(cat ~/.swipedeck/inbox-token)"
+TOKEN="$(cat ~/.swipeduck/inbox-token)"
 [ -n "$TOKEN" ] && echo "token set"
 BASE=http://127.0.0.1:4177
 ```
@@ -905,7 +907,7 @@ curl -sS -X DELETE "$BASE/api/inbox/asks/<askId>" -H "Authorization: Bearer $TOK
 
 # オーナーの用語辞書を読む
 curl -sS "$BASE/api/inbox/lexicon" -H "Authorization: Bearer $TOKEN"
-# -> {"ok":true,"persistent":true,"path":"~/.swipedeck/lexicon.md","unknown":[...],"known":[...],"entries":[...]}
+# -> {"ok":true,"persistent":true,"path":"~/.swipeduck/lexicon.md","unknown":[...],"known":[...],"entries":[...]}
 
 # オーナーが追加を依頼した語、または知らないと示した語を説明付きで1件登録
 curl -sS -X POST "$BASE/api/inbox/lexicon" \
@@ -927,7 +929,7 @@ curl -sS -X PATCH "$BASE/api/inbox/lexicon" \
 | 欄 | 型 | 意味 |
 |---|---|---|
 | `title` | 文字列（必須・200 字まで） | カードの見出し |
-| `agent` | 文字列 | 表示名（既定 `SWIPEDECK_AGENT_NAME` または `Agent`）。対応 27 ツール（26 ブランド）には Light/Dark 両対応の公式 SVG ブランドアイコンが付く |
+| `agent` | 文字列 | 表示名（既定 `SWIPEDUCK_AGENT_NAME` または `Agent`）。対応 27 ツール（26 ブランド）には Light/Dark 両対応の公式 SVG ブランドアイコンが付く |
 | `decide`・`stopped`・`reassurance` | 文字列 | 決めること・止まっているもの・安心材料（層 1） |
 | `terms` | `[{ word, note }]`（12 個まで） | 用語の注（辞書に `（言い直し待ち）` で入っている語と一致すると自動で説明を埋める） |
 | `context` | 文字列 | 原文（層 3）。```` ``` ```` フェンスブロックは自動で `code` にも抽出される |
@@ -950,20 +952,20 @@ curl -sS -X PATCH "$BASE/api/inbox/lexicon" \
 
 | エンドポイント | 認証 | 説明 |
 |---|---|---|
-| `GET /api/summary?mode=live\|demo` | Host + Origin | Android ウィジェット／通知や Web 稼働モニター向けの軽量スナップショット（`Cache-Control: no-store`）。`{ ok, pendingCount, urgentCount, topCards (最大 5 件, ask <= 120 字), pending, activeWork (最大 8 件), serverTime }` を返す。`pending` は新着の判定用で、通知してよい待ちカードをすべて並べる（`{ cards: [{ id, bot, title?, ask?, irreversible?, expiresAt? }], complete }`、最大 64 KiB。題名と書き出しを出さない設定では `title`／`ask` を付けない。`complete: false` は、応答しない取得元があるか、並べきれなかったことを示す）。Orca CLI が応答不能でも 500 にならず `activeWork: []` にフォールバック（Orca `in-progress` 取得は 12 秒 TTL キャッシュ）。`?mode=demo` または `SWIPEDECK_DEMO=1` ではデモカードと `BuildBot`／`ReleaseBot` の 2 件のダミー稼働を返す。 |
-| `GET /api/connect-qr?url=` | Host + Origin | スマホ・Android アプリ接続用の SVG QR コードを返す（`{ ok, url, svg, note, reachability, requiresTailscale, fallbackUsed }`、`Cache-Control: no-store`）。`?url=` 省略時に Mac のループバック（`127.0.0.1` 等）からアクセスされた場合は `SWIPEDECK_PUBLIC_URL` → `SWIPEDECK_ALLOWED_HOSTS` 内の `*.ts.net`（`https://<host>`）→ その他の非ループバックホスト → ループバックの順で自動解決する。`SWIPEDECK_PUBLIC_URL` が有効ならホスト名も自動で許可リストに入る。パス・クエリ・フラグメントを除去したオリジンのみをエンコードし、`http:`／`https:` 以外・`user:pass@` 付き・許可ホスト外は `400 bad_url` で拒否する。トークンや認証情報は一切含めない。 |
+| `GET /api/summary?mode=live\|demo` | Host + Origin | Android ウィジェット／通知や Web 稼働モニター向けの軽量スナップショット（`Cache-Control: no-store`）。`{ ok, pendingCount, urgentCount, topCards (最大 5 件, ask <= 120 字), pending, activeWork (最大 8 件), serverTime }` を返す。`pending` は新着の判定用で、通知してよい待ちカードをすべて並べる（`{ cards: [{ id, bot, title?, ask?, irreversible?, expiresAt? }], complete }`、最大 64 KiB。題名と書き出しを出さない設定では `title`／`ask` を付けない。`complete: false` は、応答しない取得元があるか、並べきれなかったことを示す）。Orca CLI が応答不能でも 500 にならず `activeWork: []` にフォールバック（Orca `in-progress` 取得は 12 秒 TTL キャッシュ）。`?mode=demo` または `SWIPEDUCK_DEMO=1` ではデモカードと `BuildBot`／`ReleaseBot` の 2 件のダミー稼働を返す。 |
+| `GET /api/connect-qr?url=` | Host + Origin | スマホ・Android アプリ接続用の SVG QR コードを返す（`{ ok, url, svg, note, reachability, requiresTailscale, fallbackUsed }`、`Cache-Control: no-store`）。`?url=` 省略時に Mac のループバック（`127.0.0.1` 等）からアクセスされた場合は `SWIPEDUCK_PUBLIC_URL` → `SWIPEDUCK_ALLOWED_HOSTS` 内の `*.ts.net`（`https://<host>`）→ その他の非ループバックホスト → ループバックの順で自動解決する。`SWIPEDUCK_PUBLIC_URL` が有効ならホスト名も自動で許可リストに入る。パス・クエリ・フラグメントを除去したオリジンのみをエンコードし、`http:`／`https:` 以外・`user:pass@` 付き・許可ホスト外は `400 bad_url` で拒否する。トークンや認証情報は一切含めない。 |
 | `GET /api/demo-share/status` | Host + Origin（LIVE 時） | 自宅 Wi-Fi 向け 30 分体験デモ共有の稼働状態（`{ ok, active, url, svg, expiresAt, remainingSec, lanAvailable, note }`）を返す。Demo モード時・体験デモリスナー自身では常に `403 demo_share_disabled`。 |
 | `POST /api/demo-share/start` | Host + Origin + `X-SwipeDeck-Token` | 任意 JSON `{ minutes?: number }`（1〜60 分、既定 30 分）で本番と完全分離された LAN 体験デモリスナーを起動（稼働中なら再利用）。RFC1918 LAN IP（`192.168/16`・`10/8`・`172.16/12`）を自動検出し、`127.*`・`169.254.*`・Tailscale CGNAT（`100.64.0.0/10`）は除外する。 |
 | `POST /api/demo-share/stop` | Host + Origin + `X-SwipeDeck-Token` | 起動中の LAN 体験デモリスナーを即時停止する（`{ ok: true, active: false }`）。 |
 | `GET /api/events` | Host + Origin（LIVE 時） | Server-Sent Events ストリーム。`connected`・`queue_changed`・`ask_created`・`ask_resolved`・`ping`（25 秒間隔）を配信。同時接続は最大 32（超過時 `429 too_many_streams`）。Orca が有効な間は接続クライアントが 1 件以上ある間だけ 10 秒ごとに軽量フィンガープリントをポーリングし、0 件で停止。 |
-| `GET /api/history?limit=` | Host + Origin（LIVE / Demo） | 最近の回答履歴を新しい順に返す（`{ ok: true, items: HistoryRecord[] }`）。`limit` は 1〜100（既定 20）。Orca 履歴（`~/.swipedeck/history.json`、最大 500 件）と Inbox 確定済み記録を統合。 |
+| `GET /api/history?limit=` | Host + Origin（LIVE / Demo） | 最近の回答履歴を新しい順に返す（`{ ok: true, items: HistoryRecord[] }`）。`limit` は 1〜100（既定 20）。Orca 履歴（`~/.swipeduck/history.json`、最大 500 件）と Inbox 確定済み記録を統合。 |
 | `GET /api/outcome?requestId=` | Host + Origin | 回答の結果を、任意の冪等キーで照会する。冪等キーは `POST /api/decide`・`/api/clarify`・`/api/comment` の `requestId`（`^[A-Za-z0-9_-]{8,64}$`、不正な値は `400 bad_request_id`）。返り値は `{ ok, state, result?, status?, code?, message? }`。`state` は `sent`・`inflight`・`rejected`・`failed`・`unknown_after_send`・`unknown`（未受信）のいずれか。同じキーの再送は保存済みの結果を `replayed: true` で返し、二重送信しない。別のカードや別の操作に同じキーを使うと `409 request_id_conflict`。Orca 送信が 20 秒タイムアウトで打ち切られた場合は `504 send_unknown` を返し、再送はしない。確認結果は `history.json` に残るため、サーバー再起動後も照会できる。 |
 | `POST /api/test-card` | Host + Origin + `X-SwipeDeck-Token` | 疎通確認用の無害なテストカードを 1 枚 Inbox に投入し、SSE へ即通知（`201 { ok, ask, cardId }`）。Inbox 無効時や Demo モード時は `409 inbox_disabled`。 |
 | `POST /api/agent/channel/delete` | Host + Origin + `X-SwipeDeck-Token` | オーナーが不要になった永続 Inbox チャット登録を削除する（`{ agent, channel }`、`channel` は 32 桁 hex のハッシュ鍵）。Bearer 認証からは呼び出せない。未受取の `queued` メッセージも同時に取り消され、登録上限（128 件）の枠が解放される。 |
 
 ### 4.3 Agent Chat 永続受信箱（`POST /api/inbox/chat` — Bearer 認証）
 
-エージェントが `POST /api/inbox/chat` の `action: "poll"` で登録した会話は `<dataDir>/inbox-channels.json`（`0600`・原子的書き込み）へ永続化されます。サーバー再起動後も登録は復元され、エージェントが未接続（最終 poll から 90 秒超、または再起動直後）の間もオーナーはメッセージを送信できます（SWIPEDECK 側で `queued` として永続保存され、次回の poll で確実に受け渡されます）。
+エージェントが `POST /api/inbox/chat` の `action: "poll"` で登録した会話は `<dataDir>/inbox-channels.json`（`0600`・原子的書き込み）へ永続化されます。サーバー再起動後も登録は復元され、エージェントが未接続（最終 poll から 90 秒超、または再起動直後）の間もオーナーはメッセージを送信できます（SwipeDuck 側で `queued` として永続保存され、次回の poll で確実に受け渡されます）。
 
 - **登録上限と削除**：同時登録の上限は **128 会話**（超過時 `429 channel_limit`）。不要になった登録はオーナー画面の会話切替シート（または `POST /api/agent/channel/delete`、ブラウザ CSRF 保護の内側）から削除できます。ブラウザ側には 32 桁 hex のハッシュ鍵（`channelKey`）のみ返し、生の `channelId` は露出しません。
 - **会話ごとの未受取上限**：1 つのオフライン会話が全体ログ上限（500 行）を占有して他会話を `409 chat_full` で詰まらせるのを防ぐため、**会話ごとの未受取（`queued`）上限は 50 件**です（超過時は該当会話のみ `409 channel_queue_full` で拒否し、他会話へは影響しません）。
@@ -976,7 +978,7 @@ curl -sS -X PATCH "$BASE/api/inbox/lexicon" \
 
 ### 4.4 エージェント向けヘルス確認と生存表示（`GET /api/inbox/health` — Bearer 認証）
 
-エージェントが `ask_owner` を送る前に SWIPEDECK の稼働状態と待機中カード件数、および各エージェントの活動状況を確認するための専用エンドポイントです。既存のオーナー・運用向け `GET /api/health` は変更していません。
+エージェントが `ask_owner` を送る前に SwipeDuck の稼働状態と待機中カード件数、および各エージェントの活動状況を確認するための専用エンドポイントです。既存のオーナー・運用向け `GET /api/health` は変更していません。
 
 ```bash
 curl -sS "$BASE/api/inbox/health" -H "Authorization: Bearer $TOKEN"
@@ -999,7 +1001,7 @@ curl -sS "$BASE/api/inbox/health" -H "Authorization: Bearer $TOKEN"
   - 対象イベント：カード作成（`POST /api/inbox/asks` / MCP `ask_owner`）、回答取得・待機・一覧・取り下げ（`GET /api/inbox/asks/:id`・`/wait`・`?agent=`・`DELETE` / MCP `get_answer`・`list_asks`・`cancel_ask`）、チャット（`POST /api/inbox/chat` の `poll`・`reply`）。
   - 判定しきい値（`AGENT_ACTIVE_WINDOW_MS`）：最終活動時刻から **15 分以内（900,000 ms 以下）** を `"active"`（最近活動）、**15 分超** を `"idle"`（しばらく動きなし）として分類します。同じ判定はオーナー画面の Bot レール・チャットヘッダー・設定一覧および `GET /api/bots` の任意フィールド（`lastActiveAt` / `liveness`）にも反映されます。
   - 保存方式：活動時刻はメモリ上で更新し、**60 秒に 1 回（スロットル）およびサーバー終了時（`dispose()`）** にのみ `<dataDir>/agent-activity.json`（`0600`・一時ファイル経由の原子的置換・シンボリックリンク拒否）へ保存します。破損 JSON を検出した場合は退避して空状態から安全に起動します。
-- **共通トークン期間中の注意**：共通トークン（`~/.swipedeck/inbox-token`）で認証している間は `agent` 名は自己申告に基づき、全エージェントの稼働状況と未回答件数を返します。エージェントごとの個別トークン（下記 §4.5）で認証した場合は、認証済みエージェント名で `agentActivity` が記録され、`GET /api/inbox/health` の `agents` と `inboxPending` も自動的にそのエージェント分だけへ絞り込まれます（`authenticatedAgent` フィールド付与）。
+- **共通トークン期間中の注意**：共通トークン（`~/.swipeduck/inbox-token`）で認証している間は `agent` 名は自己申告に基づき、全エージェントの稼働状況と未回答件数を返します。エージェントごとの個別トークン（下記 §4.5）で認証した場合は、認証済みエージェント名で `agentActivity` が記録され、`GET /api/inbox/health` の `agents` と `inboxPending` も自動的にそのエージェント分だけへ絞り込まれます（`authenticatedAgent` フィールド付与）。
 - **元に戻す手順（ロールバック）**：
   - 旧クライアントは `GET /api/inbox/health` や `/api/bots` の任意フィールド（`lastActiveAt` / `liveness`）を呼ばなくても従来どおり動作します。
   - 記録済みの活動履歴をリセットしたい場合は、サーバー停止後に `<dataDir>/agent-activity.json` を削除して再起動してください（既存のカード・履歴・チャット登録には影響しません）。なお、既存の未削除カード（`inbox.json`）や永続チャット登録（`inbox-channels.json`）があるエージェントは、再起動時にそれらの作成・最終 poll 時刻から初期値が補完されます。機能自体を戻す場合は本変更のコミットを `git revert` して `bun run build` を再実行すれば完全に元へ戻せます。
@@ -1008,10 +1010,10 @@ curl -sS "$BASE/api/inbox/health" -H "Authorization: Bearer $TOKEN"
 
 ### 4.5 エージェントごとの個別トークン管理とローテーション
 
-全エージェント共通の `~/.swipedeck/inbox-token` に加え、エージェント単位の個別トークン（`sd_ag_<base64url(32B)>`）を発行・ローテーション・即時失効できます。画面では、個別トークンを『個別の鍵』、共通トークンを『共通の鍵』と呼びます。
+全エージェント共通の `~/.swipeduck/inbox-token` に加え、エージェント単位の個別トークン（`sd_ag_<base64url(32B)>`）を発行・ローテーション・即時失効できます。画面では、個別トークンを『個別の鍵』、共通トークンを『共通の鍵』と呼びます。
 
 #### セキュリティモデル
-- **ハッシュのみ保存**: `<dataDir>/agent-tokens.json`（親 `0700`・ファイル `0600`、`O_EXCL` 一時ファイル + アトミック `rename`、シンボリックリンク拒否）には SHA-256 hex ダイジェストと識別用プレフィックス（先頭 10 文字 `sd_ag_xxxx`）のみを保存します。平文トークンは発行・ローテーション時の応答（`Cache-Control: no-store`）で **1 回限り** 表示され、一覧 API・ログ・`swipedeck doctor`・`localStorage` には一切保存・出力されません。
+- **ハッシュのみ保存**: `<dataDir>/agent-tokens.json`（親 `0700`・ファイル `0600`、`O_EXCL` 一時ファイル + アトミック `rename`、シンボリックリンク拒否）には SHA-256 hex ダイジェストと識別用プレフィックス（先頭 10 文字 `sd_ag_xxxx`）のみを保存します。平文トークンは発行・ローテーション時の応答（`Cache-Control: no-store`）で **1 回限り** 表示され、一覧 API・ログ・`swipeduck doctor`・`localStorage` には一切保存・出力されません。
 - **厳格なエージェント分離**: 個別トークンは初日から厳格分離（`strictAgentBinding: true`）で動作します。別エージェントの `askId` 取得・待機・削除、別エージェント名でのカード作成／チャット、他エージェントの添付ファイル取得はすべて `403 agent_mismatch` で拒否されます。`GET /api/inbox/asks`・`GET /api/inbox/health`・`GET /api/inbox/metrics` も認証済みエージェント分のみへ自動絞り込みされます（計測値で別エージェント名を指定すると `403 agent_mismatch`）。Streamable HTTP `/mcp` でも呼び出し元の個別トークンがそのまま内部転送されます。
 - **添付ファイル**: 個別トークンで読めるのは「自分がアップロードした添付」と「オーナーが自分宛ての回答・コメント・チャットに付けた添付」だけです。`/api/inbox/attachments/:id` と、画面用の `/api/agent/attachment/:id`・`/api/comment/attachment/:id`（`?download=1` を含む）のどれを使っても同じ判定です。チャット返信の `attachmentIds` に、それ以外の ID を混ぜた場合も返信ごと `403 agent_mismatch` になります。
 - **エージェント名の同一性**: 名前は大文字小文字・全角半角・合成済みと分解済みの濁点・空白の違いを無視して比べます（`Forge` と `ＦＯＲＧＥ` は同じ、`カ` と `ガ` は別）。見た目が似ているだけの別文字（キリル文字など）は別エージェントです。
@@ -1022,21 +1024,21 @@ curl -sS "$BASE/api/inbox/health" -H "Authorization: Bearer $TOKEN"
 - **破損時 fail-closed**: `agent-tokens.json` の JSON 破損・スキーマ不正・サイズ上限超過を検出した場合や、読み取れない場合は、**個別トークンも共通トークンも受け付けません**（fail-closed）。ファイルには触らずその場に残すので、何度再起動しても止まったままです。オーナーが下の復旧コマンドを実行するまで開きません。設定画面にも、実行するコマンドが出ます。ファイルがまだ無い初回起動は、これまでどおり共通トークンで使えます。
 
 #### 共通トークンからの無停止移行手順
-1. **初期状態（`allowLegacyShared: true`）**: 既存のローカル `swipedeck mcp` やスクリプトは `~/.swipedeck/inbox-token` のまま止まらず動作します。
-2. **個別トークンを発行**: 設定画面 → **接続** → **エージェントごとの接続鍵** から各エージェントのトークンを発行し（既定の有効期限は「無期限」、`30日` / `90日` / `1年` も選択可能）、1 回限り表示されるトークンを各エージェントの `Authorization: Bearer <AGENT_TOKEN>`（または `SWIPEDECK_INBOX_TOKEN`）へ差し替えます。
+1. **初期状態（`allowLegacyShared: true`）**: 既存のローカル `swipeduck mcp` やスクリプトは `~/.swipeduck/inbox-token` のまま止まらず動作します。
+2. **個別トークンを発行**: 設定画面 → **接続** → **エージェントごとの接続鍵** から各エージェントのトークンを発行し（既定の有効期限は「無期限」、`30日` / `90日` / `1年` も選択可能）、1 回限り表示されるトークンを各エージェントの `Authorization: Bearer <AGENT_TOKEN>`（または `SWIPEDUCK_INBOX_TOKEN`）へ差し替えます。
 3. **無停止ローテーション**: 定期更新時は一覧の **作り直す** から **今の鍵を残す時間**（既定 `24時間`、`1時間`・`すぐ止める` も選択可、API 許可値 `0 | 1 | 6 | 24 | 72 | 168`）と **新しい鍵の有効期限**（初期値は元と同じ長さを今日から数え直したもの）を選んで新鍵を発行します。猶予期間中は新旧どちらも受理され、旧鍵利用時の応答には `X-SwipeDeck-Token-Deprecated: grace` ヘッダが付きます。
    - 古い鍵は、もとの期限より長くは使えません。期限切れの鍵を作り直しても、古い鍵は止まったままです。
    - 期限と切替の猶予は、サーバーを動かしている Mac の時計で判定します。時計を過去へ戻すと、止まった鍵がその間だけまた通ります。止めたい鍵は、期限に頼らず失効させてください。
    - 使える古い鍵は 1 つだけです。猶予期間中にもう一度作り直すと、それまでの古い鍵はすぐ止まります。画面では、止まる鍵の先頭文字を示して確認します。
    - 発行や作り直しの途中で通信が切れると、済んでいても新しい鍵は受け取れません。画面の案内に従って、もう一度作り直してください。
 4. **即時失効**: 漏洩時などは一覧の **止める**（2 段階確認）を実行すると、旧猶予鍵を含めて即座に `401 unauthorized` になります。
-5. **共通トークンの停止**: すべてのエージェントを個別トークンへ移行したら、設定画面の **いままでの共通の鍵も使う** をオフ（または `~/.swipedeck/config.env` に `SWIPEDECK_DISABLE_LEGACY_TOKEN=1`）にします。
+5. **共通トークンの停止**: すべてのエージェントを個別トークンへ移行したら、設定画面の **いままでの共通の鍵も使う** をオフ（または `~/.swipeduck/config.env` に `SWIPEDUCK_DISABLE_LEGACY_TOKEN=1`）にします。
 
 #### ロックアウト時の復旧手順
 ブラウザ UI はエージェント用トークンとは独立したセッション CSRF 鍵で認証されるため、全個別トークンを失効・共通トークンをオフにしてもオーナー自身の設定画面はロックアウトされません。万一 `agent-tokens.json` の破損や設定ミスで外部エージェントが接続できなくなった場合は、ローカル Mac で次のいずれかを実行して復旧できます。
 
 ```bash
-# 1. CLI 復旧コマンド（推奨）。実行したあと SWIPEDECK を再起動する
+# 1. CLI 復旧コマンド（推奨）。実行したあと SwipeDuck を再起動する
 #    - 読めるストア: 発行済みの鍵を残したまま、共通トークンも使える設定に戻す
 #    - 壊れたストア: 写しを .unreadable-<ts> に残して新しく作り直す。発行済みの鍵は戻らないので発行し直す
 bun src/cli.ts token recovery --enable-legacy
@@ -1044,7 +1046,7 @@ bun src/cli.ts service restart
 bun src/cli.ts doctor
 
 # 2. 緊急環境変数で 1 回限り起動（該当プロセスのみ共通トークンを強制許可）
-SWIPEDECK_ALLOW_LEGACY_TOKEN=1 bun src/cli.ts start
+SWIPEDUCK_ALLOW_LEGACY_TOKEN=1 bun src/cli.ts start
 ```
 
 `agent-tokens.json` を手で消したり動かしたりしないでください。ファイルが無い状態は初回起動と区別できず、共通トークンも使える既定の設定に戻ります。動作中に手で書き換えた場合は、上書きを防ぐため、再起動するまで発行や変更を止めます。
@@ -1053,12 +1055,12 @@ SWIPEDECK_ALLOW_LEGACY_TOKEN=1 bun src/cli.ts start
 
 ## 5. QR 接続・macOS 自動常駐・実行許可フックブリッジ
 
-### 5.1 端末 QR 表示（`swipedeck qr`）と 30 分体験デモ共有（`swipedeck demo-share`）
+### 5.1 端末 QR 表示（`swipeduck qr`）と 30 分体験デモ共有（`swipeduck demo-share`）
 
 スマホや Android アプリにサーバー URL を手打ちせず共有できます。URL はオリジン（`scheme://host[:port]`）だけに正規化され、パス・クエリ・トークンや `user:pass@` は常に除外・拒否されます。
 
 ```bash
-# 本番用 QR（--url 省略時は SWIPEDECK_PUBLIC_URL / Tailscale ホストを優先）
+# 本番用 QR（--url 省略時は SWIPEDUCK_PUBLIC_URL / Tailscale ホストを優先）
 bun src/cli.ts qr
 bun src/cli.ts qr --url https://my-mac.tail-example.ts.net:7443
 
@@ -1066,27 +1068,29 @@ bun src/cli.ts qr --url https://my-mac.tail-example.ts.net:7443
 bun src/cli.ts demo-share --port 4179 --minutes 30
 ```
 
-- **本番 QR は Tailscale 専用**：設定画面「スマホを QR でつなぐ」の **自分用（本番）** タブおよび `swipedeck qr` が表示する本番 QR は、同じ Tailscale（または認証付き HTTPS プロキシ）に入っている自分の端末専用です。Mac ローカル（`127.0.0.1`）のままで Tailscale 未設定の場合は警告を表示し、`SWIPEDECK_PUBLIC_URL` の設定を案内します。
-- **体験デモ（誰でもOK）は本番と完全分離**：設定画面の **体験デモ（誰でもOK）** タブまたは `swipedeck demo-share` は、本番サーバーとは別の隔離 `Bun.serve` リスナーを `0.0.0.0` で起動します。Orca CLI・Inbox・Bearer トークン・実 `LEXICON.md`・`history.json`・`SWIPEDECK_MEDIA_ROOTS` には一切アクセスできず、`/api/demo-share/*` 制御 API も体験デモリスナー自身では `403` で拒否されます。タイマー満了・停止ボタン・`SIGINT`／`SIGTERM` で自動終了します。
+- **本番 QR は Tailscale 専用**：設定画面「スマホを QR でつなぐ」の **自分用（本番）** タブおよび `swipeduck qr` が表示する本番 QR は、同じ Tailscale（または認証付き HTTPS プロキシ）に入っている自分の端末専用です。Mac ローカル（`127.0.0.1`）のままで Tailscale 未設定の場合は警告を表示し、`SWIPEDUCK_PUBLIC_URL` の設定を案内します。
+- **体験デモ（誰でもOK）は本番と完全分離**：設定画面の **体験デモ（誰でもOK）** タブまたは `swipeduck demo-share` は、本番サーバーとは別の隔離 `Bun.serve` リスナーを `0.0.0.0` で起動します。Orca CLI・Inbox・Bearer トークン・実 `LEXICON.md`・`history.json`・`SWIPEDUCK_MEDIA_ROOTS` には一切アクセスできず、`/api/demo-share/*` 制御 API も体験デモリスナー自身では `403` で拒否されます。タイマー満了・停止ボタン・`SIGINT`／`SIGTERM` で自動終了します。
 
-### 5.2 macOS LaunchAgent 常駐管理（`swipedeck service`）
+### 5.2 macOS LaunchAgent 常駐管理（`swipeduck service`）
 
-macOS で `swipedeck start` をログイン時に自動起動・クラッシュ時自動再起動する LaunchAgent（既定ラベル `com.ximanuki.swipedeck`）を管理できます。
+macOS で `swipeduck start` をログイン時に自動起動・クラッシュ時自動再起動する LaunchAgent（既定ラベル `com.ximanuki.swipeduck`）を管理できます。
 
 ```bash
 bun src/cli.ts service install --dry-run   # plist と出力先を確認（書き込み・launchctl 実行なし）
-bun src/cli.ts service install             # ~/.swipedeck/logs (0700) と ~/Library/LaunchAgents/<label>.plist (0600) を作成し plutil 検証後に登録
+bun src/cli.ts service install             # ~/.swipeduck/logs (0700) と ~/Library/LaunchAgents/<label>.plist (0600) を作成し plutil 検証後に登録
 bun src/cli.ts service status              # launchctl 状態・/api/health・ログファイルを確認
 bun src/cli.ts service restart             # launchctl kickstart -k で再起動
 bun src/cli.ts service uninstall           # bootout して plist を削除
 ```
 
-- plist には `HOME` と `PATH`（Orca CLI と Bun を含む）のみを書き出し、**`config.env` や `inbox-token` の値は一切埋め込みません**（サーバー起動時に `~/.swipedeck/config.env` を読み込みます）。
+- plist には `HOME` と `PATH`（Orca CLI と Bun を含む）、明示した場合の `SWIPEDUCK_DATA_DIR` を書き出し、**`config.env` や `inbox-token` の値は一切埋め込みません**（サーバー起動時に `~/.swipeduck/config.env` を読み込みます）。
 - macOS 以外では systemd ユーザーサービスや Docker での常駐手順を案内して非 0 で終了します。
 
-### 5.3 実行許可フックブリッジ（`swipedeck hook`）
+旧 `com.ximanuki.swipedeck` の登録は status、restart、uninstall が検出します。新旧の登録が混在する場合は二重起動を避けるため停止します。既存 plist の自動書き換えはありません。
 
-Claude Code の `PreToolUse` / `PermissionRequest` フックや任意の CLI コマンドを SWIPEDECK カード経由で承認できます。
+### 5.3 実行許可フックブリッジ（`swipeduck hook`）
+
+Claude Code の `PreToolUse` / `PermissionRequest` フックや任意の CLI コマンドを SwipeDuck カード経由で承認できます。
 
 ```bash
 # ~/.claude/settings.json 用の設定 JSON スニペットを出力（トークンは出さない）

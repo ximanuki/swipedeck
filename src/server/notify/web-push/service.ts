@@ -1,7 +1,7 @@
 // Web Push as a NotificationHub sink (#411 PR3): store + VAPID + encryption + sender behind one
 // object that index.ts wires to the HTTP API and the hub.
 //
-// Enabled only when the operator sets SWIPEDECK_WEB_PUSH_SUBJECT (D6 = A: nothing is sent to a push
+// Enabled only when the operator sets SWIPEDUCK_WEB_PUSH_SUBJECT (D6 = A: nothing is sent to a push
 // service unless configured). The state file is refused inside a git work tree so a VAPID key or a
 // device subscription can never be committed by accident (SPEC §3.3).
 
@@ -25,7 +25,7 @@ import {
 import { VapidSigner } from "./vapid";
 
 export interface WebPushOptions {
-  /** VAPID `sub`: mailto: or https: contact (SWIPEDECK_WEB_PUSH_SUBJECT). */
+  /** VAPID `sub`: mailto: or https: contact (SWIPEDUCK_WEB_PUSH_SUBJECT). */
   subject: string;
   /** State file. undefined = <dataDir>/web-push-state; null = memory only (isolated tests). */
   path?: string | null;
@@ -60,12 +60,12 @@ export class WebPushService implements NotifySink {
     if (opts.path !== null) {
       path = checkStatePath(opts.path ?? join(resolveDataDir(), WEB_PUSH_STATE_FILE), "Web Push");
       if (insideGitWorkTree(dirname(path))) {
-        throw new WebPushDisabledError("the data directory is inside a git work tree; set SWIPEDECK_DATA_DIR outside any repository");
+        throw new WebPushDisabledError("the data directory is inside a git work tree; set SWIPEDUCK_DATA_DIR outside any repository");
       }
     }
     this.store = new WebPushStore(path, this.now);
     if (this.store.dropped > 0) {
-      log(`[web-push] ignored ${this.store.dropped} unusable saved device(s); they register again the next time they open SwipeDeck`);
+      log(`[web-push] ignored ${this.store.dropped} unusable saved device(s); they register again the next time they open SwipeDuck`);
     }
     const vapid = new VapidSigner(this.store.key, opts.subject, this.now);
     this.publicKey = vapid.publicKey;

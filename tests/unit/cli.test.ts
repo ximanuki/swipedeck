@@ -96,7 +96,7 @@ describe("swipedeck CLI", () => {
     // Directory path: --print refuses cleanly with exit code 1 and descriptive stderr (no EISDIR crash).
     const tokDir = join(dir, "tok-is-dir");
     mkdirSync(tokDir, { mode: 0o700 });
-    const dirEnv: NodeJS.ProcessEnv = { SWIPEDECK_INBOX_TOKEN_FILE: tokDir };
+    const dirEnv: NodeJS.ProcessEnv = { ...env, SWIPEDECK_INBOX_TOKEN_FILE: tokDir };
     expect(inspectToken(dirEnv)).toMatchObject({ exists: true, regular: false, symlink: false, problem: expect.stringContaining("regular file") });
     out.length = 0;
     const errs: string[] = [];
@@ -140,9 +140,9 @@ describe("swipedeck CLI", () => {
 
   test("MCP snippets cover Claude Code, Codex and Cursor (stdio + HTTP) with the placeholder only", () => {
     const s = mcpSnippets("/opt/swipedeck", "http://127.0.0.1:4177").join("\n");
-    expect(s).toContain("claude mcp add swipedeck -- bun /opt/swipedeck/src/cli.ts mcp");
-    expect(s).toContain("--transport http swipedeck http://127.0.0.1:4177/mcp");
-    expect(s).toContain("[mcp_servers.swipedeck]");
+    expect(s).toContain("claude mcp add swipeduck -- bun /opt/swipedeck/src/cli.ts mcp");
+    expect(s).toContain("--transport http swipeduck http://127.0.0.1:4177/mcp");
+    expect(s).toContain("[mcp_servers.swipeduck]");
     expect(s).toContain('"mcpServers"');
     expect(s).toContain(`Bearer ${TOKEN_PLACEHOLDER}`);
   });

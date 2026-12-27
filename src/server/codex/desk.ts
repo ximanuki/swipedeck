@@ -95,7 +95,7 @@ export class CodexDesk {
   }
 
   private get now() { return (this.options.now ?? Date.now)(); }
-  private get session() { return this.binding.preview ? "動作見本" : "SwipeDeck 専用"; }
+  private get session() { return this.binding.preview ? "動作見本" : "SwipeDuck 専用"; }
 
   private commit(patch: Partial<Binding>): void {
     const next = { ...this.binding, ...patch };
@@ -152,7 +152,8 @@ export class CodexDesk {
 
   private matches(a: InboxAskView) {
     const b = this.binding;
-    return a.agent === "Codex" && a.idempotencyKey === b.key && a.session === this.session &&
+    const sameSession = a.session === this.session || (!b.preview && a.session === "SwipeDeck 専用");
+    return a.agent === "Codex" && a.idempotencyKey === b.key && sameSession &&
       (!b.askId || a.id === b.askId) && a.title === b.question.title && a.questions.length === 1 &&
       a.questions[0]?.prompt === b.question.question && a.questions[0].options.length === b.question.options.length &&
       a.questions[0].options.every((o, i) => o.label === b.question.options[i]!.label);

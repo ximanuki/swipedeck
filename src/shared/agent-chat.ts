@@ -437,7 +437,7 @@ export function isOrcaResumePrompt(value: string | undefined | null): boolean {
 }
 
 export function isMailHeaderPreview(value: string): boolean {
-  return value.trimStart().startsWith("──── From:");
+  return /^──── From:/i.test(value.trimStart());
 }
 
 export function matchesMessagePreview(messages: readonly Pick<ChatMessage, "text">[], preview: string, max: number): boolean {

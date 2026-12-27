@@ -1,17 +1,18 @@
-// `swipedeck chat-repair`: the chat ledger's repairs, by hand (item #406).
+// `swipeduck chat-repair`: the chat ledger's repairs, by hand (item #406).
 //
-//   swipedeck chat-repair list                       backups and repair records next to the ledger
-//   swipedeck chat-repair undo <record.json>         put back the reply times a start-up repair changed (and
+//   swipeduck chat-repair list                       backups and repair records next to the ledger
+//   swipeduck chat-repair undo <record.json>         put back the reply times a start-up repair changed (and
 //                                                    keep them: later starts do not repair those again)
-//   swipedeck chat-repair clean [--keep <n>] --yes   remove backups and records (keeps the newest n)
-//   swipedeck chat-repair merge-follow-ups           before running an older SWIPEDECK: join the later
+//   swipeduck chat-repair clean [--keep <n>] --yes   remove backups and records (keeps the newest n)
+//   swipeduck chat-repair merge-follow-ups           before running an older SwipeDuck: join the later
 //                                                    follow-up bubbles into the first, so it never places
 //                                                    their replies again
 //
 // `undo` and `merge-follow-ups` write the ledger: the server must be stopped (a running server keeps
 // the ledger in memory and would write over the change). Anything taking connections on the server's
-// address (SWIPEDECK_HOST / SWIPEDECK_PORT, and 127.0.0.1) counts as running. Both keep a copy first.
+// address (SWIPEDUCK_HOST / SWIPEDUCK_PORT, and 127.0.0.1) counts as running. Both keep a copy first.
 // `--ledger <path>` names another ledger (default: <data dir>/history.json.messages).
+import { envValue } from "../server/brand-env";
 import "../server/inbox"; // loads the server modules in their usual order
 import { existsSync, readFileSync } from "node:fs";
 import { connect } from "node:net";
@@ -31,14 +32,14 @@ import { resolveHistoryPath } from "../server/history";
 export interface ChatRepairDeps {
   out?: (line: string) => void;
   env?: NodeJS.ProcessEnv;
-  /** Whether a SWIPEDECK server answers on the configured port (it must be stopped to write). */
+  /** Whether a SwipeDuck server answers on the configured port (it must be stopped to write). */
   serverRunning?: () => Promise<boolean>;
 }
 
 /** Where a server started with these settings listens (the address `doctor` checks), and 127.0.0.1. */
 export function serverAddresses(env: NodeJS.ProcessEnv): Array<{ host: string; port: number }> {
-  const port = Number(env.SWIPEDECK_PORT ?? 4177) || 4177;
-  const raw = env.SWIPEDECK_HOST?.trim() || "127.0.0.1";
+  const port = Number(envValue("PORT", env) ?? 4177) || 4177;
+  const raw = envValue("HOST", env)?.trim() || "127.0.0.1";
   const host = raw === "0.0.0.0" || raw === "::" ? "127.0.0.1" : raw.replace(/^\[|\]$/g, "");
   return [...new Set([host, "127.0.0.1"])].map((h) => ({ host: h, port }));
 }
@@ -85,7 +86,7 @@ export async function runChatRepair(rest: string[], flags: Record<string, string
   const mustBeStopped = async () => {
     if (flags.force === true) return true;
     if (await (deps.serverRunning ?? (() => probeServer(env)))()) {
-      out("The SWIPEDECK server seems to be running (its port takes connections). Stop it first (swipedeck service uninstall, or end `swipedeck start`), then run this again. --force skips this check.");
+      out("The SwipeDuck server seems to be running (its port takes connections). Stop it first (swipeduck service uninstall, or end `swipeduck start`), then run this again. --force skips this check.");
       return false;
     }
     return true;
@@ -108,7 +109,7 @@ export async function runChatRepair(rest: string[], flags: Record<string, string
       return 0;
     }
     case "undo": {
-      if (!arg) { out("usage: swipedeck chat-repair undo <record.json>  (see: swipedeck chat-repair list)"); return 2; }
+      if (!arg) { out("usage: swipeduck chat-repair undo <record.json>  (see: swipeduck chat-repair list)"); return 2; }
       const record = readRecord(arg);
       if (!record) { out(`not a repair record: ${arg}`); return 2; }
       if (!(await mustBeStopped())) return 1;
@@ -148,7 +149,7 @@ export async function runChatRepair(rest: string[], flags: Record<string, string
       return 0;
     }
     default:
-      out("usage: swipedeck chat-repair <list|undo <record.json>|clean [--keep <n>] [--yes]|merge-follow-ups> [--ledger <path>]");
+      out("usage: swipeduck chat-repair <list|undo <record.json>|clean [--keep <n>] [--yes]|merge-follow-ups> [--ledger <path>]");
       return 2;
   }
 }
