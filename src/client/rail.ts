@@ -305,6 +305,9 @@ export function renderLedBar(
       },
       openChat: (bot) => (snapshot.contact ? snapshot.contact(bot) : snapshot.filter(bot)),
       displayName: resolveAgentDisplayName,
+      keepAlive: () => {
+        guard.heldSince = now();
+      },
     }, () => vibrateIfActive(8));
   }
   const at = now();

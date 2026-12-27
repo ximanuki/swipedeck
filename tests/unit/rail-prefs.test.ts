@@ -16,6 +16,7 @@ import {
   RAIL_PREFS_MAX_ITEMS,
   reorderRailAgent,
   reorderRailGroup,
+  reorderRailSettingsList,
   resolveCustomAvatarUrl,
   resolveDisplayName,
   resolveRailEntries,
@@ -810,5 +811,44 @@ describe("direct rail gestures", () => {
     expect(pinned).toEqual([...prefs.pinned, "D"]);
     expect(toggleRailAgentPinned(pinned, " d ")).toEqual(prefs.pinned);
     expect(prefs.order).toEqual(["A", "Hidden", "C", "B", "D"]);
+  });
+  test("P3-4: reorderRailGroup deduplicates duplicate pinned entries and ignores non-string/null items in shown", () => {
+    const dupPinned = { pinned: ["x", "X", "y"], order: ["a", "b"] };
+    const res = reorderRailGroup(dupPinned, ["x", "y", "a", "b"], "y", "x");
+    expect(res).toEqual({ order: ["a", "b"], pinned: ["y", "x"] });
+    expect(res!.pinned.every((v) => typeof v === "string")).toBe(true);
+
+    const dirtyShown = [null, undefined, 42, "C", "B", "", "D", "E", "A"] as unknown as string[];
+    expect(reorderRailGroup(prefs, dirtyShown, "B", "C")).toEqual({ ...prefs, pinned: ["B", "Hidden", "C"] });
+    expect(reorderRailGroup(prefs, dirtyShown, "D", "A")).toEqual({ ...prefs, order: ["E", "Hidden", "C", "B", "A", "D"] });
+    expect(reorderRailGroup(prefs, dirtyShown, "   ", "A")).toBeNull();
+    expect(reorderRailGroup(prefs, dirtyShown, "A", "   ")).toBeNull();
+  });
+  test("L4 P2: reorderRailSettingsList syncs pinned and normal group edits without breaking boundaries", () => {
+    const base = { pinned: ["C", "HiddenPin", "B"], order: [] as string[] };
+    const displayed = ["C", "B", "A", "D", "E"];
+    // Reorder within pinned group updates pinned (preserving HiddenPin slot) and keeps order untouched.
+    expect(reorderRailSettingsList(base, displayed, 1, 0)).toEqual({
+      order: [],
+      pinned: ["B", "HiddenPin", "C"],
+    });
+    // Reorder within normal group updates order and keeps pinned untouched.
+    expect(reorderRailSettingsList(base, displayed, 4, 2)).toEqual({
+      order: ["C", "B", "E", "A", "D"],
+      pinned: ["C", "HiddenPin", "B"],
+    });
+    // Adjacent boundary step (first normal up by 1 or last pinned down by 1) changes neither group -> null.
+    expect(reorderRailSettingsList(base, displayed, 2, 1)).toBeNull();
+    expect(reorderRailSettingsList(base, displayed, 1, 2)).toBeNull();
+    // Dragging first pinned past second pinned into normal still reorders pinned cleanly.
+    expect(reorderRailSettingsList(base, displayed, 0, 3)).toEqual({
+      order: [],
+      pinned: ["B", "HiddenPin", "C"],
+    });
+    // Without pins, behaves identically to plain list reorder.
+    expect(reorderRailSettingsList({ pinned: [], order: [] }, ["A", "B", "C"], 2, 0)).toEqual({
+      order: ["C", "A", "B"],
+      pinned: [],
+    });
   });
 });

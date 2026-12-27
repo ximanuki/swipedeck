@@ -81,6 +81,19 @@ html[data-mode="light"] .ledbar .pin-shelf {
   height: 29px;
 }
 
+/* Always display pinned bot avatars on both desktop and mobile regardless of
+   idle/working state, matching mobile compact chips even under desktop demo rules. */
+#ledbar .pin-shelf .led .led-face,
+.ledbar .pin-shelf .led .led-face {
+  display: grid;
+  place-items: center;
+}
+
+/* Carbon AAA (>= 7.0:1) contrast for unread count pills inside the elevated pin shelf. */
+html[data-design="carbon"] .ledbar .pin-shelf .led:not([aria-pressed="true"]) .cnt {
+  color: var(--ink-secondary);
+}
+
 /* 3+ visible pinned bots: icon-only chips with >= 44px tap targets and clear badge separation. */
 .ledbar .pin-shelf[data-compact] {
   gap: 3px;
@@ -133,6 +146,13 @@ html[data-mode="light"] {
   --pin-menu-press: color-mix(in srgb, var(--ink-primary) 7%, transparent);
   --pin-menu-scrim: rgb(12 14 20 / 34%);
   --pin-menu-shadow: 0 4px 14px rgb(10 14 24 / 16%), 0 1px 2px rgb(10 14 24 / 12%);
+}
+
+/* Sky's canvas is a bright mid-blue; anchor the pin menu to --sheet-bg so white
+   menu heading & button text exceeds WCAG AA in both rest and pressed states. */
+html[data-design="sky"] {
+  --pin-menu-bg: var(--sheet-bg);
+  --pin-menu-press: color-mix(in srgb, var(--ink-primary) 12%, transparent);
 }
 
 .rail-pin-scrim {

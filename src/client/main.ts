@@ -989,6 +989,7 @@ const railPrefsUi = initRailPrefsUi({
   state,
   fx,
   isDemo: () => summaryMode === "demo",
+  getLastAtByAgent: () => chatUnread?.getSummary().lastAtByAgent,
   onChange: () => {
     if (loaded) render();
   },
@@ -1168,6 +1169,7 @@ const chatUnread = createChatUnreadController({
       conversations.viewingChannel(),
     ));
     renderLedBar(state, applyBotFilter, openAgentFromRail, unreadSummary, railPrefsUi);
+    if (!settingsBackdrop.hidden) railPrefsUi.render();
     conversations.syncUnread();
     syncDockControls();
   },

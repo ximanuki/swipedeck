@@ -593,23 +593,69 @@ try {
     const ctx = await newContext(browser);
     const page = await ctx.newPage();
     page.setDefaultTimeout(10_000);
+    const cdp = await ctx.newCDPSession(page);
+    await cdp.send("DOM.enable");
+    await cdp.send("CSS.enable");
     const errors: string[] = [];
     watch(page, errors);
 
+    const contrastRows: Array<{ label: string; headRest: number; btnRest: number; btnPress: number; minReq: number }> = [];
     for (const { id, mode } of allThemes) {
       const label = id === "standard" ? `standard-${mode}` : id;
       const query = `?theme=${id}${id === "standard" ? `&mode=${mode}` : ""}`;
       await load(page, query);
-      // Open menu via right-click to check menu corner radius & tap highlight too
+      // Open menu via right-click to check menu corner radius, tap highlight & WCAG contrast (rest + pressed).
       await page.locator('#ledbar button.led[data-bot="Sora"]').click({ button: "right" });
       await page.waitForSelector('[data-testid="rail-pin-menu"]');
+      const { root } = await cdp.send("DOM.getDocument");
+      const { nodeId } = await cdp.send("DOM.querySelector", {
+        nodeId: root.nodeId,
+        selector: '[data-testid="rail-pin-menu"] button',
+      });
+      await page.evaluate(() => {
+        const b = document.querySelector<HTMLElement>('[data-testid="rail-pin-menu"] button');
+        if (b) b.style.transition = "none";
+      });
+      await cdp.send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: ["active"] });
       const audit = await page.evaluate(() => {
+        const parseRgba = (raw: string): [number, number, number, number] => {
+          const c = document.createElement("canvas");
+          c.width = 1; c.height = 1;
+          const x = c.getContext("2d")!;
+          x.clearRect(0, 0, 1, 1);
+          x.fillStyle = raw;
+          x.fillRect(0, 0, 1, 1);
+          const d = x.getImageData(0, 0, 1, 1).data;
+          return [d[0]!, d[1]!, d[2]!, d[3]! / 255];
+        };
+        const composite = (fg: [number, number, number, number], bg: [number, number, number]): [number, number, number] => {
+          const a = fg[3];
+          return [fg[0] * a + bg[0] * (1 - a), fg[1] * a + bg[1] * (1 - a), fg[2] * a + bg[2] * (1 - a)];
+        };
+        const lum = ([r, g, b]: [number, number, number]) => {
+          const f = (v: number) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
+          return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+        };
+        const ratio = (a: [number, number, number], b: [number, number, number]) => {
+          const l1 = lum(a), l2 = lum(b);
+          return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+        };
         const shelf = document.querySelector<HTMLElement>('[data-testid="rail-pin-shelf"]')!;
         const menu = document.querySelector<HTMLElement>('[data-testid="rail-pin-menu"]')!;
+        const head = menu.querySelector<HTMLElement>(".rail-pin-menu-head")!;
         const spot = document.querySelector<HTMLElement>(".rail-pin-spot")!;
         const menuBtn = menu.querySelector<HTMLElement>("button")!;
         const taps = [...document.querySelectorAll<HTMLElement>("#ledbar .led, #ledbar .pin-shelf, .rail-pin-menu, .rail-pin-menu button")]
           .map((el) => getComputedStyle(el).getPropertyValue("-webkit-tap-highlight-color"));
+        const menuBgRgba = parseRgba(getComputedStyle(menu).backgroundColor);
+        const menuBg: [number, number, number] = [menuBgRgba[0], menuBgRgba[1], menuBgRgba[2]];
+        const pressRaw = getComputedStyle(menuBtn).backgroundColor;
+        const pressOverlay = parseRgba(pressRaw);
+        const pressBg = composite(pressOverlay, menuBg);
+        const headFg = composite(parseRgba(getComputedStyle(head).color), menuBg);
+        const btnFgRest = composite(parseRgba(getComputedStyle(menuBtn).color), menuBg);
+        const btnFgPress = composite(parseRgba(getComputedStyle(menuBtn).color), pressBg);
+        menuBtn.style.transition = "";
         return {
           overflow: document.documentElement.scrollWidth - innerWidth,
           shelfRadius: getComputedStyle(shelf).borderTopLeftRadius,
@@ -617,8 +663,20 @@ try {
           spotRadius: getComputedStyle(spot).borderTopLeftRadius,
           menuBtnRadius: getComputedStyle(menuBtn).borderTopLeftRadius,
           taps: [...new Set(taps)],
+          headRest: ratio(headFg, menuBg),
+          btnRest: ratio(btnFgRest, menuBg),
+          btnPress: ratio(btnFgPress, pressBg),
+          pressAlpha: pressOverlay[3],
+          pressRaw,
         };
       });
+      await cdp.send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: [] });
+      const minReq = id === "carbon" ? 7.0 : 4.5;
+      contrastRows.push({ label, headRest: audit.headRest, btnRest: audit.btnRest, btnPress: audit.btnPress, minReq });
+      assert.ok(audit.pressAlpha > 0, `${label}: pressed :active background overlay was active (raw=${audit.pressRaw})`);
+      assert.ok(audit.headRest >= minReq, `${label}: menu head rest contrast ${audit.headRest.toFixed(2)} < ${minReq}`);
+      assert.ok(audit.btnRest >= minReq, `${label}: menu button rest contrast ${audit.btnRest.toFixed(2)} < ${minReq}`);
+      assert.ok(audit.btnPress >= minReq, `${label}: menu button pressed contrast ${audit.btnPress.toFixed(2)} < ${minReq}`);
       assert.equal(audit.overflow, 0, `${label}: 0px horizontal overflow`);
       assert.deepEqual(audit.taps, ["rgba(0, 0, 0, 0)"], `${label}: transparent tap highlight`);
       if (id === "eight" || id === "terminal") {
@@ -686,7 +744,10 @@ try {
       await page.waitForFunction(() => document.getElementById("settingsBackdrop")!.hidden);
     }
     assert.deepEqual(errors, [], "no page errors across all 16 theme variants");
-    pass("P6", `all ${allThemes.length} theme variants passed overflow, tap-highlight, frameless pin button, and corner-radius checks`);
+    for (const r of contrastRows) {
+      console.log(`  CONTRAST ${r.label}: head=${r.headRest.toFixed(2)}:1 btn=${r.btnRest.toFixed(2)}:1 press=${r.btnPress.toFixed(2)}:1 (req>=${r.minReq})`);
+    }
+    pass("P6", `all ${allThemes.length} theme variants passed overflow, tap-highlight, rest+pressed WCAG contrast, frameless pin button, and corner-radius checks`);
     await ctx.close();
   }
 
@@ -1159,6 +1220,31 @@ try {
       assert.ok(carbonAudit.headRatio >= 7.0, `Carbon menu head AAA contrast >= 7.0 (got ${carbonAudit.headRatio.toFixed(2)})`);
       await page.locator('[data-testid="rail-pin-scrim"]').dispatchEvent("pointerdown");
       await menu.waitFor({ state: "detached" });
+
+      // L2 P2: Carbon .pin-shelf .led .cnt AAA contrast (>= 7.0:1)
+      await toggle("Hoshi", "Pin");
+      const cntContrast = await page.evaluate(() => {
+        const parse = (raw: string): [number, number, number] => {
+          const c = document.createElement("canvas");
+          c.width = 1; c.height = 1;
+          const x = c.getContext("2d")!;
+          x.fillStyle = raw; x.fillRect(0, 0, 1, 1);
+          const d = x.getImageData(0, 0, 1, 1).data;
+          return [d[0]!, d[1]!, d[2]!];
+        };
+        const lum = ([r, g, b]: [number, number, number]) => {
+          const f = (v: number) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
+          return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+        };
+        const shelf = document.querySelector<HTMLElement>('[data-testid="rail-pin-shelf"]')!;
+        const cnt = shelf.querySelector<HTMLElement>('.led .cnt')!;
+        const l1 = lum(parse(getComputedStyle(cnt).color));
+        const l2 = lum(parse(getComputedStyle(shelf).backgroundColor));
+        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      });
+      assert.ok(cntContrast >= 7.0, `Carbon .pin-shelf .led .cnt AAA contrast >= 7.0 (got ${cntContrast.toFixed(3)})`);
+      console.log(`  CARBON_SHELF_CNT_CONTRAST=${cntContrast.toFixed(3)}:1`);
+      await toggle("Hoshi", "Unpin");
     } else {
       await chip("all").click({ button: "right" });
       assert.equal(await menu.count(), 0);
@@ -1170,6 +1256,18 @@ try {
       await chip("Nami").dragTo(chip("Kumo"));
       assert.deepEqual(await shelfBots(page), ["Nami", "Sora"]);
       assert.equal(await chatOpen(page), false);
+
+      // L4 P2: Settings bot list order matches top rail 1-to-1 after pinning 2 bots & swapping pinned pair.
+      const expectedDesktopOrder = await railOrder(page);
+      await page.locator("#openSettings").click();
+      await page.waitForSelector("#settingsBackdrop:not([hidden])");
+      const settingsOrder = await page.evaluate(() =>
+        [...document.querySelectorAll<HTMLElement>("#railPrefsList .rp-row")].map((r) => r.dataset.agent!),
+      );
+      assert.deepEqual(settingsOrder, expectedDesktopOrder, "Settings bot order matches top rail 1-to-1 after pinned swap");
+      await page.locator("#settingsClose").click();
+      await page.waitForFunction(() => document.getElementById("settingsBackdrop")!.hidden);
+
       await page.evaluate(() => localStorage.setItem("swipedeck.lang", "ja"));
       await load(page, "?theme=terminal");
       assert.deepEqual(await railOrder(page), ["Nami", "Sora", "Kumo", "Hoshi", "Tsuki"]);
@@ -1192,6 +1290,288 @@ try {
     assert.deepEqual(errors, []);
     pass(mobile ? "D2" : "D1", "live drag, click protection, save, new message, reload, pin/unpin, theme");
     await ctx.close();
+  }
+
+  // R2-1 [L3 P2-1 & P2-2 & P3-3]: Mac Ctrl+click, Escape during PC & #queueDialog drag, dialog close during armed hold, vertical cancel.
+  {
+    const order = ["Hoshi", "Kumo", "Nami", "Sora", "Tsuki"];
+    app.railPrefs.set({ v: 1, order, hidden: [], pinned: [] });
+
+    // Desktop 1440x900: Mac Ctrl+click & PC drag Escape cancel
+    const dCtx = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      locale: "ja-JP",
+      serviceWorkers: "block",
+      reducedMotion: "reduce",
+    });
+    const dPage = await dCtx.newPage();
+    dPage.setDefaultTimeout(10_000);
+    const dErrors: string[] = [];
+    watch(dPage, dErrors);
+    await load(dPage, "?theme=carbon");
+
+    // Mac Ctrl+click event sequence: pointerdown(button=0, ctrlKey=true) -> contextmenu(button=0, ctrlKey=true) -> pointerup
+    const ctrlMenuOpened = await dPage.evaluate(() => {
+      const btn = document.querySelector<HTMLElement>('#ledbar button.led[data-bot="Kumo"]')!;
+      const r = btn.getBoundingClientRect();
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, pointerType: "mouse", isPrimary: true, pointerId: 31, button: 0, ctrlKey: true, clientX: cx, clientY: cy }));
+      btn.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 0, ctrlKey: true, clientX: cx, clientY: cy }));
+      btn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true, pointerType: "mouse", isPrimary: true, pointerId: 31, button: 0, ctrlKey: true, clientX: cx, clientY: cy }));
+      return {
+        open: !!document.querySelector('[data-testid="rail-pin-menu"]'),
+        head: document.querySelector(".rail-pin-menu-head")?.textContent?.trim() ?? "",
+        chatOpen: (document.getElementById("agentDialog") as HTMLDialogElement).open,
+      };
+    });
+    assert.equal(ctrlMenuOpened.open, true, "Mac Ctrl+click opens pin menu");
+    assert.equal(ctrlMenuOpened.head, "Kumo", "Mac Ctrl+click targets Kumo");
+    assert.equal(ctrlMenuOpened.chatOpen, false, "Mac Ctrl+click does not open chat");
+    await dPage.keyboard.press("Escape");
+    await dPage.waitForFunction(() => !document.querySelector('[data-testid="rail-pin-menu"]'));
+
+    // Also verify contextmenu cancels an armed non-dragging mouse press (fallback path without ctrlKey on pointerdown).
+    const fallbackCtrl = await dPage.evaluate(() => {
+      const btn = document.querySelector<HTMLElement>('#ledbar button.led[data-bot="Sora"]')!;
+      const r = btn.getBoundingClientRect();
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, pointerType: "mouse", isPrimary: true, pointerId: 32, button: 0, clientX: cx, clientY: cy }));
+      btn.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 0, clientX: cx, clientY: cy }));
+      btn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true, pointerType: "mouse", isPrimary: true, pointerId: 32, button: 0, clientX: cx, clientY: cy }));
+      return {
+        open: !!document.querySelector('[data-testid="rail-pin-menu"]'),
+        head: document.querySelector(".rail-pin-menu-head")?.textContent?.trim() ?? "",
+      };
+    });
+    assert.equal(fallbackCtrl.open, true, "mouse contextmenu cancels non-dragging press and opens pin menu");
+    assert.equal(fallbackCtrl.head, "Sora");
+    await dPage.keyboard.press("Escape");
+    await dPage.waitForFunction(() => !document.querySelector('[data-testid="rail-pin-menu"]'));
+
+    // Path 1: PC drag in progress -> Escape -> zero residual, order restored, release causes 0 PUTs & 0 chat opens.
+    let pcPutCount = 0;
+    dPage.on("request", (req) => {
+      if (req.method() === "PUT" && req.url().endsWith("/api/rail-prefs")) pcPutCount++;
+    });
+    const a = await centerOf(dPage, '#ledbar button.led[data-bot="Hoshi"]');
+    const b = await centerOf(dPage, '#ledbar button.led[data-bot="Nami"]');
+    await dPage.mouse.move(a.x, a.y);
+    await dPage.mouse.down();
+    await dPage.mouse.move(b.x, b.y, { steps: 6 });
+    await dPage.waitForSelector('[data-rail-drag="moving"]');
+    await dPage.keyboard.press("Escape");
+    await dPage.waitForFunction(() => !document.querySelector("[data-rail-drag]"));
+    assert.deepEqual(await railOrder(dPage), order, "PC drag Escape restores original order");
+    await dPage.mouse.up();
+    await sleep(250);
+    assert.equal(pcPutCount, 0, "PC drag Escape emits 0 PUTs on release");
+    assert.equal(await chatOpen(dPage), false, "PC drag Escape does not open chat on release");
+    assert.equal(await dPage.locator("[data-rail-drag], .rail-pin-menu").count(), 0, "PC drag Escape leaves zero residual UI");
+    assert.deepEqual(dErrors, [], "no page errors on desktop R2-1");
+    await dCtx.close();
+
+    // Mobile 412x915: Path 2 (#queueDialog drag + Esc), Path 3 (#queueDialog armed hold + dialog close), P3-3 (vertical slide >48px cancel)
+    const mCtx = await newContext(browser);
+    const mPage = await mCtx.newPage();
+    mPage.setDefaultTimeout(10_000);
+    const mErrors: string[] = [];
+    watch(mPage, mErrors);
+    const mCdp = await mCtx.newCDPSession(mPage);
+    await load(mPage, "?theme=carbon");
+
+    let mobPutCount = 0;
+    mPage.on("request", (req) => {
+      if (req.method() === "PUT" && req.url().endsWith("/api/rail-prefs")) mobPutCount++;
+    });
+
+    // P3-3: Armed long-press followed by vertical slide > 48px cancels without opening menu or chat.
+    const kumoStart = await centerOf(mPage, '#ledbar button.led[data-bot="Kumo"]');
+    await touch(mCdp, "touchStart", kumoStart.x, kumoStart.y);
+    await mPage.waitForSelector('[data-rail-drag="ready"]');
+    await touch(mCdp, "touchMove", kumoStart.x, kumoStart.y + 80);
+    await mPage.waitForFunction(() => !document.querySelector("[data-rail-drag]"));
+    await touch(mCdp, "touchEnd");
+    await sleep(200);
+    assert.equal(await mPage.locator("[data-rail-drag], .rail-pin-menu").count(), 0, "vertical slide >48px after arming cancels cleanly");
+    assert.equal(await chatOpen(mPage), false, "vertical cancel does not open chat");
+    assert.equal(mobPutCount, 0, "vertical cancel emits 0 PUTs");
+
+    // Path 2: Inside mobile #queueDialog, drag in progress -> Escape -> zero residual, 0 PUTs, 0 chat opens.
+    await mPage.locator("#openQueue").click();
+    await mPage.waitForFunction(() => (document.getElementById("queueDialog") as HTMLDialogElement).open);
+    await mPage.waitForSelector('#queueDialog #ledbar button.led[data-bot="Hoshi"]');
+    await sleep(150);
+    const qA = await centerOf(mPage, '#queueDialog #ledbar button.led[data-bot="Hoshi"]');
+    const qB = await centerOf(mPage, '#queueDialog #ledbar button.led[data-bot="Nami"]');
+    await touch(mCdp, "touchStart", qA.x, qA.y);
+    await mPage.waitForSelector('#queueDialog [data-rail-drag="ready"]');
+    await touch(mCdp, "touchMove", qB.x, qB.y);
+    await mPage.waitForSelector('#queueDialog [data-rail-drag="moving"]');
+    await mPage.keyboard.press("Escape");
+    await mPage.waitForFunction(() => !document.querySelector("[data-rail-drag]"));
+    await touch(mCdp, "touchEnd");
+    await sleep(200);
+    assert.deepEqual(await railOrder(mPage), order, "queueDialog drag Escape restores original order");
+    assert.equal(mobPutCount, 0, "queueDialog drag Escape emits 0 PUTs");
+    assert.equal(await chatOpen(mPage), false, "queueDialog drag Escape does not open chat");
+    assert.equal(await mPage.locator("[data-rail-drag], .rail-pin-menu").count(), 0, "queueDialog drag Escape leaves zero residual");
+
+    // Path 3: Inside mobile #queueDialog, armed long-press -> dialog close -> zero residual, 0 PUTs, 0 chat opens on finger lift.
+    if (!(await mPage.evaluate(() => (document.getElementById("queueDialog") as HTMLDialogElement).open))) {
+      await mPage.locator("#openQueue").click();
+      await mPage.waitForFunction(() => (document.getElementById("queueDialog") as HTMLDialogElement).open);
+      await sleep(150);
+    }
+    const qKumo = await centerOf(mPage, '#queueDialog #ledbar button.led[data-bot="Kumo"]');
+    await touch(mCdp, "touchStart", qKumo.x, qKumo.y);
+    await mPage.waitForSelector('#queueDialog [data-rail-drag="ready"]');
+    await mPage.evaluate(() => (document.getElementById("queueDialog") as HTMLDialogElement).close());
+    await mPage.waitForFunction(() => !(document.getElementById("queueDialog") as HTMLDialogElement).open);
+    await mPage.waitForFunction(() => !document.querySelector("[data-rail-drag]"));
+    await touch(mCdp, "touchEnd");
+    await sleep(250);
+    assert.equal(mobPutCount, 0, "queueDialog close during armed hold emits 0 PUTs");
+    assert.equal(await chatOpen(mPage), false, "queueDialog close during armed hold does not open chat on release");
+    assert.equal(await mPage.locator("[data-rail-drag], .rail-pin-menu").count(), 0, "queueDialog close leaves zero residual");
+    assert.deepEqual(mErrors, [], "no page errors on mobile R2-1");
+    await mCtx.close();
+
+    pass("R2-1", "Mac Ctrl+click, PC/queueDialog drag Escape, queueDialog armed close, and vertical >48px cancel verified");
+  }
+
+  // R2-2 [L2 P1 & L2 P2 & L4 P1 & L4 P2]: Real demoMode: true server — idle pinned avatar on 1440x900,
+  // Carbon shelf .cnt AAA contrast, PUT /api/rail-prefs + reload persistence (in-memory only), Settings order 1:1.
+  {
+    const demo = startServer({
+      host: "127.0.0.1",
+      port: 0,
+      liveEnabled: false,
+      demoMode: true,
+      demoShareEnabled: false,
+      allowedHosts: buildAllowedHosts("127.0.0.1"),
+      publicUrl: null,
+      lexiconPath: null,
+      log: () => {},
+    });
+    assert.equal(demo.app.railPrefs.path, null, "demoMode railPrefs stays strictly in memory");
+    const dCtx = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      locale: "ja-JP",
+      serviceWorkers: "block",
+      reducedMotion: "reduce",
+    });
+    const dPage = await dCtx.newPage();
+    dPage.setDefaultTimeout(10_000);
+    const dErrors: string[] = [];
+    watch(dPage, dErrors);
+    try {
+      await dPage.goto(demo.server.url.origin + "/?theme=carbon", { waitUntil: "domcontentloaded" });
+      await dPage.waitForSelector("body[data-ready] #ledbar button.led[data-bot]");
+      await dPage.evaluate(() => document.fonts.ready);
+      await sleep(300);
+
+      const waitPut = () => dPage.waitForResponse((r) => r.url().endsWith("/api/rail-prefs") && r.request().method() === "PUT");
+      const pinBot = async (bot: string) => {
+        await dPage.locator(`#ledbar button.led[data-bot="${bot}"]`).click({ button: "right" });
+        await dPage.waitForSelector('[data-testid="rail-pin-toggle"]');
+        const p = waitPut();
+        await dPage.locator('[data-testid="rail-pin-toggle"]').click();
+        assert.equal((await p).status(), 200, `demoMode PUT /api/rail-prefs succeeded for pinning ${bot}`);
+        await dPage.waitForFunction(
+          (b) => document.querySelector(`[data-testid="rail-pin-shelf"] button.led[data-bot="${b}"]`) !== null,
+          bot,
+        );
+      };
+
+      // Pin 3 bots including idle bots (EditorialBot & PlannerBot have data-working="false" & fallback avatars in demoMode).
+      await pinBot("DesignBot");
+      await pinBot("EditorialBot");
+      await pinBot("PlannerBot");
+
+      // L2 P1: Idle pinned bots MUST show avatars (>= 18px) on desktop 1440x900 compact shelf.
+      // L2 P2: Carbon .pin-shelf .led .cnt MUST have WCAG AAA contrast >= 7.0:1.
+      const demoDesktopAudit = await dPage.evaluate(() => {
+        const parse = (raw: string): [number, number, number] => {
+          const c = document.createElement("canvas");
+          c.width = 1; c.height = 1;
+          const x = c.getContext("2d")!;
+          x.fillStyle = raw; x.fillRect(0, 0, 1, 1);
+          const d = x.getImageData(0, 0, 1, 1).data;
+          return [d[0]!, d[1]!, d[2]!];
+        };
+        const lum = ([r, g, b]: [number, number, number]) => {
+          const f = (v: number) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
+          return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+        };
+        const shelf = document.querySelector<HTMLElement>('[data-testid="rail-pin-shelf"]')!;
+        const shelfBg = parse(getComputedStyle(shelf).backgroundColor);
+        const chips = [...shelf.querySelectorAll<HTMLElement>("button.led[data-bot]")].map((b) => {
+          const face = b.querySelector<HTMLElement>(".led-face")!;
+          const fr = face.getBoundingClientRect();
+          const cnt = b.querySelector<HTMLElement>(".cnt");
+          let cntContrast: number | null = null;
+          if (cnt) {
+            const l1 = lum(parse(getComputedStyle(cnt).color));
+            const l2 = lum(shelfBg);
+            cntContrast = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+          }
+          return {
+            bot: b.dataset.bot!,
+            working: b.dataset.working,
+            faceDisplay: getComputedStyle(face).display,
+            faceWidth: fr.width,
+            faceHeight: fr.height,
+            cntContrast,
+          };
+        });
+        return {
+          hasDemoAttr: document.getElementById("ledbar")!.hasAttribute("data-demo"),
+          compact: shelf.dataset.compact === "true",
+          chips,
+        };
+      });
+      assert.equal(demoDesktopAudit.hasDemoAttr, true, "demoMode sets data-demo on #ledbar");
+      assert.equal(demoDesktopAudit.compact, true, "3 pinned bots enable compact shelf");
+      for (const c of demoDesktopAudit.chips) {
+        assert.notEqual(c.faceDisplay, "none", `desktop 1440x900 pinned ${c.bot} (working=${c.working}) .led-face must be visible`);
+        assert.ok(c.faceWidth >= 18 && c.faceHeight >= 18, `desktop 1440x900 pinned ${c.bot} avatar >= 18px (got ${c.faceWidth}x${c.faceHeight})`);
+        if (c.cntContrast !== null) {
+          assert.ok(c.cntContrast >= 7.0, `Carbon demo .pin-shelf .led .cnt contrast >= 7.0 (got ${c.cntContrast.toFixed(3)})`);
+        }
+      }
+      assert.ok(demoDesktopAudit.chips.some((c) => c.working === "false"), "verified at least one idle (data-working=false) pinned bot");
+
+      // Swap pinned bots via drag in demoMode & reorder normal group too.
+      const swapPinPut = waitPut();
+      await dPage.locator('#ledbar button.led[data-bot="PlannerBot"]').dragTo(dPage.locator('#ledbar button.led[data-bot="DesignBot"]'));
+      assert.equal((await swapPinPut).status(), 200);
+      assert.deepEqual(await shelfBots(dPage), ["PlannerBot", "DesignBot", "EditorialBot"], "demoMode pinned drag updates shelf");
+
+      const railBeforeReload = await railOrder(dPage);
+      // L4 P2: Settings list matches top rail 1-to-1 in demoMode too.
+      await dPage.locator("#openSettings").click();
+      await dPage.waitForSelector("#settingsBackdrop:not([hidden])");
+      const settingsInDemo = await dPage.evaluate(() =>
+        [...document.querySelectorAll<HTMLElement>("#railPrefsList .rp-row")].map((r) => r.dataset.agent!),
+      );
+      assert.deepEqual(settingsInDemo, railBeforeReload, "demoMode Settings bot order matches top rail 1-to-1");
+      await dPage.locator("#settingsClose").click();
+      await dPage.waitForFunction(() => document.getElementById("settingsBackdrop")!.hidden);
+
+      // L4 P1: Reload in demoMode preserves pins & order from server in-memory store!
+      await dPage.reload({ waitUntil: "domcontentloaded" });
+      await dPage.waitForSelector("body[data-ready] #ledbar button.led[data-bot]");
+      await sleep(300);
+      assert.deepEqual(await shelfBots(dPage), ["PlannerBot", "DesignBot", "EditorialBot"], "demoMode pins survive reload");
+      assert.deepEqual(await railOrder(dPage), railBeforeReload, "demoMode rail order survives reload");
+      assert.deepEqual(dErrors, [], "no page errors in demoMode R2-2");
+      pass("R2-2", "demoMode: desktop 1440x900 idle pinned avatars visible, Carbon .cnt AAA >= 7.0, PUT/reload persistence & Settings 1:1 order");
+    } finally {
+      await dCtx.close();
+      demo.server.stop(true);
+    }
   }
 
   console.log(`\n${results.length} checks passed`);
