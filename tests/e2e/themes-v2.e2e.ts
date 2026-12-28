@@ -2527,6 +2527,136 @@ async function run() {
     }
     console.log("  ✓ Verified Item #744 R5: saved custom CTA (#1a1a2e & #cc8844) across night/marine/sky/porcelain/halo persisted via Settings + reload with exact custom bg and >= 4.5:1 contrast (0-sel & 1-sel)");
 
+    // Item #744 R6 regression: Card 1 hold confirm button pixel-ink vertical optical centering
+    // across marine, carbon, standard (dark/light), sky, eight, and terminal in both JA & EN.
+    const r6Targets: ReadonlyArray<readonly [string, string]> = [
+      ["marine", "theme=marine"],
+      ["carbon", "theme=carbon"],
+      ["standard-dark", "scheme=ink&mode=dark"],
+      ["standard-light", "scheme=ink&mode=light"],
+      ["sky", "theme=sky"],
+      ["eight", "theme=eight"],
+      ["terminal", "theme=terminal"],
+    ];
+    const measureConfirmInkCenters = async (p: Page, dpr = 2) => {
+      const geom = await p.evaluate(() => {
+        const btn = document.querySelector<HTMLElement>("#card .card-confirm-bar")!;
+        const lock = btn.querySelector<SVGElement>(".cc-left .line-icon")!;
+        const lbl = btn.querySelector<HTMLElement>(".cc-label")!;
+        const hint = btn.querySelector<HTMLElement>(".cc-hint");
+        const br = btn.getBoundingClientRect();
+        const lr = lock.getBoundingClientRect();
+        const tr = lbl.getBoundingClientRect();
+        const hr = hint && getComputedStyle(hint).display !== "none" && hint.getClientRects().length > 0 ? hint.getBoundingClientRect() : null;
+        return {
+          btn: { x: br.left, y: br.top, w: br.width, h: br.height },
+          lock: { x0: lr.left - br.left, x1: lr.right - br.left },
+          label: { x0: tr.left - br.left, x1: tr.right - br.left },
+          hint: hr ? { x0: hr.left - br.left, x1: hr.right - br.left } : null,
+        };
+      });
+      const clip = {
+        x: Math.floor(geom.btn.x),
+        y: Math.floor(geom.btn.y),
+        width: Math.ceil(geom.btn.x + geom.btn.w) - Math.floor(geom.btn.x),
+        height: Math.ceil(geom.btn.y + geom.btn.h) - Math.floor(geom.btn.y),
+      };
+      const offsetX = geom.btn.x - clip.x;
+      const offsetY = geom.btn.y - clip.y;
+      const btnCenterY = offsetY + geom.btn.h / 2;
+      const fg = decodePngBuf(await p.screenshot({ clip }));
+      await p.evaluate(() => {
+        const btn = document.querySelector<HTMLElement>("#card .card-confirm-bar")!;
+        for (const sel of [".cc-left", ".cc-hint"]) {
+          const el = btn.querySelector<HTMLElement>(sel);
+          if (el) el.style.visibility = "hidden";
+        }
+      });
+      const bg = decodePngBuf(await p.screenshot({ clip }));
+      await p.evaluate(() => {
+        const btn = document.querySelector<HTMLElement>("#card .card-confirm-bar")!;
+        for (const sel of [".cc-left", ".cc-hint"]) {
+          const el = btn.querySelector<HTMLElement>(sel);
+          if (el) el.style.visibility = "";
+        }
+      });
+      const spanInk = (x0Css: number, x1Css: number) => {
+        const xStart = Math.max(0, Math.floor(x0Css * dpr));
+        const xEnd = Math.min(fg.width - 1, Math.ceil(x1Css * dpr));
+        let maxDiff = 0;
+        for (let y = 0; y < fg.height; y++) {
+          for (let x = xStart; x <= xEnd; x++) {
+            const idx = (y * fg.width + x) * fg.bpp;
+            const d = Math.max(
+              Math.abs(fg.data[idx]! - bg.data[idx]!),
+              Math.abs(fg.data[idx + 1]! - bg.data[idx + 1]!),
+              Math.abs(fg.data[idx + 2]! - bg.data[idx + 2]!),
+            );
+            if (d > maxDiff) maxDiff = d;
+          }
+        }
+        assert(maxDiff >= 18, `Expected visible ink pixels in [${x0Css.toFixed(1)}, ${x1Css.toFixed(1)}], got maxDiff=${maxDiff}`);
+        const thresh = Math.max(20, maxDiff * 0.25);
+        let topPx = fg.height;
+        let botPx = -1;
+        for (let y = 0; y < fg.height; y++) {
+          for (let x = xStart; x <= xEnd; x++) {
+            const idx = (y * fg.width + x) * fg.bpp;
+            const d = Math.max(
+              Math.abs(fg.data[idx]! - bg.data[idx]!),
+              Math.abs(fg.data[idx + 1]! - bg.data[idx + 1]!),
+              Math.abs(fg.data[idx + 2]! - bg.data[idx + 2]!),
+            );
+            if (d >= thresh) {
+              if (y < topPx) topPx = y;
+              if (y > botPx) botPx = y;
+            }
+          }
+        }
+        assert(botPx >= topPx, "No ink rows exceeded threshold");
+        const topY = topPx / dpr;
+        const bottomY = (botPx + 1) / dpr;
+        return { topY, bottomY, height: bottomY - topY, centerY: (topY + bottomY) / 2 };
+      };
+      return {
+        btnCenterY,
+        lock: spanInk(offsetX + geom.lock.x0 - 1, offsetX + geom.lock.x1 + 1),
+        label: spanInk(offsetX + geom.label.x0 - 1, offsetX + geom.label.x1 + 1),
+        hint: geom.hint ? spanInk(offsetX + geom.hint.x0 - 1, offsetX + geom.hint.x1 + 1) : null,
+      };
+    };
+    for (const [locale, lang] of [["ja-JP", "JA"], ["en-US", "EN"]] as const) {
+      const ctx = await browser.newContext({
+        viewport: { width: 390, height: 844 },
+        deviceScaleFactor: 2,
+        isMobile: true,
+        hasTouch: true,
+        locale,
+        reducedMotion: "reduce",
+        serviceWorkers: "block",
+      });
+      const p = await ctx.newPage();
+      p.on("pageerror", (e) => pageErrors.push(`r6-${lang}: ${e.message}`));
+      p.on("console", (m) => { if (m.type() === "error") consoleErrors.push(`r6-${lang}: ${m.text()}`); });
+      for (const [themeName, query] of r6Targets) {
+        const tag = `r6-${lang}-${themeName}`;
+        await p.goto(`${BASE_URL}/?${query}`, { waitUntil: "domcontentloaded" });
+        await p.waitForSelector("body[data-ready='1'] #card .card-confirm-bar");
+        await p.evaluate(() => document.fonts.ready);
+        await sleep(40);
+        const m = await measureConfirmInkCenters(p, 2);
+        const lblDelta = Math.abs(m.label.centerY - m.btnCenterY);
+        const lockDelta = Math.abs(m.lock.centerY - m.btnCenterY);
+        const pairDelta = Math.abs(m.label.centerY - m.lock.centerY);
+        assert(m.label.height >= 8.5, `${tag}: label ink height ${m.label.height.toFixed(2)}px looks clipped`);
+        assert(lblDelta <= 1.2, `${tag}: |labelInkCenterY - btnCenterY| = ${lblDelta.toFixed(2)}px > 1.2px`);
+        assert(lockDelta <= 1.2, `${tag}: |lockInkCenterY - btnCenterY| = ${lockDelta.toFixed(2)}px > 1.2px`);
+        assert(pairDelta <= 1.2, `${tag}: |labelInkCenterY - lockInkCenterY| = ${pairDelta.toFixed(2)}px > 1.2px`);
+      }
+      await ctx.close();
+    }
+    console.log("  ✓ Verified Item #744 R6: Card 1 confirm-button pixel-ink vertical centering (<= 1.2px) across marine/carbon/standard(dark+light)/sky/eight/terminal × JA/EN");
+
     assert(pageErrors.length === 0, `pageErrors: ${pageErrors.join(" | ")}`);
     assert(consoleErrors.length === 0, `consoleErrors: ${consoleErrors.join(" | ")}`);
     assert(netErrors.length === 0, `netErrors: ${netErrors.join(" | ")}`);

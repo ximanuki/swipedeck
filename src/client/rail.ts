@@ -332,7 +332,10 @@ export function renderLedBar(
   const total = state.unsnoozed().length;
   const isEntryPinned = (name: string) => activePinnedKeys.has(normalizeAgentKey(name));
   const pinCount = entries.filter((e) => isEntryPinned(e.bot.name)).length;
-  const key = JSON.stringify([getLocale(), state.filterBot, show, !!contact, total, pinCount, entries.map(({ bot, count, origin, offline, temporarilyVisible }) => {
+  const iconOnly = state.railPrefs.iconOnly === true;
+  if (iconOnly) ledbar.dataset.railIconOnly = "true";
+  else delete ledbar.dataset.railIconOnly;
+  const key = JSON.stringify([getLocale(), state.filterBot, show, !!contact, total, pinCount, iconOnly, entries.map(({ bot, count, origin, offline, temporarilyVisible }) => {
     const m = resolveBotMotion(bot);
     const live = formatAgentLiveness(bot, state.clockOffsetMs);
     return [bot.name, isEntryPinned(bot.name), resolveAgentDisplayName(bot.name), bot.paused, bot.inProgress, m.kind, m.workerCount, count, avatarUrl(bot.name), bot.avatarKind, origin, offline, temporarilyVisible, agentUnreadCount(unread, bot.name), live?.liveness ?? "", live?.text ?? ""];
