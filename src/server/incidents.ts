@@ -4,12 +4,12 @@
 import { randomBytes } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, writeSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import type { Card } from "../shared/types";
+import type { Card, IncidentSeverity } from "../shared/types";
 import { DispatchError } from "./card-core";
 import { checkStatePath } from "./security";
 import { askIdOfCard } from "./target-guard";
 
-/** Exactly these 13 keys, in this order. What is not known stays null; nothing is guessed. */
+/** Exactly these 15 keys, in this order. What is not known stays null; nothing is guessed. */
 export interface IncidentEntry {
   id: string;
   ts: string;
@@ -22,6 +22,9 @@ export interface IncidentEntry {
   cause_type: "unknown";
   cluster_hint: null;
   stage: "L1_pool";
+  severity: IncidentSeverity | null;
+  /** Always follows `severity`: only the owner's own tap sets one. */
+  severity_confirmed: boolean;
   negative_flips: null;
   wiki_record: null;
 }
@@ -34,11 +37,12 @@ export function jstTimestamp(ms: number): string {
 export interface IncidentInput {
   card: Pick<Card, "id" | "botName" | "itemNumber" | "eventId">;
   note?: string | null;
+  severity?: IncidentSeverity | null;
   /** Files and URLs known to be on the card. */
   artifacts: readonly string[];
 }
 
-export function buildIncident({ card, note, artifacts }: IncidentInput, now: number): IncidentEntry {
+export function buildIncident({ card, note, severity = null, artifacts }: IncidentInput, now: number): IncidentEntry {
   const ts = jstTimestamp(now);
   const askId = askIdOfCard(card);
   const idPart = (askId ?? "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64) || "card";
@@ -55,6 +59,8 @@ export function buildIncident({ card, note, artifacts }: IncidentInput, now: num
     cause_type: "unknown",
     cluster_hint: null,
     stage: "L1_pool",
+    severity,
+    severity_confirmed: severity !== null,
     negative_flips: null,
     wiki_record: null,
   };

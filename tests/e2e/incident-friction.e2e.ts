@@ -1,9 +1,12 @@
 // 違和感 button end to end: real browser + real server, a temp incident file, synthetic cards only.
-//   I1  without an incident file there is no button, note or label anywhere in the page.
+//   I1  without an incident file there is no button, badge, note or label anywhere in the page.
 //   I2  one tap with nothing typed logs quote: null; the sheet, the card and the queue stay as they are.
 //   I3  typed words are logged exactly and stay in the box; the same words are not logged twice.
 //   I4  a failed write says so, and the button can be pressed again.
-//   I5  no sideways overflow at 390 and 412 px in every theme (each design, and the standard one in each color light and dark), ja and en; 44px to press.
+//   I7  a badge is optional: it is logged with its own words, then let go; a second tap or another card lets it go too.
+//   I8  a failed write keeps the badge, and a slow one does not clear a badge chosen meanwhile.
+//   I5  no sideways overflow at 390 and 412 px in every theme (each design, and the standard one in each color light and dark), ja and en; 44px to press;
+//       the chosen badge stands out from the others.
 //   I6  わからん and the comment send work as before.
 // Captures into .jade/preview/ (untracked).
 
@@ -22,6 +25,9 @@ const SHOTS = join(resolve(import.meta.dir, "../.."), ".jade", "preview");
 const TOKEN = "incident-e2e-inbox-token-".padEnd(48, "i");
 const BTN = '[data-testid="incident-btn"]';
 const NOTE = '[data-testid="incident-note"]';
+const BADGES = '[data-testid="incident-badges"]';
+const badgeOf = (severity: string) => `[data-testid="incident-badge-${severity}"]`;
+const KEYS = ["id", "ts", "bot", "item", "quote", "artifact", "trace_ref", "recovery", "cause_type", "cluster_hint", "stage", "severity", "severity_confirmed", "negative_flips", "wiki_record"];
 
 function chromePath(): string {
   const found = [
@@ -58,11 +64,11 @@ const LOOKS: { design: string | null; scheme: string; mode: string }[] = [
 ];
 const lines = () => (existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>) : []);
 
-async function seed(port: number): Promise<void> {
+async function seed(port: number, title = "一覧に担当者名を出す"): Promise<void> {
   const res = await fetch(`http://127.0.0.1:${port}/api/inbox/asks`, {
     method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
     body: JSON.stringify({
-      agent: "DemoAgent", title: "一覧に担当者名を出す", decide: "一覧の 1 行目に担当者名を出してよいか", question: "一覧の 1 行目に担当者名を出してよいですか?",
+      agent: "DemoAgent", title, decide: "一覧の 1 行目に担当者名を出してよいか", question: "一覧の 1 行目に担当者名を出してよいですか?",
       options: [{ label: "出す", detail: "誰の作業かすぐ分かる" }, { label: "今のまま", detail: "1 行目は日付だけ" }], recommended: 0,
     }),
   });
@@ -89,17 +95,42 @@ async function openSheet(page: Page): Promise<void> {
   await page.locator('[data-testid="comment-drawer"]').waitFor();
   await Bun.sleep(350);
 }
+/** Every badge and whether it is chosen. */
+const pressed = (page: Page) => page.locator(`${BADGES} button`).evaluateAll((els) => els.filter((el) => el.getAttribute("aria-pressed") !== "false").map((el) => (el as HTMLElement).dataset.severity).join());
 const shot = (page: Page, name: string) => page.screenshot({ path: join(SHOTS, name), animations: "disabled" });
 const overflow = (page: Page) => page.evaluate(() => {
   const drawer = document.getElementById("drawer")!;
   const row = drawer.querySelector(".dr-voice")!;
+  const band = drawer.querySelector(".incident-band")!;
   const edge = drawer.getBoundingClientRect().right;
   return {
     page: [document.documentElement.scrollWidth, document.documentElement.clientWidth],
     sheet: [drawer.scrollWidth, drawer.clientWidth],
     row: [row.scrollWidth, row.clientWidth],
-    outside: [...row.children].filter((el) => el.getBoundingClientRect().right > edge + 0.5).length,
+    band: [band.scrollWidth, band.clientWidth],
+    outside: [...row.children, ...band.querySelectorAll("button")].filter((el) => el.getBoundingClientRect().right > edge + 0.5).length,
   };
+});
+
+/** Contrast of the chosen badge: its ring against a badge at rest, and its words against its own fill. */
+const chosenLook = (page: Page) => page.locator(badgeOf("minor")).evaluate((el) => {
+  const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+  const paint = (...colors: string[]) => {
+    for (const c of ["#fff", getComputedStyle(document.getElementById("drawer")!).backgroundColor, ...colors]) {
+      ctx.fillStyle = c;
+      ctx.fillRect(0, 0, 1, 1);
+    }
+    const [r, g, b] = [...ctx.getImageData(0, 0, 1, 1).data].map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+  };
+  const ratio = (a: number, b: number) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  const s = getComputedStyle(el);
+  (el as HTMLElement).style.setProperty("transition", "none", "important");
+  const rest = paint(s.backgroundColor);
+  el.setAttribute("aria-pressed", "true");
+  const out = { ring: ratio(paint(s.borderTopColor), rest), words: ratio(paint(s.backgroundColor, s.color), paint(s.backgroundColor)) };
+  el.setAttribute("aria-pressed", "false");
+  return out;
 });
 
 try {
@@ -110,8 +141,8 @@ try {
   const plain = await open(off.server.port!);
   await setMode(plain, "light");
   await openSheet(plain);
-  expect((await plain.locator(`${BTN}, ${NOTE}`).count()) === 0, "I1: no button without a file");
-  expect(!(await plain.content()).includes("違和感"), "I1: the word is nowhere in the page");
+  expect((await plain.locator(`${BTN}, ${NOTE}, ${BADGES}, .incident-band, .incident-badge`).count()) === 0, "I1: no button or badge without a file");
+  for (const word of ["違和感", "致命的", "仕組みの穴", "モヤッと"]) expect(!(await plain.content()).includes(word), `I1: ${word} is nowhere in the page`);
   await shot(plain, "03-mobile-390-light-disabled.png");
   await plain.context().close();
   console.log("  ✓ I1 without an incident file nothing is in the page");
@@ -123,6 +154,12 @@ try {
   const btn = page.locator(BTN);
   await btn.waitFor();
   expect((await btn.textContent()) === "違和感" && (await btn.getAttribute("aria-label")) === "違和感を溜め池に記録（ボットは起こしません）", "I2: the fixed wording");
+  const badges = await page.locator(`${BADGES} button`).evaluateAll((els) => els.map((el) => [el.textContent, el.getAttribute("aria-label"), el.getAttribute("aria-pressed")]));
+  expect(JSON.stringify(badges) === JSON.stringify([
+    ["🔴 致命的", "致命的（1発アウト）", "false"],
+    ["🟡 仕組みの穴", "仕組みの穴（再発しうる手順や監査の穴）", "false"],
+    ["⚪ モヤッと", "モヤッと（好みや言い回しの違和感）", "false"],
+  ]), `I2: the fixed badges, none chosen (${JSON.stringify(badges)})`);
   await shot(page, "01-mobile-390-light-enabled.png");
   await setMode(page, "dark");
   const sent: string[] = [];
@@ -132,8 +169,9 @@ try {
   await page.locator(NOTE, { hasText: "溜め池に記録しました（ボット非起床）" }).waitFor({ timeout: 5_000 });
   const after = await page.locator("#drawer").boundingBox();
   expect(before!.height === after!.height, "I2: the result does not move the sheet");
-  await shot(page, "02-mobile-390-dark-logged.png");
   expect(lines().length === 1 && lines()[0]!.quote === null, "I2: a blank tap is one line with quote null");
+  expect(lines()[0]!.severity === null && lines()[0]!.severity_confirmed === false, "I2: no badge is severity null, unconfirmed");
+  expect(Object.keys(lines()[0]!).join() === KEYS.join(), "I2: exactly the 15 keys");
   expect(sent.join() === "/api/incidents", `I2: nothing else is sent (${sent.join()})`);
   expect(on.app.inbox!.pendingCount === 1, "I2: the card still waits");
   // force: the button is marked as done, and a finger does not wait for that to change.
@@ -168,6 +206,58 @@ try {
   expect(lines()[2]?.quote === "もう一度", "I4: the second try is logged");
   console.log("  ✓ I4 a failure says so and can be tried again");
 
+  // I7
+  const badge = (severity: string) => page.locator(badgeOf(severity));
+  for (const [severity, label] of [["structural", "🟡 仕組みの穴"], ["minor", "⚪ モヤッと"], ["critical", "🔴 致命的"]] as const) {
+    await Bun.sleep(1_000);
+    await badge(severity).tap();
+    expect((await pressed(page)) === severity, `I7: only ${severity} is chosen (${await pressed(page)})`);
+    expect((await page.locator(NOTE).textContent()) === "", "I7: choosing clears the earlier result");
+    const height = (await page.locator("#drawer").boundingBox())!.height;
+    await btn.tap();
+    await page.locator(NOTE).getByText(`溜め池に記録しました（${label}・ボット非起床）`, { exact: true }).waitFor({ timeout: 5_000 });
+    expect((await page.locator("#drawer").boundingBox())!.height === height, "I7: the longer result does not move the sheet");
+    expect((await pressed(page)) === "", "I7: the badge is let go once logged");
+    expect(lines().at(-1)!.severity === severity && lines().at(-1)!.severity_confirmed === true, `I7: ${severity} is logged as confirmed`);
+  }
+  expect(Object.keys(lines().at(-1)!).join() === KEYS.join() && lines().length === 6, "I7: three more lines of 15 keys");
+  await shot(page, "02-mobile-390-dark-logged.png");
+  console.log(`  sample, no badge: ${JSON.stringify(lines()[0])}`);
+  console.log(`  sample, badge:    ${JSON.stringify(lines().at(-1))}`);
+  await Bun.sleep(1_000);
+  await badge("structural").tap();
+  await badge("minor").tap();
+  expect((await pressed(page)) === "minor", "I7: a second badge replaces the first");
+  await badge("minor").tap();
+  expect((await pressed(page)) === "", "I7: the same badge again is none");
+  await btn.tap();
+  await page.locator(NOTE).getByText("溜め池に記録しました（ボット非起床）", { exact: true }).waitFor({ timeout: 5_000 });
+  expect(lines().length === 7 && lines()[6]!.severity === null && lines()[6]!.severity_confirmed === false, "I7: a badge taken back is not logged");
+  console.log("  ✓ I7 a badge is logged with its own words and let go");
+
+  // I8
+  await page.route("**/api/incidents", (r) => r.fulfill({ status: 500, contentType: "application/json", body: '{"ok":false,"code":"incidents_write_failed","error":"x"}' }));
+  await Bun.sleep(1_000);
+  await badge("critical").tap();
+  await btn.tap();
+  await page.locator(NOTE, { hasText: "記録できませんでした" }).waitFor({ timeout: 5_000 });
+  expect((await pressed(page)) === "critical", "I8: a failure keeps the badge");
+  await page.unroute("**/api/incidents");
+  let release = () => {};
+  const held = new Promise<void>((done) => { release = done; });
+  await page.route("**/api/incidents", async (r) => { await held; await r.continue(); });
+  await Bun.sleep(1_000);
+  await btn.tap();
+  await badge("structural").tap();
+  const answered = page.waitForResponse("**/api/incidents");
+  release();
+  await answered;
+  await Bun.sleep(200);
+  expect(lines().length === 8 && lines()[7]!.severity === "critical", "I8: the slow request carries the badge it was sent with");
+  expect((await pressed(page)) === "structural", "I8: a badge chosen meanwhile stays");
+  await page.unroute("**/api/incidents");
+  console.log("  ✓ I8 a failure keeps the badge, a slow request leaves a newer one alone");
+
   // I6 (on the same page: the draft is still there)
   await page.locator('[data-testid="comment-close-btn"]').tap();
   await page.locator('[data-testid="open-clarify-btn"]:visible').tap();
@@ -177,16 +267,40 @@ try {
   await openSheet(page);
   expect((await page.locator("#commentInput").inputValue()) === "もう一度", "I6: the draft survives closing");
   expect(await page.locator('[data-testid="comment-send-btn"]').isEnabled(), "I6: the comment can still be sent");
-  await page.context().close();
   console.log("  ✓ I6 わからん and the comment work as before");
+
+  // I7 again: another card. The badge chosen on the first one must not go with it.
+  await seed(on.server.port!, "通知の時間帯");
+  await page.waitForFunction(() => document.querySelector(".led")?.textContent?.includes("2"), undefined, { timeout: 15_000 });
+  await badge("critical").tap();
+  expect((await pressed(page)) === "critical", "I7: chosen on the first card");
+  const first = await page.locator("#drawerTarget").textContent();
+  await page.locator('[data-testid="comment-close-btn"]').tap();
+  await page.locator("#drawer").waitFor({ state: "hidden" });
+  await page.locator('[data-testid="card-in-next-btn"]').tap();
+  await openSheet(page);
+  expect((await page.locator("#drawerTarget").textContent()) !== first, "I7: the sheet is about the other card");
+  expect((await pressed(page)) === "", "I7: another card starts without a badge");
+  await btn.tap();
+  await page.locator(NOTE).getByText("溜め池に記録しました（ボット非起床）", { exact: true }).waitFor({ timeout: 5_000 });
+  expect(lines().length === 9 && lines()[8]!.severity === null && lines()[8]!.trace_ref !== lines()[0]!.trace_ref, "I7: the other card is logged without it");
+  await page.context().close();
+  console.log("  ✓ I7 another card starts without a badge");
 
   // I5: designs run side by side, each in a page of its own.
   const measured: Record<string, unknown> = {};
+  const faintest = { ring: Infinity, words: Infinity };
   await Promise.all([390, 412].flatMap((width) => ["ja-JP", "en-US"].map(async (locale) => {
     const p = await open(on.server.port!, { ...phone, viewport: { width, height: width === 390 ? 844 : 915 }, locale });
     await openSheet(p);
+    // The longest result there is.
+    await p.locator(badgeOf("structural")).tap();
     await p.locator(BTN).tap();
-    await p.locator(NOTE, { hasText: locale === "ja-JP" ? "溜め池に記録しました（ボット非起床）" : "Logged to pool (bot not woken)" }).waitFor({ timeout: 5_000 });
+    await p.locator(NOTE).getByText(locale === "ja-JP" ? "溜め池に記録しました（🟡 仕組みの穴・ボット非起床）" : "Logged to pool (🟡 Structural · bot not woken)", { exact: true }).waitFor({ timeout: 5_000 });
+    if (locale === "en-US") {
+      const texts = await p.locator(".incident-band button").evaluateAll((els) => els.map((el) => `${el.textContent}|${el.getAttribute("aria-label")}`).join("\n"));
+      expect(texts === "🔴 Critical|Critical (one-strike severe issue)\n🟡 Structural|Structural (repeatable process or audit gap)\n⚪ Minor|Minor (style, tempo, or preference friction)\nFriction|Log friction to incident pool without waking bot", `I5: the English wording (${texts})`);
+    }
     for (const look of LOOKS) {
       const shown = await p.evaluate((l) => {
         const root = document.documentElement;
@@ -200,20 +314,28 @@ try {
       const o = await overflow(p);
       const where = `${width} ${locale} ${look.design ?? `standard/${look.scheme}`} ${look.mode}`;
       expect(shown.design === look.design && shown.mode === look.mode && (look.design || shown.scheme === look.scheme), `I5: ${where} is on screen (${JSON.stringify(shown)})`);
-      expect(o.page[0]! <= o.page[1]! && o.sheet[0]! <= o.sheet[1]! && o.row[0]! <= o.row[1]! && o.outside === 0, `I5: ${where} overflows: ${JSON.stringify(o)}`);
-      const h = await p.locator(BTN).evaluate((el) => Math.max(el.getBoundingClientRect().height, parseFloat(getComputedStyle(el, "::after").height) || 0));
-      expect(h >= 44, `I5: ${where} is ${h}px to press`);
+      expect(o.page[0]! <= o.page[1]! && o.sheet[0]! <= o.sheet[1]! && o.row[0]! <= o.row[1]! && o.band[0]! <= o.band[1]! && o.outside === 0, `I5: ${where} overflows: ${JSON.stringify(o)}`);
+      const size = await p.locator(".incident-band button").evaluateAll((els) => els.map((el) => Math.min(el.getBoundingClientRect().width, Math.max(el.getBoundingClientRect().height, parseFloat(getComputedStyle(el, "::after").height) || 0))));
+      expect(size.length === 4 && Math.min(...size) >= 44, `I5: ${where} is ${size}px to press`);
+      const chosen = await chosenLook(p);
+      expect(chosen.ring >= 3 && chosen.words >= 4.5, `I5: ${where} the chosen badge is hard to tell: ${JSON.stringify(chosen)}`);
+      faintest.ring = Math.min(faintest.ring, chosen.ring);
+      faintest.words = Math.min(faintest.words, chosen.words);
       if (look.scheme === "smoke") measured[where] = o;
     }
     await p.context().close();
   })));
   console.log(`  ✓ I5 no overflow in ${LOOKS.length} looks × 2 widths × 2 languages`);
   console.log(JSON.stringify(measured));
+  console.log(`  lowest contrast of a chosen badge: ring ${faintest.ring.toFixed(2)}, words ${faintest.words.toFixed(2)}`);
 
   const desk = await open(on.server.port!, { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, locale: "ja-JP" });
   await setMode(desk, "light");
   await openSheet(desk);
-  await desk.locator(BTN).waitFor();
+  await desk.locator(badgeOf("structural")).click();
+  // The pointer goes away, so that no hover is in the picture.
+  await desk.mouse.move(0, 0);
+  await Bun.sleep(300);
   await shot(desk, "04-desktop-light-enabled.png");
   await desk.context().close();
   console.log("incident-friction e2e: all passed");

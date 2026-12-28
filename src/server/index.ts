@@ -34,7 +34,7 @@ import { ASSET_VERSION } from "../client/build-meta";
 import { homedir } from "node:os";
 import { dirname, extname, join, normalize, resolve, sep } from "node:path";
 import { contentDispositionAttachment, downloadLengthHeader, isDownloadRequested } from "../shared/media-download";
-import { ANSWER_COMMENT_MAX } from "../shared/types";
+import { ANSWER_COMMENT_MAX, INCIDENT_SEVERITIES } from "../shared/types";
 import type { BotStatus, CodexReceipt, DispatchResult, HistoryRecord, MediaAsset, SummaryResponse, ClarifyPayload, CommentPayload, ConnectQrReachability, ConnectQrResponse, DecisionPayload, HistoryResponse, IncidentPayload, LexiconOpPayload, LexiconResponse, QueueResponse, RunMode, SummaryActiveWork } from "../shared/types";
 import { CLARIFY_KNOWN_IDS } from "../shared/clarify-reasons";
 import { IncidentPool } from "./incidents";
@@ -2660,6 +2660,8 @@ export function createApp(opts: AppOptions = {}): App {
         if (raw.note !== undefined && raw.note !== null && typeof raw.note !== "string") throw new DispatchError("bad_note", "note must be a string");
         // Refused, not cut: the note is kept word for word.
         if ((raw.note ?? "").length > ANSWER_COMMENT_MAX) throw new DispatchError("bad_note", `note exceeds ${ANSWER_COMMENT_MAX} chars`);
+        const severity = raw.severity ?? null;
+        if (severity !== null && !INCIDENT_SEVERITIES.includes(severity)) throw new DispatchError("bad_severity", `severity must be ${INCIDENT_SEVERITIES.join(", ")} or null`);
         if (typeof raw.cardId !== "string" || !raw.cardId) throw new DispatchError("bad_card", "cardId must be a non-empty string");
         const card = providerRegistry.peekCard(raw.cardId);
         if (!card) throw new DispatchError("unknown_card", "the card is no longer waiting; nothing was logged", 409);
@@ -2667,6 +2669,7 @@ export function createApp(opts: AppOptions = {}): App {
         const id = incidents.record({
           card,
           note: raw.note,
+          severity,
           artifacts: [...card.media.flatMap((m) => registry.resolve(m.id)?.realPath ?? []), ...card.links.flatMap((l) => l.url ?? [])],
         });
         log(`[incident] logged ${sanitizeLogValue(card.id)}`);

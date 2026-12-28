@@ -23404,28 +23404,37 @@ html:is([data-design="eight"], [data-design="terminal"]) #openSettings[data-upda
 html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet #androidUpdate :is(button, progress) {
   border-radius: 0;
 }
-/* 違和感: a quiet button at the end of the voice row. Shape, colours and the 44px touch track come from .voice-btn. */
-.incident-btn {
-  margin-left: auto;
-  background: transparent;
-  font-weight: 600;
+/* 違和感 and its three optional badges: one row under the voice row. Shape, colours, the pressed look and the 44px touch
+   track come from .voice-btn. */
+.incident-band { display: flex; align-items: flex-end; gap: 6px; }
+.incident-badges { display: flex; flex-wrap: wrap; gap: 10px 6px; min-width: 0; }
+.incident-band .voice-btn {
   white-space: nowrap;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   transition: scale 140ms cubic-bezier(.22, 1, .36, 1), border-color 140ms;
 }
-.incident-btn:active:not([aria-disabled="true"]) { scale: .97; transition-duration: 80ms; }
-.incident-btn:focus-visible { outline: 2px solid var(--focus-ring, var(--selected-accent-bar)); outline-offset: 1px; }
+.incident-badge { padding: 0 8px; font-size: 11.5px; }
+/* The bundled text face has its own outline of ⚪: ask for the colour one. */
+.incident-badge, .incident-note { font-variant-emoji: emoji; }
+/* A white disc on a light badge needs an edge. (::first-letter does not work in a flex box.) */
+.incident-badge { display: block; }
+.incident-badge::first-letter { text-shadow: 0 0 1px #0009, 0 0 1px #0009; }
+/* In some designs the pressed fill is close to the resting one: the ring tells them apart in all of them. */
+.incident-badge[aria-pressed="true"] { border-color: var(--ink-primary); box-shadow: inset 0 0 0 1px var(--ink-primary); }
+.incident-btn { margin-left: auto; background: transparent; font-weight: 600; }
+.incident-band .voice-btn:active:not([aria-disabled="true"]) { scale: .97; transition-duration: 80ms; }
+.incident-band .voice-btn:focus-visible { outline: 2px solid var(--focus-ring, var(--selected-accent-bar)); outline-offset: 1px; }
 .incident-btn[aria-disabled="true"] { border-style: dashed; color: var(--ink-secondary); cursor: default; }
 @media (hover: hover) and (pointer: fine) {
-  .incident-btn:hover:not([aria-disabled="true"]) { border-color: var(--border-strong); }
+  .incident-band .voice-btn:hover:not([aria-disabled="true"], [aria-pressed="true"]) { border-color: var(--border-strong); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .incident-btn { transition: none; }
-  .incident-btn:active:not([aria-disabled="true"]) { scale: none; }
+  .incident-band .voice-btn { transition: none; }
+  .incident-band .voice-btn:active:not([aria-disabled="true"]) { scale: none; }
 }
-body[data-user-motion="off"] .incident-btn { transition: none; }
-body[data-user-motion="off"] .incident-btn:active { scale: none; }
+body[data-user-motion="off"] .incident-band .voice-btn { transition: none; }
+body[data-user-motion="off"] .incident-band .voice-btn:active { scale: none; }
 
 /* The result takes the place of the idle dictation hint, so nothing moves. */
 .incident-note { font-size: 11px; line-height: 1.4; color: var(--ink-primary); min-width: 0; word-break: auto-phrase; text-wrap: balance; }

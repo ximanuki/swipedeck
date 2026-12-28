@@ -1,4 +1,4 @@
-// 違和感 taps: the 13-key line, the append, the path guard, the switch, and that nobody is woken.
+// 違和感 taps: the 15-key line, the append, the path guard, the switch, and that nobody is woken.
 // Every file is in a temp directory of its own; the owner's real file is never named here.
 
 import { afterEach, describe, expect, test } from "bun:test";
@@ -10,7 +10,7 @@ import { createApp } from "../../src/server/index";
 import type { RawEvent, Runner } from "../../src/server/orca-adapter";
 import { buildMediaPolicy } from "../../src/server/security";
 
-const KEYS = ["id", "ts", "bot", "item", "quote", "artifact", "trace_ref", "recovery", "cause_type", "cluster_hint", "stage", "negative_flips", "wiki_record"];
+const KEYS = ["id", "ts", "bot", "item", "quote", "artifact", "trace_ref", "recovery", "cause_type", "cluster_hint", "stage", "severity", "severity_confirmed", "negative_flips", "wiki_record"];
 const TOKEN = "incident-test-inbox-token-0123456789";
 const HOST = "127.0.0.1:4177";
 
@@ -55,7 +55,7 @@ describe("the line", () => {
   const at = Date.UTC(2026, 11, 27, 21, 15, 22, 987);
   const build = (over: Partial<Parameters<typeof buildIncident>[0]> = {}) => buildIncident({ card: orca, artifacts: [], ...over }, at);
 
-  test("has exactly the 13 keys", () => expect(Object.keys(build())).toEqual(KEYS));
+  test("has exactly the 15 keys", () => expect(Object.keys(build())).toEqual(KEYS));
   test("time is written in +09:00", () => expect(jstTimestamp(at)).toBe("2026-12-28T06:15:22+09:00"));
   test("id carries the Japanese date and the ask", () => expect(build().id).toMatch(/^swipeduck-20261228-evt_1-[0-9a-f]{8}$/));
   test("ids of the same ask at the same moment differ", () => expect(build().id).not.toBe(build().id));
@@ -205,9 +205,10 @@ describe("POST /api/incidents", () => {
   test("50 taps at once are 50 whole lines", async () => {
     const { file, app } = withFile();
     const { target } = await ask(app);
-    const all = await Promise.all(Array.from({ length: 50 }, (_, i) => call(app, "POST", "/api/incidents", { ...target, note: `n${i}` })));
+    const all = await Promise.all(Array.from({ length: 50 }, (_, i) => call(app, "POST", "/api/incidents", { ...target, note: `n${i}`, severity: "critical" })));
     expect(all.every((r) => r.status === 201)).toBe(true);
     expect(new Set(lines(file).map((l) => l.quote)).size).toBe(50);
+    expect(lines(file).every((l) => Object.keys(l).join() === KEYS.join() && l.severity === "critical")).toBe(true);
   });
   test("only attachments that could be served, and links, are recorded", async () => {
     const media = tempDir();
@@ -251,6 +252,34 @@ describe("POST /api/incidents", () => {
     const res = await call(app, "POST", "/api/incidents", { ...(await ask(app)).target, note: "あ".repeat(4001) });
     expect([res.status, await code(res), existsSync(file)]).toEqual([400, "bad_note", false]);
   });
+  const post = async (body: Record<string, unknown>) => {
+    const { file, app } = withFile();
+    const res = await call(app, "POST", "/api/incidents", { ...(await ask(app)).target, ...body });
+    return { file, res };
+  };
+  for (const [name, body, severity, confirmed] of [
+    ["left out", {}, null, false],
+    ["null", { severity: null }, null, false],
+    ["critical", { severity: "critical" }, "critical", true],
+    ["structural", { severity: "structural" }, "structural", true],
+    ["minor", { severity: "minor" }, "minor", true],
+    ["null, with a client that says confirmed", { severity: null, severity_confirmed: true }, null, false],
+    ["critical, with a client that says unconfirmed", { severity: "critical", severity_confirmed: false }, "critical", true],
+  ] as const)
+    test(`severity ${name}: ${severity} / ${confirmed}`, async () => {
+      const { file, res } = await post(body);
+      expect(res.status).toBe(201);
+      expect(lines(file)).toHaveLength(1);
+      expect(Object.keys(lines(file)[0]!)).toEqual(KEYS);
+      expect([lines(file)[0]!.severity, lines(file)[0]!.severity_confirmed]).toEqual([severity, confirmed]);
+    });
+  for (const bad of ["", "   ", "CRITICAL", "high", 1, true, [], {}, ["critical"]])
+    test(`severity ${JSON.stringify(bad)}: 400 naming severity, and nothing is written`, async () => {
+      const { file, res } = await post({ severity: bad });
+      const body = (await res.json()) as { code: string; error: string };
+      expect([res.status, body.code, existsSync(file)]).toEqual([400, "bad_severity", false]);
+      expect(body.error).toContain("severity");
+    });
   test("a card that is not waiting: 409", async () => {
     const { file, app } = withFile();
     const res = await call(app, "POST", "/api/incidents", { cardId: "inbox:000000000000000000000000", botName: "DemoBot", itemNumber: 1 });
@@ -280,7 +309,7 @@ describe("the bot is left alone", () => {
     const stored = async () => (await call(app, "GET", `/api/inbox/asks/${card.id}`)).json();
     const before = [await queue(), await stored()];
     const quiet = pushed.length;
-    expect((await call(app, "POST", "/api/incidents", card.target)).status).toBe(201);
+    expect((await call(app, "POST", "/api/incidents", { ...card.target, severity: "critical" })).status).toBe(201);
     await Bun.sleep(30);
     expect([await queue(), await stored()]).toEqual(before);
     expect(seen).toEqual([]);
@@ -305,7 +334,7 @@ describe("the bot is left alone", () => {
     const app = inboxApp({ incidentsPath: file, providers: "orca", runner });
     expect((await call(app, "GET", "/api/queue?mode=live")).status).toBe(200);
     ran.length = 0;
-    expect((await call(app, "POST", "/api/incidents", { cardId: "orca:DemoBot:7", botName: "DemoBot", itemNumber: 7 })).status).toBe(201);
+    expect((await call(app, "POST", "/api/incidents", { cardId: "orca:DemoBot:7", botName: "DemoBot", itemNumber: 7, severity: "critical" })).status).toBe(201);
     await Bun.sleep(30);
     expect(ran).toEqual([]);
     expect(lines(file)[0]).toMatchObject({ bot: "DemoBot", item: 7, trace_ref: "ask:evt_1" });

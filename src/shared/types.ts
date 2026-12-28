@@ -317,6 +317,10 @@ export interface Card {
   gateNotice?: Array<"visual_without_media" | "options_without_outcomes" | "unreachable_url" | "markdown_attachment">;
 }
 
+/** How heavy the owner says a 違和感 is. Leaving it out is always allowed. */
+export const INCIDENT_SEVERITIES = ["critical", "structural", "minor"] as const;
+export type IncidentSeverity = (typeof INCIDENT_SEVERITIES)[number];
+
 /** `POST /api/incidents`: one tap of 違和感. Who and what it is about is read from the server's own card. */
 export interface IncidentPayload extends TargetExpectation {
   cardId: string;
@@ -325,6 +329,8 @@ export interface IncidentPayload extends TargetExpectation {
   mode?: RunMode;
   /** The owner's words exactly as typed. Absent or blank: recorded as null. */
   note?: string;
+  /** Absent or null: recorded as null and unconfirmed. */
+  severity?: IncidentSeverity | null;
 }
 
 /** `GET` / `PUT /api/question-gate`: the switch and how often it has acted. */
