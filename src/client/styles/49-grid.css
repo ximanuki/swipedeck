@@ -53,7 +53,7 @@ html[data-design=porcelain] body #app #arena .card .l1 {
 @media(min-width:900px) {
   #app {--outer:16px;--inner:20px;--text-axis:16px}
   html body #app>.top .top-left{width:calc(var(--rail) - 4px)}
-  html body #app>.ledbar:not([hidden]){margin-inline-start:var(--outer)}
+  html body #app>.ledbar:not([hidden]){margin-inline:var(--outer) 304px}
   html body #app .queue-rail .navigator{padding-inline:var(--text-axis)}
   html body #app #arena .card-head {text-align:start}
 }

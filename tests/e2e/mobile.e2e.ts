@@ -2043,6 +2043,119 @@ async function main(): Promise<number> {
       }
     });
 
+    await step("S22 Wide-short landscape header clearance (#658 R4): 915×412, 901×412, 960×412, 1024×412 keep #ledbar clear of History/#refreshQueue/#openSettings (5/5 hits, 0px overflow, Settings opens)", async () => {
+      const viewports = [
+        { width: 915, height: 412 },
+        { width: 901, height: 412 },
+        { width: 960, height: 412 },
+        { width: 1024, height: 412 },
+      ] as const;
+      const variants = [
+        { name: "Carbon JA", query: "?theme=carbon", lang: "ja" },
+        { name: "Carbon EN", query: "?theme=carbon&lang=en", lang: "en" },
+        { name: "Light JA", query: "?scheme=ink&mode=light", lang: "ja" },
+        { name: "Light EN", query: "?scheme=ink&mode=light&lang=en", lang: "en" },
+      ] as const;
+
+      for (const variant of variants) {
+        const c22 = await browser!.newContext({
+          ...ctxOpts,
+          viewport: { width: 915, height: 412 },
+          screen: { width: 915, height: 412 },
+          deviceScaleFactor: 2,
+          locale: variant.lang === "en" ? "en-US" : "ja-JP",
+        });
+        const p22 = await c22.newPage();
+        p22.on("pageerror", (e) => pageErrors.push(`S22 ${variant.name}: ${e.message}`));
+        await p22.addInitScript((lang) => {
+          localStorage.setItem("swipedeck.lang", lang);
+        }, variant.lang);
+        await p22.goto(`${base}/${variant.query}`, { waitUntil: "load" });
+        await p22.waitForFunction(() => document.body.dataset.ready === "1");
+        await p22.evaluate(() => document.fonts.ready);
+
+        for (const vp of viewports) {
+          await p22.setViewportSize(vp);
+          await sleep(80);
+          const check = await p22.evaluate(() => {
+            const box = (sel: string) => {
+              const el = document.querySelector<HTMLElement>(sel);
+              if (!el) throw new Error(`Missing element ${sel}`);
+              const cs = getComputedStyle(el);
+              if (el.hidden || cs.display === "none" || cs.visibility === "hidden") {
+                throw new Error(`Hidden element ${sel}`);
+              }
+              const b = el.getBoundingClientRect();
+              return { x: b.x, y: b.y, w: b.width, h: b.height, r: b.right, b: b.bottom };
+            };
+            const hitPoints = (sel: string) => {
+              const el = document.querySelector<HTMLElement>(sel)!;
+              const b = el.getBoundingClientRect();
+              const pts: Array<[number, number]> = [
+                [b.left + b.width * 0.5, b.top + b.height * 0.5],
+                [b.left + b.width * 0.25, b.top + b.height * 0.25],
+                [b.left + b.width * 0.75, b.top + b.height * 0.25],
+                [b.left + b.width * 0.25, b.top + b.height * 0.75],
+                [b.left + b.width * 0.75, b.top + b.height * 0.75],
+              ];
+              let ok = 0;
+              for (const [x, y] of pts) {
+                const hit = document.elementFromPoint(x, y);
+                if (hit && (hit === el || el.contains(hit))) ok++;
+              }
+              return ok;
+            };
+            const overlapArea = (a: ReturnType<typeof box>, b: ReturnType<typeof box>) => {
+              const ox = Math.min(a.r, b.r) - Math.max(a.x, b.x);
+              const oy = Math.min(a.b, b.b) - Math.max(a.y, b.y);
+              return ox > 0.5 && oy > 0.5 ? ox * oy : 0;
+            };
+            const lb = box("#ledbar");
+            const hist = box("#desktopHistory");
+            const ref = box("#refreshQueue");
+            const set = box("#openSettings");
+            return {
+              overflowX: document.documentElement.scrollWidth - window.innerWidth,
+              lb,
+              hist,
+              ref,
+              set,
+              ovHist: overlapArea(lb, hist),
+              ovRef: overlapArea(lb, ref),
+              ovSet: overlapArea(lb, set),
+              hitsHist: hitPoints("#desktopHistory"),
+              hitsRef: hitPoints("#refreshQueue"),
+              hitsSet: hitPoints("#openSettings"),
+            };
+          });
+
+          const tag = `${variant.name} ${vp.width}×${vp.height}`;
+          assert(check.overflowX <= 0, `${tag}: horizontal overflow ${check.overflowX}px`);
+          assert(check.lb.w >= 100 && check.lb.h >= 28, `${tag}: #ledbar collapsed ${JSON.stringify(check.lb)}`);
+          assert(
+            check.ovHist === 0 && check.ovRef === 0 && check.ovSet === 0,
+            `${tag}: #ledbar overlaps header buttons (H=${check.ovHist}, R=${check.ovRef}, S=${check.ovSet}; lb=${JSON.stringify(check.lb)} hist=${JSON.stringify(check.hist)} ref=${JSON.stringify(check.ref)} set=${JSON.stringify(check.set)})`,
+          );
+          assert(
+            check.hitsHist === 5 && check.hitsRef === 5 && check.hitsSet === 5,
+            `${tag}: expected 5/5 elementFromPoint hits (H=${check.hitsHist}, R=${check.hitsRef}, S=${check.hitsSet})`,
+          );
+
+          await p22.click("#openSettings");
+          await waitFor(() => visible(p22, "#settingsBackdrop"), Boolean, `${tag}: clicking #openSettings opens Settings sheet`);
+          const agentOpen = await p22.evaluate(() => {
+            const dlg = document.getElementById("agentDialog") as HTMLDialogElement | null;
+            return !!dlg && dlg.open;
+          });
+          assert(!agentOpen, `${tag}: clicking #openSettings must not open agentDialog`);
+          await p22.keyboard.press("Escape");
+          await waitFor(() => visible(p22, "#settingsBackdrop"), (v) => !v, `${tag}: Settings sheet closes`);
+        }
+
+        await c22.close();
+      }
+    });
+
     await step("R6 PWA assets: manifest, icons, service worker excludes /api", async () => {
       const m = (await (await fetch(`${base}/manifest.webmanifest`)).json()) as {
         icons: Array<{ src: string; sizes: string; type?: string }>;

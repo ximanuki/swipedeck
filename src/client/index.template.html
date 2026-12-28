@@ -901,6 +901,18 @@
       <section class="prefs-section" id="pref-rail" data-testid="settings-rail-prefs">
         <h3 data-i18n="railPrefs.title">Bot・エージェントの表示と並び順</h3>
         <p class="rp-intro" data-i18n="railPrefs.intro">ボットは新着順に並びます。ここでハンドルをドラッグすると、その順序を保ちます。鉛筆ボタンで表示名やアイコンを変更できます。非表示でも未回答がある間は一時表示されます。</p>
+        <div class="st-list rp-mode-list">
+          <button type="button" class="st-item st-item-btn rp-icon-only-btn" id="railIconOnlyToggle" data-testid="rail-icon-only-toggle" role="switch" aria-checked="false" aria-labelledby="railIconOnlyTitle" aria-describedby="railIconOnlyHint">
+            <span class="st-item-left rp-icon-only-text">
+              <span class="st-item-title" id="railIconOnlyTitle" data-i18n="railPrefs.iconOnlyTitle">名前を隠してアイコンだけで表示</span>
+              <span class="rp-icon-only-hint" id="railIconOnlyHint" data-i18n="railPrefs.iconOnlyHint">アイコンと未読数だけ並べ、ボットが増えても一覧しやすくします</span>
+            </span>
+            <span class="st-switch-wrap">
+              <span class="st-switch-state" id="railIconOnlyLabel">OFF</span>
+              <span class="st-switch" aria-hidden="true"><span class="st-switch-knob"></span></span>
+            </span>
+          </button>
+        </div>
         <div class="st-list rp-list" id="railPrefsList" data-testid="rail-prefs-list" role="list" aria-label="Bot・エージェント一覧" data-i18n-aria="railPrefs.listAria"></div>
         <div class="rp-footer">
           <span class="rp-status" id="railPrefsStatus" role="status" aria-live="polite"></span>

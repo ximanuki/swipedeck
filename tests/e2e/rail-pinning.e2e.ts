@@ -228,8 +228,8 @@ async function arriveUnread(page: Page, bot: Bot, text: string): Promise<void> {
   await app.chatUnread.syncPendingOrca({ force: true });
 }
 
-async function setPinsViaApi(pinned: string[]): Promise<void> {
-  app.railPrefs.set({ v: 1, order: [], hidden: [], pinned });
+async function setPinsViaApi(pinned: string[], iconOnly = false): Promise<void> {
+  app.railPrefs.set({ v: 1, order: [], hidden: [], pinned, iconOnly });
 }
 
 async function shoot(page: Page, name: string, zoomTop = false): Promise<void> {
@@ -1572,6 +1572,355 @@ try {
       await dCtx.close();
       demo.server.stop(true);
     }
+  }
+
+  // I1 (#735): Icon-only mode — Settings toggle ON/OFF, reload persistence, zero blank chips (working + idle,
+  // pinned + normal, mobile + desktop demoMode), direct drag & pin menu compatibility, 16-theme contrast & 0px corners.
+  {
+    const order = ["Hoshi", "Kumo", "Nami", "Sora", "Tsuki"];
+    app.railPrefs.set({ v: 1, order, hidden: [], pinned: ["Hoshi", "Kumo"], iconOnly: false });
+
+    // 1. Mobile (412x915 @2x JA Carbon): toggle ON in Settings -> immediate icon-only, zero blank chips,
+    //    reload persistence, long-press drag reorder & stationary pin menu, horizontal scroll, toggle OFF restores names.
+    const mCtx = await browser.newContext({
+      viewport: { width: 412, height: 915 },
+      screen: { width: 412, height: 915 },
+      deviceScaleFactor: 2,
+      isMobile: true,
+      hasTouch: true,
+      locale: "ja-JP",
+      serviceWorkers: "block",
+      reducedMotion: "reduce",
+    });
+    const mPage = await mCtx.newPage();
+    mPage.setDefaultTimeout(10_000);
+    const mErrors: string[] = [];
+    watch(mPage, mErrors);
+    const mCdp = await mCtx.newCDPSession(mPage);
+    await load(mPage, "?theme=carbon");
+
+    // OFF state: names visible, data-rail-icon-only absent.
+    const offCheck = await mPage.evaluate(() => {
+      const bar = document.getElementById("ledbar")!;
+      const botNames = [...bar.querySelectorAll<HTMLElement>("button.led[data-bot] .name")].map(
+        (el) => getComputedStyle(el).display,
+      );
+      return { attr: bar.getAttribute("data-rail-icon-only"), botNames };
+    });
+    assert.equal(offCheck.attr, null, "OFF: data-rail-icon-only absent");
+    assert.ok(offCheck.botNames.every((d) => d !== "none"), "OFF: bot names visible");
+
+    // Open Settings -> check switch label/state -> toggle ON -> immediate rail update.
+    await mPage.locator("#openSettings").click();
+    const toggleBtn = mPage.getByTestId("rail-icon-only-toggle");
+    await toggleBtn.waitFor({ state: "visible" });
+    assert.equal(await toggleBtn.getAttribute("aria-checked"), "false", "switch defaults to OFF");
+    assert.ok((await toggleBtn.innerText()).includes("名前を隠してアイコンだけで表示"), "JA switch title shown");
+
+    const saveOn = mPage.waitForResponse((r) => r.url().endsWith("/api/rail-prefs") && r.request().method() === "PUT");
+    await toggleBtn.click();
+    assert.equal((await saveOn).status(), 200);
+    assert.equal(await toggleBtn.getAttribute("aria-checked"), "true", "switch updates to ON");
+    await mPage.locator("#settingsClose").click();
+    await mPage.waitForFunction(() => document.getElementById("settingsBackdrop")!.hidden);
+
+    // Verify immediate icon-only rendering on mobile: ALL keeps name & count; all bot chips hide .name,
+    // keep aria-label & title, keep .led-face visible (>=18px) with zero blank chips, >=44px tap width & height.
+    const verifyIconOnlyChips = async (page: Page, label: string) => {
+      const audit = await page.evaluate(() => {
+        const bar = document.getElementById("ledbar")!;
+        const allBtn = bar.querySelector<HTMLElement>("button.led-all")!;
+        const allName = allBtn.querySelector<HTMLElement>(".name")!;
+        const allCnt = allBtn.querySelector<HTMLElement>(".cnt")!;
+        const chips = [...bar.querySelectorAll<HTMLElement>("button.led[data-bot]")].map((b) => {
+          const r = b.getBoundingClientRect();
+          const afterCs = getComputedStyle(b, "::after");
+          const afterH = parseFloat(afterCs.height) || r.height;
+          const name = b.querySelector<HTMLElement>(".name")!;
+          const face = b.querySelector<HTMLElement>(".led-face")!;
+          const fr = face.getBoundingClientRect();
+          const img = face.querySelector<HTMLImageElement>("img.bot-av");
+          return {
+            bot: b.dataset.bot!,
+            working: b.dataset.working,
+            pinned: b.dataset.pinned === "true",
+            width: r.width,
+            height: r.height,
+            tapH: Math.max(r.height, afterH),
+            nameDisplay: getComputedStyle(name).display,
+            faceDisplay: getComputedStyle(face).display,
+            faceW: fr.width,
+            faceH: fr.height,
+            hasImg: !!img && getComputedStyle(img).display !== "none",
+            ariaLabel: b.getAttribute("aria-label") ?? "",
+            title: b.title,
+            tapHighlight: getComputedStyle(b).getPropertyValue("-webkit-tap-highlight-color"),
+          };
+        });
+        return {
+          attr: bar.getAttribute("data-rail-icon-only"),
+          overflow: document.documentElement.scrollWidth - innerWidth,
+          allNameText: allName.textContent?.trim(),
+          allNameDisplay: getComputedStyle(allName).display,
+          allCntDisplay: getComputedStyle(allCnt).display,
+          chips,
+        };
+      });
+      assert.equal(audit.attr, "true", `${label}: data-rail-icon-only="true"`);
+      assert.equal(audit.overflow, 0, `${label}: 0px horizontal overflow`);
+      assert.equal(audit.allNameText, "ALL", `${label}: ALL text preserved`);
+      assert.notEqual(audit.allNameDisplay, "none", `${label}: ALL label stays visible`);
+      assert.notEqual(audit.allCntDisplay, "none", `${label}: ALL count stays visible`);
+      assert.ok(audit.chips.length >= 3, `${label}: has bot chips`);
+      for (const c of audit.chips) {
+        assert.equal(c.nameDisplay, "none", `${label} ${c.bot}: .name hidden`);
+        assert.notEqual(c.faceDisplay, "none", `${label} ${c.bot} (working=${c.working}): .led-face visible (zero blank chips)`);
+        assert.ok(c.faceW >= 18 && c.faceH >= 18, `${label} ${c.bot}: avatar >= 18px (got ${c.faceW}x${c.faceH})`);
+        assert.equal(c.hasImg, true, `${label} ${c.bot}: img.bot-av visible`);
+        assert.ok(c.ariaLabel.includes(c.bot), `${label} ${c.bot}: aria-label retains bot name`);
+        assert.ok(c.title.includes(c.bot), `${label} ${c.bot}: title tooltip retains bot name`);
+        assert.ok(c.width >= 44, `${label} ${c.bot}: tap width >= 44px (got ${c.width})`);
+        assert.ok(c.tapH >= 44, `${label} ${c.bot}: tap height >= 44px (got ${c.tapH})`);
+        assert.equal(c.tapHighlight, "rgba(0, 0, 0, 0)", `${label} ${c.bot}: tap highlight transparent`);
+      }
+    };
+    await verifyIconOnlyChips(mPage, "mobile-live-on");
+
+    // Reload -> icon-only persists.
+    await load(mPage, "?theme=carbon");
+    await verifyIconOnlyChips(mPage, "mobile-live-reload");
+
+    // Mobile long-press drag reorder while icon-only is ON (swap Nami & Sora in normal group).
+    const namiPos = await centerOf(mPage, '#ledbar button.led[data-bot="Nami"]');
+    const soraPos = await centerOf(mPage, '#ledbar button.led[data-bot="Sora"]');
+    await touch(mCdp, "touchStart", namiPos.x, namiPos.y);
+    await mPage.waitForSelector('[data-rail-drag="ready"]');
+    await touch(mCdp, "touchMove", soraPos.x, soraPos.y);
+    await mPage.waitForSelector('[data-rail-drag="moving"]');
+    const dragSave = mPage.waitForResponse((r) => r.url().endsWith("/api/rail-prefs") && r.request().method() === "PUT");
+    await touch(mCdp, "touchEnd");
+    assert.equal((await dragSave).status(), 200);
+    assert.deepEqual(await railOrder(mPage), ["Hoshi", "Kumo", "Sora", "Nami", "Tsuki"], "mobile icon-only long-press drag reorders");
+
+    // Mobile stationary long-press release opens pin menu and pins Tsuki while icon-only is ON.
+    await longPress(mPage, mCdp, "Tsuki", 580);
+    await mPage.waitForSelector('[data-testid="rail-pin-toggle"]');
+    const pinSave = mPage.waitForResponse((r) => r.url().endsWith("/api/rail-prefs") && r.request().method() === "PUT");
+    await mPage.locator('[data-testid="rail-pin-toggle"]').tap();
+    assert.equal((await pinSave).status(), 200);
+    await mPage.waitForFunction(() => !document.querySelector('[data-testid="rail-pin-menu"]'));
+    await mPage.waitForFunction(() => document.querySelector('[data-testid="rail-pin-shelf"] button.led[data-bot="Tsuki"]') !== null);
+    assert.deepEqual(await shelfBots(mPage), ["Hoshi", "Kumo", "Tsuki"], "mobile icon-only long-press pin works");
+    assert.deepEqual(mErrors, [], "no errors on mobile icon-only flow");
+    await mCtx.close();
+
+    // 2. Desktop (1440x900 @2x JA Carbon) on demoMode server (working + idle fallback bots):
+    //    verify zero blank chips, PC drag reorder, right-click pin menu, reload persistence, and toggle OFF / Reset.
+    const demo = startServer({
+      host: "127.0.0.1",
+      port: 0,
+      liveEnabled: false,
+      demoMode: true,
+      demoShareEnabled: false,
+      allowedHosts: buildAllowedHosts("127.0.0.1"),
+      publicUrl: null,
+      lexiconPath: null,
+      log: () => {},
+    });
+    const dCtx = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      deviceScaleFactor: 2,
+      locale: "ja-JP",
+      serviceWorkers: "block",
+      reducedMotion: "reduce",
+    });
+    const dPage = await dCtx.newPage();
+    dPage.setDefaultTimeout(10_000);
+    const dErrors: string[] = [];
+    watch(dPage, dErrors);
+    try {
+      await dPage.goto(demo.server.url.origin + "/?theme=carbon", { waitUntil: "domcontentloaded" });
+      await dPage.waitForSelector("body[data-ready] #ledbar button.led[data-bot]");
+      await dPage.evaluate(() => document.fonts.ready);
+      await sleep(300);
+
+      // Enable icon-only via Settings switch in demoMode.
+      await dPage.locator("#openSettings").click();
+      const dToggle = dPage.getByTestId("rail-icon-only-toggle");
+      await dToggle.waitFor({ state: "visible" });
+      const dSaveOn = dPage.waitForResponse((r) => r.url().endsWith("/api/rail-prefs") && r.request().method() === "PUT");
+      await dToggle.click();
+      assert.equal((await dSaveOn).status(), 200);
+      await dPage.locator("#settingsClose").click();
+      await dPage.waitForFunction(() => document.getElementById("settingsBackdrop")!.hidden);
+
+      // Verify BOTH working and idle bots show visible .led-face on desktop 1440x900 (zero blank chips!).
+      await verifyIconOnlyChips(dPage, "desktop-demo-on");
+      const hasBothWorkingAndIdle = await dPage.evaluate(() => {
+        const bots = [...document.querySelectorAll<HTMLElement>("#ledbar button.led[data-bot]")];
+        return {
+          working: bots.some((b) => b.dataset.working === "true"),
+          idle: bots.some((b) => b.dataset.working === "false"),
+        };
+      });
+      assert.equal(hasBothWorkingAndIdle.working, true, "desktop demo has working bot");
+      assert.equal(hasBothWorkingAndIdle.idle, true, "desktop demo has idle bot");
+
+      // PC right-click pin menu & PC drag reorder while icon-only is ON.
+      await dPage.locator('#ledbar button.led[data-bot="DesignBot"]').click({ button: "right" });
+      await dPage.waitForSelector('[data-testid="rail-pin-toggle"]');
+      const dPinPut = dPage.waitForResponse((r) => r.url().endsWith("/api/rail-prefs") && r.request().method() === "PUT");
+      await dPage.locator('[data-testid="rail-pin-toggle"]').click();
+      assert.equal((await dPinPut).status(), 200);
+      await dPage.waitForFunction(() => document.querySelector('[data-testid="rail-pin-shelf"] button.led[data-bot="DesignBot"]') !== null);
+
+      const beforeDesktopOrder = await railOrder(dPage);
+      const normalFirst = beforeDesktopOrder[1]!;
+      const normalSecond = beforeDesktopOrder[2]!;
+      const dDragPut = dPage.waitForResponse((r) => r.url().endsWith("/api/rail-prefs") && r.request().method() === "PUT");
+      await dPage.locator(`#ledbar button.led[data-bot="${normalFirst}"]`).dragTo(dPage.locator(`#ledbar button.led[data-bot="${normalSecond}"]`));
+      assert.equal((await dDragPut).status(), 200);
+      const afterDesktopOrder = await railOrder(dPage);
+      assert.equal(afterDesktopOrder[1], normalSecond, "PC icon-only drag reordered normal bots");
+      assert.equal(afterDesktopOrder[2], normalFirst, "PC icon-only drag placed dragged bot cleanly");
+
+      // Reload verifies in-memory persistence in demoMode.
+      await dPage.reload({ waitUntil: "domcontentloaded" });
+      await dPage.waitForSelector("body[data-ready] #ledbar button.led[data-bot]");
+      await sleep(250);
+      await verifyIconOnlyChips(dPage, "desktop-demo-reload");
+
+      // Toggle OFF -> names completely restored!
+      await dPage.locator("#openSettings").click();
+      const dSaveOff = dPage.waitForResponse((r) => r.url().endsWith("/api/rail-prefs") && r.request().method() === "PUT");
+      await dPage.getByTestId("rail-icon-only-toggle").click();
+      assert.equal((await dSaveOff).status(), 200);
+      assert.equal(await dPage.getByTestId("rail-icon-only-toggle").getAttribute("aria-checked"), "false");
+      await dPage.locator("#settingsClose").click();
+      await dPage.waitForFunction(() => document.getElementById("settingsBackdrop")!.hidden);
+      const restoredNames = await dPage.evaluate(() => ({
+        attr: document.getElementById("ledbar")!.getAttribute("data-rail-icon-only"),
+        visible: [...document.querySelectorAll<HTMLElement>("#ledbar button.led[data-bot] .name")].every(
+          (n) => getComputedStyle(n).display !== "none",
+        ),
+      }));
+      assert.equal(restoredNames.attr, null, "toggle OFF removes data-rail-icon-only");
+      assert.equal(restoredNames.visible, true, "toggle OFF restores all bot names");
+
+      // Turn ON again, then hit Reset in Settings -> iconOnly resets back to false!
+      await dPage.locator("#openSettings").click();
+      const dReOn = dPage.waitForResponse((r) => r.url().endsWith("/api/rail-prefs") && r.request().method() === "PUT");
+      await dPage.getByTestId("rail-icon-only-toggle").click();
+      assert.equal((await dReOn).status(), 200);
+      const dResetPut = dPage.waitForResponse((r) => r.url().endsWith("/api/rail-prefs") && r.request().method() === "PUT");
+      await dPage.getByTestId("rail-prefs-reset").click();
+      assert.equal((await dResetPut).status(), 200);
+      assert.equal(await dPage.getByTestId("rail-icon-only-toggle").getAttribute("aria-checked"), "false", "Reset restores iconOnly=false");
+      assert.equal(await dPage.evaluate(() => document.getElementById("ledbar")!.getAttribute("data-rail-icon-only")), null, "Reset removes data-rail-icon-only");
+      assert.deepEqual(dErrors, [], "no errors on desktop demo icon-only flow");
+    } finally {
+      await dCtx.close();
+      demo.server.stop(true);
+    }
+
+    // 3. All 16 theme variants with iconOnly=true: WCAG AA (Carbon AAA >= 7.0:1) for rail .cnt & Settings switch,
+    //    0px sharp corners on 8-Bit & Terminal, zero blank chips, 0px overflow.
+    app.railPrefs.set({ v: 1, order, hidden: [], pinned: ["Kumo"], iconOnly: true });
+    const allThemes = [
+      { id: "standard", mode: "dark" },
+      { id: "standard", mode: "light" },
+      ...surfaces.map((s) => ({ id: s.id, mode: s.mode })),
+    ];
+    const tCtx = await newContext(browser);
+    const tPage = await tCtx.newPage();
+    tPage.setDefaultTimeout(10_000);
+    const tErrors: string[] = [];
+    watch(tPage, tErrors);
+    for (const { id, mode } of allThemes) {
+      const label = id === "standard" ? `standard-${mode}` : id;
+      const query = `?theme=${id}${id === "standard" ? `&mode=${mode}` : ""}`;
+      await load(tPage, query);
+      await tPage.locator("#openSettings").click();
+      await tPage.getByTestId("rail-icon-only-toggle").waitFor({ state: "visible" });
+      const themeAudit = await tPage.evaluate(() => {
+        const parse = (raw: string): [number, number, number, number] => {
+          const c = document.createElement("canvas");
+          c.width = 1; c.height = 1;
+          const x = c.getContext("2d")!;
+          x.clearRect(0, 0, 1, 1);
+          x.fillStyle = raw; x.fillRect(0, 0, 1, 1);
+          const d = x.getImageData(0, 0, 1, 1).data;
+          return [d[0]!, d[1]!, d[2]!, d[3]! / 255];
+        };
+        const composite = (fg: [number, number, number, number], bg: [number, number, number]): [number, number, number] => {
+          const a = fg[3];
+          return [fg[0] * a + bg[0] * (1 - a), fg[1] * a + bg[1] * (1 - a), fg[2] * a + bg[2] * (1 - a)];
+        };
+        const effectiveBg = (el: Element | null): [number, number, number] => {
+          const layers: Array<[number, number, number, number]> = [];
+          let cur: Element | null = el;
+          while (cur) {
+            const bg = parse(getComputedStyle(cur).backgroundColor);
+            if (bg[3] > 0) layers.push(bg);
+            cur = cur.parentElement;
+          }
+          let acc: [number, number, number] = document.documentElement.dataset.mode === "light" ? [255, 255, 255] : [14, 15, 16];
+          for (let i = layers.length - 1; i >= 0; i--) acc = composite(layers[i]!, acc);
+          return acc;
+        };
+        const lum = ([r, g, b]: [number, number, number]) => {
+          const f = (v: number) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
+          return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+        };
+        const contrast = (el: Element): number => {
+          const bg = effectiveBg(el);
+          const fg = composite(parse(getComputedStyle(el).color), bg);
+          const l1 = lum(fg), l2 = lum(bg);
+          return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+        };
+        const bar = document.getElementById("ledbar")!;
+        const chip = bar.querySelector<HTMLElement>('button.led[data-bot="Hoshi"]')!;
+        const cnt = chip.querySelector<HTMLElement>(".cnt")!;
+        const facesOk = [...bar.querySelectorAll<HTMLElement>("button.led[data-bot] .led-face")].every((f) => {
+          const r = f.getBoundingClientRect();
+          return getComputedStyle(f).display !== "none" && r.width >= 18 && r.height >= 18;
+        });
+        const tog = document.getElementById("railIconOnlyToggle")!;
+        const togTitle = document.getElementById("railIconOnlyTitle")!;
+        const togHint = document.getElementById("railIconOnlyHint")!;
+        const togRect = tog.getBoundingClientRect();
+        return {
+          overflow: document.documentElement.scrollWidth - innerWidth,
+          facesOk,
+          chipRadius: getComputedStyle(chip).borderTopLeftRadius,
+          cntRadius: getComputedStyle(cnt).borderTopLeftRadius,
+          togRadius: getComputedStyle(tog).borderTopLeftRadius,
+          togH: togRect.height,
+          togTap: getComputedStyle(tog).getPropertyValue("-webkit-tap-highlight-color"),
+          cntContrast: contrast(cnt),
+          titleContrast: contrast(togTitle),
+          hintContrast: contrast(togHint),
+        };
+      });
+      const minReq = id === "carbon" ? 7.0 : 4.5;
+      assert.equal(themeAudit.overflow, 0, `${label}: icon-only 0px overflow`);
+      assert.equal(themeAudit.facesOk, true, `${label}: icon-only all .led-face visible >=18px`);
+      assert.ok(themeAudit.togH >= 44, `${label}: switch row height >= 44px (${themeAudit.togH})`);
+      assert.equal(themeAudit.togTap, "rgba(0, 0, 0, 0)", `${label}: switch transparent tap highlight`);
+      assert.ok(themeAudit.cntContrast >= minReq, `${label}: icon-only .cnt contrast ${themeAudit.cntContrast.toFixed(2)} < ${minReq}`);
+      assert.ok(themeAudit.titleContrast >= minReq, `${label}: switch title contrast ${themeAudit.titleContrast.toFixed(2)} < ${minReq}`);
+      assert.ok(themeAudit.hintContrast >= minReq, `${label}: switch hint contrast ${themeAudit.hintContrast.toFixed(2)} < ${minReq}`);
+      if (id === "eight" || id === "terminal") {
+        assert.equal(themeAudit.chipRadius, "0px", `${label}: sharp 0px chip radius`);
+        assert.equal(themeAudit.cntRadius, "0px", `${label}: sharp 0px cnt radius`);
+        assert.equal(themeAudit.togRadius, "0px", `${label}: sharp 0px switch radius`);
+      }
+      await tPage.locator("#settingsClose").click();
+      await tPage.waitForFunction(() => document.getElementById("settingsBackdrop")!.hidden);
+    }
+    assert.deepEqual(tErrors, [], "no page errors across all 16 themes in icon-only mode");
+    await tCtx.close();
+    pass("I1", `icon-only mode verified across mobile, desktop demoMode (working+idle), drag/pin, reload/reset, and all ${allThemes.length} themes`);
   }
 
   console.log(`\n${results.length} checks passed`);

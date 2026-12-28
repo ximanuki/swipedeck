@@ -9,15 +9,15 @@
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <title>SwipeDuck</title>
-<link rel="manifest" href="/manifest.webmanifest?v=b268ada107" />
-<link rel="icon" type="image/png" sizes="16x16" media="(prefers-color-scheme: light)" data-favicon="light" href="/icons/01-yellow-duckie-favicon-16-light.png?v=b268ada107" />
-<link rel="icon" type="image/png" sizes="16x16" media="(prefers-color-scheme: dark)" data-favicon="dark" href="/icons/01-yellow-duckie-favicon-16-dark.png?v=b268ada107" />
-<link rel="icon" type="image/png" sizes="32x32" media="(prefers-color-scheme: light)" data-favicon="light" href="/icons/01-yellow-duckie-favicon-32-light.png?v=b268ada107" />
-<link rel="icon" type="image/png" sizes="32x32" media="(prefers-color-scheme: dark)" data-favicon="dark" href="/icons/01-yellow-duckie-favicon-32-dark.png?v=b268ada107" />
-<link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png?v=b268ada107" />
-<script src="/skin-init.js?v=b268ada107"></script>
-<link rel="stylesheet" href="/styles.css?v=b268ada107" />
-<script type="module" src="/dist/app.js?v=b268ada107"></script>
+<link rel="manifest" href="/manifest.webmanifest?v=01ab1b7546" />
+<link rel="icon" type="image/png" sizes="16x16" media="(prefers-color-scheme: light)" data-favicon="light" href="/icons/01-yellow-duckie-favicon-16-light.png?v=01ab1b7546" />
+<link rel="icon" type="image/png" sizes="16x16" media="(prefers-color-scheme: dark)" data-favicon="dark" href="/icons/01-yellow-duckie-favicon-16-dark.png?v=01ab1b7546" />
+<link rel="icon" type="image/png" sizes="32x32" media="(prefers-color-scheme: light)" data-favicon="light" href="/icons/01-yellow-duckie-favicon-32-light.png?v=01ab1b7546" />
+<link rel="icon" type="image/png" sizes="32x32" media="(prefers-color-scheme: dark)" data-favicon="dark" href="/icons/01-yellow-duckie-favicon-32-dark.png?v=01ab1b7546" />
+<link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png?v=01ab1b7546" />
+<script src="/skin-init.js?v=01ab1b7546"></script>
+<link rel="stylesheet" href="/styles.css?v=01ab1b7546" />
+<script type="module" src="/dist/app.js?v=01ab1b7546"></script>
 </head>
 <body>
 <div id="app" class="app" data-mode="live">
@@ -25,8 +25,8 @@
     <div class="top-left">
       <button class="brand-trigger" id="showDesign" type="button" aria-haspopup="dialog" aria-controls="designMenu" aria-label="SwipeDuck · テーマを変更" data-i18n-aria="brand.change">
         <span class="hdr-mark hdr-mark-duck" data-testid="brand-mark-c1" data-brand-duck="01-yellow-duckie" aria-hidden="true">
-          <img class="hdr-duck-img hdr-duck-light" src="/icons/01-yellow-duckie-header-18-light.png?v=b268ada107" width="18" height="18" alt="" decoding="sync" />
-          <img class="hdr-duck-img hdr-duck-dark" src="/icons/01-yellow-duckie-header-18-dark.png?v=b268ada107" width="18" height="18" alt="" decoding="sync" />
+          <img class="hdr-duck-img hdr-duck-light" src="/icons/01-yellow-duckie-header-18-light.png?v=01ab1b7546" width="18" height="18" alt="" decoding="sync" />
+          <img class="hdr-duck-img hdr-duck-dark" src="/icons/01-yellow-duckie-header-18-dark.png?v=01ab1b7546" width="18" height="18" alt="" decoding="sync" />
         </span>
         <span class="wordmark" id="headerWordmark" aria-hidden="true"><span class="wm-swipe">Swipe</span><b class="wm-duck">Duck</b></span>
       </button>
@@ -203,8 +203,8 @@
           <span data-icon="check"></span>
           <span class="wordmark-preview" id="logoPreview"><span class="wm-swipe">Swipe</span><b class="wm-duck">Duck</b></span>
           <span class="te-symbol-mark">
-            <img class="hdr-duck-light" src="/icons/01-yellow-duckie-header-18-light.png?v=b268ada107" width="18" height="18" alt="" decoding="sync" />
-            <img class="hdr-duck-dark" src="/icons/01-yellow-duckie-header-18-dark.png?v=b268ada107" width="18" height="18" alt="" decoding="sync" />
+            <img class="hdr-duck-light" src="/icons/01-yellow-duckie-header-18-light.png?v=01ab1b7546" width="18" height="18" alt="" decoding="sync" />
+            <img class="hdr-duck-dark" src="/icons/01-yellow-duckie-header-18-dark.png?v=01ab1b7546" width="18" height="18" alt="" decoding="sync" />
           </span>
         </span>
         <span class="te-confirm" data-i18n="card.confirmHold">長押しで確定</span>
@@ -901,6 +901,18 @@
       <section class="prefs-section" id="pref-rail" data-testid="settings-rail-prefs">
         <h3 data-i18n="railPrefs.title">Bot・エージェントの表示と並び順</h3>
         <p class="rp-intro" data-i18n="railPrefs.intro">ボットは新着順に並びます。ここでハンドルをドラッグすると、その順序を保ちます。鉛筆ボタンで表示名やアイコンを変更できます。非表示でも未回答がある間は一時表示されます。</p>
+        <div class="st-list rp-mode-list">
+          <button type="button" class="st-item st-item-btn rp-icon-only-btn" id="railIconOnlyToggle" data-testid="rail-icon-only-toggle" role="switch" aria-checked="false" aria-labelledby="railIconOnlyTitle" aria-describedby="railIconOnlyHint">
+            <span class="st-item-left rp-icon-only-text">
+              <span class="st-item-title" id="railIconOnlyTitle" data-i18n="railPrefs.iconOnlyTitle">名前を隠してアイコンだけで表示</span>
+              <span class="rp-icon-only-hint" id="railIconOnlyHint" data-i18n="railPrefs.iconOnlyHint">アイコンと未読数だけ並べ、ボットが増えても一覧しやすくします</span>
+            </span>
+            <span class="st-switch-wrap">
+              <span class="st-switch-state" id="railIconOnlyLabel">OFF</span>
+              <span class="st-switch" aria-hidden="true"><span class="st-switch-knob"></span></span>
+            </span>
+          </button>
+        </div>
         <div class="st-list rp-list" id="railPrefsList" data-testid="rail-prefs-list" role="list" aria-label="Bot・エージェント一覧" data-i18n-aria="railPrefs.listAria"></div>
         <div class="rp-footer">
           <span class="rp-status" id="railPrefsStatus" role="status" aria-live="polite"></span>

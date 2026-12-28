@@ -134,7 +134,7 @@ html[data-design] #app :is(#card,#cardUnder) .direction-set .opt.is-selected{bor
   #app .card:has(.direction-set) .card-bottom-row .card-confirm-bar{min-height:45px}
   #app .card:has(.direction-set) .opts-head{min-height:35px}
 }
-@media(max-height:460px) and (orientation:landscape){
+@media(max-width:899px) and (max-height:460px) and (orientation:landscape){
   #app>.ledbar:not([hidden]){height:36px;min-height:36px;margin:0}
   #app>.ledbar .led{height:32px}
 }
