@@ -1,9 +1,9 @@
-// Incident report: one small button beside the comment box that logs the card (and whatever is typed, word for word)
+// Incident report: one small button under the comment box that logs the card (and whatever is typed, word for word)
 // to the owner's incident file. It is not an answer: the card, the draft and the bot are left as they are.
-// The three badges next to it say how heavy it is; none has to be chosen.
-// While the server has no incident file, neither the button nor the badges exist.
+// There is no weight to choose here: the server still takes an optional `severity`, this screen never sends one.
+// While the server has no incident file, neither the button nor its band exists.
 
-import { INCIDENT_SEVERITIES, type IncidentPayload, type IncidentSeverity } from "../shared/types";
+import type { IncidentPayload } from "../shared/types";
 import { guardDoublePress } from "./double-press";
 import { applyI18n, t } from "./i18n";
 import { icon } from "./icons";
@@ -17,63 +17,31 @@ export interface IncidentUi {
   edited(): void;
 }
 
-/** The mark, then the words in a span of their own: applyI18n replaces everything inside a [data-i18n] element. */
-const label = (name: "report" | IncidentSeverity, key: string): (SVGSVGElement | HTMLElement)[] => {
-  const words = document.createElement("span");
-  words.setAttribute("data-i18n", key);
-  return [icon(`incident_${name}`), words];
-};
-
 export function initIncidentUi(row: HTMLElement, input: HTMLTextAreaElement, post: (p: IncidentPayload) => Promise<unknown>): IncidentUi {
   const btn = document.createElement("button");
   btn.type = "button";
   btn.className = "voice-btn incident-btn";
   btn.setAttribute("data-testid", "incident-btn");
-  btn.append(...label("report", "incident.button"));
+  // The mark, then the words in a span of their own: applyI18n replaces everything inside a [data-i18n] element.
+  const words = document.createElement("span");
+  words.setAttribute("data-i18n", "incident.button");
+  btn.append(icon("incident_report"), words);
   btn.setAttribute("data-i18n-aria", "incident.aria");
   const note = document.createElement("span");
   note.className = "incident-note";
   note.setAttribute("role", "status");
   note.setAttribute("data-testid", "incident-note");
-
-  const badges = document.createElement("div");
-  badges.className = "incident-badges";
-  badges.setAttribute("role", "group");
-  badges.setAttribute("data-testid", "incident-badges");
-  badges.setAttribute("data-i18n-aria", "incident.severity");
-  for (const severity of INCIDENT_SEVERITIES) {
-    const badge = document.createElement("button");
-    badge.type = "button";
-    badge.className = "voice-btn incident-badge";
-    badge.dataset.severity = severity;
-    badge.setAttribute("data-testid", `incident-badge-${severity}`);
-    badge.append(...label(severity, `incident.${severity}`));
-    badge.setAttribute("data-i18n-aria", `incident.${severity}.aria`);
-    badge.addEventListener("click", () => {
-      pick(picked === severity ? null : severity);
-      reset();
-    });
-    badges.append(badge);
-  }
   const band = document.createElement("div");
   band.className = "incident-band";
-  band.append(badges, btn);
+  band.append(btn);
 
   let target: TargetSnapshot | null = null;
-  let picked: IncidentSeverity | null = null;
-  /** Raised with every choice: a slow request clears only the badge it was sent with. */
-  let choice = 0;
   /** Raised whenever the sheet or the words change: an older request no longer reports here. */
   let turn = 0;
   /** What was in the box at the last tap. */
   let typed = "";
 
-  const pick = (next: IncidentSeverity | null) => {
-    choice++;
-    picked = next;
-    for (const badge of badges.children) badge.setAttribute("aria-pressed", String((badge as HTMLElement).dataset.severity === next));
-  };
-  const show = (key: "incident.logged" | `incident.logged.${IncidentSeverity}` | "incident.failed" | null, blocked: boolean) => {
+  const show = (key: "incident.logged" | "incident.failed" | null, blocked: boolean) => {
     note.textContent = key ? t(key) : "";
     if (key) note.setAttribute("data-i18n", key);
     else note.removeAttribute("data-i18n");
@@ -91,13 +59,10 @@ export function initIncidentUi(row: HTMLElement, input: HTMLTextAreaElement, pos
     const mine = ++turn;
     show(null, true);
     typed = input.value;
-    const severity = picked;
-    const chosen = choice;
     try {
-      await post({ ...payloadTarget(target), mode: "live", ...(typed.trim() ? { note: typed } : {}), ...(severity ? { severity } : {}) });
-      if (chosen === choice) pick(null);
+      await post({ ...payloadTarget(target), mode: "live", ...(typed.trim() ? { note: typed } : {}) });
       // The same words for the same card stay logged once; typing anything makes it a new note.
-      if (mine === turn) show(severity ? `incident.logged.${severity}` : "incident.logged", true);
+      if (mine === turn) show("incident.logged", true);
     } catch {
       if (mine === turn) show("incident.failed", false);
     }
@@ -111,7 +76,6 @@ export function initIncidentUi(row: HTMLElement, input: HTMLTextAreaElement, pos
         note.remove();
         return;
       }
-      pick(null);
       reset();
       row.append(note);
       row.after(band);
@@ -119,7 +83,6 @@ export function initIncidentUi(row: HTMLElement, input: HTMLTextAreaElement, pos
     },
     opened(next) {
       target = next;
-      pick(null);
       reset();
     },
     edited() {
