@@ -419,6 +419,10 @@ export function newEntriesFrom(prev: readonly string[], next: readonly string[])
 /** Bot replies are joined into one bubble with a blank line between them. */
 const REPLY_JOIN = "\n\n";
 
+// Logs written before the 10,000-unit limit do not record which cap was used.
+const LEGACY_CHAT_TEXT_MAX = 2000;
+const LEGACY_CHAT_WIRE_TEXT_MAX = LEGACY_CHAT_TEXT_MAX + 4096;
+
 /**
  * How many of a turn's replies, from the first, a saved bubble already holds (0 when the bubble is
  * not this turn's). Compared the way the bubble was saved: its wire text when attachments were
@@ -426,11 +430,14 @@ const REPLY_JOIN = "\n\n";
  */
 export function heldReplyCount(saved: Pick<ChatRow, "text" | "wireText">, texts: readonly string[]): number {
   const want = saved.wireText ?? saved.text;
-  const max = saved.wireText !== undefined ? CHAT_WIRE_TEXT_MAX : CHAT_TEXT_MAX;
+  const wire = saved.wireText !== undefined;
+  const max = wire ? CHAT_WIRE_TEXT_MAX : CHAT_TEXT_MAX;
+  const legacyMax = wire ? LEGACY_CHAT_WIRE_TEXT_MAX : LEGACY_CHAT_TEXT_MAX;
   // Smallest first: once the first k replies already fill the kept length, every larger k cuts to the
   // same text, and only the smallest one says which replies the bubble really shows.
   for (let k = 1; k <= texts.length; k++) {
-    if (texts.slice(0, k).join(REPLY_JOIN).slice(0, max) === want) return k;
+    const joined = texts.slice(0, k).join(REPLY_JOIN);
+    if (joined.slice(0, max) === want || (want.length === legacyMax && joined.slice(0, legacyMax) === want)) return k;
   }
   return 0;
 }
