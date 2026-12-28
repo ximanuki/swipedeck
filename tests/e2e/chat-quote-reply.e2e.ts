@@ -1,6 +1,7 @@
 // #414 quote reply: long-press menu, reply bar, quote frame, select mode and keyboard paths.
 // Real server and UI; Orca is an in-memory runner only (SWIPEDECK_ORCA_BIN points nowhere).
 import "../isolate-data-dir";
+import { CHAT_TEXT_MAX } from "../../src/shared/agent-chat";
 process.env.TZ = "Asia/Tokyo";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -41,7 +42,7 @@ const XSS_TEXT = '<img src=x onerror="window.__pwn=1"><script>window.__pwn=2</sc
 const JSLINK = "jslink-agent1";
 const LINK = "link-agent-01";
 const LONG = "long-agent-01";
-const LONG_TEXT = "とても長い説明文です。".repeat(182).slice(0, 2000);
+const LONG_TEXT = "".padEnd(CHAT_TEXT_MAX, "とても長い説明文です。");
 const OWNER_OLD = "owner-old-001";
 const ATT_ONLY = "att-only-0001";
 // Short bubbles (narrower than the copy's width floor): an owner's "OK" and an agent's lone link.
