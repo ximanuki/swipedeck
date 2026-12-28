@@ -319,7 +319,7 @@ const LOCAL_ADDRESS = new RegExp(
   "gim",
 );
 
-/** An https:// address that is not this machine itself. Counted wherever it is written, also in code. */
+/** An https:// address that is not this machine itself. The caller passes text without code: a URL in code is not one a phone can tap. */
 function hasReachableUrl(texts: readonly string[]): boolean {
   return texts.some((text) =>
     [...text.matchAll(/https:\/\/([^\s/?#<>"'`)）」、。]+)/gi)].some((m) => {
@@ -330,15 +330,16 @@ function hasReachableUrl(texts: readonly string[]): boolean {
 }
 
 function hasUnreachableUrl(input: GateInput): boolean {
-  const written = [
+  const body = [
     input.title,
     input.prose ?? input.context,
     ...input.questions.flatMap((q) => [q.prompt, ...q.options.flatMap((o) => [o.label, o.explanation ?? ""])]),
-    ...input.links,
-  ].map(norm);
+  ].map((t) => withoutCode(norm(t)));
+  const links = input.links.map(norm);
   // search(), not test(): LOCAL_ADDRESS is global, and test() would carry lastIndex over between calls.
-  if (written.map(withoutCode).join("\n").search(LOCAL_ADDRESS) < 0) return false;
-  return !hasReachableUrl([...written, norm(input.context)]);
+  if ([...body, ...links.map(withoutCode)].join("\n").search(LOCAL_ADDRESS) < 0) return false;
+  // A link target is not code: it counts as written.
+  return !hasReachableUrl([...body, ...links]);
 }
 
 // ---------------------------------------------------------------------------

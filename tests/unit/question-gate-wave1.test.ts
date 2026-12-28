@@ -56,6 +56,9 @@ describe("unreachable_url: every spelling of an address the phone cannot open", 
     ["English: open it on your phone", card("Please open http://localhost:3000 on your phone")],
     ["English: check the preview", card("Please check the preview at localhost:3000")],
     ["English: preview link", card("Preview: http://127.0.0.1:4177")],
+    ["a reachable https URL only in inline code", card("画面を確認してください :7443 `https://preview.example.test`")],
+    ["a reachable https URL only in a fenced block", card("画面を確認してください http://localhost:3000\n```\nhttps://preview.example.test\n```")],
+    ["a reachable https URL only in a tilde fence", card("画面を確認してください :7443\n~~~\nhttps://preview.example.test\n~~~")],
     ["no screen wording needed: a backend setting", card("API の接続先を localhost:8080 から 0.0.0.0:8080 へ変えます")],
     ["no screen wording needed: a port in a backend question", card("リバースプロキシの待ち受けを :8443 にします")],
     ["no screen wording needed: a preview environment's database", card("プレビュー環境の DB 接続先を localhost:5432 にします")],
@@ -77,7 +80,6 @@ describe("unreachable_url: lets through", () => {
   const passes: Array<[string, GateInput]> = [
     ["a reachable https URL beside it", card("画面を確認してください https://preview.example.test （手元では http://127.0.0.1:4177）")],
     ["a reachable https URL in a link", card("画面を確認してください :7443", { links: ["https://preview.example.test/"] })],
-    ["a reachable https URL in inline code", card("画面を確認してください :7443 `https://preview.example.test`")],
     ["the port of a reachable URL", card("画面を確認してください https://example.com:7443")],
     ["the port of a plain host name", card("画面を確認してください preview.example.test:7443")],
     ["a fenced block", card("画面を確認してください\n```\nhttp://127.0.0.1:4177\n:7443\n```")],
@@ -105,6 +107,8 @@ describe("unreachable_url: lets through", () => {
     ["a bare port in inline code, no screen wording", card("待ち受けを `:7443` にします")],
     ["a local URL in a fenced block, no screen wording", card("設定例です\n```\nhttp://127.0.0.1:4177\n```")],
     ["a reachable https URL beside a local one, no screen wording", card("Redis は localhost:6379 です。公開は https://preview.example.test です")],
+    ["a plain https URL beside a local one", card("画面を確認してください http://localhost:3000 https://preview.example.test")],
+    ["a plain https URL beside a bare port", card("画面を確認してください :7443 https://preview.example.test")],
     ["a time, a ratio and a pseudo-class together", card("12:30 と 23:00 と 16:9 と :hover")],
     ["code sent in its own field", { ...card("画面を確認してください\nhttp://localhost:3000"), prose: "画面を確認してください" }],
   ];
@@ -200,6 +204,14 @@ describe("HTTP inbox and MCP", () => {
   });
   test("a fake https://127.0.0.1:7443 is refused", async () => {
     expect((await post(app(), { ...ask, context: "確認は https://127.0.0.1:7443 です" })).status).toBe(422);
+  });
+  test("a local address beside a reachable https URL only in a fenced block is refused", async () => {
+    const r = await post(app(), { ...ask, context: "手元は http://localhost:3000\n```\nhttps://preview.example.test\n```" });
+    expect(r.status).toBe(422);
+    expect(await rulesOf(r)).toEqual(["unreachable_url"]);
+  });
+  test("a bare port beside a reachable https URL only in inline code is refused", async () => {
+    expect((await post(app(), { ...ask, context: "確認は :7443 `https://preview.example.test` です" })).status).toBe(422);
   });
   test("a local address beside a reachable https URL is accepted", async () => {
     expect((await post(app(), { ...ask, context: "手元は http://localhost:3000、スマホは https://preview.example.test です" })).status).toBe(201);
