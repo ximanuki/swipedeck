@@ -233,6 +233,7 @@ describe("rail-prefs.json atomic persistence, 0o600 permissions, validation & re
       order: ["Cursor", "BotA"],
       hidden: ["BotB"],
       pinned: [],
+      iconOnly: false,
       updatedAt: 1_700_000_000_000,
     });
     expect(existsSync(file)).toBe(true);
@@ -281,7 +282,7 @@ describe("rail-prefs.json atomic persistence, 0o600 permissions, validation & re
     writeFileSync(extraFile, JSON.stringify({ v: 1, order: ["BotA", 99, "../evil"], hidden: ["BotB"], rogue: true }), "utf8");
     chmodSync(extraFile, 0o600);
     const s5 = new RailPrefsStore({ path: extraFile });
-    expect(s5.get()).toEqual({ v: 1, order: ["BotA"], hidden: ["BotB"], pinned: [], updatedAt: 0 });
+    expect(s5.get()).toEqual({ v: 1, order: ["BotA"], hidden: ["BotB"], pinned: [], iconOnly: false, updatedAt: 0 });
   });
 
   test("strict PUT payload validator rejects bad shapes, bad names, bad version, and > max items", () => {
@@ -317,7 +318,7 @@ describe("rail-prefs.json atomic persistence, 0o600 permissions, validation & re
     writeFileSync(file, JSON.stringify({ v: 1, order: ["BotA"], hidden: ["BotB"], updatedAt: 100 }), "utf8");
     chmodSync(file, 0o600);
     const store = new RailPrefsStore({ path: file, now: () => 200 });
-    expect(store.get()).toEqual({ v: 1, order: ["BotA"], hidden: ["BotB"], pinned: [], updatedAt: 100 });
+    expect(store.get()).toEqual({ v: 1, order: ["BotA"], hidden: ["BotB"], pinned: [], iconOnly: false, updatedAt: 100 });
 
     // 2. Sanitize display names (control chars stripped, 40-char cap, XSS stays inert string)
     expect(sanitizeDisplayName("  My\u0007\nBot\tName  ")).toBe("My Bot Name");
@@ -639,7 +640,7 @@ describe("GET / PUT /api/rail-prefs guardRequest protection & 2-client sync", ()
     writeFileSync(prefsPath, JSON.stringify({ v: 1, order: ["BotA", "BotB"], hidden: ["BotC"], updatedAt: 100 }), "utf8");
     chmodSync(prefsPath, 0o600);
     const store = new RailPrefsStore({ path: prefsPath, now: () => 500 });
-    expect(store.get()).toEqual({ v: 1, order: ["BotA", "BotB"], hidden: ["BotC"], pinned: [], updatedAt: 100 });
+    expect(store.get()).toEqual({ v: 1, order: ["BotA", "BotB"], hidden: ["BotC"], pinned: [], iconOnly: false, updatedAt: 100 });
 
     // 2. Strict PUT validation: strips blank entries, deduplicates case-insensitively keeping pin order,
     //    and rejects non-arrays, non-strings, invalid names, and > RAIL_PREFS_MAX_ITEMS.
@@ -850,5 +851,158 @@ describe("direct rail gestures", () => {
       order: ["C", "A", "B"],
       pinned: [],
     });
+  });
+
+  test("iconOnly (#735): default false, strict boolean normalization, legacy file backward-compat, atomic 0o600 persistence, demo memory isolation, and reset", async () => {
+    const dir = tempDir();
+    const prefsPath = join(dir, "rail-prefs.json");
+
+    // 1. Default is false.
+    expect(defaultRailPrefs().iconOnly).toBe(false);
+
+    // 2. Legacy v1 file lacking `iconOnly` loads cleanly as `iconOnly: false`.
+    writeFileSync(
+      prefsPath,
+      JSON.stringify({ v: 1, order: ["BotA", "BotB"], hidden: ["BotC"], pinned: ["BotA"], updatedAt: 120 }),
+      "utf8",
+    );
+    chmodSync(prefsPath, 0o600);
+    const store = new RailPrefsStore({ path: prefsPath, now: () => 600 });
+    expect(store.get()).toEqual({
+      v: 1,
+      order: ["BotA", "BotB"],
+      hidden: ["BotC"],
+      pinned: ["BotA"],
+      iconOnly: false,
+      updatedAt: 120,
+    });
+
+    // 3. Strict boolean validation on PUT and sanitizer.
+    const vTrue = validateRailPrefsInput({ v: 1, order: [], hidden: [], iconOnly: true });
+    expect(vTrue.ok).toBe(true);
+    if (vTrue.ok) expect(vTrue.iconOnly).toBe(true);
+    const vFalse = validateRailPrefsInput({ v: 1, order: [], hidden: [], iconOnly: false });
+    expect(vFalse.ok).toBe(true);
+    if (vFalse.ok) expect(vFalse.iconOnly).toBe(false);
+    const vOmit = validateRailPrefsInput({ v: 1, order: [], hidden: [] });
+    expect(vOmit.ok).toBe(true);
+    if (vOmit.ok) expect(vOmit.iconOnly).toBeUndefined();
+
+    for (const bad of ["true", "false", 1, 0, null, {}, []]) {
+      expect(validateRailPrefsInput({ v: 1, order: [], hidden: [], iconOnly: bad }).ok).toBe(false);
+      expect(sanitizeRailPrefs({ v: 1, order: [], hidden: [], iconOnly: bad }).ok).toBe(false);
+    }
+    const sanLegacy = sanitizeRailPrefs({ v: 1, order: ["BotA"], hidden: [] });
+    expect(sanLegacy.ok).toBe(true);
+    if (sanLegacy.ok) expect(sanLegacy.prefs.iconOnly).toBe(false);
+
+    // 4. Atomic 0o600 persistence, legacy client omission preservation, avatar preservation, and reset -> false.
+    const saved = store.set({
+      v: 1,
+      order: ["BotA"],
+      hidden: [],
+      pinned: ["BotA"],
+      iconOnly: true,
+      overrides: { BotA: { displayName: "Alpha" } },
+    });
+    expect(saved.iconOnly).toBe(true);
+    expect(statSync(prefsPath).mode & 0o777).toBe(0o600);
+
+    // Legacy client omitting `iconOnly` preserves existing `true`.
+    const preserved = store.set({ v: 1, order: ["BotA", "BotB"], hidden: [] });
+    expect(preserved.iconOnly).toBe(true);
+
+    // Reload from disk preserves `iconOnly: true`.
+    const reloaded = new RailPrefsStore({ path: prefsPath });
+    expect(reloaded.get().iconOnly).toBe(true);
+
+    // Avatar set/delete preserves `iconOnly: true`.
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+    expect(reloaded.setAvatar("BotA", pngBytes).prefs.iconOnly).toBe(true);
+    expect(reloaded.deleteAvatar("BotA").iconOnly).toBe(true);
+
+    // reset() resets iconOnly back to false while preserving displayName overrides.
+    const afterReset = reloaded.reset();
+    expect(afterReset.iconOnly).toBe(false);
+    expect(afterReset.order).toEqual([]);
+    expect(afterReset.hidden).toEqual([]);
+    expect(afterReset.pinned).toEqual([]);
+    expect(resolveDisplayName("BotA", afterReset.overrides)).toBe("Alpha");
+    expect(new RailPrefsStore({ path: prefsPath }).get().iconOnly).toBe(false);
+
+    // 5. Full HTTP API round-trip (live atomic 0o600 + demoMode memory-only).
+    const apiPrefsPath = join(dir, "api-icon-only.json");
+    const app = createApp({
+      liveEnabled: true,
+      demoMode: false,
+      demoShareEnabled: false,
+      providers: "inbox",
+      allowedHosts: ["127.0.0.1"],
+      publicUrl: null,
+      inboxStorePath: join(dir, "inbox.json"),
+      historyStorePath: join(dir, "history.json"),
+      lexiconPath: null,
+      railPrefsPath: apiPrefsPath,
+      botAvatars: new BotAvatars({ botsDir: join(dir, "no-bots"), assetsDir: join(dir, "no-assets") }),
+      mediaPolicy: { roots: [dir], denied: [] },
+    });
+    const baseHeaders = { host: "127.0.0.1:4177" };
+    const authHeaders = {
+      ...baseHeaders,
+      origin: "http://127.0.0.1:4177",
+      "content-type": "application/json",
+      "x-swipedeck-token": app.token,
+    };
+
+    const badReq = await app.fetch(
+      new Request("http://127.0.0.1:4177/api/rail-prefs", {
+        method: "PUT",
+        headers: authHeaders,
+        body: JSON.stringify({ v: 1, order: [], hidden: [], iconOnly: "yes" }),
+      }),
+    );
+    expect(badReq.status).toBe(400);
+
+    const putOn = await app.fetch(
+      new Request("http://127.0.0.1:4177/api/rail-prefs", {
+        method: "PUT",
+        headers: authHeaders,
+        body: JSON.stringify({ v: 1, order: [], hidden: [], pinned: [], iconOnly: true }),
+      }),
+    );
+    expect(putOn.status).toBe(200);
+    expect(((await putOn.json()) as { prefs: { iconOnly: boolean } }).prefs.iconOnly).toBe(true);
+    expect(statSync(apiPrefsPath).mode & 0o777).toBe(0o600);
+
+    const getRes = await app.fetch(new Request("http://127.0.0.1:4177/api/rail-prefs", { headers: baseHeaders }));
+    expect(((await getRes.json()) as { prefs: { iconOnly: boolean } }).prefs.iconOnly).toBe(true);
+    app.inbox?.dispose();
+
+    // demoMode keeps iconOnly strictly in memory (zero disk writes).
+    const demoApp = createApp({
+      demoMode: true,
+      liveEnabled: false,
+      demoShareEnabled: false,
+      lexiconPath: null,
+      allowedHosts: ["127.0.0.1"],
+      botAvatars: new BotAvatars({ botsDir: "", assetsDir: "" }),
+      log: () => {},
+    });
+    expect(demoApp.railPrefs.path).toBeNull();
+    const demoAuth = {
+      host: "127.0.0.1:4177",
+      origin: "http://127.0.0.1:4177",
+      "content-type": "application/json",
+      "x-swipedeck-token": demoApp.token,
+    };
+    const demoPut = await demoApp.fetch(
+      new Request("http://127.0.0.1:4177/api/rail-prefs", {
+        method: "PUT",
+        headers: demoAuth,
+        body: JSON.stringify({ v: 1, order: [], hidden: [], pinned: [], iconOnly: true }),
+      }),
+    );
+    expect(demoPut.status).toBe(200);
+    expect(demoApp.railPrefs.get().iconOnly).toBe(true);
   });
 });

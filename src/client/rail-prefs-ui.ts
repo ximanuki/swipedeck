@@ -218,12 +218,14 @@ async function prepareAvatarUpload(file: File): Promise<{ ok: true; blob: Blob; 
 
 export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
   const listEl = document.getElementById("railPrefsList");
+  const iconOnlyBtn = document.getElementById("railIconOnlyToggle") as HTMLButtonElement | null;
+  const iconOnlyLabel = document.getElementById("railIconOnlyLabel");
   const resetBtn = document.getElementById("railPrefsReset") as HTMLButtonElement | null;
   const statusEl = document.getElementById("railPrefsStatus");
 
   let lastConfirmed: RailPrefs = defaultRailPrefs();
   let saveInFlight = false;
-  let queuedPayload: { order: string[]; hidden: string[]; pinned: string[]; overrides?: Record<string, RailAgentOverride> } | null = null;
+  let queuedPayload: { order: string[]; hidden: string[]; pinned: string[]; iconOnly: boolean; overrides?: Record<string, RailAgentOverride> } | null = null;
   let editGeneration = 0;
   let statusTimer: number | null = null;
   let lastRenderKey = "";
@@ -303,6 +305,7 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
               JSON.stringify(cur.order) === JSON.stringify(clean.prefs.order) &&
               JSON.stringify(cur.hidden) === JSON.stringify(clean.prefs.hidden) &&
               JSON.stringify(cur.pinned) === JSON.stringify(clean.prefs.pinned) &&
+              (cur.iconOnly === true) === (clean.prefs.iconOnly === true) &&
               JSON.stringify(cur.overrides ?? null) === JSON.stringify(clean.prefs.overrides ?? null);
             deps.state.setRailPrefs(clean.prefs);
             if (!unchanged) {
@@ -332,15 +335,17 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
     order: string[],
     hidden: string[],
     pinned: string[],
-    opts: { overrides?: Record<string, RailAgentOverride>; includeOverrides?: boolean; statusMsg?: string } = {},
+    opts: { iconOnly?: boolean; overrides?: Record<string, RailAgentOverride>; includeOverrides?: boolean; statusMsg?: string } = {},
   ): void {
     editGeneration++;
+    const nextIconOnly = opts.iconOnly !== undefined ? opts.iconOnly : deps.state.railPrefs.iconOnly === true;
     const nextOverrides = opts.includeOverrides ? cloneOverrides(opts.overrides) : cloneOverrides(deps.state.railPrefs.overrides);
     const optimistic: RailPrefs = {
       v: 1,
       order: order.slice(),
       hidden: hidden.slice(),
       pinned: pinned.slice(),
+      iconOnly: nextIconOnly,
       ...(nextOverrides ? { overrides: nextOverrides } : {}),
       updatedAt: Date.now(),
     };
@@ -351,6 +356,7 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
       order: optimistic.order,
       hidden: optimistic.hidden,
       pinned: optimistic.pinned,
+      iconOnly: nextIconOnly,
       ...(opts.includeOverrides ? { overrides: nextOverrides ?? {} } : {}),
     };
     void flushSave();
@@ -390,9 +396,17 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
     commitLocal(deps.state.railPrefs.order, deps.state.railPrefs.hidden, nextPinned);
   }
 
-  /** Resets order, visibility & pins; preserves per-agent displayName and custom avatar overrides. */
+  function toggleIconOnly(): void {
+    const nextIconOnly = deps.state.railPrefs.iconOnly !== true;
+    commitLocal(deps.state.railPrefs.order, deps.state.railPrefs.hidden, deps.state.railPrefs.pinned, {
+      iconOnly: nextIconOnly,
+    });
+    iconOnlyBtn?.focus({ preventScroll: true });
+  }
+
+  /** Resets order, visibility, pins & icon-only mode; preserves per-agent displayName and custom avatar overrides. */
   function resetOrderAndVisibility(): void {
-    commitLocal([], [], [], { statusMsg: t("railPrefs.resetDone") });
+    commitLocal([], [], [], { iconOnly: false, statusMsg: t("railPrefs.resetDone") });
   }
 
   // -------------------------------------------------------------------------
@@ -739,11 +753,15 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
     }
 
     syncPinNote();
+    const iconOnly = deps.state.railPrefs.iconOnly === true;
+    if (iconOnlyBtn) iconOnlyBtn.setAttribute("aria-checked", String(iconOnly));
+    if (iconOnlyLabel) iconOnlyLabel.textContent = iconOnly ? "ON" : "OFF";
     const entries = displayedEntries();
     const hasResettable =
       deps.state.railPrefs.order.length > 0 ||
       deps.state.railPrefs.hidden.length > 0 ||
-      deps.state.railPrefs.pinned.length > 0;
+      deps.state.railPrefs.pinned.length > 0 ||
+      iconOnly;
     if (resetBtn) {
       resetBtn.disabled = !hasResettable;
     }
@@ -751,6 +769,7 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
     const renderKey = JSON.stringify([
       document.documentElement.lang,
       hasResettable,
+      iconOnly,
       expandedAgent,
       editError,
       avatarBusy,
@@ -1096,6 +1115,10 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
     moveAgentByStep(agent, e.key === "ArrowUp" ? -1 : 1);
   });
 
+  iconOnlyBtn?.addEventListener("click", () => {
+    toggleIconOnly();
+  });
+
   resetBtn?.addEventListener("click", () => {
     if (resetBtn.disabled) return;
     resetOrderAndVisibility();
@@ -1129,6 +1152,7 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
       JSON.stringify(clean.prefs.order) === JSON.stringify(lastConfirmed.order) &&
       JSON.stringify(clean.prefs.hidden) === JSON.stringify(lastConfirmed.hidden) &&
       JSON.stringify(clean.prefs.pinned) === JSON.stringify(lastConfirmed.pinned) &&
+      (clean.prefs.iconOnly === true) === (lastConfirmed.iconOnly === true) &&
       JSON.stringify(clean.prefs.overrides ?? null) === JSON.stringify(lastConfirmed.overrides ?? null);
     lastConfirmed = cloneRailPrefs(clean.prefs);
     deps.state.setRailPrefs(clean.prefs);
