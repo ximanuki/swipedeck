@@ -989,6 +989,7 @@ const railPrefsUi = initRailPrefsUi({
   state,
   fx,
   isDemo: () => summaryMode === "demo",
+  getLastAtByAgent: () => chatUnread?.getSummary().lastAtByAgent,
   onChange: () => {
     if (loaded) render();
   },
@@ -1167,7 +1168,8 @@ const chatUnread = createChatUnreadController({
       document.visibilityState === "visible",
       conversations.viewingChannel(),
     ));
-    renderLedBar(state, applyBotFilter, openAgentFromRail, unreadSummary, railPrefsUi.togglePin);
+    renderLedBar(state, applyBotFilter, openAgentFromRail, unreadSummary, railPrefsUi);
+    if (!settingsBackdrop.hidden) railPrefsUi.render();
     conversations.syncUnread();
     syncDockControls();
   },
@@ -1488,7 +1490,7 @@ function render(keepActiveCard = false): void {
   navigation.draw(lastRenderedCardId !== (state.current()?.id ?? null));
   syncProgress();
   syncSettingsUi();
-  renderLedBar(state, applyBotFilter, openAgentFromRail, chatUnread.getSummary(), railPrefsUi.togglePin);
+  renderLedBar(state, applyBotFilter, openAgentFromRail, chatUnread.getSummary(), railPrefsUi);
   conversations.syncCount();
   renderSnoozePills(state.snoozedCount());
   const card = state.current();
@@ -2372,7 +2374,7 @@ function tickLivenessUi(): void {
     return;
   }
   if (!loaded || !state.bots.some((b) => typeof b.lastActiveAt === "number" && b.lastActiveAt > 0)) return;
-  renderLedBar(state, applyBotFilter, openAgentFromRail, chatUnread.getSummary(), railPrefsUi.togglePin);
+  renderLedBar(state, applyBotFilter, openAgentFromRail, chatUnread.getSummary(), railPrefsUi);
   conversations.syncCount();
   if (!settingsBackdrop.hidden) railPrefsUi.render();
 }

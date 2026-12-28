@@ -6,6 +6,7 @@ import { $ } from "./dom";
 import { t } from "./i18n";
 import { icon, sourceIcon } from "./icons";
 import { preview, searchQueue, type Scope } from "./queue-search";
+import { cancelRailPress } from "./rail-pins";
 import type { DeckState } from "./state";
 import type { Pending } from "./toast";
 import type { UndoQueue } from "./undo";
@@ -117,6 +118,7 @@ export function initNavigator(d: Navigation) {
     if (follow && selected && !oldFocus) selected.scrollIntoView({ block: "nearest" });
   };
   const mount = () => {
+    cancelRailPress($("ledbar"));
     if (desktop.matches && modal.open) modal.close();
     (desktop.matches ? $("queueRail") : modal).append(panel);
     $("app").insertBefore($("ledbar"), $("arena"));
@@ -127,6 +129,7 @@ export function initNavigator(d: Navigation) {
   // The same filter controls stay one tap away on phones. Move, never clone,
   // the rail while the full queue dialog owns keyboard focus.
   modal.addEventListener("close", () => {
+    cancelRailPress($("ledbar"));
     if (modal.open || desktop.matches) return;
     $("app").insertBefore($("ledbar"), $("arena"));
     window.dispatchEvent(new Event("resize"));
@@ -134,6 +137,7 @@ export function initNavigator(d: Navigation) {
   function open(search: boolean) {
     if (d.blocked() || isOpen()) return;
     if (!desktop.matches) {
+      cancelRailPress($("ledbar"));
       $("navAgents").append($("ledbar"));
       showDialog(modal);
       markBackdropOpened(modal);
