@@ -1,4 +1,4 @@
-// The owner's 違和感 taps: one JSON line per tap in the file named by SWIPEDUCK_INCIDENTS_PATH.
+// The owner's incident-report taps: one JSON line per tap in the file named by SWIPEDUCK_INCIDENTS_PATH.
 // Append only. Nothing here answers a card, notifies anyone or reaches the asking bot.
 
 import { randomBytes } from "node:crypto";

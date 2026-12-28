@@ -1,4 +1,4 @@
-// 違和感 button end to end: real browser + real server, a temp incident file, synthetic cards only.
+// Incident-report button end to end: real browser + real server, a temp incident file, synthetic cards only.
 //   I1  without an incident file there is no button, badge, note or label anywhere in the page.
 //   I2  one tap with nothing typed logs quote: null; the sheet, the card and the queue stay as they are.
 //   I3  typed words are logged exactly and stay in the box; the same words are not logged twice.
@@ -142,7 +142,7 @@ try {
   await setMode(plain, "light");
   await openSheet(plain);
   expect((await plain.locator(`${BTN}, ${NOTE}, ${BADGES}, .incident-band, .incident-badge`).count()) === 0, "I1: no button or badge without a file");
-  for (const word of ["違和感", "致命的", "仕組みの穴", "モヤッと"]) expect(!(await plain.content()).includes(word), `I1: ${word} is nowhere in the page`);
+  for (const word of ["インシデント報告", "Report incident", "致命的", "仕組みの穴", "モヤッと"]) expect(!(await plain.content()).includes(word), `I1: ${word} is nowhere in the page`);
   await shot(plain, "03-mobile-390-light-disabled.png");
   await plain.context().close();
   console.log("  ✓ I1 without an incident file nothing is in the page");
@@ -153,12 +153,12 @@ try {
   await openSheet(page);
   const btn = page.locator(BTN);
   await btn.waitFor();
-  expect((await btn.textContent()) === "違和感" && (await btn.getAttribute("aria-label")) === "違和感を溜め池に記録（ボットは起こしません）", "I2: the fixed wording");
+  expect((await btn.textContent()) === "インシデント報告" && (await btn.getAttribute("aria-label")) === "インシデント報告を記録（ボットは起こしません）" && (await page.locator(BADGES).getAttribute("aria-label")) === "インシデント報告の重み（任意）", "I2: the fixed wording");
   const badges = await page.locator(`${BADGES} button`).evaluateAll((els) => els.map((el) => [el.textContent, el.getAttribute("aria-label"), el.getAttribute("aria-pressed")]));
   expect(JSON.stringify(badges) === JSON.stringify([
     ["🔴 致命的", "致命的（1発アウト）", "false"],
     ["🟡 仕組みの穴", "仕組みの穴（再発しうる手順や監査の穴）", "false"],
-    ["⚪ モヤッと", "モヤッと（好みや言い回しの違和感）", "false"],
+    ["⚪ モヤッと", "モヤッと（好みや言い回しの引っかかり）", "false"],
   ]), `I2: the fixed badges, none chosen (${JSON.stringify(badges)})`);
   await shot(page, "01-mobile-390-light-enabled.png");
   await setMode(page, "dark");
@@ -166,7 +166,7 @@ try {
   page.on("request", (r) => { if (r.method() === "POST") sent.push(new URL(r.url()).pathname); });
   const before = await page.locator("#drawer").boundingBox();
   await btn.tap();
-  await page.locator(NOTE, { hasText: "溜め池に記録しました（ボット非起床）" }).waitFor({ timeout: 5_000 });
+  await page.locator(NOTE, { hasText: "インシデント報告を記録しました（ボット非起床）" }).waitFor({ timeout: 5_000 });
   const after = await page.locator("#drawer").boundingBox();
   expect(before!.height === after!.height, "I2: the result does not move the sheet");
   expect(lines().length === 1 && lines()[0]!.quote === null, "I2: a blank tap is one line with quote null");
@@ -187,7 +187,7 @@ try {
   await page.locator("#commentInput").fill(words);
   expect((await page.locator(NOTE).textContent()) === "", "I3: typing clears the earlier result");
   await btn.tap();
-  await page.locator(NOTE, { hasText: "溜め池に記録しました" }).waitFor({ timeout: 5_000 });
+  await page.locator(NOTE, { hasText: "インシデント報告を記録しました" }).waitFor({ timeout: 5_000 });
   expect(lines()[1]?.quote === words, "I3: the words are logged exactly");
   expect((await page.locator("#commentInput").inputValue()) === words, "I3: the draft stays");
   console.log("  ✓ I3 typed words are logged exactly and stay in the box");
@@ -198,11 +198,11 @@ try {
   await Bun.sleep(1_000);
   await page.locator("#commentInput").fill("もう一度");
   await btn.tap();
-  await page.locator(NOTE, { hasText: "記録できませんでした" }).waitFor({ timeout: 5_000 });
+  await page.locator(NOTE, { hasText: "インシデント報告を記録できませんでした" }).waitFor({ timeout: 5_000 });
   await page.unroute("**/api/incidents");
   await Bun.sleep(1_000);
   await btn.tap();
-  await page.locator(NOTE, { hasText: "溜め池に記録しました" }).waitFor({ timeout: 5_000 });
+  await page.locator(NOTE, { hasText: "インシデント報告を記録しました" }).waitFor({ timeout: 5_000 });
   expect(lines()[2]?.quote === "もう一度", "I4: the second try is logged");
   console.log("  ✓ I4 a failure says so and can be tried again");
 
@@ -215,7 +215,7 @@ try {
     expect((await page.locator(NOTE).textContent()) === "", "I7: choosing clears the earlier result");
     const height = (await page.locator("#drawer").boundingBox())!.height;
     await btn.tap();
-    await page.locator(NOTE).getByText(`溜め池に記録しました（${label}・ボット非起床）`, { exact: true }).waitFor({ timeout: 5_000 });
+    await page.locator(NOTE).getByText(`インシデント報告を記録しました（${label}・ボット非起床）`, { exact: true }).waitFor({ timeout: 5_000 });
     expect((await page.locator("#drawer").boundingBox())!.height === height, "I7: the longer result does not move the sheet");
     expect((await pressed(page)) === "", "I7: the badge is let go once logged");
     expect(lines().at(-1)!.severity === severity && lines().at(-1)!.severity_confirmed === true, `I7: ${severity} is logged as confirmed`);
@@ -231,7 +231,7 @@ try {
   await badge("minor").tap();
   expect((await pressed(page)) === "", "I7: the same badge again is none");
   await btn.tap();
-  await page.locator(NOTE).getByText("溜め池に記録しました（ボット非起床）", { exact: true }).waitFor({ timeout: 5_000 });
+  await page.locator(NOTE).getByText("インシデント報告を記録しました（ボット非起床）", { exact: true }).waitFor({ timeout: 5_000 });
   expect(lines().length === 7 && lines()[6]!.severity === null && lines()[6]!.severity_confirmed === false, "I7: a badge taken back is not logged");
   console.log("  ✓ I7 a badge is logged with its own words and let go");
 
@@ -240,7 +240,7 @@ try {
   await Bun.sleep(1_000);
   await badge("critical").tap();
   await btn.tap();
-  await page.locator(NOTE, { hasText: "記録できませんでした" }).waitFor({ timeout: 5_000 });
+  await page.locator(NOTE, { hasText: "インシデント報告を記録できませんでした" }).waitFor({ timeout: 5_000 });
   expect((await pressed(page)) === "critical", "I8: a failure keeps the badge");
   await page.unroute("**/api/incidents");
   let release = () => {};
@@ -282,7 +282,7 @@ try {
   expect((await page.locator("#drawerTarget").textContent()) !== first, "I7: the sheet is about the other card");
   expect((await pressed(page)) === "", "I7: another card starts without a badge");
   await btn.tap();
-  await page.locator(NOTE).getByText("溜め池に記録しました（ボット非起床）", { exact: true }).waitFor({ timeout: 5_000 });
+  await page.locator(NOTE).getByText("インシデント報告を記録しました（ボット非起床）", { exact: true }).waitFor({ timeout: 5_000 });
   expect(lines().length === 9 && lines()[8]!.severity === null && lines()[8]!.trace_ref !== lines()[0]!.trace_ref, "I7: the other card is logged without it");
   await page.context().close();
   console.log("  ✓ I7 another card starts without a badge");
@@ -290,16 +290,19 @@ try {
   // I5: designs run side by side, each in a page of its own.
   const measured: Record<string, unknown> = {};
   const faintest = { ring: Infinity, words: Infinity };
+  // Worst case over every look × width × language: overflow in px (must be 0), shortest button, most text rows in one button (must be 1).
+  const worst = { overflow: 0, press: Infinity, height: Infinity, rows: 0, checks: 0 };
   await Promise.all([390, 412].flatMap((width) => ["ja-JP", "en-US"].map(async (locale) => {
     const p = await open(on.server.port!, { ...phone, viewport: { width, height: width === 390 ? 844 : 915 }, locale });
     await openSheet(p);
     // The longest result there is.
     await p.locator(badgeOf("structural")).tap();
     await p.locator(BTN).tap();
-    await p.locator(NOTE).getByText(locale === "ja-JP" ? "溜め池に記録しました（🟡 仕組みの穴・ボット非起床）" : "Logged to pool (🟡 Structural · bot not woken)", { exact: true }).waitFor({ timeout: 5_000 });
+    await p.locator(NOTE).getByText(locale === "ja-JP" ? "インシデント報告を記録しました（🟡 仕組みの穴・ボット非起床）" : "Incident report logged (🟡 Structural · bot not woken)", { exact: true }).waitFor({ timeout: 5_000 });
     if (locale === "en-US") {
       const texts = await p.locator(".incident-band button").evaluateAll((els) => els.map((el) => `${el.textContent}|${el.getAttribute("aria-label")}`).join("\n"));
-      expect(texts === "🔴 Critical|Critical (one-strike severe issue)\n🟡 Structural|Structural (repeatable process or audit gap)\n⚪ Minor|Minor (style, tempo, or preference friction)\nFriction|Log friction to incident pool without waking bot", `I5: the English wording (${texts})`);
+      expect((await p.locator(BADGES).getAttribute("aria-label")) === "Incident severity (optional)", "I5: the English severity group label");
+      expect(texts === "🔴 Critical|Critical (one-strike severe issue)\n🟡 Structural|Structural (repeatable process or audit gap)\n⚪ Minor|Minor (style, tempo, or preference issue)\nReport incident|Log incident report without waking bot", `I5: the English wording (${texts})`);
     }
     for (const look of LOOKS) {
       const shown = await p.evaluate((l) => {
@@ -317,6 +320,19 @@ try {
       expect(o.page[0]! <= o.page[1]! && o.sheet[0]! <= o.sheet[1]! && o.row[0]! <= o.row[1]! && o.band[0]! <= o.band[1]! && o.outside === 0, `I5: ${where} overflows: ${JSON.stringify(o)}`);
       const size = await p.locator(".incident-band button").evaluateAll((els) => els.map((el) => Math.min(el.getBoundingClientRect().width, Math.max(el.getBoundingClientRect().height, parseFloat(getComputedStyle(el, "::after").height) || 0))));
       expect(size.length === 4 && Math.min(...size) >= 44, `I5: ${where} is ${size}px to press`);
+      // Each button keeps its words on one line and uncut (its 44px press area is checked above, through ::after).
+      const fit = await p.locator(".incident-band button").evaluateAll((els) => els.map((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const style = getComputedStyle(el);
+        return { cut: Math.max(0, el.scrollWidth - el.clientWidth), height: el.getBoundingClientRect().height, rows: Math.round(range.getBoundingClientRect().height / (parseFloat(style.fontSize) * 1.5)) || 1 };
+      }));
+      expect(fit.every((f) => f.cut === 0 && f.rows === 1), `I5: ${where} a button is cut or wrapped: ${JSON.stringify(fit)}`);
+      worst.overflow = Math.max(worst.overflow, o.page[0]! - o.page[1]!, o.sheet[0]! - o.sheet[1]!, o.row[0]! - o.row[1]!, o.band[0]! - o.band[1]!, o.outside, ...fit.map((f) => f.cut));
+      worst.press = Math.min(worst.press, ...size);
+      worst.height = Math.min(worst.height, ...fit.map((f) => f.height));
+      worst.rows = Math.max(worst.rows, ...fit.map((f) => f.rows));
+      worst.checks++;
       const chosen = await chosenLook(p);
       expect(chosen.ring >= 3 && chosen.words >= 4.5, `I5: ${where} the chosen badge is hard to tell: ${JSON.stringify(chosen)}`);
       faintest.ring = Math.min(faintest.ring, chosen.ring);
@@ -327,6 +343,7 @@ try {
   })));
   console.log(`  ✓ I5 no overflow in ${LOOKS.length} looks × 2 widths × 2 languages`);
   console.log(JSON.stringify(measured));
+  console.log(`  I5 measured: ${worst.checks} looks-checks (${LOOKS.length} looks × 4), worst overflow ${worst.overflow}px, shortest visible button ${worst.height}px, smallest press area ${worst.press}px, most rows in one button ${worst.rows}`);
   console.log(`  lowest contrast of a chosen badge: ring ${faintest.ring.toFixed(2)}, words ${faintest.words.toFixed(2)}`);
 
   const desk = await open(on.server.port!, { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, locale: "ja-JP" });

@@ -1,4 +1,4 @@
-// 違和感 taps: the 15-key line, the append, the path guard, the switch, and that nobody is woken.
+// Incident-report taps: the 15-key line, the append, the path guard, the switch, and that nobody is woken.
 // Every file is in a temp directory of its own; the owner's real file is never named here.
 
 import { afterEach, describe, expect, test } from "bun:test";

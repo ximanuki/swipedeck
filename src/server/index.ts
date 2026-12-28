@@ -357,7 +357,7 @@ export interface AppOptions {
    */
   questionGatePath?: string | null;
   /**
-   * JSON Lines file for the owner's 違和感 taps (default: SWIPEDUCK_INCIDENTS_PATH). null or blank = the
+   * JSON Lines file for the owner's incident-report taps (default: SWIPEDUCK_INCIDENTS_PATH). null or blank = the
    * feature is off. Always off in demo and read-only mode: a guest must not write to the owner's file.
    */
   incidentsPath?: string | null;

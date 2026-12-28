@@ -23404,7 +23404,7 @@ html:is([data-design="eight"], [data-design="terminal"]) #openSettings[data-upda
 html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet #androidUpdate :is(button, progress) {
   border-radius: 0;
 }
-/* 違和感 and its three optional badges: one row under the voice row. Shape, colours, the pressed look and the 44px touch
+/* The incident-report button and its three optional badges: one row under the voice row. Shape, colours, the pressed look and the 44px touch
    track come from .voice-btn. */
 .incident-band { display: flex; align-items: flex-end; gap: 6px; }
 .incident-badges { display: flex; flex-wrap: wrap; gap: 10px 6px; min-width: 0; }

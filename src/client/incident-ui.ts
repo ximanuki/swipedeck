@@ -1,4 +1,4 @@
-// 違和感: one small button beside the comment box that logs the card (and whatever is typed, word for word)
+// Incident report: one small button beside the comment box that logs the card (and whatever is typed, word for word)
 // to the owner's incident file. It is not an answer: the card, the draft and the bot are left as they are.
 // The three badges next to it say how heavy it is; none has to be chosen.
 // While the server has no incident file, neither the button nor the badges exist.
