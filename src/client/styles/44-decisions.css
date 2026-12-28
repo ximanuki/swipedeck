@@ -234,7 +234,6 @@ html[data-design] #app :is(#card,#cardUnder) .direction-set[data-select=multi] .
 #app .card:has(.direction-set) .card-link-pill .clp-text{text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
 #app .card:has(.direction-set) .card-links{gap:6px}
 @media(max-width:899px){
-  #app:has(.direction-set) .top{height:44px;margin-block:2px 3px}
   #app .card:has(.direction-set) .card-scroll{gap:6px}
   #app .card:has(.direction-set) .l1{gap:4px}
   #app .card:has(.direction-set) .l1-decide{margin-block:1px 4px}

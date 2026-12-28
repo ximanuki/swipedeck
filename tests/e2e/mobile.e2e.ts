@@ -1962,6 +1962,87 @@ async function main(): Promise<number> {
       await c20.close();
     });
 
+    await step("S21 Cross-card header anchor (#658 R3): Card 0 → Card 7 → Card 0 keeps Δx=0, Δy=0, constant height at 390×844 (?theme=carbon) and 412×915 (?scheme=ink&mode=light)", async () => {
+      const anchors = ["header.top", "#showDesign", "#openSettings", "#refreshQueue", "#openQueue", "#ledbar"] as const;
+      const cases = [
+        { name: "390x844 Carbon", query: "?theme=carbon", width: 390, height: 844 },
+        { name: "412x915 Ink Light", query: "?scheme=ink&mode=light", width: 412, height: 915 },
+      ] as const;
+
+      for (const tc of cases) {
+        const c21h = await browser!.newContext({
+          ...ctxOpts,
+          viewport: { width: tc.width, height: tc.height },
+          deviceScaleFactor: 2,
+        });
+        const p21h = await c21h.newPage();
+        p21h.on("pageerror", (e) => pageErrors.push(`S21 ${tc.name}: ${e.message}`));
+        await p21h.goto(`${base}/${tc.query}`);
+        await p21h.waitForFunction(() => document.body.dataset.ready === "1");
+        await p21h.evaluate(() => document.fonts.ready);
+        await sleep(120);
+
+        const snapRects = async () =>
+          p21h.evaluate((sels) => {
+            const out: Record<string, { x: number; y: number; h: number }> = {};
+            for (const s of sels) {
+              const el = document.querySelector<HTMLElement>(s);
+              if (!el) throw new Error(`Missing anchor element ${s}`);
+              const r = el.getBoundingClientRect();
+              out[s] = { x: r.x, y: r.y, h: r.height };
+            }
+            return {
+              cardId: document.getElementById("card")?.dataset.cardId ?? null,
+              scrollX: window.scrollX,
+              scrollY: window.scrollY,
+              rects: out,
+            };
+          }, [...anchors]);
+
+        const baseSnap = await snapRects();
+        assert(baseSnap.cardId === "sandbox:release-93-v2", `${tc.name}: expected Card 0 sandbox:release-93-v2, got ${baseSnap.cardId}`);
+        assert(baseSnap.scrollX === 0 && baseSnap.scrollY === 0, `${tc.name}: expected scroll(0,0) on Card 0`);
+
+        const checkZeroShift = (label: string, cur: typeof baseSnap) => {
+          for (const sel of anchors) {
+            const a = baseSnap.rects[sel]!;
+            const b = cur.rects[sel]!;
+            const dx = Math.abs(b.x - a.x);
+            const dy = Math.abs(b.y - a.y);
+            const dh = Math.abs(b.h - a.h);
+            assert(
+              dx === 0 && dy === 0 && dh === 0,
+              `${tc.name} ${label} (${cur.cardId}) ${sel} shifted: base=${JSON.stringify(a)} cur=${JSON.stringify(b)} (dx=${dx}, dy=${dy}, dh=${dh})`,
+            );
+          }
+        };
+
+        // Navigate Card 0 -> Card 1 -> ... -> Card 7 (sandbox:multi-select-120)
+        for (let i = 1; i <= 7; i++) {
+          const prevId = await cardId(p21h);
+          await p21h.locator("#card [data-testid=card-in-next-btn]").click();
+          await p21h.waitForFunction((id) => document.getElementById("card")?.dataset.cardId !== id, prevId);
+          await sleep(60);
+          const cur = await snapRects();
+          checkZeroShift(`Card ${i}`, cur);
+          if (i === 7) {
+            assert(cur.cardId === "sandbox:multi-select-120", `${tc.name}: expected Card 7 sandbox:multi-select-120, got ${cur.cardId}`);
+          }
+        }
+
+        // Navigate Card 7 -> Card 0 (wrap via next) and verify Card 0 matches identically
+        const id7 = await cardId(p21h);
+        await p21h.locator("#card [data-testid=card-in-next-btn]").click();
+        await p21h.waitForFunction((id) => document.getElementById("card")?.dataset.cardId !== id, id7);
+        await sleep(60);
+        const backSnap = await snapRects();
+        assert(backSnap.cardId === "sandbox:release-93-v2", `${tc.name}: expected return to Card 0 sandbox:release-93-v2, got ${backSnap.cardId}`);
+        checkZeroShift("Card 0 return", backSnap);
+
+        await c21h.close();
+      }
+    });
+
     await step("R6 PWA assets: manifest, icons, service worker excludes /api", async () => {
       const m = (await (await fetch(`${base}/manifest.webmanifest`)).json()) as {
         icons: Array<{ src: string; sizes: string; type?: string }>;

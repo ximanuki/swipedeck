@@ -39,7 +39,7 @@ html[data-design=porcelain] body #app #arena .card .l1 {
 }
 #app .card .l1:empty {display:none}
 @media(max-width:899px) {
-  html body #app>.top {min-height:var(--touch);margin-block:0}
+  html body #app>.top {height:var(--touch);min-height:var(--touch);margin-block:0}
   html body #app>.ledbar:not([hidden]){padding-inline:var(--outer)}
   html body #app #arena .card-bottom-row{column-gap:var(--gutter)}
   html body #app #arena .card-bottom-row .card-in-switcher:not(:has(.in-sw-btn:disabled + .in-sw-pos + .in-sw-btn:disabled)) {
