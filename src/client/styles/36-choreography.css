@@ -43,38 +43,38 @@ html[data-design=halo] .echo-shimmer { background:linear-gradient(114deg,transpa
   :where(body:not([data-user-motion=off],[data-user-motion=quiet])) :is(.card-confirm-bar.is-holding,#holdBtn[data-state=holding],#testHold[data-state=held]) {
     scale:.979; transition:scale 138ms cubic-bezier(.16,.81,.24,1);
   }
-  :where(body:not([data-user-motion=off],[data-user-motion=quiet])) :is(.card-confirm-bar,.hold-btn,#testHold)::after {
+  :where(body:not([data-user-motion=off],[data-user-motion=quiet])) :is(.card-confirm-bar:where(:not([aria-disabled="true"])),.hold-btn,#testHold)::after {
     content:""; position:absolute; inset:0; pointer-events:none; opacity:0;
     border-radius:inherit; transition:opacity 164ms ease-out;
     background:radial-gradient(ellipse 25% 152% at calc(var(--press-phase)*100%) 50%,#FFFFFF75,transparent);
   }
-  body:not([data-user-motion=off],[data-user-motion=quiet]) :is(.card-confirm-bar.is-holding,#holdBtn[data-state=holding],#testHold[data-state=held])::after { opacity:1; }
-  html[data-design="daily"] :is(.card-confirm-bar,#holdBtn,#testHold)::after {
+  body:not([data-user-motion=off],[data-user-motion=quiet]) :is(.card-confirm-bar:where(:not([aria-disabled="true"])).is-holding,#holdBtn[data-state=holding],#testHold[data-state=held])::after { opacity:1; }
+  html[data-design="daily"] :is(.card-confirm-bar:where(:not([aria-disabled="true"])),#holdBtn,#testHold)::after {
     background:linear-gradient(0deg,currentColor 0 2px,transparent 2px);
     clip-path:inset(0 var(--focus-shift));
   }
-  html:is([data-design=mist],[data-design=night]) :is(.card-confirm-bar,#holdBtn,#testHold)::after {
+  html:is([data-design=mist],[data-design=night]) :is(.card-confirm-bar:where(:not([aria-disabled="true"])),#holdBtn,#testHold)::after {
     background:linear-gradient(114deg,transparent 33%,#FFFFFF9C,transparent 67%),
       radial-gradient(ellipse 27% 107% at 50% 10%,#FCFFFFBB,transparent);
     transform:translateX(calc(-75% + var(--press-phase)*150%));
   }
-  html[data-design="marine"] :is(.card-confirm-bar,#holdBtn,#testHold)::after {
+  html[data-design="marine"] :is(.card-confirm-bar:where(:not([aria-disabled="true"])),#holdBtn,#testHold)::after {
     background:radial-gradient(ellipse at 50% 113%,#FFFFFF45,transparent 70%);
     border-top:1px solid #FFFFFF68;
     transform:translateY(calc(100% - var(--press-phase)*100%));
   }
-  html[data-design="halo"] :is(.card-confirm-bar,#holdBtn,#testHold)::after {
+  html[data-design="halo"] :is(.card-confirm-bar:where(:not([aria-disabled="true"])),#holdBtn,#testHold)::after {
     background:linear-gradient(112deg,transparent 19%,#9784FF44 35%,#A1DDFF88,#FFFDF1 51%,#FFA4B45C 61%,transparent 79%);
     transform:translateX(calc(-74% + var(--press-phase)*148%));
   }
-  html[data-design="bloom"] :is(.card-confirm-bar,#holdBtn,#testHold)::after {
+  html[data-design="bloom"] :is(.card-confirm-bar:where(:not([aria-disabled="true"])),#holdBtn,#testHold)::after {
     background:radial-gradient(circle at 50% 50%,#FFFFFF4A,transparent 63%);
     scale:calc(.24 + var(--press-phase)*1.55);
   }
-  html[data-design="porcelain"] :is(.card-confirm-bar,#holdBtn,#testHold)::after {
+  html[data-design="porcelain"] :is(.card-confirm-bar:where(:not([aria-disabled="true"])),#holdBtn,#testHold)::after {
     background:linear-gradient(162deg,#181F264A,transparent 49%,#FFFFFF2C); box-shadow:inset 0 2px 5px #0B0B1642;
   }
-  html:is([data-design=carbon],[data-design=stack],[data-design=terminal],[data-design=eight]) :is(.card-confirm-bar,#holdBtn,#testHold)::after {
+  html:is([data-design=carbon],[data-design=stack],[data-design=terminal],[data-design=eight]) :is(.card-confirm-bar:where(:not([aria-disabled="true"])),#holdBtn,#testHold)::after {
     background:repeating-linear-gradient(90deg,currentColor 0 6px,transparent 6px 10px);
     height:3px; bottom:4px; left:13px; right:13px; top:auto; border-radius:0;
     transform-origin:left; clip-path:inset(0 calc(100% - var(--press-phase)*100%) 0 0);

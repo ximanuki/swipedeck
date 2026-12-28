@@ -34,7 +34,7 @@ html[data-design="sky"][data-scheme="ink"][data-mode="dark"] {
   .card .evidence-toggle { font-size: 12px; }
   .card .opt, .card .opt.is-selected { background: rgb(33 65 92 / 52%); border-radius: calc(17px * var(--corner-k)); border: 1px solid transparent; backdrop-filter: blur(22px); }
   .card .opt.is-selected { background: rgb(22 55 84 / 64%); border-color: var(--glass-stroke); }
-  .card .card-bottom-row .card-confirm-bar { background: rgb(251 253 255 / 95%); box-shadow: inset 0 1px 1px white,0 3px 13px #102E4422; }
+  .card .card-bottom-row .card-confirm-bar:where(:not([aria-disabled="true"])) { background: rgb(251 253 255 / 95%); box-shadow: inset 0 1px 1px white,0 3px 13px #102E4422; }
   .card .card-in-switcher { background: rgb(38 67 92 / 30%); box-shadow: inset 0 0 0 1px rgb(216 245 255 / 54%); margin-top: 4px; gap: 5px; }
   .page-dots { display: flex; gap: 7px; align-items: center; }
   .page-dots i { width: 5px; height: 5px; border-radius: 50%; background: #ffffff61; }
@@ -52,7 +52,7 @@ html[data-design="sky"][data-scheme="ink"][data-mode="dark"] {
     .app .card-bottom-row .card-in-switcher { height: 44px; }
     .app .navigator { background: rgb(22 45 65 / 45%); }
   }
-  @media (max-height: 690px) {
+  @media (max-width: 899px), (max-height: 690px) {
     .page-dots { display: none; }
     .card-in-switcher:has(.page-dots) .in-sw-pos { position: static; width: auto; height: auto; clip-path: none; }
   }

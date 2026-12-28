@@ -1,15 +1,18 @@
-/* Kid Duckie 01 header mark (18px crisp pixel art, Light/Dark synced with #F4F1EA dark rim).
+/* Kid Duckie 01 header mark (crisp pixel art optically locked up with SwipeDuck, Light/Dark synced without white rim).
    Keep --brand-point tokens for chat accent highlights; live status belongs to the agent rail. */
 #showDesign {
-  display:inline-flex;flex:none;min-width:44px;min-height:44px;align-items:center;justify-content:center;gap:6px;
+  --hdr-mark-size:20px;
+  --hdr-mark-shift:-2.5px;
+  display:inline-flex;flex:none;min-width:44px;min-height:44px;align-items:center;justify-content:center;gap:3px;
   padding:0 4px;margin:0 -5px;border:0;border-radius:13px;color:var(--ink-primary);background:transparent;
   cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;
 }
+#showDesign[data-logo="onair"] {--hdr-mark-shift:0px;gap:6px}
 html:is([data-design="eight"], [data-design="terminal"]) #showDesign {border-radius:0}
 #showDesign:focus-visible{outline:2px solid currentColor;outline-offset:-2px}
 #showDesign:active{background:color-mix(in srgb,currentColor 7%,transparent)}
-#showDesign .hdr-mark {display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;flex:none;padding:0;color:inherit;line-height:0}
-#showDesign .hdr-mark > .hdr-duck-img {display:block;width:18px;height:18px;flex:none;image-rendering:pixelated;user-select:none;-webkit-user-drag:none}
+#showDesign .hdr-mark {display:inline-flex;align-items:center;justify-content:center;width:var(--hdr-mark-size);height:var(--hdr-mark-size);flex:none;padding:0;color:inherit;line-height:0;translate:0 var(--hdr-mark-shift, 0px)}
+#showDesign .hdr-mark > .hdr-duck-img {display:block;width:var(--hdr-mark-size);height:var(--hdr-mark-size);flex:none;image-rendering:pixelated;user-select:none;-webkit-user-drag:none}
 #showDesign .hdr-mark > .hdr-duck-dark {display:none}
 html:is([data-surface="dark"], [data-mode="dark"]:not([data-surface])) #showDesign .hdr-mark > .hdr-duck-light {display:none}
 html:is([data-surface="dark"], [data-mode="dark"]:not([data-surface])) #showDesign .hdr-mark > .hdr-duck-dark {display:block}
@@ -32,19 +35,43 @@ html[data-design] body[data-variant] .hdr-mark {--brand-point:var(--personal-acc
    overrides the default, and an explicit symbol-only preference always wins. */
 body:not([data-user-logo]) #app .top-left:has(#sampleTag[hidden]) #headerWordmark,
 body[data-user-logo="symbol"] #app #headerWordmark{display:none}
+body:not([data-user-logo]) #app .top-left:has(#sampleTag[hidden]) #showDesign,
+body[data-user-logo="symbol"] #app #showDesign{--hdr-mark-shift:0px}
+html:not([data-design="onair"]) #app .top #sampleTag{margin-left:0}
+html:not([data-design="onair"]):not([data-design="eight"]) #app .top #sampleTag .sample-name{display:inline-block;transform:translateY(1.5px)}
+@media(min-width:900px){
+  #showDesign{--hdr-mark-size:22px;--hdr-mark-shift:-2.5px;gap:4px}
+  #showDesign[data-logo="onair"]{--hdr-mark-shift:0px;gap:7px}
+  #app .top-left:has(:is(.snooze-pill, .recovery-pill):not([hidden])) #showDesign{--hdr-mark-shift:0px}
+  #app .top .top-left{gap:6px}
+  html:not([data-design="onair"]):not([data-design="eight"]) #app .top #sampleTag .sample-name{transform:translateY(2px)}
+}
 @media(max-width:899px){
   #app .top{justify-content:flex-start}
   #app .top{gap:0}
   #app #openQueue{margin-inline-start:auto;padding:0;gap:0}
   #app .top-right{margin-inline-start:0;gap:0}
-  #app .top-left{gap:8px}
+  #app .top-left{gap:4px}
   #app #openQueue,#app .top .icon-btn{min-height:44px;width:44px;flex:none}
   #app .top .icon-btn::after{inset:0}
 }
 @media(max-width:375px){
-  #app #showDesign{margin-inline:-4px;gap:3px}
+  #app #showDesign{margin-inline:-4px;gap:2.5px}
+  #app #showDesign[data-logo="onair"]{gap:5px}
   #app .top-left{gap:4px}
   #app .top-left:has(#sampleTag:not([hidden])) #headerWordmark {display:none}
+  #app .top-left:has(#sampleTag:not([hidden])) #showDesign {--hdr-mark-shift:0px}
+  #app .top-left:has(#sampleTag:not([hidden])) #sampleTag .sample-name {transform:none}
+}
+@media(max-width:360px){
+  #showDesign{--hdr-mark-size:18px;--hdr-mark-shift:-2px}
+  #showDesign[data-logo="onair"]{--hdr-mark-shift:0px}
+}
+@media(max-width:520px){
+  #app .top-left:has(.recovery-pill:not([hidden])) #showDesign{--hdr-mark-shift:0px}
+}
+@media(max-width:430px){
+  #app .top-left:has(.snooze-pill:not([hidden])) #showDesign{--hdr-mark-shift:0px}
 }
 @media(prefers-reduced-motion:no-preference){
   body:not([data-user-motion="off"]) #showDesign .hdr-mark {transition:scale .32s cubic-bezier(.18,.76,.23,1)}

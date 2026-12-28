@@ -79,7 +79,7 @@ html[data-design="night"] body[data-variant] {
   --variant-field:radial-gradient(ellipse at 66% 90%,color-mix(in srgb,var(--personal-light) 74%,transparent),transparent 62%),
     linear-gradient(173deg,var(--personal-bg) 14%,color-mix(in srgb,var(--personal-light) 60%,var(--personal-bg)) 64%,var(--personal-light));
   #app .card .opts .opt:is(.is-selected,.is-checked) { background:color-mix(in srgb,var(--personal-selection) 62%,transparent); border:1px solid var(--glass-stroke); }
-  #app .card .card-bottom-row .card-confirm-bar { box-shadow:0 0 26px -11px var(--personal-accent),inset 0 0 0 1px #FFFFFF59; }
+  #app .card .card-bottom-row .card-confirm-bar:where(:not([aria-disabled="true"])) { box-shadow:0 0 26px -11px var(--personal-accent),inset 0 0 0 1px #FFFFFF59; }
   #app .dock-grid { border-color:var(--glass-stroke); background:color-mix(in srgb,var(--personal-bg) 46%,transparent); }
 }
 html[data-design="mist"] body[data-variant] {
@@ -104,7 +104,7 @@ html[data-design="marine"] body[data-variant] {
   --variant-field:linear-gradient(170deg,var(--personal-bg) 0%,var(--personal-paper) 59%,var(--personal-light) 104%);
   #app .card .opts .opt:not(.is-selected,.is-checked) { background:var(--panel-well); border-color:var(--study-edge); }
   #app .card .opts .opt:is(.is-selected,.is-checked) { box-shadow:inset 0 1px 0 #FFFFFF32; }
-  #app .card .card-bottom-row .card-confirm-bar { background:linear-gradient(158deg,color-mix(in srgb,var(--personal-cta) 93%,white),var(--personal-cta)); }
+  #app .card .card-bottom-row .card-confirm-bar:where(:not([aria-disabled="true"])) { background:linear-gradient(158deg,color-mix(in srgb,var(--personal-cta) 93%,white),var(--personal-cta)); }
 }
 html[data-design="carbon"] body[data-variant] {
   --variant-field:radial-gradient(ellipse 85% 53% at 108% -12%,var(--personal-selection),transparent 76%),var(--personal-bg);
@@ -136,7 +136,7 @@ html[data-design="porcelain"] body[data-variant] {
   #app .card .opts .opt:is(.is-selected,.is-checked) { border-color:transparent; background:var(--personal-selection); box-shadow:inset 2px 3px 6px var(--panel-line),inset -2px -1px 3px #FFFFFFD6; }
   #app .card .opt-symbol,#app .nav-initial { background:var(--personal-paper); color:var(--personal-accent); }
   #app .card .opts .opt.is-selected .opt-head-l .opt-symbol { background:white; color:var(--personal-accent); }
-  #app .card .card-bottom-row .card-confirm-bar { background:linear-gradient(160deg,var(--personal-accent),var(--personal-cta)); box-shadow:inset 0 1px 1px #FFFFFF7D,0 5px 12px var(--panel-line); }
+  #app .card .card-bottom-row .card-confirm-bar:where(:not([aria-disabled="true"])) { background:linear-gradient(160deg,var(--personal-accent),var(--personal-cta)); box-shadow:inset 0 1px 1px #FFFFFF7D,0 5px 12px var(--panel-line); }
   #app .dock-grid { background:var(--personal-paper); }
 }
 html[data-design="halo"] body[data-variant] {

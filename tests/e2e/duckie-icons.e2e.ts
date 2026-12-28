@@ -1,8 +1,9 @@
 // Kid Duckie 01 (01-yellow-duckie) real-browser E2E regression test:
 //   1. 2x2 OS x App dark-synced favicon (Dark when OS OR App is dark; Light only when both are light),
 //      verified on initial load (no flicker) and across live OS/theme switches.
-//   2. Header 18px Light/Dark icon across 360 / 412 / 1440 x Standard Light / Standard Dark / 8-Bit / Terminal:
-//      exact 18x18 px, natural 18x18, pixelated rendering, 0 overlap, 0 clipping, 0 horizontal overflow,
+//   2. Header optical lockup Light/Dark icon across 360 / 412 / 1440 x Standard Light / Standard Dark / 8-Bit / Terminal:
+//      natural 18x18, responsive lockup size (18px <=360 / 20px mobile / 22px desktop), pixelated rendering,
+//      feet-to-baseline optical alignment <= 1px, compact lockup gap, 0 overlap, 0 clipping, 0 horizontal overflow,
 //      >= 44x44 tap target, 0px border radius on 8-Bit and Terminal.
 //   3. PWA icons (/icons/icon-{192,512}.png, icon-maskable-{192,512}.png, badge-96.png) and /favicon.ico:
 //      HTTP 200, expected MIME type, and exact decoded natural dimensions.
@@ -111,7 +112,26 @@ async function checkHeaderIcon(
       const dy = Math.min(activeRect.bottom, r.bottom) - Math.max(activeRect.top, r.top);
       return dx > 0.5 && dy > 0.5;
     });
+    const wordmarkRect = wordmark.getBoundingClientRect();
+    const wordmarkVisible = !wordmark.hidden && getComputedStyle(wordmark).display !== "none" && wordmarkRect.width > 0;
+    let baselineDelta: number | null = null;
+    let lockupGap: number | null = null;
+    if (wordmarkVisible) {
+      const csWm = getComputedStyle(wordmark);
+      const canvas = document.createElement("canvas");
+      const g = canvas.getContext("2d")!;
+      g.font = `${csWm.fontStyle} ${csWm.fontWeight} ${csWm.fontSize} ${csWm.fontFamily}`;
+      const m = g.measureText("D");
+      const fAsc = m.fontBoundingBoxAscent || parseFloat(csWm.fontSize) * 0.85;
+      const fDesc = m.fontBoundingBoxDescent || parseFloat(csWm.fontSize) * 0.2;
+      const baselineY = wordmarkRect.top + (wordmarkRect.height - (fAsc + fDesc)) / 2 + fAsc;
+      const duckFeetY = activeRect.top + (17 / 18) * activeRect.height;
+      baselineDelta = Math.abs(duckFeetY - baselineY);
+      lockupGap = wordmarkRect.left - activeRect.right;
+    }
     return {
+      viewportW: window.innerWidth,
+      logo: wordmark.dataset.logo ?? "standard",
       lightVisible,
       darkVisible,
       activeSrc: active.getAttribute("src") ?? "",
@@ -119,28 +139,47 @@ async function checkHeaderIcon(
       naturalWidth: active.naturalWidth,
       naturalHeight: active.naturalHeight,
       imageRendering: csActive.imageRendering,
+      filter: csActive.filter,
+      boxShadow: csActive.boxShadow,
+      outlineStyle: csActive.outlineStyle,
+      markFilter: getComputedStyle(mark).filter,
+      markBoxShadow: getComputedStyle(mark).boxShadow,
       activeRect: { x: activeRect.x, y: activeRect.y, w: activeRect.width, h: activeRect.height, right: activeRect.right, bottom: activeRect.bottom },
       markRect: { w: markRect.width, h: markRect.height },
       triggerRect: { x: triggerRect.x, y: triggerRect.y, w: triggerRect.width, h: triggerRect.height, right: triggerRect.right, bottom: triggerRect.bottom },
       headerRect: { x: headerRect.x, y: headerRect.y, right: headerRect.right, bottom: headerRect.bottom },
       triggerRadius: csTrigger.borderTopLeftRadius,
+      wordmarkVisible,
+      baselineDelta,
+      lockupGap,
       overlaps: overlaps.map((o) => o.id),
       overflowX: document.documentElement.scrollWidth - window.innerWidth,
     };
   });
 
+  const expectedMark = info.viewportW >= 900 ? 22 : info.viewportW <= 360 ? 18 : 20;
   assert.equal(info.lightVisible, expectedTone === "light", `${label}: lightVisible=${info.lightVisible}`);
   assert.equal(info.darkVisible, expectedTone === "dark", `${label}: darkVisible=${info.darkVisible}`);
   assert(info.activeSrc.includes(`header-18-${expectedTone}.png`), `${label}: activeSrc=${info.activeSrc}`);
   assert.equal(info.complete, true, `${label}: image not loaded`);
   assert.equal(info.naturalWidth, 18, `${label}: naturalWidth=${info.naturalWidth}`);
   assert.equal(info.naturalHeight, 18, `${label}: naturalHeight=${info.naturalHeight}`);
-  assert(Math.abs(info.activeRect.w - 18) <= 0.5 && Math.abs(info.activeRect.h - 18) <= 0.5, `${label}: rendered ${info.activeRect.w}x${info.activeRect.h}`);
-  assert(Math.abs(info.markRect.w - 18) <= 0.5 && Math.abs(info.markRect.h - 18) <= 0.5, `${label}: mark ${info.markRect.w}x${info.markRect.h}`);
+  assert(Math.abs(info.activeRect.w - expectedMark) <= 0.5 && Math.abs(info.activeRect.h - expectedMark) <= 0.5, `${label}: rendered ${info.activeRect.w}x${info.activeRect.h} (expected ${expectedMark}x${expectedMark})`);
+  assert(Math.abs(info.markRect.w - expectedMark) <= 0.5 && Math.abs(info.markRect.h - expectedMark) <= 0.5, `${label}: mark ${info.markRect.w}x${info.markRect.h} (expected ${expectedMark}x${expectedMark})`);
   assert(info.imageRendering.includes("pixelated"), `${label}: image-rendering=${info.imageRendering}`);
+  assert.equal(info.filter, "none", `${label}: icon filter=${info.filter}`);
+  assert.equal(info.boxShadow, "none", `${label}: icon boxShadow=${info.boxShadow}`);
+  assert.equal(info.outlineStyle, "none", `${label}: icon outlineStyle=${info.outlineStyle}`);
+  assert.equal(info.markFilter, "none", `${label}: mark filter=${info.markFilter}`);
+  assert.equal(info.markBoxShadow, "none", `${label}: mark boxShadow=${info.markBoxShadow}`);
   assert(info.triggerRect.w >= 43.5 && info.triggerRect.h >= 43.5, `${label}: tap target ${info.triggerRect.w}x${info.triggerRect.h}`);
   assert(info.activeRect.x >= info.headerRect.x - 0.5 && info.activeRect.right <= info.headerRect.right + 0.5, `${label}: clipped horizontally in header`);
   assert(info.activeRect.y >= info.headerRect.y - 0.5 && info.activeRect.bottom <= info.headerRect.bottom + 0.5, `${label}: clipped vertically in header`);
+  if (info.wordmarkVisible) {
+    const maxDelta = info.logo === "standard" ? 1.0 : 2.0;
+    assert(info.baselineDelta !== null && info.baselineDelta <= maxDelta, `${label}: duck feet-to-baseline delta=${info.baselineDelta?.toFixed(2)}px (>${maxDelta}px)`);
+    assert(info.lockupGap !== null && info.lockupGap >= 1.5 && info.lockupGap <= 5.0, `${label}: lockup gap=${info.lockupGap?.toFixed(2)}px (expected 1.5..5.0px)`);
+  }
   assert.deepEqual(info.overlaps, [], `${label}: overlaps ${info.overlaps.join(",")}`);
   assert(info.overflowX <= 0, `${label}: horizontal overflow ${info.overflowX}px`);
   if (expectSquareTrigger) {

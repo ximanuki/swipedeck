@@ -20,7 +20,6 @@ html body #app > .top {
 html body #app .top #showDesign {
   width:auto;min-width:var(--touch);padding-inline:9px;margin-inline:0;
 }
-html body #app .top #showDesign .hdr-mark {position:relative;left:calc(-1 * var(--optical-overhang))}
 html body #app .top .icon-btn {width:var(--touch);min-width:var(--touch);padding-inline:0}
 html body #app .top .icon-btn svg {width:20px;height:20px}
 html body #app .top #openSettings svg {position:relative;left:var(--optical-overhang)}
@@ -43,9 +42,9 @@ html[data-design=porcelain] body #app #arena .card .l1 {
   html body #app>.ledbar:not([hidden]){padding-inline:var(--outer)}
   html body #app #arena .card-bottom-row{column-gap:var(--gutter)}
   html body #app #arena .card-bottom-row .card-in-switcher:not(:has(.in-sw-btn:disabled + .in-sw-pos + .in-sw-btn:disabled)) {
-    width:calc((100% - var(--gutter)) / 2);min-width:0;justify-content:space-between;
+    width:auto;min-width:0;justify-content:center;
   }
-  html body #app #arena .card .card-in-switcher .in-sw-pos{min-width:0;flex:1;text-align:center;white-space:nowrap}
+  html body #app #arena .card .card-in-switcher .in-sw-pos{min-width:0;flex:none;text-align:center;white-space:nowrap}
   html body #app #arena .card .decision-pair {column-gap:var(--gutter)}
   html body #app .dock{padding-inline:var(--text-axis)}
   html body #app .dock .dock-grid{column-gap:var(--gutter)}

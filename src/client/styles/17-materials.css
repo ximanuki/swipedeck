@@ -72,6 +72,8 @@ html[data-design="night"][data-scheme="ink"][data-mode="dark"] {
   .card .card-bottom-row .card-confirm-bar {
     width: 82%;
     min-height: 56px;
+  }
+  .card .card-bottom-row .card-confirm-bar:where(:not([aria-disabled="true"])) {
     background: linear-gradient(103deg,#100F12,#102930);
     border: 1px solid transparent;
     box-shadow: inset -1px 0 0 rgb(236 229 197 / 75%), inset 0 1px 0 rgb(252 255 245 / 18%), 7px -3px 20px rgb(230 253 255 / 18%);
@@ -133,7 +135,7 @@ html[data-design="mist"][data-scheme="ink"][data-mode="dark"] {
   .card .l1 { gap: 1px; }
   .card .bot-chip, .card .item-no { color: var(--ink-secondary); font-size: 13px; }
   .q-count b, .in-sw-pos, .nav-number { font: 400 13px "SD Departure",monospace; }
-  .app .card .card-confirm-bar { box-shadow: 0 8px 18px rgb(26 34 31 / 18%); }
+  .app .card .card-confirm-bar:where(:not([aria-disabled="true"])) { box-shadow: 0 8px 18px rgb(26 34 31 / 18%); }
   .app .dock { padding-top: 1px; }
   .app .dock-btn { color: white; }
   @media (min-width: 900px) {

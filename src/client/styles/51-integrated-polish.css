@@ -957,11 +957,101 @@ html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row 
   text-overflow: ellipsis;
 }
 
+/* Unified disabled confirm CTA across all 14 design themes & editions (0-selected multi-select) */
+html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-confirm-bar[aria-disabled="true"] {
+  background: transparent;
+  color: var(--ink-secondary);
+  border: 1px solid transparent;
+  box-shadow: inset 0 0 0 1px var(--ink-muted);
+}
+
+html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-confirm-bar[aria-disabled="true"] :is(.cc-label, .cc-hint) {
+  color: var(--ink-secondary);
+  opacity: 1;
+}
+
+html[data-design="terminal"] body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-confirm-bar[aria-disabled="true"] {
+  border: 1px solid var(--border-strong);
+  box-shadow: none;
+}
+
 @media (max-width: 899px) {
   html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-in-switcher {
-    width: calc((100% - var(--gutter, 10px)) / 2);
+    width: auto;
+    flex: none;
     min-width: 0;
-    justify-content: space-between;
+    justify-content: center;
+    gap: 2px;
+  }
+
+  html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-in-switcher .in-sw-btn {
+    width: 32px;
+    height: 32px;
+  }
+
+  html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-in-switcher .in-sw-pos {
+    flex: none;
+    min-width: 30px;
+    font-size: 11px;
+  }
+
+  html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-confirm-bar {
+    padding-inline: 12px;
+    gap: 6px;
+  }
+
+  html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-confirm-bar .cc-left {
+    gap: 5px;
+  }
+
+  html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-confirm-bar .cc-hint {
+    font-size: calc(10.5px * var(--font-scale));
+  }
+}
+
+@media (max-width: 359px) {
+  html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row {
+    gap: 6px;
+    column-gap: 6px;
+  }
+
+  html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-in-switcher {
+    gap: 0;
+  }
+
+  html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-in-switcher .in-sw-btn {
+    width: 28px;
+  }
+
+  html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-in-switcher .in-sw-pos {
+    min-width: 26px;
+    font-size: 10.5px;
+  }
+
+  html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-confirm-bar {
+    padding-inline: 8px;
+    gap: 4px;
+  }
+
+  html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-confirm-bar .cc-left {
+    gap: 4px;
+  }
+
+  html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-confirm-bar .cc-label {
+    font-size: calc(11.5px * var(--font-scale));
+  }
+
+  html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-confirm-bar .cc-hint {
+    font-size: calc(10px * var(--font-scale));
+  }
+
+  #app #arena .card .decision-tools:has(> .evidence-toggle) {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+
+  #app #arena .card .decision-tools > .evidence-toggle {
+    order: 5;
   }
 }
 

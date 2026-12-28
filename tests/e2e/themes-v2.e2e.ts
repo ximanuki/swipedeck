@@ -155,7 +155,7 @@ async function checkDomInvariants(page: Page, label: string, expectedScheme: Col
       headerH: Math.round(header.getBoundingClientRect().height),
       markWrapW: Math.round(wr.width),
       markWrapH: Math.round(wr.height),
-      markFits: sr.left >= wr.left - 0.5 && sr.right <= wr.right + 0.5 && sr.top >= wr.top - 0.5 && sr.bottom <= wr.bottom + 0.5 && sr.width <= 18.5 && sr.height <= 18.5,
+      markFits: sr.left >= wr.left - 0.5 && sr.right <= wr.right + 0.5 && sr.top >= wr.top - 0.5 && sr.bottom <= wr.bottom + 0.5 && sr.width <= wr.width + 0.5 && sr.height <= wr.height + 0.5,
       hasU2699: html.outerHTML.includes("\u2699"),
       brokenImgs,
       imgCount: imgs.length,
@@ -197,7 +197,8 @@ async function checkDomInvariants(page: Page, label: string, expectedScheme: Col
   if (m.viewportH >= 800) {
     assert(m.commentTop >= 680 && m.commentBottom <= m.viewportH, `${label}: コメント must sit in lower thumb zone y>=680 (got ${m.commentTop}..${m.commentBottom})`);
   }
-  assert(m.markWrapW === 18 && m.markWrapH === 18 && m.markFits, `${label}: Kid Duckie 18px icon fits 18x18 wrapper (${JSON.stringify(m)})`);
+  const expectedMark = m.viewportW >= 900 ? 22 : m.viewportW <= 360 ? 18 : 20;
+  assert(m.markWrapW === expectedMark && m.markWrapH === expectedMark && m.markFits, `${label}: Kid Duckie icon fits ${expectedMark}x${expectedMark} wrapper (${JSON.stringify(m)})`);
   assert(!m.hasU2699, `${label}: found forbidden U+2699 glyph in DOM`);
   assert(m.brokenImgs.length === 0 && (expectedScheme === "ink" ? m.symbols === 1 : m.imgCount >= 4), `${label}: brokenImgs=${JSON.stringify(m.brokenImgs)} count=${m.imgCount}`);
   assert(m.cardOverflowY <= 1, `${label}: card vertical overflow ${m.cardOverflowY}px`);
@@ -2034,6 +2035,627 @@ async function run() {
     await ovPage.screenshot({ path: shot00 });
     console.log("  ✓ Captured 00-all-5-schemes-overview.png (1840×1120 @2x)");
     await ovCtx.close();
+
+    // Item #744 R3 regression: all 15 themes x 390/360/320 x JA & EN confirm label fit,
+    // Sky switcher containment & zero confirm overlap, plus snooze/recovery pill --hdr-mark-shift reset.
+    const r3Themes = [
+      ["standard", "scheme=ink&mode=dark"],
+      ["carbon", "theme=carbon"],
+      ["daily", "theme=daily"],
+      ["mist", "theme=mist"],
+      ["dawn", "theme=dawn"],
+      ["marine", "theme=marine"],
+      ["night", "theme=night"],
+      ["sky", "theme=sky"],
+      ["bloom", "theme=bloom"],
+      ["stack", "theme=stack"],
+      ["porcelain", "theme=porcelain"],
+      ["halo", "theme=halo"],
+      ["eight", "theme=eight"],
+      ["terminal", "theme=terminal"],
+      ["onair", "theme=onair"],
+    ] as const;
+    for (const [locale, lang] of [["ja-JP", "JA"], ["en-US", "EN"]] as const) {
+      for (const [width, height] of [[390, 844], [360, 800], [320, 568]] as const) {
+        const ctx = await browser.newContext({
+          viewport: { width, height },
+          deviceScaleFactor: 2,
+          isMobile: true,
+          hasTouch: true,
+          locale,
+          reducedMotion: "reduce",
+          serviceWorkers: "block",
+        });
+        const p = await ctx.newPage();
+        p.on("pageerror", (e) => pageErrors.push(`r3-${width}-${lang}: ${e.message}`));
+        p.on("console", (m) => { if (m.type() === "error") consoleErrors.push(`r3-${width}-${lang}: ${m.text()}`); });
+        for (const [themeName, query] of r3Themes) {
+          const tag = `r3-${width}-${lang}-${themeName}`;
+          await p.goto(`${BASE_URL}/?${query}`, { waitUntil: "domcontentloaded" });
+          await p.waitForSelector("body[data-ready] #card .card-confirm-bar");
+          await p.evaluate(() => document.fonts.ready);
+          const check = await p.evaluate(() => {
+            const sw = document.querySelector<HTMLElement>("#card .card-in-switcher")!;
+            const cb = document.querySelector<HTMLElement>("#card .card-confirm-bar")!;
+            const lbl = cb.querySelector<HTMLElement>(".cc-label")!;
+            const btns = [...sw.querySelectorAll<HTMLElement>(".in-sw-btn")];
+            const swR = sw.getBoundingClientRect();
+            const cbR = cb.getBoundingClientRect();
+            const btnRects = btns.map((b) => b.getBoundingClientRect());
+            const btnOutside = btnRects.some((br) => br.left < swR.left - 0.5 || br.right > swR.right + 0.5);
+            const btnOverlapCb = btnRects.some((br) =>
+              Math.min(br.right, cbR.right) - Math.max(br.left, cbR.left) > 0.5 &&
+              Math.min(br.bottom, cbR.bottom) - Math.max(br.top, cbR.top) > 0.5,
+            );
+            const minBtnW = Math.min(...btnRects.map((br) => br.width));
+            const minBtnH = Math.min(...btnRects.map((br) => br.height));
+            const ev = document.querySelector<HTMLElement>("#card .evidence-toggle");
+            const evVis = !!ev && getComputedStyle(ev).display !== "none" && ev.getClientRects().length > 0;
+            return {
+              lblSW: lbl.scrollWidth,
+              lblCW: lbl.clientWidth,
+              swRight: swR.right,
+              cbLeft: cbR.left,
+              gap: cbR.left - swR.right,
+              btnOutside,
+              btnOverlapCb,
+              minBtnW,
+              minBtnH,
+              evVis,
+              evSW: ev ? ev.scrollWidth : 0,
+              evCW: ev ? ev.clientWidth : 0,
+              overflowX: document.documentElement.scrollWidth - window.innerWidth,
+            };
+          });
+          assert(check.lblSW <= check.lblCW + 0.5, `${tag}: .cc-label truncated (${check.lblSW} > ${check.lblCW})`);
+          assert(!check.btnOutside, `${tag}: .in-sw-btn overflowed .card-in-switcher`);
+          assert(!check.btnOverlapCb && check.gap >= 4, `${tag}: switcher/confirm overlap or tight gap (gap=${check.gap.toFixed(1)}px)`);
+          const minBtnDim = width >= 360 ? 32 : 28;
+          assert(check.minBtnW >= minBtnDim - 0.5 && check.minBtnH >= minBtnDim - 0.5, `${tag}: .in-sw-btn too small (${check.minBtnW.toFixed(1)}x${check.minBtnH.toFixed(1)} < ${minBtnDim}px)`);
+          if (width === 320) {
+            if (themeName !== "standard") assert(check.evVis, `${tag}: expected visible .evidence-toggle at 320px`);
+            if (check.evVis) assert(check.evSW <= check.evCW + 0.5, `${tag}: .evidence-toggle truncated at 320px (${check.evSW} > ${check.evCW})`);
+          }
+          assert(check.overflowX <= 0, `${tag}: horizontal overflow ${check.overflowX}px`);
+        }
+        await ctx.close();
+      }
+    }
+    // Verify Sky desktop page-dots + snooze/recovery pill --hdr-mark-shift reset at mobile & desktop
+    for (const [width, height, expectDots] of [[390, 844, false], [1440, 900, true]] as const) {
+      const ctx = await browser.newContext({
+        viewport: { width, height },
+        deviceScaleFactor: 2,
+        locale: "ja-JP",
+        reducedMotion: "reduce",
+        serviceWorkers: "block",
+      });
+      const p = await ctx.newPage();
+      await p.goto(`${BASE_URL}/?theme=sky`, { waitUntil: "domcontentloaded" });
+      await p.waitForSelector("body[data-ready] #card .card-confirm-bar");
+      const res = await p.evaluate(() => {
+        const sw = document.querySelector<HTMLElement>("#card .card-in-switcher")!;
+        const cb = document.querySelector<HTMLElement>("#card .card-confirm-bar")!;
+        const dots = sw.querySelector<HTMLElement>(".page-dots");
+        const btns = [...sw.querySelectorAll<HTMLElement>(".in-sw-btn")];
+        const swR = sw.getBoundingClientRect();
+        const cbR = cb.getBoundingClientRect();
+        const shifts: Record<string, string> = {};
+        for (const id of ["headerSnoozePill", "headerRecoveryPill"]) {
+          const pill = document.getElementById(id)!;
+          pill.hidden = false;
+          shifts[id] = getComputedStyle(document.getElementById("showDesign")!).getPropertyValue("--hdr-mark-shift").trim();
+          pill.hidden = true;
+        }
+        return {
+          dotsVis: !!dots && getComputedStyle(dots).display !== "none",
+          btnOutside: btns.some((b) => { const br = b.getBoundingClientRect(); return br.left < swR.left - 0.5 || br.right > swR.right + 0.5; }),
+          overlap: btns.some((b) => { const br = b.getBoundingClientRect(); return Math.min(br.right, cbR.right) - Math.max(br.left, cbR.left) > 0.5; }),
+          shifts,
+        };
+      });
+      assert(res.dotsVis === expectDots, `r3 sky ${width}x${height}: dotsVis=${res.dotsVis} (expected ${expectDots})`);
+      assert(!res.btnOutside && !res.overlap, `r3 sky ${width}x${height}: btnOutside=${res.btnOutside} overlap=${res.overlap}`);
+      assert(res.shifts.headerSnoozePill === "0px", `r3 ${width}x${height}: snooze pill --hdr-mark-shift=${res.shifts.headerSnoozePill}`);
+      assert(res.shifts.headerRecoveryPill === "0px", `r3 ${width}x${height}: recovery pill --hdr-mark-shift=${res.shifts.headerRecoveryPill}`);
+      await ctx.close();
+    }
+    console.log("  ✓ Verified Item #744 R3: 15 themes × 390/360/320 × JA/EN confirm fit, .in-sw-btn min dims, 320px .evidence-toggle zero-truncation, Sky switcher containment, and pill --hdr-mark-shift reset");
+
+    // Item #744 R4 regression: rendered contrast >= 4.5:1 for card 8/8 multi-select confirm CTA
+    // in both 0-selected (aria-disabled="true") and 1-selected (enabled) states across all 15 themes × JA/EN + editions.
+    const decodePngBuf = (buf: Buffer) => {
+      let pos = 8, width = 0, height = 0, colorType = 6;
+      const idat: Buffer[] = [];
+      while (pos < buf.length) {
+        const len = buf.readUInt32BE(pos);
+        const type = buf.toString("ascii", pos + 4, pos + 8);
+        const data = buf.subarray(pos + 8, pos + 8 + len);
+        if (type === "IHDR") { width = data.readUInt32BE(0); height = data.readUInt32BE(4); colorType = data[9]!; }
+        else if (type === "IDAT") idat.push(data);
+        else if (type === "IEND") break;
+        pos += 12 + len;
+      }
+      const bpp = colorType === 6 ? 4 : 3;
+      const stride = width * bpp;
+      const raw = inflateSync(Buffer.concat(idat));
+      const recon = new Uint8Array(height * stride);
+      const paeth = (a: number, b: number, c: number) => {
+        const p = a + b - c;
+        const pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+        return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+      };
+      for (let y = 0; y < height; y++) {
+        const filter = raw[y * (stride + 1)]!;
+        const ro = y * (stride + 1) + 1;
+        const oo = y * stride;
+        for (let x = 0; x < stride; x++) {
+          const val = raw[ro + x]!;
+          const a = x >= bpp ? recon[oo + x - bpp]! : 0;
+          const b = y > 0 ? recon[oo - stride + x]! : 0;
+          const c = y > 0 && x >= bpp ? recon[oo - stride + x - bpp]! : 0;
+          let out = val;
+          if (filter === 1) out = (val + a) & 0xff;
+          else if (filter === 2) out = (val + b) & 0xff;
+          else if (filter === 3) out = (val + ((a + b) >> 1)) & 0xff;
+          else if (filter === 4) out = (val + paeth(a, b, c)) & 0xff;
+          recon[oo + x] = out;
+        }
+      }
+      return { width, height, bpp, data: recon };
+    };
+    const cssColorToRgba = (str: string): { r: number; g: number; b: number; a: number } => {
+      const m = str.match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+%?))?\s*\)/);
+      if (m) {
+        const rawA = m[4];
+        const a = rawA === undefined ? 1 : rawA.endsWith("%") ? Number(rawA.slice(0, -1)) / 100 : Number(rawA);
+        return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]), a: Number.isFinite(a) ? Math.max(0, Math.min(1, a)) : 1 };
+      }
+      const s = str.match(/color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+%?))?\s*\)/);
+      assert(s, `Cannot parse CSS color: ${str}`);
+      const rawA = s![4];
+      const a = rawA === undefined ? 1 : rawA.endsWith("%") ? Number(rawA.slice(0, -1)) / 100 : Number(rawA);
+      return {
+        r: Math.round(Number(s![1]) * 255),
+        g: Math.round(Number(s![2]) * 255),
+        b: Math.round(Number(s![3]) * 255),
+        a: Number.isFinite(a) ? Math.max(0, Math.min(1, a)) : 1,
+      };
+    };
+    const rgbToHex = (rgb: readonly [number, number, number]): string =>
+      "#" + rgb.map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0")).join("");
+    const hexToRgb = (hex: string): [number, number, number] => {
+      const h = hex.replace(/^#/, "");
+      return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+    };
+    const rgbDist = (a: readonly [number, number, number], b: readonly [number, number, number]): number =>
+      Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+    const compositeOver = (fg: { r: number; g: number; b: number; a: number }, bg: readonly [number, number, number]): [number, number, number] => {
+      const a = Math.max(0, Math.min(1, fg.a));
+      return [
+        Math.round(fg.r * a + bg[0] * (1 - a)),
+        Math.round(fg.g * a + bg[1] * (1 - a)),
+        Math.round(fg.b * a + bg[2] * (1 - a)),
+      ];
+    };
+    const measureConfirmContrast = async (p: Page) => {
+      const info = await p.evaluate(() => {
+        const btn = document.querySelector<HTMLElement>("#card .card-confirm-bar")!;
+        const lbl = (btn.querySelector<HTMLElement>(".cc-label") ?? btn.querySelector<HTMLElement>(".confirm-label"))!;
+        const bcs = getComputedStyle(btn);
+        const lcs = getComputedStyle(lbl);
+        const br = btn.getBoundingClientRect();
+        const lr = lbl.getBoundingClientRect();
+        let effectiveOpacity = 1;
+        for (let cur: HTMLElement | null = lbl; cur; cur = cur.parentElement) {
+          const op = Number.parseFloat(getComputedStyle(cur).opacity);
+          if (Number.isFinite(op)) effectiveOpacity *= Math.max(0, Math.min(1, op));
+        }
+        const excludeRects = [...btn.querySelectorAll<HTMLElement>(".cc-dot, .cc-hint")]
+          .filter((el) => getComputedStyle(el).display !== "none" && el.getClientRects().length > 0)
+          .map((el) => {
+            const r = el.getBoundingClientRect();
+            return { x: r.x, y: r.y, width: r.width, height: r.height };
+          });
+        return {
+          disabled: btn.getAttribute("aria-disabled"),
+          fg: lcs.color,
+          effectiveOpacity,
+          bgImage: bcs.backgroundImage,
+          bgColor: bcs.backgroundColor,
+          borderRadius: bcs.borderRadius,
+          borderColor: bcs.borderColor,
+          btnRect: { x: br.x, y: br.y, width: br.width, height: br.height },
+          lblRect: { x: lr.x, y: lr.y, width: lr.width, height: lr.height },
+          excludeRects,
+        };
+      });
+      const shot = await p.screenshot({
+        type: "png",
+        clip: {
+          x: Math.floor(info.btnRect.x),
+          y: Math.floor(info.btnRect.y),
+          width: Math.ceil(info.btnRect.width),
+          height: Math.ceil(info.btnRect.height),
+        },
+      });
+      const png = decodePngBuf(shot);
+      const dpr = png.width / Math.ceil(info.btnRect.width);
+      const ox = Math.floor(info.btnRect.x);
+      const oy = Math.floor(info.btnRect.y);
+      const lx0 = Math.max(1, Math.round((info.lblRect.x - ox) * dpr));
+      const lx1 = Math.min(png.width - 2, Math.round((info.lblRect.x - ox + info.lblRect.width) * dpr));
+      const insetX = Math.min(Math.round(info.btnRect.height / 2) + 2, Math.floor(info.btnRect.width / 4));
+      const bx0 = Math.max(1, Math.round((info.btnRect.x - ox + insetX) * dpr));
+      const bx1 = Math.min(png.width - 2, Math.round((info.btnRect.x - ox + info.btnRect.width - insetX) * dpr));
+      const exBoxes = info.excludeRects.map((r) => ({
+        x0: Math.round((r.x - ox - 2) * dpr),
+        x1: Math.round((r.x - ox + r.width + 2) * dpr),
+        y0: Math.round((r.y - oy - 2) * dpr),
+        y1: Math.round((r.y - oy + r.height + 2) * dpr),
+      }));
+      const fgRgba = cssColorToRgba(info.fg);
+      const fgAlpha = fgRgba.a * info.effectiveOpacity;
+      const rawFgRgb: [number, number, number] = [fgRgba.r, fgRgba.g, fgRgba.b];
+
+      const readPx = (x: number, y: number): [number, number, number] => {
+        const o = (y * png.width + x) * png.bpp;
+        return [png.data[o]!, png.data[o + 1]!, png.data[o + 2]!];
+      };
+      const maxDiff = (a: readonly [number, number, number], b: readonly [number, number, number]) =>
+        Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]), Math.abs(a[2] - b[2]));
+
+      const sampleBand = (name: "top" | "mid" | "bot", frac: number) => {
+        const yc = Math.round((info.lblRect.y - oy + info.lblRect.height * frac) * dpr);
+        const yStart = Math.max(0, yc - 1);
+        const yEnd = Math.min(png.height - 1, yc + 1);
+        let samples: Array<[number, number, number]> = [];
+        for (let y = yStart; y <= yEnd; y++) {
+          for (let x = lx0; x <= lx1; x++) {
+            const p0 = readPx(x, y);
+            const pl = readPx(x - 1, y);
+            const pr = readPx(x + 1, y);
+            if (maxDiff(p0, pl) <= 12 && maxDiff(p0, pr) <= 12) samples.push(p0);
+          }
+        }
+        if (samples.length < 16) {
+          for (let y = yStart; y <= yEnd; y++) {
+            for (let x = bx0; x <= bx1; x++) {
+              if (x >= lx0 - 2 && x <= lx1 + 2) continue;
+              if (exBoxes.some((b) => x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1)) continue;
+              samples.push(readPx(x, y));
+            }
+          }
+        }
+        if (samples.length < 8) {
+          for (let y = yStart; y <= yEnd; y++) {
+            for (let x = lx0; x <= lx1; x++) samples.push(readPx(x, y));
+          }
+        }
+        assert(samples.length > 0, `No background pixels sampled for ${name} band inside .cc-label`);
+        const buckets = new Map<number, { count: number; sr: number; sg: number; sb: number }>();
+        for (const [r, g, b] of samples) {
+          const key = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
+          const cur = buckets.get(key);
+          if (cur) { cur.count++; cur.sr += r; cur.sg += g; cur.sb += b; }
+          else buckets.set(key, { count: 1, sr: r, sg: g, sb: b });
+        }
+        const ranked = [...buckets.values()]
+          .map((b) => ({ count: b.count, rgb: [b.sr / b.count, b.sg / b.count, b.sb / b.count] as [number, number, number] }))
+          .sort((a, b) => b.count - a.count);
+        let modeRgb = ranked[0]!.rgb;
+        if (rgbDist(modeRgb, rawFgRgb) <= 18) {
+          const alt = ranked.find((b) => rgbDist(b.rgb, rawFgRgb) > 24 && b.count >= samples.length * 0.25);
+          if (alt) modeRgb = alt.rgb;
+        }
+        const estFg = compositeOver({ r: fgRgba.r, g: fgRgba.g, b: fgRgba.b, a: fgAlpha }, modeRgb);
+        const bgPixels = rgbDist(modeRgb, estFg) > 20
+          ? samples.filter((px) => rgbDist(px, modeRgb) <= rgbDist(px, estFg))
+          : samples;
+        const pool = bgPixels.length > 0 ? bgPixels : samples;
+        const rs = pool.map((p) => p[0]).sort((a, b) => a - b);
+        const gs = pool.map((p) => p[1]).sort((a, b) => a - b);
+        const bs = pool.map((p) => p[2]).sort((a, b) => a - b);
+        const mid = Math.floor(pool.length / 2);
+        const bgRgb: [number, number, number] = [rs[mid]!, gs[mid]!, bs[mid]!];
+        const effFgRgb = compositeOver({ r: fgRgba.r, g: fgRgba.g, b: fgRgba.b, a: fgAlpha }, bgRgb);
+        const bgHex = rgbToHex(bgRgb);
+        const fgHex = rgbToHex(effFgRgb);
+        return { name, bgRgb, bgHex, fgHex, ratio: contrastRatio(fgHex, bgHex) };
+      };
+
+      const top = sampleBand("top", 0.2);
+      const mid = sampleBand("mid", 0.5);
+      const bot = sampleBand("bot", 0.8);
+      const worstBand = [top, mid, bot].reduce((a, b) => (b.ratio < a.ratio ? b : a));
+      return {
+        ...info,
+        fgAlpha,
+        bands: { top, mid, bot },
+        worstBand,
+        fgHex: worstBand.fgHex,
+        bgHex: worstBand.bgHex,
+        ratio: worstBand.ratio,
+      };
+    };
+
+    const r4Targets: ReadonlyArray<readonly [string, string]> = [
+      ...r3Themes,
+      ["standard-smoke-light", "scheme=smoke&mode=light"],
+      ["standard-cobalt-light", "scheme=cobalt&mode=light"],
+      ["marine-reef", "theme=marine&variant=Reef"],
+      ["marine-regatta", "theme=marine&variant=Regatta"],
+      ["marine-deep", "theme=marine&variant=Deep"],
+      ["porcelain-celadon", "theme=porcelain&variant=Celadon"],
+      ["sky-sunrise", "theme=sky&variant=Sunrise"],
+      ["halo-ultraviolet", "theme=halo&variant=Ultraviolet"],
+      ["night-plum", "theme=night&variant=Plum"],
+      ["terminal-amber", "theme=terminal&variant=Amber"],
+    ];
+    for (const [locale, lang] of [["ja-JP", "JA"], ["en-US", "EN"]] as const) {
+      const ctx = await browser.newContext({
+        viewport: { width: 390, height: 844 },
+        deviceScaleFactor: 2,
+        isMobile: true,
+        hasTouch: true,
+        locale,
+        reducedMotion: "reduce",
+        serviceWorkers: "block",
+      });
+      const p = await ctx.newPage();
+      p.on("pageerror", (e) => pageErrors.push(`r4-${lang}: ${e.message}`));
+      p.on("console", (m) => { if (m.type() === "error") consoleErrors.push(`r4-${lang}: ${m.text()}`); });
+      const targets = lang === "JA" ? r4Targets : r3Themes;
+      let checkedOpacitySensitivity = false;
+      for (const [themeName, query] of targets) {
+        const tag = `r4-${lang}-${themeName}`;
+        await p.goto(`${BASE_URL}/?${query}`, { waitUntil: "domcontentloaded" });
+        await p.waitForSelector("body[data-ready] #card .card-confirm-bar");
+        await p.evaluate(async () => {
+          await document.fonts.ready;
+          const bg = getComputedStyle(document.body).backgroundImage + " " + getComputedStyle(document.getElementById("card")!).backgroundImage;
+          const urls = [...bg.matchAll(/url\("([^"]+)"\)/g)].map((m) => m[1]!);
+          await Promise.all(urls.map((u) => new Promise((res) => { const im = new Image(); im.onload = im.onerror = res; im.src = u; })));
+        });
+        await p.click("[data-testid=card-in-prev-btn]");
+        await p.waitForFunction(() => document.getElementById("card")?.getAttribute("data-card-id") === "sandbox:multi-select-120");
+        await sleep(50);
+        const m0 = await measureConfirmContrast(p);
+        assert(m0.disabled === "true", `${tag}: card 8/8 with 0 selected must have aria-disabled="true"`);
+        assert(m0.ratio >= 4.5, `${tag} (0-sel): worst-band (${m0.worstBand.name}) contrast ${m0.ratio.toFixed(2)}:1 < 4.5:1 (fg=${m0.fgHex} on bg=${m0.bgHex}, opacity=${m0.fgAlpha})`);
+        if (lang === "JA" && !checkedOpacitySensitivity) {
+          checkedOpacitySensitivity = true;
+          await p.evaluate(() => { document.querySelector<HTMLElement>("#card .card-confirm-bar .cc-label")!.style.opacity = "0.4"; });
+          const fadedLbl = await measureConfirmContrast(p);
+          assert(fadedLbl.ratio < 4.5, `${tag}: opacity-aware contrast check must fail when label fades to 0.4 (got ${fadedLbl.ratio.toFixed(2)}:1)`);
+          await p.evaluate(() => {
+            document.querySelector<HTMLElement>("#card .card-confirm-bar .cc-label")!.style.opacity = "";
+            document.querySelector<HTMLElement>("#card .card-confirm-bar")!.style.opacity = "0.4";
+          });
+          const fadedBtn = await measureConfirmContrast(p);
+          assert(fadedBtn.ratio < 4.5, `${tag}: opacity-aware contrast check must fail when button fades to 0.4 (got ${fadedBtn.ratio.toFixed(2)}:1)`);
+          await p.evaluate(() => { document.querySelector<HTMLElement>("#card .card-confirm-bar")!.style.opacity = ""; });
+        }
+        if (themeName === "eight") assert(m0.borderRadius === "0px", `${tag}: 8-Bit disabled CTA must keep 0px radius (got ${m0.borderRadius})`);
+        if (themeName === "terminal") assert(m0.borderColor === "rgb(64, 90, 76)", `${tag}: Terminal disabled CTA must keep --border-strong (got ${m0.borderColor})`);
+        await p.click("#card .opts .opt");
+        await p.waitForFunction(() => document.querySelector("#card .card-confirm-bar")?.getAttribute("aria-disabled") !== "true");
+        await sleep(50);
+        const m1 = await measureConfirmContrast(p);
+        assert(m1.ratio >= 4.5, `${tag} (1-sel): worst-band (${m1.worstBand.name}) contrast ${m1.ratio.toFixed(2)}:1 < 4.5:1 (top=${m1.bands.top.ratio.toFixed(2)}, mid=${m1.bands.mid.ratio.toFixed(2)}, bot=${m1.bands.bot.ratio.toFixed(2)}, fg=${m1.fgHex} on bg=${m1.bgHex})`);
+        if (themeName === "marine" && lang === "JA") {
+          console.log(`    Marine enabled bands: top=${m1.bands.top.ratio.toFixed(2)}:1 (${m1.bands.top.bgHex}), mid=${m1.bands.mid.ratio.toFixed(2)}:1 (${m1.bands.mid.bgHex}), bot=${m1.bands.bot.ratio.toFixed(2)}:1 (${m1.bands.bot.bgHex}), worst=${m1.ratio.toFixed(2)}:1`);
+        }
+      }
+      await ctx.close();
+    }
+    console.log("  ✓ Verified Item #744 R4/R5: all 15 themes × JA/EN + editions card 8/8 0-selected & 1-selected worst-band opacity-aware contrast >= 4.5:1");
+
+    // Item #744 R5 regression: saved custom confirm-button colors (body[data-own-cta]) across all 5 affected themes
+    // (night, marine, sky, porcelain, halo) with dark (#1a1a2e) and warm mid-tone (#cc8844) custom colors persisted via Settings + reload.
+    const r5CustomThemes = ["night", "marine", "sky", "porcelain", "halo"] as const;
+    const r5CustomColors = ["#1a1a2e", "#cc8844"] as const;
+    {
+      const ctx = await browser.newContext({
+        viewport: { width: 390, height: 844 },
+        deviceScaleFactor: 2,
+        isMobile: true,
+        hasTouch: true,
+        locale: "ja-JP",
+        reducedMotion: "reduce",
+        serviceWorkers: "block",
+      });
+      const p = await ctx.newPage();
+      p.on("pageerror", (e) => pageErrors.push(`r5-custom-cta: ${e.message}`));
+      p.on("console", (m) => { if (m.type() === "error") consoleErrors.push(`r5-custom-cta: ${m.text()}`); });
+      for (const themeName of r5CustomThemes) {
+        for (const customHex of r5CustomColors) {
+          const tag = `r5-custom-${themeName}-${customHex}`;
+          await p.goto(`${BASE_URL}/?theme=${themeName}`, { waitUntil: "domcontentloaded" });
+          await p.waitForSelector("body[data-ready='1'] #card .card-confirm-bar");
+          await p.click("#openSettings");
+          await p.click('[data-studio="visual"]');
+          await p.waitForSelector("#edit-visual:visible");
+          await p.locator("[data-tint=cta]").evaluate((el, v) => {
+            (el as HTMLInputElement).value = v;
+            el.dispatchEvent(new Event("input", { bubbles: true }));
+          }, customHex);
+          await p.click("#themeSave");
+          await p.waitForSelector('#themeStatus[data-state="saved"]:visible');
+          await p.click("#themeCancel");
+          await p.waitForSelector("#themeEditor", { state: "hidden" });
+          await p.click("#settingsClose");
+          await p.waitForSelector("[data-testid=settings-sheet]", { state: "hidden" });
+          await p.reload({ waitUntil: "domcontentloaded" });
+          await p.waitForSelector("body[data-ready='1'][data-own-cta] #card .card-confirm-bar");
+          await p.evaluate(async () => {
+            await document.fonts.ready;
+            const bg = getComputedStyle(document.body).backgroundImage + " " + getComputedStyle(document.getElementById("card")!).backgroundImage;
+            const urls = [...bg.matchAll(/url\("([^"]+)"\)/g)].map((m) => m[1]!);
+            await Promise.all(urls.map((u) => new Promise((res) => { const im = new Image(); im.onload = im.onerror = res; im.src = u; })));
+          });
+          const savedVar = await p.evaluate(() => document.body.style.getPropertyValue("--personal-cta").trim().toLowerCase());
+          assert(savedVar === customHex, `${tag}: expected persisted --personal-cta=${customHex}, got ${savedVar}`);
+
+          await p.click("[data-testid=card-in-prev-btn]");
+          await p.waitForFunction(() => document.getElementById("card")?.getAttribute("data-card-id") === "sandbox:multi-select-120");
+          await sleep(50);
+
+          const m0 = await measureConfirmContrast(p);
+          assert(m0.disabled === "true", `${tag}: card 8/8 0-selected must have aria-disabled="true"`);
+          assert(m0.ratio >= 4.5, `${tag} (0-sel): worst-band (${m0.worstBand.name}) contrast ${m0.ratio.toFixed(2)}:1 < 4.5:1 (fg=${m0.fgHex} on bg=${m0.bgHex})`);
+
+          await p.click("#card .opts .opt");
+          await p.waitForFunction(() => document.querySelector("#card .card-confirm-bar")?.getAttribute("aria-disabled") !== "true");
+          await sleep(50);
+
+          const m1 = await measureConfirmContrast(p);
+          assert(m1.bgImage === "none", `${tag} (1-sel): enabled CTA backgroundImage must be none (not overwritten by theme gradient, got ${m1.bgImage})`);
+          const targetRgb = hexToRgb(customHex);
+          for (const band of [m1.bands.top, m1.bands.mid, m1.bands.bot]) {
+            const diff = Math.max(
+              Math.abs(band.bgRgb[0] - targetRgb[0]),
+              Math.abs(band.bgRgb[1] - targetRgb[1]),
+              Math.abs(band.bgRgb[2] - targetRgb[2]),
+            );
+            assert(diff <= 8, `${tag} (1-sel ${band.name}): rendered bg ${band.bgHex} did not match saved custom CTA ${customHex} (maxChannelDiff=${diff})`);
+          }
+          assert(m1.ratio >= 4.5, `${tag} (1-sel): worst-band (${m1.worstBand.name}) contrast ${m1.ratio.toFixed(2)}:1 < 4.5:1 (fg=${m1.fgHex} on bg=${m1.bgHex})`);
+        }
+      }
+      await ctx.close();
+    }
+    console.log("  ✓ Verified Item #744 R5: saved custom CTA (#1a1a2e & #cc8844) across night/marine/sky/porcelain/halo persisted via Settings + reload with exact custom bg and >= 4.5:1 contrast (0-sel & 1-sel)");
+
+    // Item #744 R6 regression: Card 1 hold confirm button pixel-ink vertical optical centering
+    // across marine, carbon, standard (dark/light), sky, eight, and terminal in both JA & EN.
+    const r6Targets: ReadonlyArray<readonly [string, string]> = [
+      ["marine", "theme=marine"],
+      ["carbon", "theme=carbon"],
+      ["standard-dark", "scheme=ink&mode=dark"],
+      ["standard-light", "scheme=ink&mode=light"],
+      ["sky", "theme=sky"],
+      ["eight", "theme=eight"],
+      ["terminal", "theme=terminal"],
+    ];
+    const measureConfirmInkCenters = async (p: Page, dpr = 2) => {
+      const geom = await p.evaluate(() => {
+        const btn = document.querySelector<HTMLElement>("#card .card-confirm-bar")!;
+        const lock = btn.querySelector<SVGElement>(".cc-left .line-icon")!;
+        const lbl = btn.querySelector<HTMLElement>(".cc-label")!;
+        const hint = btn.querySelector<HTMLElement>(".cc-hint");
+        const br = btn.getBoundingClientRect();
+        const lr = lock.getBoundingClientRect();
+        const tr = lbl.getBoundingClientRect();
+        const hr = hint && getComputedStyle(hint).display !== "none" && hint.getClientRects().length > 0 ? hint.getBoundingClientRect() : null;
+        return {
+          btn: { x: br.left, y: br.top, w: br.width, h: br.height },
+          lock: { x0: lr.left - br.left, x1: lr.right - br.left },
+          label: { x0: tr.left - br.left, x1: tr.right - br.left },
+          hint: hr ? { x0: hr.left - br.left, x1: hr.right - br.left } : null,
+        };
+      });
+      const clip = {
+        x: Math.floor(geom.btn.x),
+        y: Math.floor(geom.btn.y),
+        width: Math.ceil(geom.btn.x + geom.btn.w) - Math.floor(geom.btn.x),
+        height: Math.ceil(geom.btn.y + geom.btn.h) - Math.floor(geom.btn.y),
+      };
+      const offsetX = geom.btn.x - clip.x;
+      const offsetY = geom.btn.y - clip.y;
+      const btnCenterY = offsetY + geom.btn.h / 2;
+      const fg = decodePngBuf(await p.screenshot({ clip }));
+      await p.evaluate(() => {
+        const btn = document.querySelector<HTMLElement>("#card .card-confirm-bar")!;
+        for (const sel of [".cc-left", ".cc-hint"]) {
+          const el = btn.querySelector<HTMLElement>(sel);
+          if (el) el.style.visibility = "hidden";
+        }
+      });
+      const bg = decodePngBuf(await p.screenshot({ clip }));
+      await p.evaluate(() => {
+        const btn = document.querySelector<HTMLElement>("#card .card-confirm-bar")!;
+        for (const sel of [".cc-left", ".cc-hint"]) {
+          const el = btn.querySelector<HTMLElement>(sel);
+          if (el) el.style.visibility = "";
+        }
+      });
+      const spanInk = (x0Css: number, x1Css: number) => {
+        const xStart = Math.max(0, Math.floor(x0Css * dpr));
+        const xEnd = Math.min(fg.width - 1, Math.ceil(x1Css * dpr));
+        let maxDiff = 0;
+        for (let y = 0; y < fg.height; y++) {
+          for (let x = xStart; x <= xEnd; x++) {
+            const idx = (y * fg.width + x) * fg.bpp;
+            const d = Math.max(
+              Math.abs(fg.data[idx]! - bg.data[idx]!),
+              Math.abs(fg.data[idx + 1]! - bg.data[idx + 1]!),
+              Math.abs(fg.data[idx + 2]! - bg.data[idx + 2]!),
+            );
+            if (d > maxDiff) maxDiff = d;
+          }
+        }
+        assert(maxDiff >= 18, `Expected visible ink pixels in [${x0Css.toFixed(1)}, ${x1Css.toFixed(1)}], got maxDiff=${maxDiff}`);
+        const thresh = Math.max(20, maxDiff * 0.25);
+        let topPx = fg.height;
+        let botPx = -1;
+        for (let y = 0; y < fg.height; y++) {
+          for (let x = xStart; x <= xEnd; x++) {
+            const idx = (y * fg.width + x) * fg.bpp;
+            const d = Math.max(
+              Math.abs(fg.data[idx]! - bg.data[idx]!),
+              Math.abs(fg.data[idx + 1]! - bg.data[idx + 1]!),
+              Math.abs(fg.data[idx + 2]! - bg.data[idx + 2]!),
+            );
+            if (d >= thresh) {
+              if (y < topPx) topPx = y;
+              if (y > botPx) botPx = y;
+            }
+          }
+        }
+        assert(botPx >= topPx, "No ink rows exceeded threshold");
+        const topY = topPx / dpr;
+        const bottomY = (botPx + 1) / dpr;
+        return { topY, bottomY, height: bottomY - topY, centerY: (topY + bottomY) / 2 };
+      };
+      return {
+        btnCenterY,
+        lock: spanInk(offsetX + geom.lock.x0 - 1, offsetX + geom.lock.x1 + 1),
+        label: spanInk(offsetX + geom.label.x0 - 1, offsetX + geom.label.x1 + 1),
+        hint: geom.hint ? spanInk(offsetX + geom.hint.x0 - 1, offsetX + geom.hint.x1 + 1) : null,
+      };
+    };
+    for (const [locale, lang] of [["ja-JP", "JA"], ["en-US", "EN"]] as const) {
+      const ctx = await browser.newContext({
+        viewport: { width: 390, height: 844 },
+        deviceScaleFactor: 2,
+        isMobile: true,
+        hasTouch: true,
+        locale,
+        reducedMotion: "reduce",
+        serviceWorkers: "block",
+      });
+      const p = await ctx.newPage();
+      p.on("pageerror", (e) => pageErrors.push(`r6-${lang}: ${e.message}`));
+      p.on("console", (m) => { if (m.type() === "error") consoleErrors.push(`r6-${lang}: ${m.text()}`); });
+      for (const [themeName, query] of r6Targets) {
+        const tag = `r6-${lang}-${themeName}`;
+        await p.goto(`${BASE_URL}/?${query}`, { waitUntil: "domcontentloaded" });
+        await p.waitForSelector("body[data-ready='1'] #card .card-confirm-bar");
+        await p.evaluate(() => document.fonts.ready);
+        await sleep(40);
+        const m = await measureConfirmInkCenters(p, 2);
+        const lblDelta = Math.abs(m.label.centerY - m.btnCenterY);
+        const lockDelta = Math.abs(m.lock.centerY - m.btnCenterY);
+        const pairDelta = Math.abs(m.label.centerY - m.lock.centerY);
+        assert(m.label.height >= 8.5, `${tag}: label ink height ${m.label.height.toFixed(2)}px looks clipped`);
+        assert(lblDelta <= 1.2, `${tag}: |labelInkCenterY - btnCenterY| = ${lblDelta.toFixed(2)}px > 1.2px`);
+        assert(lockDelta <= 1.2, `${tag}: |lockInkCenterY - btnCenterY| = ${lockDelta.toFixed(2)}px > 1.2px`);
+        assert(pairDelta <= 1.2, `${tag}: |labelInkCenterY - lockInkCenterY| = ${pairDelta.toFixed(2)}px > 1.2px`);
+      }
+      await ctx.close();
+    }
+    console.log("  ✓ Verified Item #744 R6: Card 1 confirm-button pixel-ink vertical centering (<= 1.2px) across marine/carbon/standard(dark+light)/sky/eight/terminal × JA/EN");
 
     assert(pageErrors.length === 0, `pageErrors: ${pageErrors.join(" | ")}`);
     assert(consoleErrors.length === 0, `consoleErrors: ${consoleErrors.join(" | ")}`);

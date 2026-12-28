@@ -74,8 +74,8 @@ h1, h2, h3 { font-feature-settings: "palt"; }
   min-width: 0;
 }
 .hdr-mark {
-  width: 18px;
-  height: 18px;
+  width: var(--hdr-mark-size, 20px);
+  height: var(--hdr-mark-size, 20px);
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -84,8 +84,8 @@ h1, h2, h3 { font-feature-settings: "palt"; }
   color: var(--ink-primary);
 }
 .hdr-mark > .hdr-duck-img {
-  width: 18px;
-  height: 18px;
+  width: var(--hdr-mark-size, 20px);
+  height: var(--hdr-mark-size, 20px);
   display: block;
   flex: none;
   image-rendering: pixelated;
