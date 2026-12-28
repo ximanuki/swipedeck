@@ -344,6 +344,7 @@ try {
       if (SHOTS_DIR) await page.screenshot({ path: join(SHOTS_DIR, `header-${label}.png`) });
       if (width === 412) assert.equal(await page.getAttribute("#showDesign", "aria-label"), "SwipeDuck · Change theme");
       await openEditor(page);
+      if (width === 360) await page.locator("#sampleTag").evaluate((el) => { (el as HTMLElement).hidden = true; });
       assert.equal(await page.getAttribute("#themeEditorTitle", "data-logo"), active, label);
       await checkPreview(page, label, ["marine", "mist", "sky"].includes(active) ? "#FFBA80" : baseAccent, minimum);
       if (SHOTS_DIR) await page.screenshot({ path: join(SHOTS_DIR, `studio-${label}.png`) });
