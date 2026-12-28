@@ -307,7 +307,7 @@ export async function deleteAgentToken(
 
 export const putAgentTokensPolicy = (patch: Partial<AgentTokenPolicy>): Promise<AgentTokenPolicyResponse> =>
   apiPut<AgentTokenPolicyResponse>("/api/agent-tokens/policy", patch, agentTokenWrite());
-export const putRailPrefs = (p: Pick<RailPrefs, "order" | "hidden" | "overrides"> & { pinned?: string[] }): Promise<RailPrefsResponse> =>
+export const putRailPrefs = (p: Pick<RailPrefs, "order" | "hidden" | "overrides"> & { pinned?: string[]; iconOnly?: boolean }): Promise<RailPrefsResponse> =>
   apiPut<RailPrefsResponse>(
     "/api/rail-prefs",
     {
@@ -315,6 +315,7 @@ export const putRailPrefs = (p: Pick<RailPrefs, "order" | "hidden" | "overrides"
       order: p.order,
       hidden: p.hidden,
       ...(p.pinned !== undefined ? { pinned: p.pinned } : {}),
+      ...(p.iconOnly !== undefined ? { iconOnly: p.iconOnly } : {}),
       ...(p.overrides !== undefined ? { overrides: p.overrides } : {}),
     },
     { keepalive: false },

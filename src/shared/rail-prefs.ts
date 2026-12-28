@@ -31,6 +31,8 @@ export interface RailPrefs {
   hidden: string[];
   /** Bots/agents pinned to the left shelf of the rail (next to ALL), in pin order. */
   pinned: string[];
+  /** When true, hides bot names on the top rail so avatars/initials and counts fit compactly. */
+  iconOnly?: boolean;
   /** Optional display-only per-agent overrides keyed by `normalizeAgentKey(agent)`. */
   overrides?: Record<string, RailAgentOverride>;
   /** Epoch ms of the last server save (0 for default/unsaved). */
@@ -119,7 +121,7 @@ export function resolveCustomAvatarUrl(
 }
 
 export function defaultRailPrefs(): RailPrefs {
-  return { v: RAIL_PREFS_VERSION, order: [], hidden: [], pinned: [], updatedAt: 0 };
+  return { v: RAIL_PREFS_VERSION, order: [], hidden: [], pinned: [], iconOnly: false, updatedAt: 0 };
 }
 
 export function cloneOverrides(
@@ -151,6 +153,7 @@ export function cloneRailPrefs(prefs: RailPrefs): RailPrefs {
     order: prefs.order.slice(),
     hidden: prefs.hidden.slice(),
     pinned: (prefs.pinned ?? []).slice(),
+    iconOnly: prefs.iconOnly === true,
     ...(overrides ? { overrides } : {}),
     updatedAt: prefs.updatedAt,
   };
@@ -194,6 +197,8 @@ export interface ValidatedRailPrefsInput {
   hidden: string[];
   /** Undefined means keep existing pinned list (backward-compatible with clients omitting `pinned`). */
   pinned?: string[];
+  /** Undefined means keep existing iconOnly flag (backward-compatible with clients omitting `iconOnly`). */
+  iconOnly?: boolean;
   /** Undefined means keep existing overrides; Record means replace/patch normalized keys. */
   overrides?: Record<string, ValidatedOverridePatch | null>;
 }
@@ -202,13 +207,14 @@ export interface ValidatedRailPrefsInput {
  * Strict validation for PUT /api/rail-prefs payloads.
  * - Requires a plain JSON object with array fields `order` and `hidden`.
  * - Optional `pinned` array strips blank entries, deduplicates case-insensitively, and enforces max count.
+ * - Optional `iconOnly` boolean hides bot names on the top rail when true.
  * - Optional `overrides` map validates per-agent `displayName` (<= 40 chars, control chars stripped)
  *   and `avatarId` (strict hex+ext allowlist or null to clear).
  * - Safely ignores/strips unknown keys (never spreads raw input).
  */
 export function validateRailPrefsInput(
   raw: unknown,
-): { ok: true; value: ValidatedRailPrefsInput; order: string[]; hidden: string[]; pinned?: string[] } | { ok: false; error: string } {
+): { ok: true; value: ValidatedRailPrefsInput; order: string[]; hidden: string[]; pinned?: string[]; iconOnly?: boolean } | { ok: false; error: string } {
   if (!isPlainObject(raw)) return { ok: false, error: "rail prefs must be a JSON object" };
   if ("v" in raw && raw.v !== undefined && raw.v !== RAIL_PREFS_VERSION) {
     return { ok: false, error: `unsupported rail prefs version (expected ${RAIL_PREFS_VERSION})` };
@@ -247,6 +253,12 @@ export function validateRailPrefsInput(
     const cleanPinned = cleanList(raw.pinned, "pinned", true);
     if (!cleanPinned.ok) return cleanPinned;
     pinned = cleanPinned.list;
+  }
+
+  let iconOnly: boolean | undefined;
+  if ("iconOnly" in raw && raw.iconOnly !== undefined) {
+    if (typeof raw.iconOnly !== "boolean") return { ok: false, error: "iconOnly must be a boolean" };
+    iconOnly = raw.iconOnly;
   }
 
   let overrides: Record<string, ValidatedOverridePatch | null> | undefined;
@@ -316,14 +328,22 @@ export function validateRailPrefsInput(
     order: order.list,
     hidden: hidden.list,
     ...(pinned !== undefined ? { pinned } : {}),
+    ...(iconOnly !== undefined ? { iconOnly } : {}),
     ...(overrides !== undefined ? { overrides } : {}),
   };
-  return { ok: true, value, order: order.list, hidden: hidden.list, ...(pinned !== undefined ? { pinned } : {}) };
+  return {
+    ok: true,
+    value,
+    order: order.list,
+    hidden: hidden.list,
+    ...(pinned !== undefined ? { pinned } : {}),
+    ...(iconOnly !== undefined ? { iconOnly } : {}),
+  };
 }
 
 /**
  * Defensive sanitizer for reading rail-prefs.json from disk or server responses.
- * Backward-compatible with v1 files lacking `pinned` or `overrides`. Unknown keys are stripped.
+ * Backward-compatible with v1 files lacking `pinned`, `iconOnly`, or `overrides`. Unknown keys are stripped.
  */
 export function sanitizeRailPrefs(raw: unknown): { ok: true; prefs: RailPrefs } | { ok: false; reason: string } {
   if (!isPlainObject(raw)) return { ok: false, reason: "not a JSON object" };
@@ -338,6 +358,9 @@ export function sanitizeRailPrefs(raw: unknown): { ok: true; prefs: RailPrefs } 
   }
   if ("pinned" in raw && raw.pinned !== undefined && !Array.isArray(raw.pinned)) {
     return { ok: false, reason: "pinned is not an array" };
+  }
+  if ("iconOnly" in raw && raw.iconOnly !== undefined && typeof raw.iconOnly !== "boolean") {
+    return { ok: false, reason: "iconOnly is not a boolean" };
   }
   if ("overrides" in raw && raw.overrides !== undefined && !isPlainObject(raw.overrides)) {
     return { ok: false, reason: "overrides is not an object" };
@@ -397,6 +420,7 @@ export function sanitizeRailPrefs(raw: unknown): { ok: true; prefs: RailPrefs } 
       order: cleanSafe(raw.order),
       hidden: cleanSafe(raw.hidden),
       pinned: cleanSafe(raw.pinned),
+      iconOnly: raw.iconOnly === true,
       ...(overrides ? { overrides } : {}),
       updatedAt,
     },
