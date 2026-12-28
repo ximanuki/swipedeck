@@ -1029,14 +1029,20 @@ async function main(): Promise<number> {
       await waitIdle(page);
     });
 
-    await step("R1 16:9 one-tap true fullscreen, 90° rotation, >= 2.2× media area, re-tap closes, 縦横切替", async () => {
+    await step("R1 16:9 one-tap true fullscreen opens upright (0°), manual 縦横切替 rotates 90° (>= 2.2× media area), reopen resets to 0°", async () => {
       const card = await rect(page, "#card");
       await tapAt(cdp, center(liveMedia).x, center(liveMedia).y);
       await waitFor(() => visible(page, "#fs"), Boolean, "fullscreen opens on tap");
       await sleep(320);
       const fsR = await rect(page, "#fs");
       assert(Math.round(fsR.width) === VIEW.width && Math.round(fsR.height) === VIEW.height, `edge-to-edge (${fsR.width}×${fsR.height})`);
-      assert((await page.getAttribute("#fs", "data-rotated")) === "true", "16:9 auto-rotates 90°");
+      assert((await page.getAttribute("#fs", "data-rotated")) === "false", "16:9 opens upright (0°) without auto-rotation");
+      assert(!(await page.$eval("#fsFrame", (el) => el.classList.contains("rot"))), "16:9 has no .rot class on initial open");
+      assert((await page.$$("#fs [data-testid=fs-rotate-btn]")).length === 1, "縦横切替 pill");
+      // Explicit user tap rotates 90° and fills >= 2.2x compact media area
+      await page.click("[data-testid=fs-rotate-btn]");
+      await sleep(300);
+      assert((await page.getAttribute("#fs", "data-rotated")) === "true", "manual 縦横切替 rotates to 90°");
       const frame = await rect(page, "[data-testid=fs-media-frame]");
       const content = Math.min(frame.width, (frame.height * 9) / 16) * Math.min(frame.height, (frame.width * 16) / 9);
       report.fullscreenFrame = { w: +frame.width.toFixed(1), h: +frame.height.toFixed(1) };
@@ -1045,11 +1051,10 @@ async function main(): Promise<number> {
       report.areaRatioFrameVsCompactCard = +(area(frame) / area(card)).toFixed(2);
       report.areaRatioVisibleContentVsCompactMedia = +(content / area(liveMedia)).toFixed(2);
       assert(content / area(liveMedia) >= 2.2, `visible content vs compact media ${report.areaRatioVisibleContentVsCompactMedia}`);
-      assert((await page.$$("#fs [data-testid=fs-rotate-btn]")).length === 1, "縦横切替 pill");
       await shot("02-fullscreen-rotated-16x9");
       assert(shots["02-fullscreen-rotated-16x9"]!.overlaps.length === 0, `overlaps: ${shots["02-fullscreen-rotated-16x9"]!.overlaps.join(", ")}`);
       await page.click("[data-testid=fs-rotate-btn]");
-      assert((await page.getAttribute("#fs", "data-rotated")) === "false", "toggle to upright");
+      assert((await page.getAttribute("#fs", "data-rotated")) === "false", "toggle back to upright");
       await page.click("[data-testid=fs-rotate-btn]");
       assert((await page.getAttribute("#fs", "data-rotated")) === "true", "toggle back to rotated");
       // Item #395: single tap toggles HUD visibility instead of immediately closing; swipe-down / close button closes.
@@ -1061,6 +1066,13 @@ async function main(): Promise<number> {
       await page.click("[data-testid=fs-close-btn]");
       await waitFor(() => visible(page, "#fs"), (v) => !v, "close button closes fullscreen");
       assert((await cardId(page)) === "orca:BuildBot:501", "same card after closing");
+      // Reopening after closing while rotated must reset to upright (0°)
+      await tapAt(cdp, center(liveMedia).x, center(liveMedia).y);
+      await waitFor(() => visible(page, "#fs"), Boolean, "fullscreen reopens on tap");
+      await sleep(220);
+      assert((await page.getAttribute("#fs", "data-rotated")) === "false", "reopen resets orientation to upright (0°)");
+      await page.click("[data-testid=fs-close-btn]");
+      await waitFor(() => visible(page, "#fs"), (v) => !v, "close button closes reopened fullscreen");
     });
 
     await step("R2 pinch-zoom suppresses swipe and pans; double-tap resets", async () => {
@@ -1948,6 +1960,200 @@ async function main(): Promise<number> {
         if (c !== "hold-loop") assert(d.onsetMs < 5, `${c} onset ${d.onsetMs.toFixed(1)} ms`);
       }
       await c20.close();
+    });
+
+    await step("S21 Cross-card header anchor (#658 R3): Card 0 → Card 7 → Card 0 keeps Δx=0, Δy=0, constant height at 390×844 (?theme=carbon) and 412×915 (?scheme=ink&mode=light)", async () => {
+      const anchors = ["header.top", "#showDesign", "#openSettings", "#refreshQueue", "#openQueue", "#ledbar"] as const;
+      const cases = [
+        { name: "390x844 Carbon", query: "?theme=carbon", width: 390, height: 844 },
+        { name: "412x915 Ink Light", query: "?scheme=ink&mode=light", width: 412, height: 915 },
+      ] as const;
+
+      for (const tc of cases) {
+        const c21h = await browser!.newContext({
+          ...ctxOpts,
+          viewport: { width: tc.width, height: tc.height },
+          deviceScaleFactor: 2,
+        });
+        const p21h = await c21h.newPage();
+        p21h.on("pageerror", (e) => pageErrors.push(`S21 ${tc.name}: ${e.message}`));
+        await p21h.goto(`${base}/${tc.query}`);
+        await p21h.waitForFunction(() => document.body.dataset.ready === "1");
+        await p21h.evaluate(() => document.fonts.ready);
+        await sleep(120);
+
+        const snapRects = async () =>
+          p21h.evaluate((sels) => {
+            const out: Record<string, { x: number; y: number; h: number }> = {};
+            for (const s of sels) {
+              const el = document.querySelector<HTMLElement>(s);
+              if (!el) throw new Error(`Missing anchor element ${s}`);
+              const r = el.getBoundingClientRect();
+              out[s] = { x: r.x, y: r.y, h: r.height };
+            }
+            return {
+              cardId: document.getElementById("card")?.dataset.cardId ?? null,
+              scrollX: window.scrollX,
+              scrollY: window.scrollY,
+              rects: out,
+            };
+          }, [...anchors]);
+
+        const baseSnap = await snapRects();
+        assert(baseSnap.cardId === "sandbox:release-93-v2", `${tc.name}: expected Card 0 sandbox:release-93-v2, got ${baseSnap.cardId}`);
+        assert(baseSnap.scrollX === 0 && baseSnap.scrollY === 0, `${tc.name}: expected scroll(0,0) on Card 0`);
+
+        const checkZeroShift = (label: string, cur: typeof baseSnap) => {
+          for (const sel of anchors) {
+            const a = baseSnap.rects[sel]!;
+            const b = cur.rects[sel]!;
+            const dx = Math.abs(b.x - a.x);
+            const dy = Math.abs(b.y - a.y);
+            const dh = Math.abs(b.h - a.h);
+            assert(
+              dx === 0 && dy === 0 && dh === 0,
+              `${tc.name} ${label} (${cur.cardId}) ${sel} shifted: base=${JSON.stringify(a)} cur=${JSON.stringify(b)} (dx=${dx}, dy=${dy}, dh=${dh})`,
+            );
+          }
+        };
+
+        // Navigate Card 0 -> Card 1 -> ... -> Card 7 (sandbox:multi-select-120)
+        for (let i = 1; i <= 7; i++) {
+          const prevId = await cardId(p21h);
+          await p21h.locator("#card [data-testid=card-in-next-btn]").click();
+          await p21h.waitForFunction((id) => document.getElementById("card")?.dataset.cardId !== id, prevId);
+          await sleep(60);
+          const cur = await snapRects();
+          checkZeroShift(`Card ${i}`, cur);
+          if (i === 7) {
+            assert(cur.cardId === "sandbox:multi-select-120", `${tc.name}: expected Card 7 sandbox:multi-select-120, got ${cur.cardId}`);
+          }
+        }
+
+        // Navigate Card 7 -> Card 0 (wrap via next) and verify Card 0 matches identically
+        const id7 = await cardId(p21h);
+        await p21h.locator("#card [data-testid=card-in-next-btn]").click();
+        await p21h.waitForFunction((id) => document.getElementById("card")?.dataset.cardId !== id, id7);
+        await sleep(60);
+        const backSnap = await snapRects();
+        assert(backSnap.cardId === "sandbox:release-93-v2", `${tc.name}: expected return to Card 0 sandbox:release-93-v2, got ${backSnap.cardId}`);
+        checkZeroShift("Card 0 return", backSnap);
+
+        await c21h.close();
+      }
+    });
+
+    await step("S22 Wide-short landscape header clearance (#658 R4): 915×412, 901×412, 960×412, 1024×412 keep #ledbar clear of History/#refreshQueue/#openSettings (5/5 hits, 0px overflow, Settings opens)", async () => {
+      const viewports = [
+        { width: 915, height: 412 },
+        { width: 901, height: 412 },
+        { width: 960, height: 412 },
+        { width: 1024, height: 412 },
+      ] as const;
+      const variants = [
+        { name: "Carbon JA", query: "?theme=carbon", lang: "ja" },
+        { name: "Carbon EN", query: "?theme=carbon&lang=en", lang: "en" },
+        { name: "Light JA", query: "?scheme=ink&mode=light", lang: "ja" },
+        { name: "Light EN", query: "?scheme=ink&mode=light&lang=en", lang: "en" },
+      ] as const;
+
+      for (const variant of variants) {
+        const c22 = await browser!.newContext({
+          ...ctxOpts,
+          viewport: { width: 915, height: 412 },
+          screen: { width: 915, height: 412 },
+          deviceScaleFactor: 2,
+          locale: variant.lang === "en" ? "en-US" : "ja-JP",
+        });
+        const p22 = await c22.newPage();
+        p22.on("pageerror", (e) => pageErrors.push(`S22 ${variant.name}: ${e.message}`));
+        await p22.addInitScript((lang) => {
+          localStorage.setItem("swipedeck.lang", lang);
+        }, variant.lang);
+        await p22.goto(`${base}/${variant.query}`, { waitUntil: "load" });
+        await p22.waitForFunction(() => document.body.dataset.ready === "1");
+        await p22.evaluate(() => document.fonts.ready);
+
+        for (const vp of viewports) {
+          await p22.setViewportSize(vp);
+          await sleep(80);
+          const check = await p22.evaluate(() => {
+            const box = (sel: string) => {
+              const el = document.querySelector<HTMLElement>(sel);
+              if (!el) throw new Error(`Missing element ${sel}`);
+              const cs = getComputedStyle(el);
+              if (el.hidden || cs.display === "none" || cs.visibility === "hidden") {
+                throw new Error(`Hidden element ${sel}`);
+              }
+              const b = el.getBoundingClientRect();
+              return { x: b.x, y: b.y, w: b.width, h: b.height, r: b.right, b: b.bottom };
+            };
+            const hitPoints = (sel: string) => {
+              const el = document.querySelector<HTMLElement>(sel)!;
+              const b = el.getBoundingClientRect();
+              const pts: Array<[number, number]> = [
+                [b.left + b.width * 0.5, b.top + b.height * 0.5],
+                [b.left + b.width * 0.25, b.top + b.height * 0.25],
+                [b.left + b.width * 0.75, b.top + b.height * 0.25],
+                [b.left + b.width * 0.25, b.top + b.height * 0.75],
+                [b.left + b.width * 0.75, b.top + b.height * 0.75],
+              ];
+              let ok = 0;
+              for (const [x, y] of pts) {
+                const hit = document.elementFromPoint(x, y);
+                if (hit && (hit === el || el.contains(hit))) ok++;
+              }
+              return ok;
+            };
+            const overlapArea = (a: ReturnType<typeof box>, b: ReturnType<typeof box>) => {
+              const ox = Math.min(a.r, b.r) - Math.max(a.x, b.x);
+              const oy = Math.min(a.b, b.b) - Math.max(a.y, b.y);
+              return ox > 0.5 && oy > 0.5 ? ox * oy : 0;
+            };
+            const lb = box("#ledbar");
+            const hist = box("#desktopHistory");
+            const ref = box("#refreshQueue");
+            const set = box("#openSettings");
+            return {
+              overflowX: document.documentElement.scrollWidth - window.innerWidth,
+              lb,
+              hist,
+              ref,
+              set,
+              ovHist: overlapArea(lb, hist),
+              ovRef: overlapArea(lb, ref),
+              ovSet: overlapArea(lb, set),
+              hitsHist: hitPoints("#desktopHistory"),
+              hitsRef: hitPoints("#refreshQueue"),
+              hitsSet: hitPoints("#openSettings"),
+            };
+          });
+
+          const tag = `${variant.name} ${vp.width}×${vp.height}`;
+          assert(check.overflowX <= 0, `${tag}: horizontal overflow ${check.overflowX}px`);
+          assert(check.lb.w >= 100 && check.lb.h >= 28, `${tag}: #ledbar collapsed ${JSON.stringify(check.lb)}`);
+          assert(
+            check.ovHist === 0 && check.ovRef === 0 && check.ovSet === 0,
+            `${tag}: #ledbar overlaps header buttons (H=${check.ovHist}, R=${check.ovRef}, S=${check.ovSet}; lb=${JSON.stringify(check.lb)} hist=${JSON.stringify(check.hist)} ref=${JSON.stringify(check.ref)} set=${JSON.stringify(check.set)})`,
+          );
+          assert(
+            check.hitsHist === 5 && check.hitsRef === 5 && check.hitsSet === 5,
+            `${tag}: expected 5/5 elementFromPoint hits (H=${check.hitsHist}, R=${check.hitsRef}, S=${check.hitsSet})`,
+          );
+
+          await p22.click("#openSettings");
+          await waitFor(() => visible(p22, "#settingsBackdrop"), Boolean, `${tag}: clicking #openSettings opens Settings sheet`);
+          const agentOpen = await p22.evaluate(() => {
+            const dlg = document.getElementById("agentDialog") as HTMLDialogElement | null;
+            return !!dlg && dlg.open;
+          });
+          assert(!agentOpen, `${tag}: clicking #openSettings must not open agentDialog`);
+          await p22.keyboard.press("Escape");
+          await waitFor(() => visible(p22, "#settingsBackdrop"), (v) => !v, `${tag}: Settings sheet closes`);
+        }
+
+        await c22.close();
+      }
     });
 
     await step("R6 PWA assets: manifest, icons, service worker excludes /api", async () => {
