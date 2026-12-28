@@ -218,21 +218,25 @@ describe("Item #395 Media FullscreenController", () => {
     expect(ctrl.isOpen).toBe(false);
   });
 
-  test("Pillar 2: video supports 90° rotation (manual on desktop, auto on portrait mobile) while audio does not", () => {
+  test("Pillar 2: video and image default upright (0°) on all viewports; manual 縦横切替 toggles 0° ↔ 90° and resets on switch/reopen while audio hides rotate", () => {
     const { ctrl, root, frame, rotateBtn } = makeViewer();
     const g = globalThis as Record<string, unknown>;
 
     // Desktop landscape: starts upright, manual toggle rotates 90° with swapped bounds
     g.innerWidth = 1440;
     g.innerHeight = 900;
-    ctrl.open(makeCard([VIDEO_ASSET, AUDIO_ASSET]), 0);
+    ctrl.open(makeCard([VIDEO_ASSET, IMAGE_ASSET, AUDIO_ASSET]), 0);
     expect(rotateBtn.hidden).toBe(false);
     expect(ctrl.rotated).toBe(false);
+    expect(root.dataset.rotated).toBe("false");
+    expect(frame.classList.contains("rot")).toBe(false);
+    expect(rotateBtn.getAttribute("aria-pressed")).toBe("false");
 
     ctrl.toggleRotate();
     expect(ctrl.rotated).toBe(true);
     expect(root.dataset.rotated).toBe("true");
     expect(frame.classList.contains("rot")).toBe(true);
+    expect(rotateBtn.getAttribute("aria-pressed")).toBe("true");
     // Swapped bounds: width uses safe vertical height, height uses safe horizontal width
     expect(Number.parseInt(frame.style.getPropertyValue("--fs-rot-w"), 10)).toBe(900 - 68 - 108);
     expect(Number.parseInt(frame.style.getPropertyValue("--fs-rot-h"), 10)).toBe(1440 - 16);
@@ -242,17 +246,66 @@ describe("Item #395 Media FullscreenController", () => {
     expect(Number.parseInt(frame.style.getPropertyValue("--fs-rot-w"), 10)).toBe(900 - 16);
     expect(Number.parseInt(frame.style.getPropertyValue("--fs-rot-h"), 10)).toBe(1440 - 16);
 
-    // Portrait mobile: 16:9 landscape video auto-rotates 90°
-    g.innerWidth = 393;
-    g.innerHeight = 852;
-    ctrl.open(makeCard([VIDEO_ASSET, AUDIO_ASSET]), 0);
+    // Item #658: Portrait mobile & desktop viewports ALWAYS open landscape video & image upright (0°)
+    for (const [vw, vh] of [
+      [390, 844],
+      [412, 780],
+      [412, 915],
+      [1280, 800],
+      [1440, 900],
+    ] as const) {
+      g.innerWidth = vw;
+      g.innerHeight = vh;
+      for (const startIdx of [0, 1]) {
+        ctrl.open(makeCard([VIDEO_ASSET, IMAGE_ASSET, AUDIO_ASSET]), startIdx);
+        expect(ctrl.rotated).toBe(false);
+        expect(root.dataset.rotated).toBe("false");
+        expect(frame.classList.contains("rot")).toBe(false);
+        expect(rotateBtn.hidden).toBe(false);
+        expect(rotateBtn.getAttribute("aria-pressed")).toBe("false");
+      }
+    }
+
+    // Portrait mobile (412×780): manual toggle rotates 90°, re-tap returns to 0°, slide switch resets to 0°, close+reopen resets to 0°
+    g.innerWidth = 412;
+    g.innerHeight = 780;
+    ctrl.open(makeCard([VIDEO_ASSET, IMAGE_ASSET, AUDIO_ASSET]), 0);
+    expect(ctrl.rotated).toBe(false);
+
+    ctrl.toggleRotate();
     expect(ctrl.rotated).toBe(true);
-    expect(rotateBtn.hidden).toBe(false);
-    expect(Number.parseInt(frame.style.getPropertyValue("--fs-rot-w"), 10)).toBe(852 - 68 - 108);
-    expect(Number.parseInt(frame.style.getPropertyValue("--fs-rot-h"), 10)).toBe(393 - 16);
+    expect(root.dataset.rotated).toBe("true");
+    expect(frame.classList.contains("rot")).toBe(true);
+    expect(Number.parseInt(frame.style.getPropertyValue("--fs-rot-w"), 10)).toBe(780 - 68 - 108);
+    expect(Number.parseInt(frame.style.getPropertyValue("--fs-rot-h"), 10)).toBe(412 - 16);
+
+    // Re-tap toggles back to 0° upright
+    ctrl.toggleRotate();
+    expect(ctrl.rotated).toBe(false);
+    expect(root.dataset.rotated).toBe("false");
+    expect(frame.classList.contains("rot")).toBe(false);
+
+    // Rotate again, then switch media -> resets to 0° upright
+    ctrl.toggleRotate();
+    expect(ctrl.rotated).toBe(true);
+    ctrl.go(1);
+    expect(ctrl.rotated).toBe(false);
+    expect(root.dataset.rotated).toBe("false");
+    expect(frame.classList.contains("rot")).toBe(false);
+
+    // Rotate image, close viewer, reopen -> resets to 0° upright
+    ctrl.toggleRotate();
+    expect(ctrl.rotated).toBe(true);
+    ctrl.close();
+    expect(ctrl.rotated).toBe(false);
+    expect(root.dataset.rotated).toBe("false");
+    ctrl.open(makeCard([VIDEO_ASSET, IMAGE_ASSET, AUDIO_ASSET]), 1);
+    expect(ctrl.rotated).toBe(false);
+    expect(root.dataset.rotated).toBe("false");
+    expect(frame.classList.contains("rot")).toBe(false);
 
     // Switching to audio hides rotate button and clears rotation
-    ctrl.go(1);
+    ctrl.go(2);
     expect(rotateBtn.hidden).toBe(true);
     expect(ctrl.rotated).toBe(false);
     ctrl.close();

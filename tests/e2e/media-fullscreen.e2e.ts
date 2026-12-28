@@ -590,17 +590,30 @@ async function run(): Promise<void> {
     shotsSummary.mf04 = await saveShot(mPage, "mf04-image-mobile-hud-visible-light.png");
     console.log(`  ✓ Captured mf04-image-mobile-hud-visible-light.png (img=${imgVisibleRect.imgW}×${imgVisibleRect.imgH}px, signalRed=${shotsSummary.mf04.signalRedPct}%)`);
 
-    // 2B. Dark mode: Video 90° Rotation (mf03) + Full Controls Verification + Image HUD Hidden (mf05) + Gestures
+    // 2B. Dark mode: Video default upright -> manual 90° Rotation (mf03) + Full Controls Verification + Image HUD Hidden (mf05) + Gestures
     await mPage.goto(`${baseUrl}/?scheme=ink&mode=dark`, { waitUntil: "networkidle" });
     await navigateToMediaCard(mPage);
-    await openViewerAt(mPage, 4); // Landscape 16:9 video on portrait 393x852 -> auto-rotates 90°!
+    await openViewerAt(mPage, 4); // Landscape 16:9 video on portrait 393x852 -> stays upright (0°) by default (Item #658)
     await mPage.waitForFunction(() => {
       const v = document.querySelector<HTMLVideoElement>("#fsFrame video");
       return !!v && v.readyState >= 1;
     });
     await sleep(300);
 
-    assert.equal(await mPage.getAttribute("#fs", "data-rotated"), "true", "Landscape video auto-rotates 90° on portrait mobile");
+    assert.equal(await mPage.getAttribute("#fs", "data-rotated"), "false", "Landscape video opens upright (0°) on portrait mobile by default");
+    assert.equal(
+      await mPage.evaluate(() => {
+        const f = document.getElementById("fsFrame")!;
+        return f.classList.contains("rot") || getComputedStyle(f).transform !== "none";
+      }),
+      false,
+      "Landscape video has no .rot class or 90° transform on initial open",
+    );
+
+    // Explicit manual 縦横切替 rotates video to 90°
+    await mPage.click('[data-testid="fs-rotate-btn"]');
+    await sleep(300);
+    assert.equal(await mPage.getAttribute("#fs", "data-rotated"), "true", "Manual 縦横切替 rotates landscape video to 90° on portrait mobile");
     const rotVid = await mPage.evaluate(() => {
       const frame = document.getElementById("fsFrame")!.getBoundingClientRect();
       const video = document.querySelector<HTMLVideoElement>("#fsFrame video")!.getBoundingClientRect();
@@ -664,6 +677,16 @@ async function run(): Promise<void> {
     await mPage.click('[data-testid="fs-rotate-btn"]');
     await sleep(300);
     assert.equal(await mPage.getAttribute("#fs", "data-rotated"), "true", "Video re-rotated to 90°");
+
+    // Switch via filmstrip to Landscape Image 4/6 (index 3) -> resets to 0° upright even though video was rotated 90°
+    await mPage.click('[data-testid="fs-thumb-3"]');
+    await sleep(240);
+    assert.equal(await mPage.getAttribute("#fs", "data-rotated"), "false", "Switching to landscape image resets orientation to upright (0°)");
+    assert.equal(
+      await mPage.evaluate(() => document.getElementById("fsFrame")!.classList.contains("rot")),
+      false,
+      "Landscape image has no .rot class after slide switch",
+    );
 
     // Switch to Image 1/6 (portrait) in Dark mode -> single tap hides HUD -> mf05
     await mPage.click('[data-testid="fs-thumb-0"]');
@@ -813,11 +836,7 @@ async function run(): Promise<void> {
     // then an intentional immediate 2nd touch tap on #fsClose must close on the 1st try!
     await mPage.click('[data-testid="fs-thumb-4"]'); // Video 5/6
     await sleep(240);
-    // Un-rotate to upright so .mv-controls sits cleanly at bottom alongside #fsClose at top-right
-    if ((await mPage.getAttribute("#fs", "data-rotated")) === "true") {
-      await mPage.click('[data-testid="fs-rotate-btn"]');
-      await sleep(280);
-    }
+    assert.equal(await mPage.getAttribute("#fs", "data-rotated"), "false", "Video opens upright (0°) after filmstrip jump");
     const vidBtnCoords = await mPage.evaluate(() => {
       const centerOf = (sel: string) => {
         const r = document.querySelector<HTMLElement>(sel)!.getBoundingClientRect();
@@ -885,6 +904,70 @@ async function run(): Promise<void> {
     console.log("  ✓ Verified Mobile 90° rotated video, image HUD toggle, zoom/pinch/swipe/compare/PDF non-regression");
     await mCtx.close();
 
+    // Item #658 regression matrix: portrait phones (412×780 and 390×844) open landscape video & image upright (0°),
+    // stay upright across slide switches, manually toggle 0° ↔ 90° ↔ 0°, and reset to 0° after close & reopen.
+    for (const vp of [
+      { name: "412x780", width: 412, height: 780 },
+      { name: "390x844", width: 390, height: 844 },
+    ]) {
+      const rCtx = await browser.newContext({
+        viewport: { width: vp.width, height: vp.height },
+        deviceScaleFactor: 2,
+        hasTouch: true,
+        isMobile: true,
+        locale: "ja-JP",
+        serviceWorkers: "block",
+      });
+      const rPage = await rCtx.newPage();
+      attachMonitors(rPage, `no-auto-rotate-${vp.name}`);
+      await rPage.goto(`${baseUrl}/?scheme=smoke&mode=light`, { waitUntil: "networkidle" });
+      await navigateToMediaCard(rPage);
+
+      // 1. Landscape video (index 4) opens upright (0°)
+      await openViewerAt(rPage, 4);
+      await rPage.waitForFunction(() => {
+        const v = document.querySelector<HTMLVideoElement>("#fsFrame video");
+        return !!v && v.readyState >= 1;
+      });
+      await sleep(200);
+      assert.equal(await rPage.getAttribute("#fs", "data-rotated"), "false", `${vp.name}: landscape video opens upright (0°)`);
+      assert.equal(
+        await rPage.evaluate(() => getComputedStyle(document.getElementById("fsFrame")!).transform),
+        "none",
+        `${vp.name}: landscape video frame transform is none`,
+      );
+
+      // 2. Switch to landscape image (index 3) via prev -> stays upright (0°)
+      await rPage.click('[data-testid="fs-prev-btn"]');
+      await sleep(200);
+      assert.equal(await rPage.textContent('[data-testid="fs-counter"]'), "4 / 6", `${vp.name}: switched to landscape image 4/6`);
+      assert.equal(await rPage.getAttribute("#fs", "data-rotated"), "false", `${vp.name}: landscape image stays upright (0°)`);
+
+      // 3. Manual 縦横切替 toggles 0° -> 90° -> 0°
+      await rPage.click('[data-testid="fs-rotate-btn"]');
+      await sleep(280);
+      assert.equal(await rPage.getAttribute("#fs", "data-rotated"), "true", `${vp.name}: manual rotate switches to 90°`);
+      const closeBox = (await rPage.locator('[data-testid="fs-close-btn"]').boundingBox())!;
+      assert(closeBox.width >= 44 && closeBox.height >= 44, `${vp.name}: close button >= 44x44px while rotated`);
+      await rPage.click('[data-testid="fs-rotate-btn"]');
+      await sleep(280);
+      assert.equal(await rPage.getAttribute("#fs", "data-rotated"), "false", `${vp.name}: second tap returns to 0°`);
+
+      // 4. Rotate to 90°, close viewer, reopen -> resets to 0° upright
+      await rPage.click('[data-testid="fs-rotate-btn"]');
+      await sleep(220);
+      assert.equal(await rPage.getAttribute("#fs", "data-rotated"), "true", `${vp.name}: rotated before close`);
+      await rPage.click('[data-testid="fs-close-btn"]');
+      await rPage.waitForSelector("[data-testid=fullscreen-modal]", { state: "hidden", timeout: 3000 });
+      await openViewerAt(rPage, 4);
+      await sleep(200);
+      assert.equal(await rPage.getAttribute("#fs", "data-rotated"), "false", `${vp.name}: reopen resets to 0° upright`);
+      await rPage.click('[data-testid="fs-close-btn"]');
+      await rPage.waitForSelector("[data-testid=fullscreen-modal]", { state: "hidden", timeout: 3000 });
+      await rCtx.close();
+    }
+    console.log("  ✓ Verified Item #658 upright default & manual rotate lifecycle on 412×780 and 390×844");
+
     // =========================================================================
     // 3. All 15 Themes (16 Variants Light/Dark, incl. 8-Bit & Terminal 0px corners)
     //    WCAG 2.1 AA >= 4.5:1 & 0px overflow at 360px, 393px, 1440px
@@ -912,11 +995,7 @@ async function run(): Promise<void> {
       await navigateToMediaCard(auditPage);
       await openViewerAt(auditPage, 4); // Video 5/6
       await sleep(140);
-      // Un-rotate on portrait so upright 360/393 controls width is audited too
-      if ((await auditPage.getAttribute("#fs", "data-rotated")) === "true") {
-        await auditPage.click('[data-testid="fs-rotate-btn"]');
-        await sleep(120);
-      }
+      assert.equal(await auditPage.getAttribute("#fs", "data-rotated"), "false", `${v.id}: video opens upright on 393x852`);
 
       for (const vp of [
         { name: "360x780", width: 360, height: 780 },
@@ -925,10 +1004,7 @@ async function run(): Promise<void> {
       ]) {
         await auditPage.setViewportSize({ width: vp.width, height: vp.height });
         await sleep(80);
-        if ((await auditPage.getAttribute("#fs", "data-rotated")) === "true") {
-          await auditPage.click('[data-testid="fs-rotate-btn"]');
-          await sleep(80);
-        }
+        assert.equal(await auditPage.getAttribute("#fs", "data-rotated"), "false", `${v.id} @ ${vp.name}: stays upright after resize`);
         const res = await auditViewerInCurrentTheme(auditPage, v.id, vp.name, v.sharp);
         auditedCount++;
         if (res.minContrast < lowestContrast) lowestContrast = res.minContrast;

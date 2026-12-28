@@ -1029,14 +1029,20 @@ async function main(): Promise<number> {
       await waitIdle(page);
     });
 
-    await step("R1 16:9 one-tap true fullscreen, 90° rotation, >= 2.2× media area, re-tap closes, 縦横切替", async () => {
+    await step("R1 16:9 one-tap true fullscreen opens upright (0°), manual 縦横切替 rotates 90° (>= 2.2× media area), reopen resets to 0°", async () => {
       const card = await rect(page, "#card");
       await tapAt(cdp, center(liveMedia).x, center(liveMedia).y);
       await waitFor(() => visible(page, "#fs"), Boolean, "fullscreen opens on tap");
       await sleep(320);
       const fsR = await rect(page, "#fs");
       assert(Math.round(fsR.width) === VIEW.width && Math.round(fsR.height) === VIEW.height, `edge-to-edge (${fsR.width}×${fsR.height})`);
-      assert((await page.getAttribute("#fs", "data-rotated")) === "true", "16:9 auto-rotates 90°");
+      assert((await page.getAttribute("#fs", "data-rotated")) === "false", "16:9 opens upright (0°) without auto-rotation");
+      assert(!(await page.$eval("#fsFrame", (el) => el.classList.contains("rot"))), "16:9 has no .rot class on initial open");
+      assert((await page.$$("#fs [data-testid=fs-rotate-btn]")).length === 1, "縦横切替 pill");
+      // Explicit user tap rotates 90° and fills >= 2.2x compact media area
+      await page.click("[data-testid=fs-rotate-btn]");
+      await sleep(300);
+      assert((await page.getAttribute("#fs", "data-rotated")) === "true", "manual 縦横切替 rotates to 90°");
       const frame = await rect(page, "[data-testid=fs-media-frame]");
       const content = Math.min(frame.width, (frame.height * 9) / 16) * Math.min(frame.height, (frame.width * 16) / 9);
       report.fullscreenFrame = { w: +frame.width.toFixed(1), h: +frame.height.toFixed(1) };
@@ -1045,11 +1051,10 @@ async function main(): Promise<number> {
       report.areaRatioFrameVsCompactCard = +(area(frame) / area(card)).toFixed(2);
       report.areaRatioVisibleContentVsCompactMedia = +(content / area(liveMedia)).toFixed(2);
       assert(content / area(liveMedia) >= 2.2, `visible content vs compact media ${report.areaRatioVisibleContentVsCompactMedia}`);
-      assert((await page.$$("#fs [data-testid=fs-rotate-btn]")).length === 1, "縦横切替 pill");
       await shot("02-fullscreen-rotated-16x9");
       assert(shots["02-fullscreen-rotated-16x9"]!.overlaps.length === 0, `overlaps: ${shots["02-fullscreen-rotated-16x9"]!.overlaps.join(", ")}`);
       await page.click("[data-testid=fs-rotate-btn]");
-      assert((await page.getAttribute("#fs", "data-rotated")) === "false", "toggle to upright");
+      assert((await page.getAttribute("#fs", "data-rotated")) === "false", "toggle back to upright");
       await page.click("[data-testid=fs-rotate-btn]");
       assert((await page.getAttribute("#fs", "data-rotated")) === "true", "toggle back to rotated");
       // Item #395: single tap toggles HUD visibility instead of immediately closing; swipe-down / close button closes.
@@ -1061,6 +1066,13 @@ async function main(): Promise<number> {
       await page.click("[data-testid=fs-close-btn]");
       await waitFor(() => visible(page, "#fs"), (v) => !v, "close button closes fullscreen");
       assert((await cardId(page)) === "orca:BuildBot:501", "same card after closing");
+      // Reopening after closing while rotated must reset to upright (0°)
+      await tapAt(cdp, center(liveMedia).x, center(liveMedia).y);
+      await waitFor(() => visible(page, "#fs"), Boolean, "fullscreen reopens on tap");
+      await sleep(220);
+      assert((await page.getAttribute("#fs", "data-rotated")) === "false", "reopen resets orientation to upright (0°)");
+      await page.click("[data-testid=fs-close-btn]");
+      await waitFor(() => visible(page, "#fs"), (v) => !v, "close button closes reopened fullscreen");
     });
 
     await step("R2 pinch-zoom suppresses swipe and pans; double-tap resets", async () => {
