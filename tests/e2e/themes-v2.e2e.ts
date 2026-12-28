@@ -2081,15 +2081,16 @@ async function run() {
             const btns = [...sw.querySelectorAll<HTMLElement>(".in-sw-btn")];
             const swR = sw.getBoundingClientRect();
             const cbR = cb.getBoundingClientRect();
-            const btnOutside = btns.some((b) => {
-              const br = b.getBoundingClientRect();
-              return br.left < swR.left - 0.5 || br.right > swR.right + 0.5;
-            });
-            const btnOverlapCb = btns.some((b) => {
-              const br = b.getBoundingClientRect();
-              return Math.min(br.right, cbR.right) - Math.max(br.left, cbR.left) > 0.5 &&
-                     Math.min(br.bottom, cbR.bottom) - Math.max(br.top, cbR.top) > 0.5;
-            });
+            const btnRects = btns.map((b) => b.getBoundingClientRect());
+            const btnOutside = btnRects.some((br) => br.left < swR.left - 0.5 || br.right > swR.right + 0.5);
+            const btnOverlapCb = btnRects.some((br) =>
+              Math.min(br.right, cbR.right) - Math.max(br.left, cbR.left) > 0.5 &&
+              Math.min(br.bottom, cbR.bottom) - Math.max(br.top, cbR.top) > 0.5,
+            );
+            const minBtnW = Math.min(...btnRects.map((br) => br.width));
+            const minBtnH = Math.min(...btnRects.map((br) => br.height));
+            const ev = document.querySelector<HTMLElement>("#card .evidence-toggle");
+            const evVis = !!ev && getComputedStyle(ev).display !== "none" && ev.getClientRects().length > 0;
             return {
               lblSW: lbl.scrollWidth,
               lblCW: lbl.clientWidth,
@@ -2098,12 +2099,23 @@ async function run() {
               gap: cbR.left - swR.right,
               btnOutside,
               btnOverlapCb,
+              minBtnW,
+              minBtnH,
+              evVis,
+              evSW: ev ? ev.scrollWidth : 0,
+              evCW: ev ? ev.clientWidth : 0,
               overflowX: document.documentElement.scrollWidth - window.innerWidth,
             };
           });
           assert(check.lblSW <= check.lblCW + 0.5, `${tag}: .cc-label truncated (${check.lblSW} > ${check.lblCW})`);
           assert(!check.btnOutside, `${tag}: .in-sw-btn overflowed .card-in-switcher`);
           assert(!check.btnOverlapCb && check.gap >= 4, `${tag}: switcher/confirm overlap or tight gap (gap=${check.gap.toFixed(1)}px)`);
+          const minBtnDim = width >= 360 ? 32 : 28;
+          assert(check.minBtnW >= minBtnDim - 0.5 && check.minBtnH >= minBtnDim - 0.5, `${tag}: .in-sw-btn too small (${check.minBtnW.toFixed(1)}x${check.minBtnH.toFixed(1)} < ${minBtnDim}px)`);
+          if (width === 320) {
+            if (themeName !== "standard") assert(check.evVis, `${tag}: expected visible .evidence-toggle at 320px`);
+            if (check.evVis) assert(check.evSW <= check.evCW + 0.5, `${tag}: .evidence-toggle truncated at 320px (${check.evSW} > ${check.evCW})`);
+          }
           assert(check.overflowX <= 0, `${tag}: horizontal overflow ${check.overflowX}px`);
         }
         await ctx.close();
@@ -2148,7 +2160,168 @@ async function run() {
       assert(res.shifts.headerRecoveryPill === "0px", `r3 ${width}x${height}: recovery pill --hdr-mark-shift=${res.shifts.headerRecoveryPill}`);
       await ctx.close();
     }
-    console.log("  ✓ Verified Item #744 R3: 15 themes × 390/360/320 × JA/EN confirm fit, Sky switcher containment, and pill --hdr-mark-shift reset");
+    console.log("  ✓ Verified Item #744 R3: 15 themes × 390/360/320 × JA/EN confirm fit, .in-sw-btn min dims, 320px .evidence-toggle zero-truncation, Sky switcher containment, and pill --hdr-mark-shift reset");
+
+    // Item #744 R4 regression: rendered contrast >= 4.5:1 for card 8/8 multi-select confirm CTA
+    // in both 0-selected (aria-disabled="true") and 1-selected (enabled) states across all 15 themes × JA/EN + editions.
+    const decodePngBuf = (buf: Buffer) => {
+      let pos = 8, width = 0, height = 0, colorType = 6;
+      const idat: Buffer[] = [];
+      while (pos < buf.length) {
+        const len = buf.readUInt32BE(pos);
+        const type = buf.toString("ascii", pos + 4, pos + 8);
+        const data = buf.subarray(pos + 8, pos + 8 + len);
+        if (type === "IHDR") { width = data.readUInt32BE(0); height = data.readUInt32BE(4); colorType = data[9]!; }
+        else if (type === "IDAT") idat.push(data);
+        else if (type === "IEND") break;
+        pos += 12 + len;
+      }
+      const bpp = colorType === 6 ? 4 : 3;
+      const stride = width * bpp;
+      const raw = inflateSync(Buffer.concat(idat));
+      const recon = new Uint8Array(height * stride);
+      const paeth = (a: number, b: number, c: number) => {
+        const p = a + b - c;
+        const pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+        return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+      };
+      for (let y = 0; y < height; y++) {
+        const filter = raw[y * (stride + 1)]!;
+        const ro = y * (stride + 1) + 1;
+        const oo = y * stride;
+        for (let x = 0; x < stride; x++) {
+          const val = raw[ro + x]!;
+          const a = x >= bpp ? recon[oo + x - bpp]! : 0;
+          const b = y > 0 ? recon[oo - stride + x]! : 0;
+          const c = y > 0 && x >= bpp ? recon[oo - stride + x - bpp]! : 0;
+          let out = val;
+          if (filter === 1) out = (val + a) & 0xff;
+          else if (filter === 2) out = (val + b) & 0xff;
+          else if (filter === 3) out = (val + ((a + b) >> 1)) & 0xff;
+          else if (filter === 4) out = (val + paeth(a, b, c)) & 0xff;
+          recon[oo + x] = out;
+        }
+      }
+      return { width, height, bpp, data: recon };
+    };
+    const cssColorToHex = (str: string): string => {
+      const m = str.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+      const rgb: [number, number, number] = m
+        ? [Number(m[1]), Number(m[2]), Number(m[3])]
+        : (() => {
+            const s = str.match(/color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)/);
+            assert(s, `Cannot parse CSS color: ${str}`);
+            return [Math.round(Number(s![1]) * 255), Math.round(Number(s![2]) * 255), Math.round(Number(s![3]) * 255)];
+          })();
+      return "#" + rgb.map((v) => Math.max(0, Math.min(255, v)).toString(16).padStart(2, "0")).join("");
+    };
+    const measureConfirmContrast = async (p: Page) => {
+      const info = await p.evaluate(() => {
+        const btn = document.querySelector<HTMLElement>("#card .card-confirm-bar")!;
+        const lbl = btn.querySelector<HTMLElement>(".cc-label")!;
+        const bcs = getComputedStyle(btn);
+        const lcs = getComputedStyle(lbl);
+        const br = btn.getBoundingClientRect();
+        const lr = lbl.getBoundingClientRect();
+        return {
+          disabled: btn.getAttribute("aria-disabled"),
+          fg: lcs.color,
+          borderRadius: bcs.borderRadius,
+          borderColor: bcs.borderColor,
+          btnRect: { x: br.x, y: br.y, width: br.width, height: br.height },
+          lblRect: { x: lr.x, y: lr.y, width: lr.width, height: lr.height },
+        };
+      });
+      const shot = await p.screenshot({
+        type: "png",
+        clip: {
+          x: Math.floor(info.btnRect.x),
+          y: Math.floor(info.btnRect.y),
+          width: Math.ceil(info.btnRect.width),
+          height: Math.ceil(info.btnRect.height),
+        },
+      });
+      const png = decodePngBuf(shot);
+      const dpr = png.width / Math.ceil(info.btnRect.width);
+      const ox = Math.floor(info.btnRect.x);
+      const oy = Math.floor(info.btnRect.y);
+      const insetX = Math.min(Math.round(info.btnRect.height / 2) + 2, Math.floor(info.btnRect.width / 4));
+      const x0 = Math.max(0, Math.round((info.btnRect.x - ox + insetX) * dpr));
+      const x1 = Math.min(png.width - 1, Math.round((info.btnRect.x - ox + info.btnRect.width - insetX) * dpr));
+      const y0 = Math.max(0, Math.round((info.btnRect.y - oy + 4) * dpr));
+      const y1 = Math.min(png.height - 1, Math.round((info.btnRect.y - oy + info.btnRect.height - 4) * dpr));
+      const lx0 = Math.round((info.lblRect.x - ox - 2) * dpr);
+      const lx1 = Math.round((info.lblRect.x - ox + info.lblRect.width + 2) * dpr);
+      const ly0 = Math.round((info.lblRect.y - oy - 2) * dpr);
+      const ly1 = Math.round((info.lblRect.y - oy + info.lblRect.height + 2) * dpr);
+      const rs: number[] = [], gs: number[] = [], bs: number[] = [];
+      for (let y = y0; y <= y1; y += 2) {
+        for (let x = x0; x <= x1; x += 2) {
+          if (x >= lx0 && x <= lx1 && y >= ly0 && y <= ly1) continue;
+          const o = (y * png.width + x) * png.bpp;
+          rs.push(png.data[o]!); gs.push(png.data[o + 1]!); bs.push(png.data[o + 2]!);
+        }
+      }
+      assert(rs.length > 0, "No background pixels sampled inside .card-confirm-bar");
+      rs.sort((a, b) => a - b); gs.sort((a, b) => a - b); bs.sort((a, b) => a - b);
+      const mid = Math.floor(rs.length / 2);
+      const bgHex = "#" + [rs[mid]!, gs[mid]!, bs[mid]!].map((v) => v.toString(16).padStart(2, "0")).join("");
+      const fgHex = cssColorToHex(info.fg);
+      return { ...info, fgHex, bgHex, ratio: contrastRatio(fgHex, bgHex) };
+    };
+
+    const r4Targets: ReadonlyArray<readonly [string, string]> = [
+      ...r3Themes,
+      ["standard-smoke-light", "scheme=smoke&mode=light"],
+      ["standard-cobalt-light", "scheme=cobalt&mode=light"],
+      ["marine-reef", "theme=marine&variant=Reef"],
+      ["porcelain-celadon", "theme=porcelain&variant=Celadon"],
+      ["sky-sunrise", "theme=sky&variant=Sunrise"],
+      ["halo-ultraviolet", "theme=halo&variant=Ultraviolet"],
+      ["night-plum", "theme=night&variant=Plum"],
+      ["terminal-amber", "theme=terminal&variant=Amber"],
+    ];
+    for (const [locale, lang] of [["ja-JP", "JA"], ["en-US", "EN"]] as const) {
+      const ctx = await browser.newContext({
+        viewport: { width: 390, height: 844 },
+        deviceScaleFactor: 2,
+        isMobile: true,
+        hasTouch: true,
+        locale,
+        reducedMotion: "reduce",
+        serviceWorkers: "block",
+      });
+      const p = await ctx.newPage();
+      p.on("pageerror", (e) => pageErrors.push(`r4-${lang}: ${e.message}`));
+      p.on("console", (m) => { if (m.type() === "error") consoleErrors.push(`r4-${lang}: ${m.text()}`); });
+      const targets = lang === "JA" ? r4Targets : r3Themes;
+      for (const [themeName, query] of targets) {
+        const tag = `r4-${lang}-${themeName}`;
+        await p.goto(`${BASE_URL}/?${query}`, { waitUntil: "domcontentloaded" });
+        await p.waitForSelector("body[data-ready] #card .card-confirm-bar");
+        await p.evaluate(async () => {
+          await document.fonts.ready;
+          const bg = getComputedStyle(document.body).backgroundImage + " " + getComputedStyle(document.getElementById("card")!).backgroundImage;
+          const urls = [...bg.matchAll(/url\("([^"]+)"\)/g)].map((m) => m[1]!);
+          await Promise.all(urls.map((u) => new Promise((res) => { const im = new Image(); im.onload = im.onerror = res; im.src = u; })));
+        });
+        await p.click("[data-testid=card-in-prev-btn]");
+        await p.waitForFunction(() => document.getElementById("card")?.getAttribute("data-card-id") === "sandbox:multi-select-120");
+        await sleep(50);
+        const m0 = await measureConfirmContrast(p);
+        assert(m0.disabled === "true", `${tag}: card 8/8 with 0 selected must have aria-disabled="true"`);
+        assert(m0.ratio >= 4.5, `${tag} (0-sel): contrast ${m0.ratio.toFixed(2)}:1 < 4.5:1 (fg=${m0.fgHex} on bg=${m0.bgHex})`);
+        if (themeName === "eight") assert(m0.borderRadius === "0px", `${tag}: 8-Bit disabled CTA must keep 0px radius (got ${m0.borderRadius})`);
+        if (themeName === "terminal") assert(m0.borderColor === "rgb(64, 90, 76)", `${tag}: Terminal disabled CTA must keep --border-strong (got ${m0.borderColor})`);
+        await p.click("#card .opts .opt");
+        await p.waitForFunction(() => document.querySelector("#card .card-confirm-bar")?.getAttribute("aria-disabled") !== "true");
+        await sleep(50);
+        const m1 = await measureConfirmContrast(p);
+        assert(m1.ratio >= 4.5, `${tag} (1-sel): contrast ${m1.ratio.toFixed(2)}:1 < 4.5:1 (fg=${m1.fgHex} on bg=${m1.bgHex})`);
+      }
+      await ctx.close();
+    }
+    console.log("  ✓ Verified Item #744 R4: all 15 themes × JA/EN + editions card 8/8 0-selected & 1-selected confirm CTA contrast >= 4.5:1");
 
     assert(pageErrors.length === 0, `pageErrors: ${pageErrors.join(" | ")}`);
     assert(consoleErrors.length === 0, `consoleErrors: ${consoleErrors.join(" | ")}`);

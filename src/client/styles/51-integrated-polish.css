@@ -957,6 +957,24 @@ html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row 
   text-overflow: ellipsis;
 }
 
+/* Unified disabled confirm CTA across all 14 design themes & editions (0-selected multi-select) */
+html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-confirm-bar[aria-disabled="true"] {
+  background: transparent;
+  color: var(--ink-secondary);
+  border: 1px solid transparent;
+  box-shadow: inset 0 0 0 1px var(--ink-muted);
+}
+
+html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-confirm-bar[aria-disabled="true"] :is(.cc-label, .cc-hint) {
+  color: var(--ink-secondary);
+  opacity: 1;
+}
+
+html[data-design="terminal"] body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-confirm-bar[aria-disabled="true"] {
+  border: 1px solid var(--border-strong);
+  box-shadow: none;
+}
+
 @media (max-width: 899px) {
   html[data-design] body #app #arena :is(#card, #cardUnder).card .card-bottom-row .card-in-switcher {
     width: auto;

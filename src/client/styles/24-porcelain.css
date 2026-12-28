@@ -56,7 +56,7 @@ html[data-design="porcelain"][data-scheme="ink"][data-mode="light"] {
   .card.focused .opt.is-selected .opt-symbol { color: #035FB3; }
   .card.focused .opt:active .opt-symbol { box-shadow: var(--press); transform: scale(.96); }
   .card .card-bottom-row { padding-inline: 7px; }
-  .card .card-bottom-row .card-confirm-bar { background: linear-gradient(160deg,#15549D,#0B2865); box-shadow: 0 4px 12px #13386728,inset 0 1px 1px #FFFFFF5C; }
+  .card .card-bottom-row .card-confirm-bar:not([aria-disabled="true"]) { background: linear-gradient(160deg,#15549D,#0B2865); box-shadow: 0 4px 12px #13386728,inset 0 1px 1px #FFFFFF5C; }
   .app .dock-grid { background: rgb(255 255 255 / 72%); box-shadow: var(--lift); }
   .app .dock-btn { color: var(--ink-primary); border-radius: 99px; }
   .app .dock-btn:enabled:active { box-shadow: var(--press); }

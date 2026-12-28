@@ -37,15 +37,15 @@ html[data-design="halo"][data-scheme="ink"][data-mode="dark"] {
                 linear-gradient(145deg,#F6F4FF,#B8A0FE 20%,#82DEEE66 39%,#626275 56%,#B58FAA 84%,#E6DBF7) border-box;
     border: 1px solid transparent; box-shadow: 0 -3px 14px -7px #C1A1FF99;
   }
-  .card .opt::after,.card .card-confirm-bar::after {
+  .card .opt::after,.card .card-confirm-bar:not([aria-disabled="true"])::after {
     content: ""; position: absolute; inset: 0; pointer-events:none;
     background: radial-gradient(circle at var(--touch-x,50%) var(--touch-y,50%), #C5DEFF41, transparent 64%);
     opacity: 0; transition: opacity .21s ease-out;
   }
-  .card .opt:active::after,.card .card-confirm-bar.is-holding::after { opacity: 1; transition-duration: 60ms; }
+  .card .opt:active::after,.card .card-confirm-bar:not([aria-disabled="true"]).is-holding::after { opacity: 1; transition-duration: 60ms; }
   .card .opt.is-selected .opt-radio { border: 1px solid #D9CDFD; background: #D9CDFD; color: #242331; }
   .card .opt .opt-radio .line-icon { width: 14px; height: 14px; stroke-width: 2.5; }
-  .card .card-bottom-row .card-confirm-bar { background: linear-gradient(159deg,#FBFAFF,#D8D6EC 54%,#F3EEFA); box-shadow: 0 8px 24px -15px #C8C5FF, inset 0 1px 1px white; }
+  .card .card-bottom-row .card-confirm-bar:not([aria-disabled="true"]) { background: linear-gradient(159deg,#FBFAFF,#D8D6EC 54%,#F3EEFA); box-shadow: 0 8px 24px -15px #C8C5FF, inset 0 1px 1px white; }
   .app .dock-grid { border-top: 1px solid var(--border); border-radius: 0; }
   @media (min-width:900px) { --headline-size: clamp(34px,4.6vh,48px); .card .opt { min-height: 61px; } }
 }
