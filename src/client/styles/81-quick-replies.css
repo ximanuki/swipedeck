@@ -1,0 +1,127 @@
+/* Quick replies in the comment sheet (prompt-picker.ts): one sideways row of chips, a summary of what is selected, and
+   the list that unfolds under them. Everything is drawn small and pressed at 44px, by finger or by mouse. */
+.prompts { display: flex; flex-direction: column; min-width: 0; }
+.prompts [hidden] { display: none !important; }
+.prompts button { -webkit-tap-highlight-color: transparent; cursor: pointer; }
+.prompts button:focus-visible { outline: 2px solid var(--focus-ring, var(--selected-accent-bar)); outline-offset: 1px; }
+
+.prompt-bar { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.prompt-row-frame { flex: 1 1 auto; min-width: 0; }
+/* The padding is room for the 44px press tracks and the focus ring inside the scroller. */
+#drawer .prompt-row {
+  flex-wrap: nowrap; padding: 4px 3px; margin: -4px -3px;
+  overflow: auto hidden; overscroll-behavior-x: contain; touch-action: pan-x pan-y; scrollbar-width: none;
+}
+#drawer .prompt-row::-webkit-scrollbar { display: none; }
+#drawer .prompt-row .chip { flex: none; height: 36px; min-width: 44px; padding: 0 12px; white-space: nowrap; }
+#clarifySheet .clarify-chips .chip { min-width: 44px; }
+.prompt-row-frame[data-overflow="end"] > .prompt-row { mask-image: linear-gradient(to left, rgb(0 0 0 / .2), #000 28px); }
+.prompt-row-frame[data-overflow="start"] > .prompt-row { mask-image: linear-gradient(to right, rgb(0 0 0 / .2), #000 28px); }
+.prompt-row-frame[data-overflow="both"] > .prompt-row {
+  mask-image: linear-gradient(to right, rgb(0 0 0 / .2), #000 28px calc(100% - 28px), rgb(0 0 0 / .2));
+}
+#drawer .prompt-row .chip, .prompt-toggle, .prompt-summary .prompt-icon-btn { position: relative; }
+#drawer .prompt-row .chip::after, .prompt-toggle::after, .prompt-summary .prompt-icon-btn::after {
+  content: ""; position: absolute; inset: 50% 0 auto; height: max(100%, 44px); transform: translateY(-50%);
+}
+
+.prompt-toggle {
+  flex: none; display: inline-flex; align-items: center; gap: 4px; height: 36px; min-width: 44px; padding: 0 8px 0 12px;
+  border: 1px solid var(--border-strong); border-radius: var(--r-pill); corner-shape: var(--corner-curve-pill, round);
+  background: transparent; color: var(--ink-primary);
+  font-size: 11.5px; font-weight: 750; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.prompt-toggle .line-icon { width: 16px; height: 16px; transition: rotate 220ms cubic-bezier(.4, 0, .2, 1); }
+.prompt-toggle[aria-expanded="true"] .line-icon { rotate: 180deg; }
+
+.prompt-summary { display: flex; align-items: center; gap: 4px; height: 36px; margin-top: 8px; min-width: 0; }
+.prompt-summary-text {
+  flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: max(11px, calc(11.5px * var(--font-scale))); color: var(--ink-secondary);
+}
+.prompt-icon-btn {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0;
+  border: 0; background: transparent; color: var(--ink-secondary);
+}
+.prompt-summary .prompt-icon-btn { height: 36px; margin-inline-end: -8px; }
+.prompt-icon-btn .line-icon { width: 15px; height: 15px; stroke-width: 1.9; }
+.prompt-text-btn {
+  flex: none; min-width: 44px; min-height: 44px; padding: 0 10px; border: 0; background: transparent; color: var(--ink-primary);
+  font-size: 12px; font-weight: 700; white-space: nowrap;
+}
+
+/* Folded: no height, and nothing in it can be reached. */
+.prompt-fold { display: grid; grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows 220ms cubic-bezier(.4, 0, .2, 1), visibility 0s 220ms; }
+.prompt-fold[data-open="true"] { grid-template-rows: 1fr; visibility: visible; transition-delay: 0s; }
+.prompt-clip { min-width: 0; min-height: 0; overflow: hidden; }
+.prompt-panel {
+  display: flex; flex-direction: column; margin-top: 8px; max-height: max(220px, min(340px, 40dvh)); overflow: hidden;
+  border: 1px solid var(--border); border-radius: calc(var(--r-opt) * var(--corner-k)); corner-shape: var(--corner-curve, round);
+  background: var(--sheet-well-bg);
+}
+.prompt-browse { display: flex; flex-direction: column; min-height: 0; }
+.prompt-list { flex: 0 1 auto; min-height: 0; margin: 0; padding: 0; list-style: none; overflow: hidden auto; overscroll-behavior: contain; }
+.prompt-item { display: flex; align-items: center; min-width: 0; }
+.prompt-item + .prompt-item, .prompt-foot { border-top: 1px solid var(--border); }
+.prompt-pick {
+  flex: 1 1 auto; min-width: 0; min-height: 52px; display: flex; align-items: center; gap: 10px; padding: 8px 4px 8px 12px;
+  border: 0; background: transparent; color: var(--ink-primary); text-align: start;
+}
+.prompt-check {
+  flex: none; display: grid; place-items: center; width: 20px; height: 20px;
+  border: 1.5px solid var(--ink-muted); border-radius: calc(6px * var(--corner-k)); corner-shape: var(--corner-curve, round);
+}
+.prompt-check .line-icon { width: 14px; height: 14px; stroke-width: 2.6; opacity: 0; }
+.prompt-pick[aria-pressed="true"] .prompt-check { background: var(--cta-bg); border-color: var(--cta-bg); color: var(--cta-ink); }
+.prompt-pick[aria-pressed="true"] .prompt-check .line-icon { opacity: 1; }
+.prompt-words { flex: 1 1 auto; min-width: 0; display: grid; gap: 2px; }
+.prompt-name { font-size: max(12px, calc(13px * var(--font-scale))); font-weight: 750; line-height: 1.35; overflow-wrap: anywhere; }
+.prompt-full {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+  font-size: max(11px, calc(11.5px * var(--font-scale))); line-height: 1.45; color: var(--ink-secondary); overflow-wrap: anywhere;
+}
+.prompt-foot { flex: none; display: flex; flex-wrap: wrap; justify-content: space-between; }
+
+.prompt-editor { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; }
+.prompt-editor > * { flex: none; }
+.prompt-field-name { font-size: 11px; font-weight: 700; color: var(--ink-secondary); }
+.prompt-field-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-top: 4px; }
+.prompt-count { flex: none; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--ink-secondary); }
+/* 16px: iOS zooms the page into any smaller field. */
+.prompts .prompt-field {
+  display: block; width: 100%; min-width: 0; min-height: 44px; padding: 9px 10px; border: 1px solid var(--border-strong);
+  border-radius: calc(var(--r-input) * var(--corner-k)); corner-shape: var(--corner-curve, round);
+  background: var(--sheet-bg); color: var(--ink-primary); font: 16px/1.5 var(--font-sans); resize: none;
+  user-select: text; -webkit-user-select: text;
+}
+.prompts textarea.prompt-field { height: 104px; overflow-y: auto; }
+.prompts .prompt-field:focus { outline: 1.5px solid var(--selected-accent-bar); outline-offset: 0; }
+.prompt-editor-acts { display: flex; justify-content: flex-end; gap: 8px; }
+.prompt-editor-acts .btn { height: 44px; min-width: 88px; font-size: 12px; }
+.prompt-msg { flex: none; margin: 0; padding: 8px 12px; border-top: 1px solid var(--border); font-size: 11.5px; line-height: 1.45; color: var(--ink-primary); }
+.prompt-msg:empty { display: none; }
+
+/* Inside the panel a ring drawn outside would be cut off. */
+.prompt-panel button:focus-visible { outline-offset: -3px; }
+
+.prompt-toggle, #drawer .prompt-row .chip, .prompt-icon-btn, .prompt-text-btn { transition: scale 140ms cubic-bezier(.22, 1, .36, 1); }
+:is(.prompt-toggle, .prompt-icon-btn, .prompt-text-btn, #drawer .prompt-row .chip):active:not(:disabled) { scale: .97; transition-duration: 80ms; }
+.prompt-pick:active { background: var(--well); }
+@media (hover: hover) and (pointer: fine) {
+  .prompt-toggle:hover, #drawer .prompt-row .chip:hover { border-color: var(--ink-muted); }
+  .prompt-pick:hover, .prompt-panel :is(.prompt-icon-btn, .prompt-text-btn):hover { background: var(--well); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .prompts :is(.prompt-fold, button, .line-icon) { transition: none !important; }
+  .prompts button:active { scale: none !important; }
+}
+body[data-user-motion="off"] .prompts :is(.prompt-fold, button, .line-icon) { transition: none !important; }
+body[data-user-motion="off"] .prompts button:active { scale: none !important; }
+
+/* With the list unfolded and a keyboard up, the sheet itself scrolls instead of leaving the screen at the top. */
+#drawer:has(.prompt-fold[data-open="true"]) { max-height: calc(100dvh - 10px - var(--sat, 0px)); overflow-y: auto; overscroll-behavior: contain; }
+#drawer:has(.prompt-fold[data-open="true"]) > * { flex-shrink: 0; }
+
+@media (forced-colors: active) {
+  :is(.prompt-pick, #drawer .prompt-row .chip)[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+}

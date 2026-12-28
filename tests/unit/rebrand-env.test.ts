@@ -7,7 +7,7 @@ import { loadConfigEnv, startupConfig } from "../../src/server/config-env";
 import pkg from "../../package.json";
 
 test("44 runtime and two build inputs", () => {
-  expect(new Set(ENV_SUFFIXES).size).toBe(47);
+  expect(new Set(ENV_SUFFIXES).size).toBe(46);
   expect(ENV_SUFFIXES).toContain("ANDROID_UPDATE_DIR");
 });
 

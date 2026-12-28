@@ -3,7 +3,7 @@ import { envValue } from "./brand-env";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { CLARIFY_KNOWN_IDS } from "../shared/clarify-reasons";
-import { CLARIFY_REASONS, CLARIFY_VISUAL_STYLES, NOTE_MAX, UNKNOWN_TERMS_MAX, type ClarifyReason, type ClarifyReasonId, type ClarifyVisualStyle } from "../shared/types";
+import { CLARIFY_REASONS, CLARIFY_VISUAL_STYLES, UNKNOWN_TERMS_MAX, type ClarifyReason, type ClarifyReasonId, type ClarifyVisualStyle } from "../shared/types";
 import { agentIdentityKey } from "../shared/bot-name";
 import { WORD_MAX } from "../shared/clarify";
 import { atomicWrite } from "./lexicon";
@@ -13,6 +13,8 @@ import { REDACTION_INPUT_LIMIT, redactSecrets, suggestedWikiKind } from "./wiki"
 export { redactSecrets };
 const MAX_BYTES = 512 * 1024;
 const MAX_EVENTS = 500;
+/** The log keeps the start of a note; the agent gets all of it. */
+const CAPTURED_NOTE_MAX = 1000;
 
 export function loadClarifyCaptureConfig(env: NodeJS.ProcessEnv, dataDir: string) {
   const explicit = envValue("CLARIFY_CAPTURE_PATH", env)?.trim();
@@ -182,7 +184,7 @@ export class ClarifyCaptureStore {
         reason: input.reason, suggestedWikiKind: suggestedWikiKind[input.reason],
         ...(input.reasons ? { reasons: input.reasons } : {}), ...(input.visualStyle ? { visualStyle: input.visualStyle } : {}),
         unknownTerms: input.unknownTerms.slice(0, UNKNOWN_TERMS_MAX).map((t) => clean(t, WORD_MAX)).filter(Boolean),
-        note: clean(input.note, NOTE_MAX), questionExcerpt: clean(input.questionExcerpt, 240), status: "open",
+        note: clean(input.note, CAPTURED_NOTE_MAX), questionExcerpt: clean(input.questionExcerpt, 240), status: "open",
       };
       rows.push(event);
       return event;

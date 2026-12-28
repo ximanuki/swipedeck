@@ -55,6 +55,7 @@ All questions and replies are samples. The demo never sends answers or notes to 
 Use **Undo** during the eight-second countdown to take back an ordinary answer. **Send now** skips the countdown. Once sent, an answer cannot be recalled.
 
 - **Comment** answers the current question. For example, “Leave the dependency update for later and just fix the type errors.” You can attach images, PDFs, and text files.
+- **Prompts** in the comment sheet add a whole instruction in one tap: “Why did this happen?”, “Question & subtract”, “Check blindspots”, and four more. Hide the ones you don’t need and add up to 24 of your own, each up to 600 characters. Your phone and computer share the same list.
 - **Chat** leaves the question pending. Tap **Chat** in the dock or an agent’s avatar or name to ask, “Can I see the diff first?” The icon flashes when a reply arrives. You can start conversations with Orca bots and HTTP Inbox agents that have registered a receiving channel. See [how messaging, attachments, and caching work for each connection](docs/AGENT-MESSAGES.md).
 - **Original** shows the full request and any code diff. Open attachments directly from the card to inspect them in fullscreen, rotate video, or compare images.
 
@@ -175,7 +176,6 @@ All of these features are off by default. Set the variables you need in the serv
 | `SWIPEDUCK_LEXICON_SYNC_TIMEOUT_MS` | Execution timeout. Defaults to 30,000 ms. Range is 1,000–120,000 ms. |
 | `SWIPEDUCK_CLARIFY_CAPTURE_ENABLED` | Set to `1` or `true` to save successfully sent clarification requests in `clarify-events.jsonl` in the data directory. |
 | `SWIPEDUCK_CLARIFY_CAPTURE_PATH` | Use a dedicated file for records. Setting this path alone enables capture. |
-| `SWIPEDUCK_INCIDENTS_PATH` | Absolute path of a JSON Lines file. Setting it adds a single small "Report incident" button (with our own line icon) to the comment sheet that logs the card without waking the bot. There are no severity badges in the UI; the API and the JSON Lines file still accept an optional `severity` for compatibility and for the owner's own review. |
 | `SWIPEDUCK_WIKI_WAKARAN_HINT` | Set to `1` or `true` to include instructions for recording a resolution in Orca handoffs and MCP `get_answer` responses. A term-only request needs a note to trigger the hint. |
 | `SWIPEDUCK_WIKI_CLI_NAME` | Command name shown in the instructions. Use letters, numbers, `.`, `_`, or `-`. Defaults to `llm-wiki`. |
 

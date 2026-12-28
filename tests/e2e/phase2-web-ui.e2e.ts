@@ -481,23 +481,25 @@ async function main(): Promise<void> {
     await page.waitForSelector("#drawerBackdrop:not([hidden])");
 
     // Add 2 clean custom chips + test XSS payload rendered strictly as text
+    await page.locator("[data-testid=prompt-toggle]").click();
     for (const phrase of ["スクショも添えて", "本番前に最終確認", "<img src=x onerror=alert(1)>"]) {
-      await page.locator("[data-testid=quick-chip-add]").click();
-      await page.locator("[data-testid=custom-chip-input]").fill(phrase);
-      await page.locator("[data-testid=custom-chip-save]").click();
-      await sleep(50);
+      await page.locator("[data-testid=prompt-add]").click();
+      await page.locator("[data-testid=prompt-text-input]").fill(phrase);
+      await page.locator("[data-testid=prompt-save]").click();
+      await page.waitForSelector("[data-testid=prompt-editor]", { state: "hidden" });
     }
     expect((await page.locator("#drawerChips img").count()) === 0, "XSS payload rendered strictly with textContent (0 <img>)");
-    expect((await page.locator("[data-testid=custom-chip-2]").textContent()) === "<img src=x onerror=alert(1)>", "hostile text stays plain text");
+    expect((await page.locator("[data-testid=custom-chip-2]").textContent()) === "<img src=x onerror", "hostile text stays plain text (first 18 characters as the label)");
     // Remove the XSS test chip via its × button
-    await page.locator("[data-testid=custom-chip-remove-2]").click();
-    await sleep(50);
+    await page.locator("[data-testid=prompt-item]").nth(2).locator("[data-testid^=prompt-remove-]").click();
+    await page.waitForSelector("[data-testid=custom-chip-2]", { state: "detached" });
+    await page.locator("[data-testid=prompt-toggle]").click();
     expect((await page.locator("[data-testid=custom-chip-2]").count()) === 0, "custom chip removed via × button");
     // Select first custom chip so drawer shows active custom chip state
     await page.locator("[data-testid=custom-chip-0]").click();
     await sleep(50);
 
-    // Capture 5: Comment drawer with custom chips + "+ 追加" (390x844 @2x dark)
+    // Capture 5: Comment drawer with custom chips (390x844 @2x dark)
     await page.locator("#arenaMsg").evaluate((el) => {
       (el as HTMLElement).hidden = true;
     });

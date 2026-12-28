@@ -9,15 +9,15 @@ import { CLARIFY_GROUPS, CLARIFY_REASON_IDS, CLARIFY_ROWS, clarifyRow, type Clar
 import { CLARIFY_VISUAL_STYLES, NOTE_MAX, UNKNOWN_TERMS_MAX } from "../../shared/types";
 import { discussOnly, cleanWord, legacyReason, sameWord, shortTitle, termCandidates } from "../../shared/clarify";
 import { setSheetAvatar } from "../avatars";
-import { addCustomChip, CUSTOM_CHIP_MAX_LEN, CUSTOM_CHIPS_MAX, loadCustomChips, removeCustomChip } from "../custom-chips";
 import { $ } from "../dom";
 import { endDoublePress, guardDoublePress } from "../double-press";
 import { icon } from "../icons";
 import { hideSheet, registerSheet, showSheet } from "./base";
+import { chipTestIds, quickReplyChip } from "../prompt-picker";
+import { QUICK_REPLIES_EVENT, quickReplies } from "../quick-replies";
 import { SpeechController } from "../speech";
 import { getLocale, speechLang, t } from "../i18n";
 import { watchHorizontalEdgeFade, type HorizontalEdgeFadeHandle } from "../scroll-edge-fade";
-import { quickChips } from "../voice-drawer";
 import { payloadTarget, snapshotOf, withQuestion, type TargetSnapshot, type TargetStatus } from "../target";
 import { renderStaleNotice, renderTargetPill } from "../target-pill";
 
@@ -60,160 +60,24 @@ let clarifyStyle: ClarifyVisualStyle = "auto";
 let clarifyWords: string[] = [];
 let clarifyPicked = new Set<string>();
 let clarifySpeech: SpeechController | null = null;
-let clarifyChipFormOpen = false;
-let clarifyChipError: string | null = null;
 let chipsFade: HorizontalEdgeFadeHandle | null = null;
 
 const picked = (): ClarifyReasonId[] => CLARIFY_REASON_IDS.filter((id) => clarifyReasons.has(id));
 const noteField = () => $("clarifyNote") as HTMLTextAreaElement;
 
-function insertClarifyQuickPhrase(label: string): void {
+function insertClarifyQuickPhrase(prompt: string): void {
   const inp = noteField();
   const cur = inp.value.trim();
-  const next = cur ? `${cur} / ${label}` : label;
-  inp.value = next.slice(0, NOTE_MAX);
+  const next = cur ? `${cur} / ${prompt}` : prompt;
+  if (next.length > NOTE_MAX) return; // All of it or none: half an instruction could say something else.
+  inp.value = next;
   renderClarify();
 }
 
 function renderClarifyQuickChips(): void {
-  const box = document.getElementById("clarifyQuickChips");
-  // The chips scroll sideways on one row, so the form and its message sit outside that row.
-  const formBox = document.getElementById("clarifyChipForm");
-  if (!box || !formBox) return;
-  box.replaceChildren();
-  formBox.replaceChildren();
-  const builtIn = quickChips();
-  const custom = loadCustomChips();
-
-  builtIn.forEach((label, i) => {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = "chip";
-    b.textContent = label;
-    b.setAttribute("data-testid", `clarify-quick-chip-${i}`);
-    b.setAttribute("aria-label", t("drawer.chipAria", { label }));
-    b.addEventListener("click", () => insertClarifyQuickPhrase(label));
-    box.appendChild(b);
-  });
-
-  custom.forEach((label, i) => {
-    const wrap = document.createElement("span");
-    wrap.className = "chip-custom-wrap";
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = "chip chip-custom";
-    b.textContent = label;
-    b.setAttribute("data-testid", `clarify-custom-chip-${i}`);
-    b.setAttribute("aria-label", t("drawer.chipAria", { label }));
-    b.addEventListener("click", () => insertClarifyQuickPhrase(label));
-
-    const rm = document.createElement("button");
-    rm.type = "button";
-    rm.className = "chip-remove";
-    rm.textContent = "×";
-    rm.setAttribute("data-testid", `clarify-custom-chip-remove-${i}`);
-    rm.setAttribute("aria-label", t("drawer.chipRemoveAria", { label }));
-    rm.addEventListener("click", (e) => {
-      e.stopPropagation();
-      removeCustomChip(label);
-      clarifyChipError = null;
-      renderClarifyQuickChips();
-      document.dispatchEvent(new CustomEvent("swipedeck:custom-chips"));
-    });
-
-    wrap.append(b, rm);
-    box.appendChild(wrap);
-  });
-
-  const addBtn = document.createElement("button");
-  addBtn.type = "button";
-  addBtn.className = "chip chip-add";
-  addBtn.textContent = t("drawer.chipAdd");
-  addBtn.setAttribute("data-testid", "clarify-chip-add");
-  addBtn.setAttribute("aria-label", t("drawer.chipAddAria"));
-  addBtn.setAttribute("aria-expanded", String(clarifyChipFormOpen));
-  addBtn.disabled = !clarifyChipFormOpen && custom.length >= CUSTOM_CHIPS_MAX;
-  addBtn.addEventListener("click", () => {
-    clarifyChipFormOpen = !clarifyChipFormOpen;
-    clarifyChipError = null;
-    renderClarifyQuickChips();
-    if (clarifyChipFormOpen) {
-      formBox.querySelector<HTMLInputElement>("[data-testid=clarify-chip-input]")?.focus();
-    }
-  });
-  box.appendChild(addBtn);
-
-  if (clarifyChipFormOpen) {
-    const form = document.createElement("div");
-    form.className = "chip-add-form";
-    form.setAttribute("data-testid", "clarify-chip-form");
-
-    const inp = document.createElement("input");
-    inp.type = "text";
-    inp.className = "chip-add-input";
-    inp.maxLength = CUSTOM_CHIP_MAX_LEN;
-    inp.placeholder = t("drawer.chipAddPlaceholder");
-    inp.setAttribute("aria-label", t("drawer.chipAddPlaceholder"));
-    inp.setAttribute("data-testid", "clarify-chip-input");
-
-    const saveBtn = document.createElement("button");
-    saveBtn.type = "button";
-    saveBtn.className = "btn ink sm";
-    saveBtn.textContent = t("drawer.chipAddSave");
-    saveBtn.setAttribute("data-testid", "clarify-chip-save");
-
-    const cancelBtn = document.createElement("button");
-    cancelBtn.type = "button";
-    cancelBtn.className = "btn paper sm";
-    cancelBtn.textContent = t("drawer.chipAddCancel");
-    cancelBtn.setAttribute("data-testid", "clarify-chip-cancel");
-
-    const commit = () => {
-      const res = addCustomChip(inp.value, { builtIn });
-      if (!res.added) {
-        if (res.reason === "limit") clarifyChipError = t("drawer.chipLimit", { max: CUSTOM_CHIPS_MAX });
-        else if (res.reason === "duplicate") clarifyChipError = t("drawer.chipDuplicate");
-        else clarifyChipError = null;
-        renderClarifyQuickChips();
-        formBox.querySelector<HTMLInputElement>("[data-testid=clarify-chip-input]")?.focus();
-        return;
-      }
-      clarifyChipFormOpen = false;
-      clarifyChipError = null;
-      renderClarifyQuickChips();
-      document.dispatchEvent(new CustomEvent("swipedeck:custom-chips"));
-    };
-
-    saveBtn.addEventListener("click", commit);
-    cancelBtn.addEventListener("click", () => {
-      clarifyChipFormOpen = false;
-      clarifyChipError = null;
-      renderClarifyQuickChips();
-    });
-    inp.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !e.repeat && !e.isComposing && e.keyCode !== 229) {
-        e.preventDefault();
-        commit();
-      } else if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        clarifyChipFormOpen = false;
-        clarifyChipError = null;
-        renderClarifyQuickChips();
-      }
-    });
-
-    form.append(inp, saveBtn, cancelBtn);
-    formBox.appendChild(form);
-  }
-
-  if (clarifyChipError) {
-    const msg = document.createElement("p");
-    msg.className = "chip-add-msg";
-    msg.setAttribute("role", "status");
-    msg.textContent = clarifyChipError;
-    formBox.appendChild(msg);
-  }
+  const items = quickReplies();
+  const ids = chipTestIds(items, "clarify-");
+  $("clarifyQuickChips").replaceChildren(...items.map((item, i) => quickReplyChip(item, ids[i]!, () => insertClarifyQuickPhrase(item.prompt))));
   chipsFade?.sync();
 }
 
@@ -221,8 +85,7 @@ function renderClarifyQuickChips(): void {
 export function hasUnsavedClarify(): boolean {
   if (!clarifyTarget()) return false;
   return !!(clarifyReasons.size || clarifyPicked.size || clarifyStyle !== "auto" || noteField().value.trim() ||
-    ($("termInput") as HTMLInputElement).value.trim() ||
-    $("clarifyChipForm").querySelector<HTMLInputElement>("input")?.value.trim());
+    ($("termInput") as HTMLInputElement).value.trim());
 }
 
 export function closeClarifySheet(): void {
@@ -437,8 +300,6 @@ export function openClarify(): void {
   clarifyStyle = "auto";
   clarifyPicked = new Set();
   clarifyWords = termCandidates(card, d.knownWords(), undefined, clarifySnap.question?.index);
-  clarifyChipFormOpen = false;
-  clarifyChipError = null;
   noteField().value = "";
   ($("termInput") as HTMLInputElement).value = "";
   setSheetAvatar(document.querySelector("#clarifySheet > .dr-head"), card.botName);
@@ -475,8 +336,6 @@ export function openClarifyRecovered(snap: TargetSnapshot, card: Card | null, dr
   clarifyWords = card ? termCandidates(card, d.knownWords(), undefined, snap.question?.index) : [];
   for (const w of draft.words) if (!clarifyWords.some((x) => sameWord(x, w))) clarifyWords.push(w);
   clarifyPicked = new Set(draft.words.slice(0, UNKNOWN_TERMS_MAX));
-  clarifyChipFormOpen = false;
-  clarifyChipError = null;
   noteField().value = draft.note;
   ($("termInput") as HTMLInputElement).value = "";
   setSheetAvatar(document.querySelector("#clarifySheet > .dr-head"), snap.bot);
@@ -614,7 +473,7 @@ export function initClarifySheet(d: ClarifyDeps): HTMLElement {
     renderClarifyTarget();
     renderClarify();
   });
-  document.addEventListener("swipedeck:custom-chips", () => {
+  document.addEventListener(QUICK_REPLIES_EVENT, () => {
     if (clarifyBackdrop && !clarifyBackdrop.hidden) renderClarifyQuickChips();
   });
   return clarifyBackdrop;

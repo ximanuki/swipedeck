@@ -69,6 +69,8 @@ export function createLiveSync(opts: {
   onHealth?: (health: HealthResponse) => void;
   onSummaryEvent?: () => void;
   onChatUnreadEvent?: () => void;
+  /** The quick replies were saved on some device, or the stream was away long enough to have missed it. */
+  onQuickRepliesEvent?: () => void;
   /** Fired on SSE `ask_renotify` (U2 onTimeout:"renotify" reminder for in-page notifications). */
   onRenotifyEvent?: (data: unknown) => void;
   /** Server-advertised client bundle hash (health + SSE `connected`): a stale PWA reloads itself. */
@@ -120,12 +122,14 @@ export function createLiveSync(opts: {
         if (hadStream) {
           void probe();
           opts.onChatUnreadEvent?.();
+          opts.onQuickRepliesEvent?.();
         }
         hadStream = true;
       }
       if (ev.type === "chat_unread_changed") {
         opts.onChatUnreadEvent?.();
       }
+      if (ev.type === "quick_replies_changed") opts.onQuickRepliesEvent?.();
       if (ev.type === "ask_renotify") {
         opts.onRenotifyEvent?.(ev.data);
         if (automaticRefreshAllowed) schedule();

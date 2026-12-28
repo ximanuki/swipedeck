@@ -38,6 +38,7 @@ export const LIVE_EVENT_TYPES: readonly LiveEventType[] = [
   "ask_resolved",
   "ask_renotify",
   "chat_unread_changed",
+  "quick_replies_changed",
   "ping",
 ];
 

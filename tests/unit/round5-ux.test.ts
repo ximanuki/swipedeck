@@ -141,11 +141,11 @@ describe("Round 5 Part B: Cmd+Enter / Ctrl+Enter submit shortcuts", () => {
     expect(submitted.length).toBe(3);
     expect(drawer.isOpen).toBe(true);
 
-    // 7. Custom chip add input excludes Meta+Enter from submitting comment drawer
+    // 7. Meta+Enter in the form of a quick reply saves that one and never submits the comment drawer
     drawer.setTargetStatus("live");
-    const addBtn = chips.querySelector<HTMLButtonElement>('[data-testid="quick-chip-add"]')!;
+    const addBtn = chips.querySelector<HTMLButtonElement>('[data-testid="prompt-add"]')!;
     addBtn.dispatchEvent(new MiniEvent("click", { bubbles: true, detail: 0 }) as unknown as Event);
-    const customInp = chips.querySelector<HTMLInputElement>('[data-testid="custom-chip-input"]')!;
+    const customInp = chips.querySelector<HTMLTextAreaElement>('[data-testid="prompt-text-input"]')!;
     customInp.value = "定型テスト";
     customInp.dispatchEvent(keyEvent({ key: "Enter", metaKey: true }) as unknown as Event);
     expect(submitted.length).toBe(3);
@@ -178,7 +178,6 @@ describe("Round 5 Part B: Cmd+Enter / Ctrl+Enter submit shortcuts", () => {
     termPick.append(termChips, termInput, termAdd);
     const chipsFrame = makeEl(doc, "div", "clarifyChipsFrame");
     chipsFrame.append(makeEl(doc, "div", "clarifyQuickChips"));
-    const chipForm = makeEl(doc, "div", "clarifyChipForm");
     const note = makeEl(doc, "textarea", "clarifyNote") as HTMLTextAreaElement;
     const voiceBtn = makeEl(doc, "button", "clarifyVoiceBtn") as HTMLButtonElement;
     const voiceText = makeEl(doc, "span", "clarifyVoiceBtnText");
@@ -187,7 +186,7 @@ describe("Round 5 Part B: Cmd+Enter / Ctrl+Enter submit shortcuts", () => {
     const panel = makeEl(doc, "div", "clarifyPanel");
     panel.append(termPick, visualPick);
     reasons.append(panel);
-    body.append(target, count, stale, reasons, chipsFrame, chipForm, note, voiceBtn, voiceStatus);
+    body.append(target, count, stale, reasons, chipsFrame, note, voiceBtn, voiceStatus);
     const sendBtn = makeEl(doc, "button", "clarifySend") as HTMLButtonElement;
     sendBtn.disabled = true;
     const preview = makeEl(doc, "p", "clarifyPreview");

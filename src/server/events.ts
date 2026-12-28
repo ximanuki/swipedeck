@@ -5,6 +5,7 @@
 //   event: queue_changed  something to refetch     { source, reason? }
 //   event: ask_created    an inbox ask arrived     { source, askId, cardId, agent, itemNumber, title }
 //   event: ask_resolved   an inbox ask settled     { source, askId, cardId, agent, itemNumber, title, status, reason? ("expired": its deadline default) }
+//   event: quick_replies_changed  the quick replies were saved on some device   { at }
 //   event: ping           keepalive (25 s)         { at }
 //
 // The inbox pushes its changes. Orca has no push channel, so while at least one stream is open and a
@@ -28,6 +29,7 @@ export type LiveEvent =
   | ProviderChangeEvent
   | { type: "connected"; at: number; assetVersion?: string }
   | { type: "chat_unread_changed"; at: number; reason?: string }
+  | { type: "quick_replies_changed"; at: number }
   | { type: "ping"; at: number };
 
 /** One SSE frame. `data` is JSON on a single line (JSON.stringify never emits raw newlines). */

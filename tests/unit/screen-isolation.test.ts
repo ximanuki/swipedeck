@@ -140,7 +140,7 @@ test("test:e2e builds first and forwards explicit arguments to every suite", () 
   expect(code, err).toBe(0);
   expect(commands.shift()).toEqual(["run", "build"]);
   expect(commands).toHaveLength(63);
-  for (const name of ["android-deck", "android-update", "clarify-sheet", "mobile-touch", "unread-dot-cost", "chat-feed-reuse", "font-cache", "hidden-rest", "poll-reuse", "incident-friction"])
+  for (const name of ["android-deck", "android-update", "clarify-sheet", "mobile-touch", "unread-dot-cost", "chat-feed-reuse", "font-cache", "hidden-rest", "poll-reuse", "quick-replies-selector"])
     expect(commands.map(args => args[0])).toContain(`tests/e2e/${name}.e2e.ts`);
   expect(commands.map(args => args[0])).toContain("tests/e2e/android-notify-settings.e2e.ts");
   expect(new Set(commands.map(args => args[0])).size).toBe(commands.length);

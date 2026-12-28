@@ -7,7 +7,6 @@ import {
   Compass, Mic, Reply, Scale, Copy, TextCursor, Link, Home, Archive, Pin, PinOff, Trash2, Download,
 } from "lucide";
 import { clarifyIcons } from "./clarify-icons";
-import { incidentIcons } from "./incident-icons";
 
 const tea = [
   ["path", { d: "M3 11h15v2a7 7 0 0 1-7 7h-1a7 7 0 0 1-7-7zM18 12h1a2.5 2.5 0 0 1 0 5h-2.25M5 21h12" }],
@@ -34,7 +33,6 @@ export const icons = {
   down: ChevronDown, chevronRight: ChevronRight, check: Check, box: Box, pen: PenTool, code: Terminal, cloud: Cloud, notes: NotebookPen, layers: Layers3,
   mic: Mic,
   ...clarifyIcons,
-  ...incidentIcons,
   reply: Reply, copy: Copy, textSelect: TextCursor, link: Link, home: Home, archive: Archive, pin: Pin, pinOff: PinOff, trash: Trash2, download: Download,
 } as const;
 
@@ -44,7 +42,6 @@ export function icon(name: keyof typeof icons): SVGSVGElement {
   svg.setAttribute("viewBox", "0 0 24 24");
   svg.setAttribute("class", "line-icon");
   svg.setAttribute("aria-hidden", "true");
-  svg.setAttribute("focusable", "false");
   svg.setAttribute("fill", "none");
   svg.setAttribute("stroke", "currentColor");
   svg.setAttribute("stroke-linecap", "round");

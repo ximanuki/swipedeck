@@ -6,6 +6,15 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 import type { BotStatus, Card } from "../../src/shared/types";
 import { renderQrSvg } from "../../src/shared/qr";
 import {
+  adoptLegacyChips,
+  BUILT_IN_QUICK_REPLIES,
+  cleanQuickReplyLabel,
+  defaultQuickReplies,
+  QUICK_REPLY_CUSTOM_MAX,
+  QUICK_REPLY_LABEL_MAX,
+  validateQuickReplies,
+} from "../../src/shared/quick-replies";
+import {
   beginCompareDrag,
   clampComparePct,
   endCompareDrag,
@@ -14,15 +23,6 @@ import {
   resetCompareDrag,
   resolveComparePair,
 } from "../../src/client/compare-slider";
-import {
-  addCustomChip,
-  CUSTOM_CHIP_MAX_LEN,
-  CUSTOM_CHIPS_MAX,
-  CUSTOM_CHIPS_STORAGE_KEY,
-  loadCustomChips,
-  normalizeCustomChip,
-  removeCustomChip,
-} from "../../src/client/custom-chips";
 import { GestureTracker } from "../../src/client/gestures";
 import { sanitizeQrSvg } from "../../src/client/qr-sanitize";
 import { SNOOZE_DURATION_MS, SNOOZE_STORAGE_KEY, SnoozeStore } from "../../src/client/snooze";
@@ -166,41 +166,47 @@ describe("DeckState Bot filter chips & local snooze integration", () => {
 });
 
 describe("Custom quick-reply chip store", () => {
-  test("trims, caps at 40 chars, deduplicates, caps at 12 items, persists, and removes cleanly", () => {
-    const storage = makeMemoryStorage();
-    expect(normalizeCustomChip("  hello \n  world  ")).toBe("hello world");
-    expect(normalizeCustomChip("a".repeat(60)).length).toBe(CUSTOM_CHIP_MAX_LEN);
-    expect(normalizeCustomChip("   ")).toBe("");
+  test("trims, caps the label, deduplicates, caps the number of items, removes cleanly, and survives broken data", () => {
+    let n = 0;
+    const newId = () => `own-${++n}`;
+    const add = (q: ReturnType<typeof defaultQuickReplies>, phrase: string) => adoptLegacyChips(q, [phrase], newId);
+    const save = (custom: unknown[]) => validateQuickReplies({ version: 1, hiddenBuiltIns: [], custom });
+    expect(cleanQuickReplyLabel("  hello \n  world  ")).toBe("hello world");
+    expect(save([{ id: "a", label: "a".repeat(QUICK_REPLY_LABEL_MAX + 1), prompt: "p" }]).ok).toBe(false);
+    expect(save([{ id: "a", label: "", prompt: "   " }]).ok).toBe(false);
 
     // Reject empty and built-in duplicates
-    expect(addCustomChip("   ", { storage }).reason).toBe("empty");
-    expect(addCustomChip("急ぎで", { builtIn: ["急ぎで"], storage }).reason).toBe("duplicate");
+    let q = defaultQuickReplies();
+    expect(add(q, "   ").added).toBe(0);
+    expect(add(q, BUILT_IN_QUICK_REPLIES[0]!.ja.prompt).added).toBe(0);
 
     // Add valid phrase and reject case-insensitive duplicate
-    const r1 = addCustomChip("  LGTM — ship it  ", { storage });
-    expect(r1.added).toBe(true);
-    expect(r1.phrase).toBe("LGTM — ship it");
-    expect(addCustomChip("lgtm — ship it", { storage }).reason).toBe("duplicate");
+    const r1 = add(q, "  LGTM — ship it  ");
+    expect(r1.added).toBe(1);
+    q = r1.next;
+    expect(q.custom[0]!.prompt).toBe("LGTM — ship it");
+    expect(add(q, "lgtm — ship it").added).toBe(0);
 
-    // Fill to 12 items and verify 13th is rejected with "limit"
-    for (let i = 2; i <= CUSTOM_CHIPS_MAX; i++) {
-      const r = addCustomChip(`Phrase #${i}`, { storage });
-      expect(r.added).toBe(true);
+    // Fill to the limit and verify the next one is not taken
+    for (let i = 2; i <= QUICK_REPLY_CUSTOM_MAX; i++) {
+      const r = add(q, `Phrase #${i}`);
+      expect(r.added).toBe(1);
+      q = r.next;
     }
-    expect(loadCustomChips(storage).length).toBe(CUSTOM_CHIPS_MAX);
-    const over = addCustomChip("Phrase #13", { storage });
-    expect(over.added).toBe(false);
-    expect(over.reason).toBe("limit");
+    expect(q.custom.length).toBe(QUICK_REPLY_CUSTOM_MAX);
+    const over = add(q, "One too many");
+    expect(over.added).toBe(0);
+    expect(over.left).toEqual(["One too many"]);
 
     // Remove works and frees a slot
-    const afterRemove = removeCustomChip("LGTM — ship it", storage);
-    expect(afterRemove.length).toBe(CUSTOM_CHIPS_MAX - 1);
-    expect(afterRemove.includes("LGTM — ship it")).toBe(false);
-    expect(addCustomChip("Fresh phrase", { storage }).added).toBe(true);
+    const afterRemove = save(q.custom.filter((c) => c.prompt !== "LGTM — ship it"));
+    if (!afterRemove.ok) throw new Error(afterRemove.error);
+    expect(afterRemove.value.custom.length).toBe(QUICK_REPLY_CUSTOM_MAX - 1);
+    expect(afterRemove.value.custom.some((c) => c.prompt === "LGTM — ship it")).toBe(false);
+    expect(add(afterRemove.value, "Fresh phrase").added).toBe(1);
 
-    // Corrupted storage falls back safely
-    storage.setItem(CUSTOM_CHIPS_STORAGE_KEY, "not-json");
-    expect(loadCustomChips(storage)).toEqual([]);
+    // Corrupted data is refused, so the caller falls back to the defaults
+    for (const broken of ["not-json", null, [], { version: 1 }]) expect(validateQuickReplies(broken).ok).toBe(false);
   });
 });
 

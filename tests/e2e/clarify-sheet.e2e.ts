@@ -3,7 +3,7 @@
 //       in reach on each screen, low screens, and one panel under the first line that points at its tiles
 //   S2  nothing picked at first; several reasons, on and off; the line that says what the bot is told
 //   S3  how to show it: opens with its reason, starts at おまかせ, arrow keys, remembered while open
-//   S4  the quick phrases stay on one sideways row, with the add form outside it; the note grows to 3 lines
+//   S4  the quick phrases stay on one sideways row and go into the note in full; the note grows to 3 lines
 //   S5  the words of a refused (409) request all come back
 //   S6  sent: the bot gets only the picked steps, in the language of the screen; the words reach the lexicon
 //   S7  On Air keeps its own words; 8-Bit / Terminal have square corners; largest text is never cut
@@ -25,6 +25,7 @@ import { startServer } from "../../src/server/index";
 import type { Runner } from "../../src/server/orca-adapter";
 import { buildAllowedHosts, buildMediaPolicy } from "../../src/server/security";
 import { CLARIFY_GROUPS, CLARIFY_REASON_IDS, CLARIFY_ROWS, clarifyRow } from "../../src/shared/clarify-reasons";
+import { BUILT_IN_QUICK_REPLIES } from "../../src/shared/quick-replies";
 
 function chromePath(): string {
   const found = [
@@ -360,15 +361,11 @@ const steps: Record<string, (rig: Rig) => Promise<void>> = {
         return { tops: new Set([...box.querySelectorAll(".chip")].map((c) => Math.round(c.getBoundingClientRect().top))).size, n: box.querySelectorAll(".chip").length, more: box.scrollWidth > box.clientWidth, fade: document.getElementById("clarifyChipsFrame")!.dataset.overflow };
       });
     const first = await row();
-    expect(first.tops === 1 && first.n === 6 && first.more && first.fade === "end", `one row, five phrases and 追加 ${JSON.stringify(first)}`);
-    await page.click("[data-testid=clarify-chip-add]");
-    expect(await page.$eval("[data-testid=clarify-chip-form]", (f) => !f.closest("#clarifyQuickChips")), "the form is outside the sideways row");
-    await page.fill("[data-testid=clarify-chip-input]", "他社の例も添えて");
-    await page.click("[data-testid=clarify-chip-save]");
-    await page.click("[data-testid=clarify-custom-chip-0]");
+    expect(first.tops === 1 && first.n === 7 && first.more && first.fade === "end", `one row, seven phrases ${JSON.stringify(first)}`);
+    await page.fill("#clarifyNote", "他社の例も添えて");
     await page.click("[data-testid=clarify-quick-chip-0]");
     const note = await page.inputValue("#clarifyNote");
-    expect(note.startsWith("他社の例も添えて / "), `phrases join the note: ${note}`);
+    expect(note === `他社の例も添えて / ${BUILT_IN_QUICK_REPLIES[0]!.ja.prompt}`, `phrases join the note: ${note}`);
     const noteHeight = () => page.$eval("#clarifyNote", (n) => n.getBoundingClientRect().height);
     await page.fill("#clarifyNote", "");
     const one = await noteHeight();

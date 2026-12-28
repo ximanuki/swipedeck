@@ -317,22 +317,6 @@ export interface Card {
   gateNotice?: Array<"visual_without_media" | "options_without_outcomes" | "unreachable_url" | "markdown_attachment">;
 }
 
-/** How heavy the owner says an incident report is. Leaving it out is always allowed. */
-export const INCIDENT_SEVERITIES = ["critical", "structural", "minor"] as const;
-export type IncidentSeverity = (typeof INCIDENT_SEVERITIES)[number];
-
-/** `POST /api/incidents`: one tap of Report incident. Who and what it is about is read from the server's own card. */
-export interface IncidentPayload extends TargetExpectation {
-  cardId: string;
-  botName: string;
-  itemNumber: number;
-  mode?: RunMode;
-  /** The owner's words exactly as typed. Absent or blank: recorded as null. */
-  note?: string;
-  /** Absent or null: recorded as null and unconfirmed. */
-  severity?: IncidentSeverity | null;
-}
-
 /** `GET` / `PUT /api/question-gate`: the switch and how often it has acted. */
 export interface QuestionGateResponse {
   ok: true;
@@ -481,8 +465,8 @@ export interface DecisionPayload extends TargetExpectation {
   requestId?: string;
 }
 
-/** Max length of the "ひとこと" note sent with a decision. */
-export const NOTE_MAX = 1000;
+/** Max length of the "ひとこと" note sent with a decision: as long as a comment, so that a memo made of quick replies is not cut. */
+export const NOTE_MAX = 4000;
 
 export interface CommentPayload extends TargetExpectation {
   cardId: string;
@@ -741,7 +725,7 @@ export interface HistoryDetailResponse {
 }
 
 /** Server-Sent Event names on `GET /api/events`. */
-export type LiveEventType = "connected" | "queue_changed" | "ask_created" | "ask_resolved" | "ask_renotify" | "chat_unread_changed" | "ping";
+export type LiveEventType = "connected" | "queue_changed" | "ask_created" | "ask_resolved" | "ask_renotify" | "chat_unread_changed" | "quick_replies_changed" | "ping";
 
 export type LexiconOp = "add" | "known" | "unknown" | "note" | "remove";
 

@@ -3,7 +3,6 @@
 
 import type {
   ClarifyPayload,
-  IncidentPayload,
   CommentPayload,
   ConnectQrResponse,
   DecisionPayload,
@@ -19,6 +18,7 @@ import type {
   ResolutionHandling,
   SummaryResponse,
 } from "../shared/types";
+import type { QuickReplies, QuickRepliesResponse } from "../shared/quick-replies";
 import type { RailAvatarUploadResponse, RailPrefs, RailPrefsResponse } from "../shared/rail-prefs";
 import type { NotifySettingsPatch, NotifySettingsResponse } from "../shared/notify";
 import type {
@@ -308,6 +308,9 @@ export async function deleteAgentToken(
 
 export const putAgentTokensPolicy = (patch: Partial<AgentTokenPolicy>): Promise<AgentTokenPolicyResponse> =>
   apiPut<AgentTokenPolicyResponse>("/api/agent-tokens/policy", patch, agentTokenWrite());
+export const fetchQuickReplies = (): Promise<QuickRepliesResponse> => apiGet<QuickRepliesResponse>("/api/quick-replies", { signal: AbortSignal.timeout?.(8_000) });
+export const putQuickReplies = (q: QuickReplies): Promise<QuickRepliesResponse> =>
+  apiPut<QuickRepliesResponse>("/api/quick-replies", q, { keepalive: false, signal: AbortSignal.timeout?.(8_000) });
 export const putRailPrefs = (p: Pick<RailPrefs, "order" | "hidden" | "overrides"> & { pinned?: string[] }): Promise<RailPrefsResponse> =>
   apiPut<RailPrefsResponse>(
     "/api/rail-prefs",
@@ -354,8 +357,6 @@ export const postTestCard = (practice?: "ja" | "en"): Promise<TestCardResponse> 
 export const postDecide = (p: DecisionPayload): Promise<DispatchResponse> => apiPost<DispatchResponse>("/api/decide", p);
 export const postComment = (p: CommentPayload): Promise<DispatchResponse> => apiPost<DispatchResponse>("/api/comment", p);
 export const postClarify = (p: ClarifyPayload): Promise<DispatchResponse> => apiPost<DispatchResponse>("/api/clarify", p);
-
-export const postIncident = (p: IncidentPayload): Promise<{ ok: true; id: string }> => apiPost("/api/incidents", p, { keepalive: false });
 
 /** GET /api/outcome: what the server knows about an action's `requestId`. */
 export const fetchOutcome = (requestId: string, opts: { fetchImpl?: typeof fetch } = {}): Promise<OutcomeResponse> =>

@@ -12,7 +12,7 @@ import type { ChatAttachment } from "../shared/agent-chat";
 import { choiceForPick, isCommentPick, isMultiPick, multiSetOf } from "../shared/answer";
 import type {} from "./skin-init";
 import { actionReceipt } from "./action-copy";
-import { AmbiguousSendError, ApiError, fetchHistory, fetchOutcome, fetchQueue, fetchSummary, newRequestId, postAction, postIncident } from "./api";
+import { AmbiguousSendError, ApiError, fetchHistory, fetchOutcome, fetchQueue, fetchSummary, newRequestId, postAction } from "./api";
 import { resolveAgentDisplayName, setAvatars, setSheetAvatar } from "./avatars";
 import { bindBanner, dismissArenaMsg, showMessage } from "./banner";
 import { LANDSCAPE_QUERY, activeChoices, answerHoldState, checkedOf, commentAnswerOf, completesAllWith, fitCard, isSequence, listStepOptions, multiActive, multiEdges, multiPickOf, multiRowsOf, newCardUi, nextUnansweredStep, offersAnswerComment, reconcileAskRound, renderCardContent, samePick, toggleChecked, toggleMultiMode, type CardUi } from "./card-view";
@@ -82,7 +82,7 @@ import { createChatUnreadController } from "./chat-unread";
 import { getDisplayedRailAgents, renderLedBar, updateRailFade } from "./rail";
 import { closeRailPinMenu, railPinMenuOpen } from "./rail-pins";
 import { initRailPrefsUi } from "./rail-prefs-ui";
-import { initIncidentUi } from "./incident-ui";
+import { syncQuickReplies } from "./quick-replies";
 import { initQuestionGateUi } from "./question-gate-ui";
 import { initNotifyPrefsUi } from "./notify-prefs-ui";
 import { initAgentTokensUi } from "./agent-tokens-ui";
@@ -848,14 +848,9 @@ const drawer = new VoiceDrawer(
     render();
     if (uiOf(card).note) showMessage(t("note.saved"), "ok", 3000);
   },
-  () => {
-    fx.sheetOpen();
-    incidentUi.opened(drawer.target);
-  },
+  () => fx.sheetOpen(),
 );
-const incidentUi = initIncidentUi(document.querySelector<HTMLElement>("#drawer .dr-voice")!, $("commentInput") as HTMLTextAreaElement, postIncident);
 drawer.onComposing = (active) => {
-  incidentUi.edited();
   const card = drawer.target && state.byId(drawer.target.cardId);
   if (!card) return;
   const ui = uiOf(card);
@@ -2196,7 +2191,6 @@ const liveSync = createLiveSync({
     summaryMode = health.demoMode === true ? "demo" : "live";
     hasInbox = (health.providers as { inbox?: boolean } | undefined)?.inbox === true;
     $("settingsTestCard").hidden = !hasInbox;
-    incidentUi.setEnabled(health.incidentsEnabled === true);
     if (loaded && !busy && !state.current()) renderQueueZero();
     if (!state.current() && loaded && !hiddenRest.resting()) void refreshSummary(true);
   },
@@ -2209,6 +2203,7 @@ const liveSync = createLiveSync({
   onChatUnreadEvent: () => {
     if (!hiddenRest.putOff("chats")) void chatUnread.refresh({ sync: false });
   },
+  onQuickRepliesEvent: () => void syncQuickReplies(),
   onRenotifyEvent: (raw) => {
     if (summaryMode === "demo" || !raw || typeof raw !== "object") return;
     const ev = raw as { cardId?: unknown; agent?: unknown; title?: unknown; priority?: unknown };
@@ -2628,4 +2623,5 @@ document.addEventListener("swipedeck:locale", () => {
 });
 
 void railPrefsUi.syncFromServer();
+void syncQuickReplies();
 void load();

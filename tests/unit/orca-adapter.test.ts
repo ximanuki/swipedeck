@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MediaRegistry } from "../../src/server/security";
 import { CLARIFY_REASON_IDS } from "../../src/shared/clarify-reasons";
-import type { Card } from "../../src/shared/types";
+import { NOTE_MAX, type Card } from "../../src/shared/types";
 import {
   buildChoices,
   buildDecisionMessage,
@@ -211,7 +211,7 @@ describe("OrcaAdapter dispatch", () => {
     await expect(a.dispatchDecision({ ...base, ...live, itemNumber: "89" as unknown as number }, "live")).rejects.toMatchObject({ code: "bad_item" });
     await expect(a.dispatchDecision({ ...base, ...live, itemNumber: 90 }, "live")).rejects.toMatchObject({ code: "unknown_card" });
     await expect(a.dispatchDecision({ ...base, ...live, note: 5 as never }, "live")).rejects.toMatchObject({ code: "bad_note" });
-    await expect(a.dispatchDecision({ ...base, ...live, note: "長".repeat(1001) }, "live")).rejects.toMatchObject({ code: "too_long" });
+    await expect(a.dispatchDecision({ ...base, ...live, note: "長".repeat(NOTE_MAX + 1) }, "live")).rejects.toMatchObject({ code: "too_long" });
     await expect(a.dispatchDecision({ ...base, ...live, direction: "diagonal" as never }, "live")).rejects.toMatchObject({ code: "bad_direction" });
     expect(calls).toHaveLength(0);
   });

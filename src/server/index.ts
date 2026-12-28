@@ -34,14 +34,11 @@ import { ASSET_VERSION } from "../client/build-meta";
 import { homedir } from "node:os";
 import { dirname, extname, join, normalize, resolve, sep } from "node:path";
 import { contentDispositionAttachment, downloadLengthHeader, isDownloadRequested } from "../shared/media-download";
-import { ANSWER_COMMENT_MAX, INCIDENT_SEVERITIES } from "../shared/types";
-import type { BotStatus, CodexReceipt, DispatchResult, HistoryRecord, MediaAsset, SummaryResponse, ClarifyPayload, CommentPayload, ConnectQrReachability, ConnectQrResponse, DecisionPayload, HistoryResponse, IncidentPayload, LexiconOpPayload, LexiconResponse, QueueResponse, RunMode, SummaryActiveWork } from "../shared/types";
+import type { BotStatus, CodexReceipt, DispatchResult, HistoryRecord, MediaAsset, SummaryResponse, ClarifyPayload, CommentPayload, ConnectQrReachability, ConnectQrResponse, DecisionPayload, HistoryResponse, LexiconOpPayload, LexiconResponse, QueueResponse, RunMode, SummaryActiveWork } from "../shared/types";
 import { CLARIFY_KNOWN_IDS } from "../shared/clarify-reasons";
-import { IncidentPool } from "./incidents";
 import { ClarifyCaptureStore, isCaptureStatus, loadClarifyCaptureConfig, validRecordPath } from "./clarify-capture";
 import { LexiconSyncScheduler, loadLexiconSyncConfig } from "./wiki-sync";
 import { annotateTerms, cleanNote, cleanWord } from "../shared/clarify";
-import { readExpectedTarget, verifyTarget } from "./target-guard";
 import { renderQrSvg } from "../shared/qr";
 import { AVATAR_COPIES_DIRNAME, BotAvatars, normalizeAvatarTheme, serveBotAvatar } from "./bot-avatars";
 import { ensureDataDir } from "./data-dir";
@@ -113,6 +110,7 @@ import type { AgentTokenScope } from "../shared/agent-tokens";
 import { inboxRouteAccess } from "./inbox-access";
 import { isValidBotName } from "../shared/bot-name";
 import { latestActivityAt, type InboxHealthResponse } from "../shared/agent-liveness";
+import { defaultQuickReplies, QUICK_REPLIES_MAX_BYTES } from "../shared/quick-replies";
 import { isExternalBot, normalizeAgentKey as normalizeRailAgentKey } from "../shared/rail-prefs";
 import { clipNotifyText, isAgentMuted, isNotifyTargetId, NOTIFY_SETTINGS_MAX_BYTES, NOTIFY_TITLE_MAX } from "../shared/notify";
 import { AgentActivityTracker } from "./agent-activity";
@@ -133,6 +131,7 @@ import { ChatLog } from "./chat-log";
 import { repairReplyTimes } from "./chat-reply-repair";
 import { type AnswerWatchOptions, ChatReadStore, ChatUnreadService, WatchLookStore } from "./chat-unread";
 import { PdfRenderer } from "./pdf-render";
+import { QuickRepliesStore } from "./quick-replies";
 import { enrichRailBots, RAIL_AVATAR_ID_RE, RAIL_AVATAR_MAX_BYTES, RAIL_PREFS_MAX_BYTES, RailPrefsStore } from "./rail-prefs";
 
 export const VERSION = "0.1.0";
@@ -351,16 +350,13 @@ export interface AppOptions {
   historyStorePath?: string | null;
   /** Rail order/visibility prefs file (default <data dir>/rail-prefs.json). null = memory only. */
   railPrefsPath?: string | null;
+  /** Quick replies file (default <data dir>/quick-replies.json). null = memory only. */
+  quickRepliesPath?: string | null;
   /**
    * Question-gate state file (default <data dir>/question-gate.json). null = memory only. Memory only as
    * well in demo mode and when the inbox store is memory only, unless set explicitly.
    */
   questionGatePath?: string | null;
-  /**
-   * JSON Lines file for the owner's incident-report taps (default: SWIPEDUCK_INCIDENTS_PATH). null or blank = the
-   * feature is off. Always off in demo and read-only mode: a guest must not write to the owner's file.
-   */
-  incidentsPath?: string | null;
   /** Switch position when no question-gate state exists yet (default: on, unless SWIPEDUCK_QUESTION_GATE=off). */
   questionGateEnabled?: boolean;
   /** Read-only, in-process projection. Only installed for an explicitly started Codex desk. */
@@ -513,6 +509,8 @@ export interface App {
   history: HistoryStore;
   /** Persisted bot rail order & visibility preferences (<data dir>/rail-prefs.json). */
   railPrefs: RailPrefsStore;
+  /** The owner's quick replies (<data dir>/quick-replies.json). */
+  quickReplies: QuickRepliesStore;
   /** Holds incomplete questions back from the owner once (<data dir>/question-gate.json). */
   questionGate: QuestionGate;
   /** Isolated 30-minute LAN guest demo share manager (null when disabled or in demoMode). */
@@ -716,8 +714,6 @@ export function createApp(opts: AppOptions = {}): App {
   const sandboxLexicon = new Lexicon(null);
   const captures = new ClarifyCaptureStore(loadClarifyCaptureConfig(demoMode ? {} : process.env, resolveDataDir()), opts.log);
 
-  const incidents = new IncidentPool(demoMode || !liveEnabled ? null : opts.incidentsPath !== undefined ? opts.incidentsPath : envValue("INCIDENTS_PATH"));
-
   // ---- providers + inbox ---------------------------------------------------
   let providerMode: ProviderMode = "auto";
   const requestedProviders = (opts.providers ?? envValue("PROVIDERS") ?? "auto").trim().toLowerCase();
@@ -768,6 +764,16 @@ export function createApp(opts: AppOptions = {}): App {
   } catch (e) {
     log(`[rail-prefs] ${(e as Error).message.slice(0, 200)}; keeping rail prefs in memory`);
     railPrefs = new RailPrefsStore({ path: null, log });
+  }
+  // The demo and a server with LIVE off neither read nor write the owner's file; the browser keeps its own copy.
+  const quickRepliesReadOnly = demoMode || !liveEnabled;
+  const quickRepliesPath = quickRepliesReadOnly ? null : opts.quickRepliesPath !== undefined ? opts.quickRepliesPath : opts.inboxStorePath === null ? null : undefined;
+  let quickReplies: QuickRepliesStore;
+  try {
+    quickReplies = new QuickRepliesStore({ path: quickRepliesPath, log });
+  } catch (e) {
+    log(`[quick-replies] ${(e as Error).message.slice(0, 200)}; keeping quick replies in memory`);
+    quickReplies = new QuickRepliesStore({ path: null });
   }
   const inboxDisabledReason = inboxError ? "the inbox is unavailable on this server" : "the inbox provider is off (SWIPEDUCK_PROVIDERS)";
   let chatAttachments: ChatAttachmentStore | null = null;
@@ -1992,8 +1998,6 @@ export function createApp(opts: AppOptions = {}): App {
           // Non-secret: which sources run and how many inbox asks wait. Never the inbox token.
           providers: { orca: providers.orca, inbox: inbox !== null },
           inboxPending: inbox?.pendingCount ?? 0,
-          // Only whether it is on: the file's path stays on the server.
-          incidentsEnabled: incidents.enabled,
           ...(webPush ? { webPushKey: webPush.publicKey } : {}),
         });
       }
@@ -2162,6 +2166,17 @@ export function createApp(opts: AppOptions = {}): App {
           invalidateChatCache();
           events.publish({ type: "queue_changed", source: "rail-prefs", reason: "updated" });
           return json({ ok: true, prefs: saved });
+        }
+        return fail(405, "method", "method not allowed", { Allow: "GET, PUT" });
+      }
+      if (path === "/api/quick-replies") {
+        const reply = (value = quickRepliesReadOnly ? defaultQuickReplies() : quickReplies.get()) => json({ ok: true, quickReplies: value, readOnly: quickRepliesReadOnly });
+        if (method === "GET") return reply();
+        if (method === "PUT") {
+          if (quickRepliesReadOnly) return fail(403, "read_only", "quick replies are not saved on this server");
+          const saved = quickReplies.set(await readJson<unknown>(req, false, QUICK_REPLIES_MAX_BYTES));
+          events.publish({ type: "quick_replies_changed", at: Date.now() });
+          return reply(saved);
         }
         return fail(405, "method", "method not allowed", { Allow: "GET, PUT" });
       }
@@ -2652,29 +2667,6 @@ export function createApp(opts: AppOptions = {}): App {
         log(`[clarify] ${logSource(provider.id, runMode)} ${sanitizeLogValue(p.cardId)} ${sanitizeLogValue(request.reasons.join("+"))} sent=${result.sent}`);
         return json({ ...acknowledge(result, p.cardId), lexiconAdded });
       }
-      if (path === "/api/incidents") {
-        if (method !== "POST") return fail(405, "method", "method not allowed", { Allow: "POST" });
-        if (!incidents.configured) return fail(404, "incidents_disabled", "incident logging is off on this server");
-        const raw = await readJson<IncidentPayload>(req);
-        backendFor(raw.mode);
-        if (raw.note !== undefined && raw.note !== null && typeof raw.note !== "string") throw new DispatchError("bad_note", "note must be a string");
-        // Refused, not cut: the note is kept word for word.
-        if ((raw.note ?? "").length > ANSWER_COMMENT_MAX) throw new DispatchError("bad_note", `note exceeds ${ANSWER_COMMENT_MAX} chars`);
-        const severity = raw.severity ?? null;
-        if (severity !== null && !INCIDENT_SEVERITIES.includes(severity)) throw new DispatchError("bad_severity", `severity must be ${INCIDENT_SEVERITIES.join(", ")} or null`);
-        if (typeof raw.cardId !== "string" || !raw.cardId) throw new DispatchError("bad_card", "cardId must be a non-empty string");
-        const card = providerRegistry.peekCard(raw.cardId);
-        if (!card) throw new DispatchError("unknown_card", "the card is no longer waiting; nothing was logged", 409);
-        verifyTarget(raw, readExpectedTarget(raw), card);
-        const id = incidents.record({
-          card,
-          note: raw.note,
-          severity,
-          artifacts: [...card.media.flatMap((m) => registry.resolve(m.id)?.realPath ?? []), ...card.links.flatMap((l) => l.url ?? [])],
-        });
-        log(`[incident] logged ${sanitizeLogValue(card.id)}`);
-        return json({ ok: true, id }, 201);
-      }
       if (method === "GET" && path === "/api/lexicon") {
         const backend = backendParam(url);
         if (backend === "live" && !liveEnabled) return fail(403, "live_disabled", "LIVE mode is disabled");
@@ -2787,7 +2779,7 @@ export function createApp(opts: AppOptions = {}): App {
     return authenticateInboxRequest(req, allowed, { inboxToken, agentTokens });
   }
 
-  return { fetch, token, adapter, questionGate, registry, selfTest, demoMode, sandboxLog, lexicon, lexiconSync, sandboxLexicon, avatars, providers, inbox, providerRegistry, events, webPush, history, railPrefs, demoShare, chatUnread, inboxChats, agentActivity, agentTokens, notifyHub, notifySettings, metrics, invalidateChatCache };
+  return { fetch, token, adapter, questionGate, registry, selfTest, demoMode, sandboxLog, lexicon, lexiconSync, sandboxLexicon, avatars, providers, inbox, providerRegistry, events, webPush, history, railPrefs, quickReplies, demoShare, chatUnread, inboxChats, agentActivity, agentTokens, notifyHub, notifySettings, metrics, invalidateChatCache };
 }
 
 export function startServer(opts: AppOptions & { host?: string; port?: number } = {}) {
