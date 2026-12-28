@@ -6447,7 +6447,7 @@ html[data-design="night"][data-scheme="ink"][data-mode="dark"] {
     width: 82%;
     min-height: 56px;
   }
-  .card .card-bottom-row .card-confirm-bar:not([aria-disabled="true"]) {
+  .card .card-bottom-row .card-confirm-bar:where(:not([aria-disabled="true"])) {
     background: linear-gradient(103deg,#100F12,#102930);
     border: 1px solid transparent;
     box-shadow: inset -1px 0 0 rgb(236 229 197 / 75%), inset 0 1px 0 rgb(252 255 245 / 18%), 7px -3px 20px rgb(230 253 255 / 18%);
@@ -6509,7 +6509,7 @@ html[data-design="mist"][data-scheme="ink"][data-mode="dark"] {
   .card .l1 { gap: 1px; }
   .card .bot-chip, .card .item-no { color: var(--ink-secondary); font-size: 13px; }
   .q-count b, .in-sw-pos, .nav-number { font: 400 13px "SD Departure",monospace; }
-  .app .card .card-confirm-bar:not([aria-disabled="true"]) { box-shadow: 0 8px 18px rgb(26 34 31 / 18%); }
+  .app .card .card-confirm-bar:where(:not([aria-disabled="true"])) { box-shadow: 0 8px 18px rgb(26 34 31 / 18%); }
   .app .dock { padding-top: 1px; }
   .app .dock-btn { color: white; }
   @media (min-width: 900px) {
@@ -6576,7 +6576,7 @@ html[data-design="dawn"][data-scheme="ink"][data-mode="light"] {
   .card.focused .opt-head-r:not(:has(.no,.opt-rec)) { display: none; }
   .card.focused .opt-radio { position: absolute; right: 14px; color: var(--selection); }
   .card.focused .opt.is-selected { padding-inline: 34px; }
-  .card .card-confirm-bar:not([aria-disabled="true"]) { box-shadow: 0 4px 12px rgb(16 28 51 / 14%); }
+  .card .card-confirm-bar:where(:not([aria-disabled="true"])) { box-shadow: 0 4px 12px rgb(16 28 51 / 14%); }
   .card .card-in-switcher { height: 30px; }
   .app .dock-grid { border-radius: 60px; background: rgb(251 251 252 / 49%); padding: 5px; height: 59px; backdrop-filter: blur(23px); box-shadow: inset 0 1px 0 rgb(255 255 255 / 63%); }
   .app .dock-btn { color: #24272A; }
@@ -6650,7 +6650,7 @@ html[data-design="marine"][data-scheme="ink"][data-mode="dark"] {
   .card .opt .opt-head-r { margin: 0 0 0 auto; }
   .card .opt .opt-rec { padding: 3px 8px; font-size: 11px; font-weight: 500; border-radius: 20px; background: rgb(103 178 255 / 28%); color: #CAEEFF; }
   .card .opt.is-selected .opt-radio { margin-left: 0; }
-  .card .card-bottom-row .card-confirm-bar:not([aria-disabled="true"]) { background: linear-gradient(#307DEC,#246AD6); color: white; box-shadow: inset 0 1px 0 #A3CEFF,0 7px 21px rgb(3 41 97 / 25%); }
+  .card .card-bottom-row .card-confirm-bar:where(:not([aria-disabled="true"])) { background: linear-gradient(#2468CC,#1B56B2); color: white; box-shadow: inset 0 1px 0 #A3CEFF,0 7px 21px rgb(3 41 97 / 25%); }
   .card .cc-label { font-weight: 540; }
   .app .dock-grid { border-top: 1px solid var(--study-edge); border-radius: 0; padding-top: 7px; }
   @media (min-width: 900px) {
@@ -6744,7 +6744,7 @@ html[data-design="sky"][data-scheme="ink"][data-mode="dark"] {
   .card .evidence-toggle { font-size: 12px; }
   .card .opt, .card .opt.is-selected { background: rgb(33 65 92 / 52%); border-radius: calc(17px * var(--corner-k)); border: 1px solid transparent; backdrop-filter: blur(22px); }
   .card .opt.is-selected { background: rgb(22 55 84 / 64%); border-color: var(--glass-stroke); }
-  .card .card-bottom-row .card-confirm-bar:not([aria-disabled="true"]) { background: rgb(251 253 255 / 95%); box-shadow: inset 0 1px 1px white,0 3px 13px #102E4422; }
+  .card .card-bottom-row .card-confirm-bar:where(:not([aria-disabled="true"])) { background: rgb(251 253 255 / 95%); box-shadow: inset 0 1px 1px white,0 3px 13px #102E4422; }
   .card .card-in-switcher { background: rgb(38 67 92 / 30%); box-shadow: inset 0 0 0 1px rgb(216 245 255 / 54%); margin-top: 4px; gap: 5px; }
   .page-dots { display: flex; gap: 7px; align-items: center; }
   .page-dots i { width: 5px; height: 5px; border-radius: 50%; background: #ffffff61; }
@@ -7296,7 +7296,7 @@ html[data-design="porcelain"][data-scheme="ink"][data-mode="light"] {
   .card.focused .opt.is-selected .opt-symbol { color: #035FB3; }
   .card.focused .opt:active .opt-symbol { box-shadow: var(--press); transform: scale(.96); }
   .card .card-bottom-row { padding-inline: 7px; }
-  .card .card-bottom-row .card-confirm-bar:not([aria-disabled="true"]) { background: linear-gradient(160deg,#15549D,#0B2865); box-shadow: 0 4px 12px #13386728,inset 0 1px 1px #FFFFFF5C; }
+  .card .card-bottom-row .card-confirm-bar:where(:not([aria-disabled="true"])) { background: linear-gradient(160deg,#15549D,#0B2865); box-shadow: 0 4px 12px #13386728,inset 0 1px 1px #FFFFFF5C; }
   .app .dock-grid { background: rgb(255 255 255 / 72%); box-shadow: var(--lift); }
   .app .dock-btn { color: var(--ink-primary); border-radius: 99px; }
   .app .dock-btn:enabled:active { box-shadow: var(--press); }
@@ -7661,15 +7661,15 @@ html[data-design="halo"][data-scheme="ink"][data-mode="dark"] {
                 linear-gradient(145deg,#F6F4FF,#B8A0FE 20%,#82DEEE66 39%,#626275 56%,#B58FAA 84%,#E6DBF7) border-box;
     border: 1px solid transparent; box-shadow: 0 -3px 14px -7px #C1A1FF99;
   }
-  .card .opt::after,.card .card-confirm-bar:not([aria-disabled="true"])::after {
+  .card .opt::after,.card .card-confirm-bar:where(:not([aria-disabled="true"]))::after {
     content: ""; position: absolute; inset: 0; pointer-events:none;
     background: radial-gradient(circle at var(--touch-x,50%) var(--touch-y,50%), #C5DEFF41, transparent 64%);
     opacity: 0; transition: opacity .21s ease-out;
   }
-  .card .opt:active::after,.card .card-confirm-bar:not([aria-disabled="true"]).is-holding::after { opacity: 1; transition-duration: 60ms; }
+  .card .opt:active::after,.card .card-confirm-bar:where(:not([aria-disabled="true"])).is-holding::after { opacity: 1; transition-duration: 60ms; }
   .card .opt.is-selected .opt-radio { border: 1px solid #D9CDFD; background: #D9CDFD; color: #242331; }
   .card .opt .opt-radio .line-icon { width: 14px; height: 14px; stroke-width: 2.5; }
-  .card .card-bottom-row .card-confirm-bar:not([aria-disabled="true"]) { background: linear-gradient(159deg,#FBFAFF,#D8D6EC 54%,#F3EEFA); box-shadow: 0 8px 24px -15px #C8C5FF, inset 0 1px 1px white; }
+  .card .card-bottom-row .card-confirm-bar:where(:not([aria-disabled="true"])) { background: linear-gradient(159deg,#FBFAFF,#D8D6EC 54%,#F3EEFA); box-shadow: 0 8px 24px -15px #C8C5FF, inset 0 1px 1px white; }
   .app .dock-grid { border-top: 1px solid var(--border); border-radius: 0; }
   @media (min-width:900px) { --headline-size: clamp(34px,4.6vh,48px); .card .opt { min-height: 61px; } }
 }
@@ -7788,13 +7788,13 @@ html[data-design="eight"][data-scheme="ink"][data-mode="dark"] {
     border: 0; border-radius: 0;
     transition: transform 65ms steps(2);
   }
-  .app .card .card-bottom-row .card-confirm-bar:not([aria-disabled="true"]) {
+  .app .card .card-bottom-row .card-confirm-bar:where(:not([aria-disabled="true"])) {
     clip-path: var(--step-edge);
     box-shadow: inset 0 3px #FFFFFF5C,inset 0 -5px #08051045;
     padding-bottom: 13px;
   }
   .app .card .card-confirm-bar.is-holding .hold-sweep { opacity: .3; }
-  .app .card :is(.opt:active,.card-confirm-bar:not([aria-disabled="true"]):active,.card-confirm-bar.is-holding) { transform: translateY(3px); }
+  .app .card :is(.opt:active,.card-confirm-bar:where(:not([aria-disabled="true"])):active,.card-confirm-bar.is-holding) { transform: translateY(3px); }
   .app .card .cc-label { font-size: 17px; letter-spacing: .03em; font-weight: 400; }
   .app .card .in-sw-pos { font: 400 11px/1.5 "SD pixel",monospace; }
   .app .dock-btn { font-size: 12px; }
@@ -8528,7 +8528,7 @@ html[data-design="night"] body[data-variant] {
   --variant-field:radial-gradient(ellipse at 66% 90%,color-mix(in srgb,var(--personal-light) 74%,transparent),transparent 62%),
     linear-gradient(173deg,var(--personal-bg) 14%,color-mix(in srgb,var(--personal-light) 60%,var(--personal-bg)) 64%,var(--personal-light));
   #app .card .opts .opt:is(.is-selected,.is-checked) { background:color-mix(in srgb,var(--personal-selection) 62%,transparent); border:1px solid var(--glass-stroke); }
-  #app .card .card-bottom-row .card-confirm-bar:not([aria-disabled="true"]) { box-shadow:0 0 26px -11px var(--personal-accent),inset 0 0 0 1px #FFFFFF59; }
+  #app .card .card-bottom-row .card-confirm-bar:where(:not([aria-disabled="true"])) { box-shadow:0 0 26px -11px var(--personal-accent),inset 0 0 0 1px #FFFFFF59; }
   #app .dock-grid { border-color:var(--glass-stroke); background:color-mix(in srgb,var(--personal-bg) 46%,transparent); }
 }
 html[data-design="mist"] body[data-variant] {
@@ -8553,7 +8553,7 @@ html[data-design="marine"] body[data-variant] {
   --variant-field:linear-gradient(170deg,var(--personal-bg) 0%,var(--personal-paper) 59%,var(--personal-light) 104%);
   #app .card .opts .opt:not(.is-selected,.is-checked) { background:var(--panel-well); border-color:var(--study-edge); }
   #app .card .opts .opt:is(.is-selected,.is-checked) { box-shadow:inset 0 1px 0 #FFFFFF32; }
-  #app .card .card-bottom-row .card-confirm-bar:not([aria-disabled="true"]) { background:linear-gradient(158deg,color-mix(in srgb,var(--personal-cta) 93%,white),var(--personal-cta)); }
+  #app .card .card-bottom-row .card-confirm-bar:where(:not([aria-disabled="true"])) { background:linear-gradient(158deg,color-mix(in srgb,var(--personal-cta) 93%,white),var(--personal-cta)); }
 }
 html[data-design="carbon"] body[data-variant] {
   --variant-field:radial-gradient(ellipse 85% 53% at 108% -12%,var(--personal-selection),transparent 76%),var(--personal-bg);
@@ -8585,7 +8585,7 @@ html[data-design="porcelain"] body[data-variant] {
   #app .card .opts .opt:is(.is-selected,.is-checked) { border-color:transparent; background:var(--personal-selection); box-shadow:inset 2px 3px 6px var(--panel-line),inset -2px -1px 3px #FFFFFFD6; }
   #app .card .opt-symbol,#app .nav-initial { background:var(--personal-paper); color:var(--personal-accent); }
   #app .card .opts .opt.is-selected .opt-head-l .opt-symbol { background:white; color:var(--personal-accent); }
-  #app .card .card-bottom-row .card-confirm-bar:not([aria-disabled="true"]) { background:linear-gradient(160deg,var(--personal-accent),var(--personal-cta)); box-shadow:inset 0 1px 1px #FFFFFF7D,0 5px 12px var(--panel-line); }
+  #app .card .card-bottom-row .card-confirm-bar:where(:not([aria-disabled="true"])) { background:linear-gradient(160deg,var(--personal-accent),var(--personal-cta)); box-shadow:inset 0 1px 1px #FFFFFF7D,0 5px 12px var(--panel-line); }
   #app .dock-grid { background:var(--personal-paper); }
 }
 html[data-design="halo"] body[data-variant] {
@@ -8675,38 +8675,38 @@ html[data-design=halo] .echo-shimmer { background:linear-gradient(114deg,transpa
   :where(body:not([data-user-motion=off],[data-user-motion=quiet])) :is(.card-confirm-bar.is-holding,#holdBtn[data-state=holding],#testHold[data-state=held]) {
     scale:.979; transition:scale 138ms cubic-bezier(.16,.81,.24,1);
   }
-  :where(body:not([data-user-motion=off],[data-user-motion=quiet])) :is(.card-confirm-bar:not([aria-disabled="true"]),.hold-btn,#testHold)::after {
+  :where(body:not([data-user-motion=off],[data-user-motion=quiet])) :is(.card-confirm-bar:where(:not([aria-disabled="true"])),.hold-btn,#testHold)::after {
     content:""; position:absolute; inset:0; pointer-events:none; opacity:0;
     border-radius:inherit; transition:opacity 164ms ease-out;
     background:radial-gradient(ellipse 25% 152% at calc(var(--press-phase)*100%) 50%,#FFFFFF75,transparent);
   }
-  body:not([data-user-motion=off],[data-user-motion=quiet]) :is(.card-confirm-bar:not([aria-disabled="true"]).is-holding,#holdBtn[data-state=holding],#testHold[data-state=held])::after { opacity:1; }
-  html[data-design="daily"] :is(.card-confirm-bar:not([aria-disabled="true"]),#holdBtn,#testHold)::after {
+  body:not([data-user-motion=off],[data-user-motion=quiet]) :is(.card-confirm-bar:where(:not([aria-disabled="true"])).is-holding,#holdBtn[data-state=holding],#testHold[data-state=held])::after { opacity:1; }
+  html[data-design="daily"] :is(.card-confirm-bar:where(:not([aria-disabled="true"])),#holdBtn,#testHold)::after {
     background:linear-gradient(0deg,currentColor 0 2px,transparent 2px);
     clip-path:inset(0 var(--focus-shift));
   }
-  html:is([data-design=mist],[data-design=night]) :is(.card-confirm-bar:not([aria-disabled="true"]),#holdBtn,#testHold)::after {
+  html:is([data-design=mist],[data-design=night]) :is(.card-confirm-bar:where(:not([aria-disabled="true"])),#holdBtn,#testHold)::after {
     background:linear-gradient(114deg,transparent 33%,#FFFFFF9C,transparent 67%),
       radial-gradient(ellipse 27% 107% at 50% 10%,#FCFFFFBB,transparent);
     transform:translateX(calc(-75% + var(--press-phase)*150%));
   }
-  html[data-design="marine"] :is(.card-confirm-bar:not([aria-disabled="true"]),#holdBtn,#testHold)::after {
+  html[data-design="marine"] :is(.card-confirm-bar:where(:not([aria-disabled="true"])),#holdBtn,#testHold)::after {
     background:radial-gradient(ellipse at 50% 113%,#FFFFFF45,transparent 70%);
     border-top:1px solid #FFFFFF68;
     transform:translateY(calc(100% - var(--press-phase)*100%));
   }
-  html[data-design="halo"] :is(.card-confirm-bar:not([aria-disabled="true"]),#holdBtn,#testHold)::after {
+  html[data-design="halo"] :is(.card-confirm-bar:where(:not([aria-disabled="true"])),#holdBtn,#testHold)::after {
     background:linear-gradient(112deg,transparent 19%,#9784FF44 35%,#A1DDFF88,#FFFDF1 51%,#FFA4B45C 61%,transparent 79%);
     transform:translateX(calc(-74% + var(--press-phase)*148%));
   }
-  html[data-design="bloom"] :is(.card-confirm-bar:not([aria-disabled="true"]),#holdBtn,#testHold)::after {
+  html[data-design="bloom"] :is(.card-confirm-bar:where(:not([aria-disabled="true"])),#holdBtn,#testHold)::after {
     background:radial-gradient(circle at 50% 50%,#FFFFFF4A,transparent 63%);
     scale:calc(.24 + var(--press-phase)*1.55);
   }
-  html[data-design="porcelain"] :is(.card-confirm-bar:not([aria-disabled="true"]),#holdBtn,#testHold)::after {
+  html[data-design="porcelain"] :is(.card-confirm-bar:where(:not([aria-disabled="true"])),#holdBtn,#testHold)::after {
     background:linear-gradient(162deg,#181F264A,transparent 49%,#FFFFFF2C); box-shadow:inset 0 2px 5px #0B0B1642;
   }
-  html:is([data-design=carbon],[data-design=stack],[data-design=terminal],[data-design=eight]) :is(.card-confirm-bar:not([aria-disabled="true"]),#holdBtn,#testHold)::after {
+  html:is([data-design=carbon],[data-design=stack],[data-design=terminal],[data-design=eight]) :is(.card-confirm-bar:where(:not([aria-disabled="true"])),#holdBtn,#testHold)::after {
     background:repeating-linear-gradient(90deg,currentColor 0 6px,transparent 6px 10px);
     height:3px; bottom:4px; left:13px; right:13px; top:auto; border-radius:0;
     transform-origin:left; clip-path:inset(0 calc(100% - var(--press-phase)*100%) 0 0);
@@ -9337,11 +9337,11 @@ html[data-design=onair] #app {
   .card .card-bottom-row .card-confirm-bar {
     border-radius:calc(14px * var(--corner-k));
   }
-  .card .card-bottom-row .card-confirm-bar:not([aria-disabled="true"]) {
+  .card .card-bottom-row .card-confirm-bar:where(:not([aria-disabled="true"])) {
     border:1.5px solid var(--ink-primary);
     box-shadow:0 3px 0 var(--ink-primary);
   }
-  .card .card-confirm-bar:not([aria-disabled="true"]):active {translate:0 1px;box-shadow:0 1px 0 var(--ink-primary)}
+  .card .card-confirm-bar:where(:not([aria-disabled="true"])):active {translate:0 1px;box-shadow:0 1px 0 var(--ink-primary)}
   .card .cc-label {font-family:var(--own-copy,"SD Neo Sans Bold",sans-serif);font-weight:600}
   .dock {padding-top:14px}
   .dock-btn {font-weight:600}

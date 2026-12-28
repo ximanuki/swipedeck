@@ -104,13 +104,13 @@ html[data-design="eight"][data-scheme="ink"][data-mode="dark"] {
     border: 0; border-radius: 0;
     transition: transform 65ms steps(2);
   }
-  .app .card .card-bottom-row .card-confirm-bar:not([aria-disabled="true"]) {
+  .app .card .card-bottom-row .card-confirm-bar:where(:not([aria-disabled="true"])) {
     clip-path: var(--step-edge);
     box-shadow: inset 0 3px #FFFFFF5C,inset 0 -5px #08051045;
     padding-bottom: 13px;
   }
   .app .card .card-confirm-bar.is-holding .hold-sweep { opacity: .3; }
-  .app .card :is(.opt:active,.card-confirm-bar:not([aria-disabled="true"]):active,.card-confirm-bar.is-holding) { transform: translateY(3px); }
+  .app .card :is(.opt:active,.card-confirm-bar:where(:not([aria-disabled="true"])):active,.card-confirm-bar.is-holding) { transform: translateY(3px); }
   .app .card .cc-label { font-size: 17px; letter-spacing: .03em; font-weight: 400; }
   .app .card .in-sw-pos { font: 400 11px/1.5 "SD pixel",monospace; }
   .app .dock-btn { font-size: 12px; }
