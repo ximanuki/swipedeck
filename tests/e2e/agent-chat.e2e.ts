@@ -44,9 +44,9 @@ try {
   await rpc({askId:ask.id});
   const otherChannel=randomUUID();
   await rpc({channelId:otherChannel});
-  for(const width of [393,1440]) {
+  for(const width of [390,1440]) {
     const phone=width<600;
-    const p=await browser.newPage({viewport:{width,height:phone?852:900},locale:"ja-JP",isMobile:phone,hasTouch:phone,serviceWorkers:"block",reducedMotion:"reduce"});
+    const p=await browser.newPage({viewport:{width,height:phone?844:900},locale:"ja-JP",isMobile:phone,hasTouch:phone,serviceWorkers:"block",reducedMotion:"reduce"});
     const errors:string[]=[], writes:string[]=[];
     p.on("pageerror",err=>errors.push(err.name));
     p.on("request",r=>{if(r.method()==="POST" && !r.url().endsWith("/api/agent/thread"))writes.push(new URL(r.url()).pathname);});
@@ -56,7 +56,7 @@ try {
       if(phone)await el.tap();else await el.click();
       await p.waitForTimeout(80);
     };
-    await p.goto(root+"/?theme=mist",{waitUntil:"domcontentloaded"});
+    await p.goto(root+(phone?"/?theme=carbon":"/?theme=mist"),{waitUntil:"domcontentloaded"});
     await p.waitForSelector("body[data-ready] #card:visible");
     await p.evaluate(()=>document.fonts.ready);
     await p.waitForTimeout(650);
@@ -77,6 +77,32 @@ try {
     await hit("#agentSessionSheetClose");
     await p.waitForSelector("#agentSessionSheet",{state:"hidden"});
     const input=p.locator("#agentDraft");
+    if(phone) {
+      const text="".padEnd(10000,"変更内容を確認して、次に進めてください。");
+      await p.context().grantPermissions(["clipboard-read","clipboard-write"],{origin:root});
+      await input.focus();
+      await p.evaluate(value=>navigator.clipboard.writeText(value),text);
+      await input.press("ControlOrMeta+v");
+      assert.equal(await input.inputValue(),text);
+      await p.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>resolve())));
+      const layout=await input.evaluate((el:HTMLTextAreaElement)=>{
+        const dialog=document.querySelector<HTMLElement>("#agentDialog")!;
+        const html=document.documentElement;
+        return {maxLength:el.maxLength,mode:html.dataset.mode,design:html.dataset.design,
+          height:el.getBoundingClientRect().height,maxHeight:getComputedStyle(el).maxHeight,
+          scrollHeight:el.scrollHeight,scrollTop:el.scrollTop,
+          overflow:[el,dialog,html].map(node=>node.scrollWidth-node.clientWidth)};
+      });
+      console.log("Paste layout",JSON.stringify(layout));
+      assert.equal(layout.maxLength,10000);
+      assert.equal(layout.mode,"dark");
+      assert.equal(layout.design,"carbon");
+      assert.equal(layout.maxHeight,"130px");
+      assert(layout.height<=130 && layout.scrollHeight>layout.height && layout.scrollTop>0);
+      assert.deepEqual(layout.overflow,[0,0,0]);
+      if(process.env.SWIPEDECK_SHOTS_DIR) await p.screenshot({path:join(process.env.SWIPEDECK_SHOTS_DIR,"781-chat-10000.png")});
+      await input.fill("");
+    }
     const message="画面を見せて。<b>文字</b>\n先に確認します。 "+width;
     await input.fill(message);
     await hit("#agentDestBtn");

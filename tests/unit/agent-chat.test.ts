@@ -506,10 +506,11 @@ describe("direct agent messages",()=>{
       const first=local({path});
       const channel=(await first.read()).selected!;
       first.app.inbox?.dispose();
+      const legacyText="旧形式の質問".padEnd(2000,"あ");
       // Write a legacy v1 log row (no transport / priorMatches, old orchestration thread).
       writeFileSync(path+".messages",JSON.stringify({v:1,rows:[{
         id:"legacy-row-1",role:"owner",agent:"Forge",channel,title:"Home",source:"orca",
-        text:"旧形式の質問",at:1000,status:"accepted",thread:"old-uuid-1",mailId:"msg_old",
+        text:legacyText,at:1000,status:"accepted",thread:"old-uuid-1",mailId:"msg_old",
       }]})+"\n",{mode:0o600});
 
       const second=local({path});
@@ -517,13 +518,14 @@ describe("direct agent messages",()=>{
       second.fixture.reads["private-home"]={
         orcaSessionId:"private-home",kind:"chat",state:"done",
         entries:[
-          {kind:"message",role:"user",text:"旧形式の質問"},
+          {kind:"message",role:"user",text:legacyText},
           {kind:"message",role:"assistant",text:"旧形式へのPC応答（誤マッチさせない）"},
         ],
       };
       // Legacy row must remain readable and never be synced as an agent-transport turn.
       const before=await second.read({channel});
       expect(before.messages).toHaveLength(1);
+      expect(before.messages[0]!.text).toBe(legacyText);
       expect(before.messages[0]!.id).toBe("legacy-row-1");
       expect(before.messages[0]!.status).toBe("accepted");
 
@@ -548,13 +550,33 @@ describe("direct agent messages",()=>{
     }finally{rmSync(dir,{recursive:true,force:true});}
   });
 
-  test("closed chats, stale bot id, paused bot, missing auth, overlong text and arbitrary destinations fail closed",async()=>{
+  test("owner text round-trips at 10,000 UTF-16 units and rejects one more before dispatch", async()=>{
+    const dir=mkdtempSync(join(tmpdir(),"sd-chat-limit-"));
+    const path=join(dir,"answers.json");
+    const {read,post,sent,app}=local({path});
+    try {
+      const channel=(await read()).selected!;
+      const texts=["x".repeat(10000),"あ".repeat(10000)];
+      for(const text of texts) {
+        expect((await post({channel,text,requestId:randomUUID()})).status).toBe(200);
+      }
+      const rejected=await post({channel,text:"x".repeat(10001),requestId:randomUUID()});
+      expect([rejected.status,rejected.data.code]).toEqual([400,"bad_message"]);
+      expect(sent()).toHaveLength(2);
+      expect(new ChatLog(path+".messages").all().map(row=>row.text)).toEqual(texts);
+    } finally {
+      app.inbox?.dispose();
+      rmSync(dir,{recursive:true,force:true});
+    }
+  });
+
+  test("closed chats, stale bot id, paused bot, missing auth, invalid text and arbitrary destinations fail closed",async()=>{
     const {read,call,post,fixture,sent,app}=local();
     const channel=(await read()).selected;
     expect((await call("/api/agent/message",{},"none")).status).toBe(403);
     expect((await call("/api/agent/thread",{},"agent")).status).toBe(403);
     expect((await call("/api/inbox/chat",{},"browser")).status).toBe(401);
-    for(const text of ["","   ","\0","x".repeat(2001)])expect((await post({channel,text})).status).toBe(400);
+    for(const text of ["","   ","\0"])expect((await post({channel,text})).status).toBe(400);
     expect((await post({channel,confirmSend:false})).status).toBe(403);
     expect((await post({channel,agent:"--to"})).status).toBe(400);
     expect((await post({channel:"private-home"})).status).toBe(400);

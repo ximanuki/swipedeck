@@ -1,7 +1,7 @@
 import type { HistoryRecord } from "./types";
 
 /** Messages have their own receipt and never participate in the answer queue. */
-export const CHAT_TEXT_MAX = 2000;
+export const CHAT_TEXT_MAX = 10000;
 export const CHAT_ATTACH_MAX_COUNT = 6;
 export const CHAT_ATTACH_IMAGE_MAX_BYTES = 15 * 1024 * 1024;
 export const CHAT_ATTACH_PDF_MAX_BYTES = 15 * 1024 * 1024;
