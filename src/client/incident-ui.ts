@@ -6,6 +6,7 @@
 import { INCIDENT_SEVERITIES, type IncidentPayload, type IncidentSeverity } from "../shared/types";
 import { guardDoublePress } from "./double-press";
 import { applyI18n, t } from "./i18n";
+import { icon } from "./icons";
 import { payloadTarget, type TargetSnapshot } from "./target";
 
 export interface IncidentUi {
@@ -16,12 +17,19 @@ export interface IncidentUi {
   edited(): void;
 }
 
+/** The mark, then the words in a span of their own: applyI18n replaces everything inside a [data-i18n] element. */
+const label = (name: "report" | IncidentSeverity, key: string): (SVGSVGElement | HTMLElement)[] => {
+  const words = document.createElement("span");
+  words.setAttribute("data-i18n", key);
+  return [icon(`incident_${name}`), words];
+};
+
 export function initIncidentUi(row: HTMLElement, input: HTMLTextAreaElement, post: (p: IncidentPayload) => Promise<unknown>): IncidentUi {
   const btn = document.createElement("button");
   btn.type = "button";
   btn.className = "voice-btn incident-btn";
   btn.setAttribute("data-testid", "incident-btn");
-  btn.setAttribute("data-i18n", "incident.button");
+  btn.append(...label("report", "incident.button"));
   btn.setAttribute("data-i18n-aria", "incident.aria");
   const note = document.createElement("span");
   note.className = "incident-note";
@@ -39,7 +47,7 @@ export function initIncidentUi(row: HTMLElement, input: HTMLTextAreaElement, pos
     badge.className = "voice-btn incident-badge";
     badge.dataset.severity = severity;
     badge.setAttribute("data-testid", `incident-badge-${severity}`);
-    badge.setAttribute("data-i18n", `incident.${severity}`);
+    badge.append(...label(severity, `incident.${severity}`));
     badge.setAttribute("data-i18n-aria", `incident.${severity}.aria`);
     badge.addEventListener("click", () => {
       pick(picked === severity ? null : severity);

@@ -6,7 +6,8 @@
 //   I7  a badge is optional: it is logged with its own words, then let go; a second tap or another card lets it go too.
 //   I8  a failed write keeps the badge, and a slow one does not clear a badge chosen meanwhile.
 //   I5  no sideways overflow at 390 and 412 px in every theme (each design, and the standard one in each color light and dark), ja and en; 44px to press;
-//       the chosen badge stands out from the others.
+//       the chosen badge stands out from the others, and every mark is seen at rest and chosen.
+//   I9  each button has one line icon of ours, drawn, silent for a screen reader, and there is no emoji.
 //   I6  わからん and the comment send work as before.
 // Captures into .jade/preview/ (untracked).
 
@@ -112,8 +113,8 @@ const overflow = (page: Page) => page.evaluate(() => {
   };
 });
 
-/** Contrast of the chosen badge: its ring against a badge at rest, and its words against its own fill. */
-const chosenLook = (page: Page) => page.locator(badgeOf("minor")).evaluate((el) => {
+/** Lowest contrasts in the row: a chosen badge's ring against a badge at rest, its words and its mark against its own fill, and every mark at rest. */
+const looks = (page: Page) => page.locator(".incident-band button").evaluateAll((els) => {
   const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
   const paint = (...colors: string[]) => {
     for (const c of ["#fff", getComputedStyle(document.getElementById("drawer")!).backgroundColor, ...colors]) {
@@ -124,12 +125,21 @@ const chosenLook = (page: Page) => page.locator(badgeOf("minor")).evaluate((el) 
     return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
   };
   const ratio = (a: number, b: number) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
-  const s = getComputedStyle(el);
-  (el as HTMLElement).style.setProperty("transition", "none", "important");
-  const rest = paint(s.backgroundColor);
-  el.setAttribute("aria-pressed", "true");
-  const out = { ring: ratio(paint(s.borderTopColor), rest), words: ratio(paint(s.backgroundColor, s.color), paint(s.backgroundColor)) };
-  el.setAttribute("aria-pressed", "false");
+  const out = { ring: Infinity, words: Infinity, mark: Infinity, restMark: Infinity };
+  for (const el of els as HTMLElement[]) {
+    const s = getComputedStyle(el);
+    const mark = getComputedStyle(el.querySelector("svg")!);
+    el.style.setProperty("transition", "none", "important");
+    const rest = paint(s.backgroundColor);
+    out.restMark = Math.min(out.restMark, ratio(paint(s.backgroundColor, mark.stroke), rest));
+    if (!el.dataset.severity) continue;
+    el.setAttribute("aria-pressed", "true");
+    const fill = paint(s.backgroundColor);
+    out.ring = Math.min(out.ring, ratio(paint(s.borderTopColor), rest));
+    out.words = Math.min(out.words, ratio(paint(s.backgroundColor, s.color), fill));
+    out.mark = Math.min(out.mark, ratio(paint(s.backgroundColor, mark.stroke), fill));
+    el.setAttribute("aria-pressed", "false");
+  }
   return out;
 });
 
@@ -156,11 +166,27 @@ try {
   expect((await btn.textContent()) === "インシデント報告" && (await btn.getAttribute("aria-label")) === "インシデント報告を記録（ボットは起こしません）" && (await page.locator(BADGES).getAttribute("aria-label")) === "インシデント報告の重み（任意）", "I2: the fixed wording");
   const badges = await page.locator(`${BADGES} button`).evaluateAll((els) => els.map((el) => [el.textContent, el.getAttribute("aria-label"), el.getAttribute("aria-pressed")]));
   expect(JSON.stringify(badges) === JSON.stringify([
-    ["🔴 致命的", "致命的（1発アウト）", "false"],
-    ["🟡 仕組みの穴", "仕組みの穴（再発しうる手順や監査の穴）", "false"],
-    ["⚪ モヤッと", "モヤッと（好みや言い回しの引っかかり）", "false"],
+    ["致命的", "致命的（1発アウト）", "false"],
+    ["仕組みの穴", "仕組みの穴（再発しうる手順や監査の穴）", "false"],
+    ["モヤッと", "モヤッと（好みや言い回しの引っかかり）", "false"],
   ]), `I2: the fixed badges, none chosen (${JSON.stringify(badges)})`);
   await shot(page, "01-mobile-390-light-enabled.png");
+  // I9
+  const marks = await page.locator(".incident-band button").evaluateAll((els) => els.map((el) => {
+    const svg = el.querySelector("svg")!;
+    const box = svg.getBoundingClientRect();
+    const style = getComputedStyle(svg);
+    return {
+      count: el.querySelectorAll("svg").length, first: el.firstElementChild === svg, viewBox: svg.getAttribute("viewBox"), hidden: svg.getAttribute("aria-hidden"), focusable: svg.getAttribute("focusable"),
+      size: [box.width, box.height].join("x"), line: [style.strokeWidth, style.strokeLinecap, style.strokeLinejoin, style.fill].join(" "),
+      drawn: [...svg.children].every((part) => (part as SVGGeometryElement).getTotalLength() > 0), shape: svg.innerHTML,
+    };
+  }));
+  for (const { shape, ...mark } of marks) expect(JSON.stringify(mark) === JSON.stringify({ count: 1, first: true, viewBox: "0 0 24 24", hidden: "true", focusable: "false", size: "15x15", line: "1.9px round round none", drawn: true }), `I9: one drawn line icon before the words (${JSON.stringify(mark)})`);
+  expect(marks.length === 4 && new Set(marks.map((m) => m.shape)).size === 4, "I9: four different marks");
+  // Digits and © have an emoji form too: only what is drawn as one by default counts.
+  expect(!/\p{Emoji_Presentation}|\uFE0F/u.test((await page.locator("#drawer").textContent())!), "I9: no emoji in the comment sheet");
+  console.log("  ✓ I9 four line icons of ours, no emoji");
   await setMode(page, "dark");
   const sent: string[] = [];
   page.on("request", (r) => { if (r.method() === "POST") sent.push(new URL(r.url()).pathname); });
@@ -208,7 +234,7 @@ try {
 
   // I7
   const badge = (severity: string) => page.locator(badgeOf(severity));
-  for (const [severity, label] of [["structural", "🟡 仕組みの穴"], ["minor", "⚪ モヤッと"], ["critical", "🔴 致命的"]] as const) {
+  for (const [severity, label] of [["structural", "仕組みの穴"], ["minor", "モヤッと"], ["critical", "致命的"]] as const) {
     await Bun.sleep(1_000);
     await badge(severity).tap();
     expect((await pressed(page)) === severity, `I7: only ${severity} is chosen (${await pressed(page)})`);
@@ -289,7 +315,7 @@ try {
 
   // I5: designs run side by side, each in a page of its own.
   const measured: Record<string, unknown> = {};
-  const faintest = { ring: Infinity, words: Infinity };
+  const faintest = { ring: Infinity, words: Infinity, mark: Infinity, restMark: Infinity };
   // Worst case over every look × width × language: overflow in px (must be 0), shortest button, most text rows in one button (must be 1).
   const worst = { overflow: 0, press: Infinity, height: Infinity, rows: 0, checks: 0 };
   await Promise.all([390, 412].flatMap((width) => ["ja-JP", "en-US"].map(async (locale) => {
@@ -298,11 +324,11 @@ try {
     // The longest result there is.
     await p.locator(badgeOf("structural")).tap();
     await p.locator(BTN).tap();
-    await p.locator(NOTE).getByText(locale === "ja-JP" ? "インシデント報告を記録しました（🟡 仕組みの穴・ボット非起床）" : "Incident report logged (🟡 Structural · bot not woken)", { exact: true }).waitFor({ timeout: 5_000 });
+    await p.locator(NOTE).getByText(locale === "ja-JP" ? "インシデント報告を記録しました（仕組みの穴・ボット非起床）" : "Incident report logged (Structural · bot not woken)", { exact: true }).waitFor({ timeout: 5_000 });
     if (locale === "en-US") {
       const texts = await p.locator(".incident-band button").evaluateAll((els) => els.map((el) => `${el.textContent}|${el.getAttribute("aria-label")}`).join("\n"));
       expect((await p.locator(BADGES).getAttribute("aria-label")) === "Incident severity (optional)", "I5: the English severity group label");
-      expect(texts === "🔴 Critical|Critical (one-strike severe issue)\n🟡 Structural|Structural (repeatable process or audit gap)\n⚪ Minor|Minor (style, tempo, or preference issue)\nReport incident|Log incident report without waking bot", `I5: the English wording (${texts})`);
+      expect(texts === "Critical|Critical (one-strike severe issue)\nStructural|Structural (repeatable process or audit gap)\nMinor|Minor (style, tempo, or preference issue)\nReport incident|Log incident report without waking bot", `I5: the English wording (${texts})`);
     }
     for (const look of LOOKS) {
       const shown = await p.evaluate((l) => {
@@ -333,10 +359,9 @@ try {
       worst.height = Math.min(worst.height, ...fit.map((f) => f.height));
       worst.rows = Math.max(worst.rows, ...fit.map((f) => f.rows));
       worst.checks++;
-      const chosen = await chosenLook(p);
-      expect(chosen.ring >= 3 && chosen.words >= 4.5, `I5: ${where} the chosen badge is hard to tell: ${JSON.stringify(chosen)}`);
-      faintest.ring = Math.min(faintest.ring, chosen.ring);
-      faintest.words = Math.min(faintest.words, chosen.words);
+      const seen = await looks(p);
+      expect(seen.ring >= 3 && seen.words >= 4.5 && seen.mark >= 3 && seen.restMark >= 3, `I5: ${where} a badge is hard to see: ${JSON.stringify(seen)}`);
+      for (const key of Object.keys(faintest) as (keyof typeof faintest)[]) faintest[key] = Math.min(faintest[key], seen[key]);
       if (look.scheme === "smoke") measured[where] = o;
     }
     await p.context().close();
@@ -344,7 +369,7 @@ try {
   console.log(`  ✓ I5 no overflow in ${LOOKS.length} looks × 2 widths × 2 languages`);
   console.log(JSON.stringify(measured));
   console.log(`  I5 measured: ${worst.checks} looks-checks (${LOOKS.length} looks × 4), worst overflow ${worst.overflow}px, shortest visible button ${worst.height}px, smallest press area ${worst.press}px, most rows in one button ${worst.rows}`);
-  console.log(`  lowest contrast of a chosen badge: ring ${faintest.ring.toFixed(2)}, words ${faintest.words.toFixed(2)}`);
+  console.log(`  lowest contrast of a chosen badge: ring ${faintest.ring.toFixed(2)}, words ${faintest.words.toFixed(2)}, icon ${faintest.mark.toFixed(2)}; icon at rest ${faintest.restMark.toFixed(2)}`);
 
   const desk = await open(on.server.port!, { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, locale: "ja-JP" });
   await setMode(desk, "light");

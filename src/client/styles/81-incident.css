@@ -1,19 +1,23 @@
-/* The incident-report button and its three optional badges: one row under the voice row. Shape, colours, the pressed look and the 44px touch
+/* The incident-report button and its three optional badges, under the voice row. The badges keep together, so
+   the button goes below them where both do not fit. Shape, colours, the pressed look and the 44px touch
    track come from .voice-btn. */
-.incident-band { display: flex; align-items: flex-end; gap: 6px; }
+.incident-band { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 6px; }
 .incident-badges { display: flex; flex-wrap: wrap; gap: 10px 6px; min-width: 0; }
 .incident-band .voice-btn {
+  gap: 5px;
   white-space: nowrap;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   transition: scale 140ms cubic-bezier(.22, 1, .36, 1), border-color 140ms;
 }
 .incident-badge { padding: 0 8px; font-size: 11.5px; }
-/* The bundled text face has its own outline of ⚪: ask for the colour one. */
-.incident-badge, .incident-note { font-variant-emoji: emoji; }
-/* A white disc on a light badge needs an edge. (::first-letter does not work in a flex box.) */
-.incident-badge { display: block; }
-.incident-badge::first-letter { text-shadow: 0 0 1px #0009, 0 0 1px #0009; }
+/* Same size and line as the icons in the header and the dock. */
+.incident-band .line-icon { width: 15px; height: 15px; stroke-width: 1.9; }
+/* Colour at rest only: a chosen badge is filled like every chosen chip, and its icon takes the ink made for that fill
+   (red or amber on some designs' fill is as low as 1.3:1). The red alone is just under 3:1 on the light sand sheet. */
+.incident-badge[aria-pressed="false"] .line-icon { color: var(--ink-secondary); }
+.incident-badge[data-severity="critical"][aria-pressed="false"] .line-icon { color: color-mix(in oklab, var(--signal-red), var(--ink-primary) 15%); }
+.incident-badge[data-severity="structural"][aria-pressed="false"] .line-icon { color: var(--risk-ink, var(--status-ink)); }
 /* In some designs the pressed fill is close to the resting one: the ring tells them apart in all of them. */
 .incident-badge[aria-pressed="true"] { border-color: var(--ink-primary); box-shadow: inset 0 0 0 1px var(--ink-primary); }
 .incident-btn { margin-left: auto; background: transparent; font-weight: 600; }
