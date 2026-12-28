@@ -4,6 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { createMcpHandler } from "../../src/mcp/protocol";
 import { createApp } from "../../src/server/index";
+import type { Card } from "../../src/shared/types";
 import { askAttachments, OrcaAdapter, type RawEvent, type Runner } from "../../src/server/orca-adapter";
 import { QuestionGate, QuestionGateError } from "../../src/server/question-gate";
 import { evaluateQuestionGate, isMarkdownAttachment, type GateAttachment, type GateInput } from "../../src/shared/question-gate";
@@ -161,6 +162,26 @@ describe("HTTP inbox and MCP", () => {
   test("the same address inside the code field is accepted", async () => {
     expect((await post(app(), { ...ask, context: "画面を確認してください", code: [{ label: "起動", content: "open http://127.0.0.1:4177" }] })).status).toBe(201);
   });
+  test("a config question that says URL is accepted", async () => {
+    expect((await post(app(), { ...ask, context: "サーバー間通信の API 接続先 URL を確認してください。開発環境は http://localhost:8080/api のままでよいですか？" })).status).toBe(201);
+  });
+  test("the same config question without the word URL is accepted", async () => {
+    expect((await post(app(), { ...ask, context: "サーバー間通信の API 接続先を確認してください。開発環境は http://localhost:8080/api のままでよいですか？" })).status).toBe(201);
+  });
+  test("a local address glued to Japanese text is refused", async () => {
+    const r = await post(app(), { ...ask, context: "スマホでhttp://localhost:3000を開いてください" });
+    expect(r.status).toBe(422);
+    expect(await rulesOf(r)).toEqual(["unreachable_url"]);
+  });
+  test("a local address followed by a space and Japanese text is refused", async () => {
+    expect((await post(app(), { ...ask, context: "スマホでhttp://localhost:3000 を開いてください" })).status).toBe(422);
+  });
+  test("a host without a scheme: [::1]:3000 is refused", async () => {
+    expect((await post(app(), { ...ask, context: "画面を確認してください [::1]:3000" })).status).toBe(422);
+  });
+  test("a host without a scheme: 0.0.0.0:3000 is refused", async () => {
+    expect((await post(app(), { ...ask, context: "画面を確認してください 0.0.0.0:3000" })).status).toBe(422);
+  });
   test("a Markdown file is refused", async () => {
     const r = await post(app(), { ...ask, media: [{ path: "/tmp/none/plan.md" }] });
     expect(r.status).toBe(422);
@@ -216,6 +237,80 @@ describe("Orca", () => {
     return { cards: q.cards.length, sent };
   }
 
+  describe("an older Orca: the question sits on item.question", () => {
+    const legacy = (text: string) => ({ eventId: "e9", text, decisions: [{ question: "この内容で完了にしてよいですか?", replies: [{ label: "完了にする" }, { label: "直す" }] }] });
+    const plain = (data: Partial<NonNullable<RawEvent["data"]>> = {}, id = "e9", at = 2_000_000): RawEvent => ({ id, kind: "comment", at, data: { text: "確認してください", ...data } });
+
+    type Round = { events: RawEvent[]; question: ReturnType<typeof legacy> };
+    /** One adapter, one queue read per round: the gate remembers what it held back. */
+    async function readLegacy(...rounds: Round[]) {
+      const sent: string[] = [];
+      const ok = (result: unknown) => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "" });
+      let now = rounds[0]!;
+      const item = () => ({ number: 7, title: "Sample item", status: "needs-you", owner: { name: "DemoBot" }, question: now.question });
+      const runner: Runner = async (args) => {
+        const cmd = args.slice(0, 3).join(" ");
+        if (cmd.startsWith("bot list")) return ok({ bots: [{ id: "b1", name: "DemoBot", paused: false }] });
+        if (cmd === "bot item list") return ok(args.join(" ").includes("needs-you") ? { items: [item()], counts: { needs_you: 1, in_progress: 0 } } : { items: [] });
+        if (cmd === "bot item show") return ok({ item: item(), events: now.events });
+        if (cmd.startsWith("orchestration send")) {
+          sent.push(readFileSync(args[args.indexOf("--body-file") + 1]!, "utf8"));
+          return ok({});
+        }
+        return ok({ worktrees: [], items: [] });
+      };
+      const adapter = new OrcaAdapter(runner, () => null, { gate: new QuestionGate({ path: null, defaultEnabled: true, now: () => 1_000_000 }), now: () => 2_000_000, from: "swipedeck", botsTtlMs: 0 });
+      let cards: Card[] = [];
+      for (const round of rounds) {
+        now = round;
+        cards = (await adapter.fetchQueue()).cards;
+        await adapter.gateSettled();
+      }
+      return { cards: cards.length, notice: cards[0]?.gateNotice, sent };
+    }
+
+    test("a Markdown file: no card, sent back once", async () => {
+      const r = await readLegacy({ events: [plain({ files: [{ path: "/x/plan.md" }] })], question: legacy("確認してください") });
+      expect(r.cards).toBe(0);
+      expect(r.sent).toHaveLength(1);
+      expect(r.sent[0]).toContain(FIX_D);
+    });
+    test("a local address: no card, sent back once", async () => {
+      const r = await readLegacy({ events: [plain({ text: "画面を確認してください http://localhost:3000" })], question: legacy("画面を確認してください http://localhost:3000") });
+      expect(r.cards).toBe(0);
+      expect(r.sent).toHaveLength(1);
+      expect(r.sent[0]).toContain(FIX_C);
+    });
+    test("the next question of the item passes with the note, and is not sent back again", async () => {
+      const md = (id: string, at: number) => plain({ files: [{ path: "/x/plan.md" }] }, id, at);
+      const r = await readLegacy(
+        { events: [md("e9", 2_000_000)], question: legacy("確認してください") },
+        { events: [md("e9", 2_000_000), { id: "e10", kind: "comment", at: 2_000_100, actor: { kind: "owner" }, data: { text: "直して" } }, md("e11", 2_000_200)], question: { ...legacy("確認してください"), eventId: "e11" } },
+      );
+      expect(r.cards).toBe(1);
+      expect(r.notice).toEqual(["markdown_attachment"]);
+      expect(r.sent).toHaveLength(1);
+    });
+    test("a Markdown file before the owner's reply is history: the card shows", async () => {
+      const events: RawEvent[] = [
+        { id: "e1", kind: "comment", at: 1_500_000, data: { files: [{ path: "/x/plan.md" }] } },
+        { id: "e2", kind: "comment", at: 1_600_000, actor: { kind: "owner" }, data: { text: "ok" } },
+        plain(),
+      ];
+      const r = await readLegacy({ events, question: legacy("確認してください") });
+      expect(r.cards).toBe(1);
+      expect(r.sent).toHaveLength(0);
+    });
+    test("an answered question is not judged", async () => {
+      const events: RawEvent[] = [plain({ files: [{ path: "/x/plan.md" }] }), { id: "e10", kind: "comment", at: 2_000_100, data: { answers: "e9" } }];
+      expect((await readLegacy({ events, question: legacy("確認してください") })).sent).toHaveLength(0);
+    });
+    test("a clean question is shown and not sent back", async () => {
+      const r = await readLegacy({ events: [plain()], question: legacy("確認してください") });
+      expect(r.cards).toBe(1);
+      expect(r.sent).toHaveLength(0);
+    });
+  });
   test("a Markdown file on the ask goes back with the fixed wording", async () => {
     const r = await read([askEvent({ files: [{ path: "/x/plan.md" }] })]);
     expect(r.cards).toBe(0);

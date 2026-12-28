@@ -436,14 +436,23 @@ interface GateProbe {
   input: () => GateInput;
 }
 
-function gateProbe(card: Card, events: RawEvent[]): GateProbe | null {
+function gateProbe(card: Card, events: RawEvent[], legacy?: RawItem["question"]): GateProbe | null {
   const pending = findPendingAsk(events);
-  if (!pending || pending.eventId !== card.eventId) return null;
-  const questions = pending.ask.questions ?? [];
+  const hasAskEvents = events.some((ev) => Array.isArray(ev.data?.ask?.questions) && ev.data!.ask!.questions.length > 0);
+  // An older Orca keeps the open question on the item itself. Like the answer path, it counts only without
+  // ask events, and only while its own event is in the history and no later comment answered it.
+  const old = !hasAskEvents && legacy?.eventId && events.some((ev) => ev.id === legacy.eventId) && !events.some((ev) => ev.data?.answers === legacy.eventId)
+    ? legacyAsk(legacy)
+    : null;
+  const eventId = pending?.eventId ?? (old ? legacy!.eventId! : undefined);
+  if (!eventId || eventId !== card.eventId) return null;
+  const ask = pending?.ask ?? old!;
+  const questions = ask.questions ?? [];
+  const eventText = pending ? pending.text : events.find((ev) => ev.id === eventId)?.data?.text;
   return {
-    ask: pending.eventId,
-    askedAt: events.find((ev) => ev.id === pending.eventId)?.at,
-    input: () => orcaGateInput(card, questions.slice(0, 8), [pending.ask.context ?? "", pending.text ?? ""], turnHasAttachment(events, pending.eventId), askAttachments(events, pending.eventId)),
+    ask: eventId,
+    askedAt: events.find((ev) => ev.id === eventId)?.at,
+    input: () => orcaGateInput(card, questions.slice(0, 8), [ask.context ?? "", eventText ?? ""], turnHasAttachment(events, eventId), askAttachments(events, eventId)),
   };
 }
 
@@ -1191,7 +1200,7 @@ export class OrcaAdapter {
         const shown = await this.fetchItemWithEvents(n);
         const card = mapItemToCard(bot.name, shown.item ?? it, shown.events, this.register);
         const waits = waitsOnOwner(shown.item?.status);
-        return { card, error: null as string | null, shown, waits, probe: this.gate && waits ? gateProbe(card, shown.events ?? []) : null };
+        return { card, error: null as string | null, shown, waits, probe: this.gate && waits ? gateProbe(card, shown.events ?? [], (shown.item ?? it).question) : null };
       } catch (e) {
         return { card: mapItemToCard(bot.name, it, [], this.register), waits: true, error: `${bot.name}#${n}: ${(e as Error).message}` };
       }

@@ -309,8 +309,9 @@ const LOCAL_HOST = String.raw`(?:(?:[\w-]+\.)*localhost|127(?:\.\d{1,3}){3}|0\.0
 const LOCAL_HOST_START = new RegExp(`^${LOCAL_HOST}`, "i");
 const LOCAL_ADDRESS = new RegExp(
   [
-    String.raw`https?:\/\/(?:[^\s/?#@]*@)?${LOCAL_HOST}[^\s<>"'\x60)\]）」、。]*`,
-    String.raw`(?<![\w.\-/@:])(?:localhost|127(?:\.\d{1,3}){3}):\d{2,5}(?!\d)`,
+    // ASCII URL characters only: the Japanese sentence glued to the port ("...:3000を開いてください") is not part of the address.
+    String.raw`https?:\/\/(?:[^\s/?#@]*@)?${LOCAL_HOST}[\w\-.~:/?#@!$&*+,;=%]*`,
+    String.raw`(?<![\w.\-/@:])(?:localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[::1\]):\d{2,5}(?!\d)`,
     // A port on its own. Not a time, a ratio, a line number, an amount or a :pseudo-class.
     String.raw`(?<=^|[\s(\["'「『【<、。,;|→・]|\*\*|ポート|\bport):[1-9]\d{3,4}(?![\w:%]|[.,/-]\d|\s?[円件人個年月日回台枚本行字秒分時点名倍])`,
   ].join("|"),
@@ -329,7 +330,7 @@ function hasReachableUrl(texts: readonly string[]): boolean {
 
 /** Stands for a local address while the words around it are read. */
 const HERE = "\uE000";
-const SURFACE = "(?:画面|実機|スマホ|携帯|プレビュー|見た目|見え方|表示|レイアウト|デザイン|UI|ブラウザ|デモ|試作|新版|URL|ページ|サイト)";
+const SURFACE = "(?:画面|実機|スマホ|携帯|プレビュー|見た目|見え方|表示|レイアウト|デザイン|UI|ブラウザ|デモ|試作|新版|ページ|サイト)";
 const JOINING = String.raw`(?:\s{0,4}(?:の|で|を|から|にて|も|は|上|URL|表示|動作|見え方|最終|実際に|直接|一度|ご))*\s{0,4}`;
 const LOOKING = "(?:確認|チェック|見て|見られ|ご覧|開い|開け|触っ|触れ|試し|試せ|アクセス)";
 /** Already done, or not needed: a report, not a request to look. */
