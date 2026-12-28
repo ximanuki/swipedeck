@@ -311,6 +311,53 @@ describe("Item #395 Media FullscreenController", () => {
     ctrl.close();
   });
 
+  test("Item #658 R2: data-rot-compact toggles at safeH < 380 and close() resets #fsRotate ARIA state", () => {
+    const { ctrl, frame, rotateBtn } = makeViewer();
+    const g = globalThis as Record<string, unknown>;
+
+    // Landscape phone (844×390): safeH = 390 - 68 - 108 = 214 < 380 -> data-rot-compact="true" only while rotated
+    g.innerWidth = 844;
+    g.innerHeight = 390;
+    ctrl.open(makeCard([VIDEO_ASSET, IMAGE_ASSET]), 0);
+    expect(ctrl.rotated).toBe(false);
+    expect(frame.dataset.rotCompact).toBeUndefined();
+
+    ctrl.toggleRotate();
+    expect(ctrl.rotated).toBe(true);
+    expect(frame.dataset.rotCompact).toBe("true");
+    expect(rotateBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(rotateBtn.getAttribute("aria-label")).toBe("縦横切替（いま 90° 回転）");
+
+    // Returning to upright removes data-rot-compact
+    ctrl.toggleRotate();
+    expect(ctrl.rotated).toBe(false);
+    expect(frame.dataset.rotCompact).toBeUndefined();
+
+    // Rotate again on landscape phone, then resize to portrait (safeH = 780 - 68 - 108 = 604 >= 380) -> clears data-rot-compact
+    ctrl.toggleRotate();
+    expect(frame.dataset.rotCompact).toBe("true");
+    g.innerWidth = 412;
+    g.innerHeight = 780;
+    ctrl.toggleRotate(); // un-rotate
+    ctrl.toggleRotate(); // rotate at 412×780
+    expect(ctrl.rotated).toBe(true);
+    expect(frame.dataset.rotCompact).toBeUndefined();
+
+    // Resize back to landscape (780×412, safeH = 236 < 380) while rotated via open/toggle -> sets data-rot-compact, then close() clears it & resets #fsRotate ARIA
+    g.innerWidth = 780;
+    g.innerHeight = 412;
+    ctrl.open(makeCard([VIDEO_ASSET]), 0);
+    ctrl.toggleRotate();
+    expect(frame.dataset.rotCompact).toBe("true");
+    expect(rotateBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(rotateBtn.getAttribute("aria-label")).toBe("縦横切替（いま 90° 回転）");
+
+    ctrl.close();
+    expect(frame.dataset.rotCompact).toBeUndefined();
+    expect(rotateBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(rotateBtn.getAttribute("aria-label")).toBe("縦横切替（いま 正立）");
+  });
+
   test("Pillar 3: HUD toggle button, keyboard focusin recovery, and i18n JA/EN labels", () => {
     const { ctrl, root, hudTop, hudToggleBtn } = makeViewer();
     ctrl.open(makeCard([IMAGE_ASSET]), 0);

@@ -968,6 +968,121 @@ async function run(): Promise<void> {
     }
     console.log("  ✓ Verified Item #658 upright default & manual rotate lifecycle on 412×780 and 390×844");
 
+    // Item #658 R2: Landscape phones (844×390, 780×412, 915×412) across JA/EN & Carbon Dark / Standard Light —
+    // both (a) opening in landscape then manual 90° rotate and (b) portrait -> 90° rotate -> resize to landscape
+    // must keep all 5 video controls (play, seek, speed, mute, fullscreen) 100% inside .mv-controls & viewport,
+    // >= 44×44px for buttons, hittable via elementFromPoint, and functionally interactive (mute + speed).
+    const r2Cases = [
+      { name: "844x390-ja-carbon", w: 844, h: 390, locale: "ja-JP", query: "?theme=carbon", mode: "direct" as const },
+      { name: "780x412-en-light", w: 780, h: 412, locale: "en-US", query: "?scheme=ink&mode=light", mode: "direct" as const },
+      { name: "915x412-ja-light", w: 915, h: 412, locale: "ja-JP", query: "?scheme=smoke&mode=light", mode: "resize" as const },
+      { name: "844x390-en-carbon-resize", w: 844, h: 390, locale: "en-US", query: "?theme=carbon", mode: "resize" as const },
+    ];
+    for (const tc of r2Cases) {
+      const startW = tc.mode === "resize" ? tc.h : tc.w;
+      const startH = tc.mode === "resize" ? tc.w : tc.h;
+      const lCtx = await browser.newContext({
+        viewport: { width: startW, height: startH },
+        deviceScaleFactor: 2,
+        hasTouch: true,
+        isMobile: true,
+        locale: tc.locale,
+        serviceWorkers: "block",
+      });
+      const lPage = await lCtx.newPage();
+      attachMonitors(lPage, `r2-${tc.name}`);
+      await lPage.goto(`${baseUrl}/${tc.query}`, { waitUntil: "networkidle" });
+      await navigateToMediaCard(lPage);
+      await openViewerAt(lPage, 4);
+      await lPage.waitForFunction(() => {
+        const v = document.querySelector<HTMLVideoElement>("#fsFrame video");
+        return !!v && v.readyState >= 1;
+      });
+      await sleep(180);
+      assert.equal(await lPage.getAttribute("#fs", "data-rotated"), "false", `${tc.name}: opens upright (0°)`);
+
+      await lPage.click('[data-testid="fs-rotate-btn"]');
+      await sleep(300);
+      assert.equal(await lPage.getAttribute("#fs", "data-rotated"), "true", `${tc.name}: rotated to 90°`);
+
+      if (tc.mode === "resize") {
+        await lPage.setViewportSize({ width: tc.w, height: tc.h });
+        await sleep(300);
+      }
+
+      const check = await lPage.evaluate(
+        ({ vw, vh }) => {
+          const frame = document.getElementById("fsFrame")!;
+          const controls = document.querySelector<HTMLElement>(".mv-controls")!;
+          const cRect = controls.getBoundingClientRect();
+          const top = document.getElementById("fsHudTop")!.getBoundingClientRect();
+          const bot = document.getElementById("fsHudBot")!.getBoundingClientRect();
+          const video = document.querySelector<HTMLVideoElement>("#fsFrame video")!.getBoundingClientRect();
+          const ids = ["fs-video-play", "fs-video-seek", "fs-video-speed", "fs-video-mute", "fs-video-fullscreen"];
+          const items = ids.map((id) => {
+            const el = document.querySelector<HTMLElement>(`[data-testid="${id}"]`)!;
+            const r = el.getBoundingClientRect();
+            const cx = r.left + r.width / 2;
+            const cy = r.top + r.height / 2;
+            const hit = document.elementFromPoint(cx, cy);
+            const hittable = !!hit && (hit === el || el.contains(hit));
+            const insideControls =
+              r.left >= cRect.left - 1 &&
+              r.right <= cRect.right + 1 &&
+              r.top >= cRect.top - 1 &&
+              r.bottom <= cRect.bottom + 1;
+            const insideViewport =
+              r.left >= -1 &&
+              r.right <= vw + 1 &&
+              r.top >= top.bottom - 2 &&
+              r.bottom <= bot.top + 2 &&
+              r.bottom <= vh + 1;
+            return {
+              id,
+              w: Math.round(r.width),
+              h: Math.round(r.height),
+              insideControls,
+              insideViewport,
+              hittable,
+            };
+          });
+          const controlsNoVideoOverlap = cRect.right <= video.left + 2 || cRect.left >= video.right - 2;
+          return {
+            rotCompact: frame.dataset.rotCompact ?? null,
+            controlsNoVideoOverlap,
+            items,
+          };
+        },
+        { vw: tc.w, vh: tc.h },
+      );
+
+      assert.equal(check.rotCompact, "true", `${tc.name}: data-rot-compact must be "true"`);
+      assert(check.controlsNoVideoOverlap, `${tc.name}: .mv-controls must not overlap video (${JSON.stringify(check)})`);
+      for (const item of check.items) {
+        assert(item.insideControls, `${tc.name} ${item.id} clipped outside .mv-controls (${JSON.stringify(item)})`);
+        assert(item.insideViewport, `${tc.name} ${item.id} clipped outside viewport/HUD (${JSON.stringify(item)})`);
+        assert(item.hittable, `${tc.name} ${item.id} not hittable via elementFromPoint (${JSON.stringify(item)})`);
+        if (item.id !== "fs-video-seek") {
+          assert(item.w >= 44 && item.h >= 44, `${tc.name} ${item.id} touch target < 44x44px (${JSON.stringify(item)})`);
+        }
+      }
+
+      // Real interactive taps: mute toggle and speed toggle
+      assert.equal(await lPage.getAttribute('[data-testid="fs-video-mute"]', "aria-pressed"), "false");
+      await lPage.click('[data-testid="fs-video-mute"]');
+      assert.equal(await lPage.getAttribute('[data-testid="fs-video-mute"]', "aria-pressed"), "true", `${tc.name}: mute toggled`);
+      assert.equal(await lPage.textContent('[data-testid="fs-video-speed"]'), "1×");
+      await lPage.click('[data-testid="fs-video-speed"]');
+      assert.equal(await lPage.textContent('[data-testid="fs-video-speed"]'), "1.5×", `${tc.name}: speed toggled to 1.5×`);
+
+      // Close resets #fsRotate ARIA state (L3 P3-1)
+      await lPage.click('[data-testid="fs-close-btn"]');
+      await lPage.waitForSelector("[data-testid=fullscreen-modal]", { state: "hidden", timeout: 3000 });
+      assert.equal(await lPage.getAttribute('[data-testid="fs-rotate-btn"]', "aria-pressed"), "false", `${tc.name}: #fsRotate aria-pressed reset on close`);
+      await lCtx.close();
+    }
+    console.log("  ✓ Verified Item #658 R2 landscape rotated video controls (844×390, 780×412, 915×412; JA/EN; Carbon/Light; direct & resize)");
+
     // =========================================================================
     // 3. All 15 Themes (16 Variants Light/Dark, incl. 8-Bit & Terminal 0px corners)
     //    WCAG 2.1 AA >= 4.5:1 & 0px overflow at 360px, 393px, 1440px

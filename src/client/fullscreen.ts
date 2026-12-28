@@ -1805,6 +1805,8 @@ export class FullscreenController {
     this.els.root.dataset.hud = "visible";
     this.els.root.dataset.fullscreen = "off";
     this.els.root.dataset.rotated = "false";
+    this.els.rotateBtn.setAttribute("aria-pressed", "false");
+    this.els.rotateBtn.setAttribute("aria-label", t("fullscreen.orientationUpright"));
     this.els.root.style.removeProperty?.("--fs-hud-top-h");
     this.els.root.style.removeProperty?.("--fs-hud-bot-h");
     document.body?.style?.removeProperty?.("--fs-hud-top-h");
@@ -1839,6 +1841,7 @@ export class FullscreenController {
     this.els.frame.style.removeProperty?.("--fs-rot-w");
     this.els.frame.style.removeProperty?.("--fs-rot-h");
     this.els.frame.style.removeProperty?.("--fs-rot-cy");
+    delete this.els.frame.dataset.rotCompact;
   }
 
   private updateLayoutMetrics(): void {
@@ -1881,6 +1884,11 @@ export class FullscreenController {
     this.els.frame.style.setProperty("--fs-rot-w", `${safeH}px`);
     this.els.frame.style.setProperty("--fs-rot-h", `${safeW}px`);
     this.els.frame.style.setProperty("--fs-rot-cy", `${safeTop + safeH / 2}px`);
+    if (safeH < 380) {
+      this.els.frame.dataset.rotCompact = "true";
+    } else {
+      delete this.els.frame.dataset.rotCompact;
+    }
   }
 
   private applyRotation(): void {
