@@ -446,9 +446,9 @@ const RULE_TEXT: Record<GateRule, { short: string; rule: string; fix: string; fi
   },
   unreachable_url: {
     short: "スマホで開ける URL を添えて",
-    rule: "C. 画面の確認を頼んでいるのに、スマホから開ける URL が無い",
-    fix: "スマホ実機から開けないローカル URL（127.0.0.1 / localhost）またはポート省略表記（例: :7443）が含まれ、到達可能な https:// URL がありません。スマホから直接開ける完全な https:// URL（Tailscale HTTPS 等）と、新版の見分け方・再読み込み手順を添えて出し直してください。",
-    fixEn: "The card has a local URL (127.0.0.1 / localhost) or a bare port (e.g. :7443) that a phone cannot open, and no reachable https:// URL. Add a full https:// URL the phone can open (e.g. Tailscale HTTPS), how to tell the new version apart and how to reload, then ask again.",
+    rule: "C. コード記法の外に、スマホから開けないローカル URL・ポート省略表記があり、開ける https:// の URL が無い",
+    fix: "スマホ実機から開けないローカル URL（127.0.0.1 / localhost）またはポート省略表記（例: :7443）が含まれ、到達可能な https:// URL がありません。スマホから直接開ける完全な https:// URL（Tailscale HTTPS 等）と新版の見分け方・再読み込み手順を添えるか、設定例ならバッククォート（`...`）で囲んで出し直してください。",
+    fixEn: "The card has a local URL (127.0.0.1 / localhost) or a bare port (e.g. :7443) that a phone cannot open, and no reachable https:// URL. Add a full https:// URL the phone can open (e.g. Tailscale HTTPS), how to tell the new version apart and how to reload, then ask again. If it is only a configuration example, wrap it in backticks (`...`).",
   },
   markdown_attachment: {
     short: ".md を画像か本文にして",

@@ -10,8 +10,9 @@
 //                              effort), upsides and effort alone are not enough: some option has to
 //                              say what changes. Without the fields, the older reading of the text
 //                              applies (label, detail, question text).
-//   unreachable_url          — the owner is asked to look at a screen, and the only address given is
-//                              one a phone cannot open (loopback, or a bare ":7443").
+//   unreachable_url          — outside code, the card writes an address a phone cannot open (loopback, or a
+//                              bare ":7443") and no https:// address a phone can. Structure only: the wording
+//                              around the address is not read. An example goes in backticks.
 //   markdown_attachment      — a Markdown file is attached; the phone cannot open it.
 // The last two are about the whole card, so they also apply to a card without questions.
 
@@ -284,7 +285,7 @@ function lacksOutcomes(q: GateQuestionInput, input: GateInput): boolean {
 }
 
 // ---------------------------------------------------------------------------
-// Rule C: "please look at the screen" with an address the phone cannot open
+// Rule C: an address the phone cannot open, and no https:// address it can
 // ---------------------------------------------------------------------------
 
 /** Text without fenced blocks and inline code: an address in there is an example. */
@@ -328,30 +329,6 @@ function hasReachableUrl(texts: readonly string[]): boolean {
   );
 }
 
-/** Stands for a local address while the words around it are read. */
-const HERE = "\uE000";
-const SURFACE = "(?:画面|実機|スマホ|携帯|プレビュー|見た目|見え方|表示|レイアウト|デザイン|UI|ブラウザ|デモ|試作|新版|ページ|サイト)";
-const JOINING = String.raw`(?:\s{0,4}(?:の|で|を|から|にて|も|は|上|URL|表示|動作|見え方|最終|実際に|直接|一度|ご))*\s{0,4}`;
-const LOOKING = "(?:確認|チェック|見て|見られ|ご覧|開い|開け|触っ|触れ|試し|試せ|アクセス)";
-/** Already done, or not needed: a report, not a request to look. */
-const NOT_ASKED = String.raw`(?!\s{0,4}(?:済|し(?:た(?!い)|まし)|た(?!い)|まし|でき(?:た|まし|て)|ら?れ(?:た|まし)|は?\s{0,4}(?:不要|いりま|要りま|いらな|要らな|な[しい]|無し)))`;
-
-const ASKS_TO_LOOK = new RegExp(
-  [
-    `${SURFACE}${JOINING}${LOOKING}${NOT_ASKED}`,
-    String.raw`(?:画面|見た目|見え方|表示|レイアウト|デザイン|プレビュー|仕上がり|UI)(?:は|で)?\s{0,4}(?:これで|この(?:まま|内容|形)で)?\s{0,4}(?:完了(?:に)?(?:して|で))?\s{0,4}(?:よい|いい|良い|よろしい|OK|大丈夫|問題ない)`,
-    // The address itself is what the owner is asked to open.
-    String.raw`${HERE}\s{0,4}(?:を|で|から|に|へ|にて)?\s{0,4}(?:ご?確認(?:して(?:くだ|下)|を?お願い|くだ|下さ|でき(?:ます|る))|見て(?:くだ|下)|ご覧|開いて(?:くだ|下|ご?確認|見)|触って|アクセスして(?:くだ|下)|プレビュー|デモ|画面)`,
-    String.raw`(?:プレビュー|デモ|実機|確認(?:用)?の?\s?(?:URL|先|リンク|ページ|画面))\s{0,4}(?:URL|先|リンク|版|用)?\s{0,4}(?:は|が|:|→|=|-|—)?[\s\](\[<「*]{0,6}${HERE}`,
-    String.raw`\b(?:check|review|open|view|visit|try|see|test|verify|confirm|look at|preview)\s+(?:(?:it|this|the|your|our|a|an|new|latest|updated|live|mobile|out|on|in|at|real)\s+){0,5}(?:previews?|screens?|pages?(?!\s+(?:cache|size|file|table))|ui|layout|demo|mock-?ups?|phone|device|browser)\b`,
-    String.raw`\bon (?:your|a|the) (?:phone|mobile|device)\b`,
-    String.raw`\b(?:open|visit|go to|see|view|try|preview)\s+(?:(?:it|this)\s+)?(?:(?:at|on)\s+)?${HERE}`,
-    String.raw`\bpreview(?:\s+(?:url|link|build|page|is|at|up|now|live|ready|running|available|here|on))*\s{0,4}[:—-]?[\s\](\[<*]{0,6}${HERE}`,
-    String.raw`\b(?:does|do|is|are)\b[^.?\n]{0,40}\b(?:screen|page|layout|preview|ui)\b[^.?\n]{0,20}\b(?:look|ok(?:ay)?|good|right)\b`,
-  ].join("|"),
-  "i",
-);
-
 function hasUnreachableUrl(input: GateInput): boolean {
   const written = [
     input.title,
@@ -359,10 +336,9 @@ function hasUnreachableUrl(input: GateInput): boolean {
     ...input.questions.flatMap((q) => [q.prompt, ...q.options.flatMap((o) => [o.label, o.explanation ?? ""])]),
     ...input.links,
   ].map(norm);
-  const prose = written.map(withoutCode).join("\n");
-  const marked = prose.replace(LOCAL_ADDRESS, HERE);
-  if (marked === prose || hasReachableUrl([...written, norm(input.context)])) return false;
-  return input.questions.some(asksAboutLooks) || ASKS_TO_LOOK.test(marked);
+  // search(), not test(): LOCAL_ADDRESS is global, and test() would carry lastIndex over between calls.
+  if (written.map(withoutCode).join("\n").search(LOCAL_ADDRESS) < 0) return false;
+  return !hasReachableUrl([...written, norm(input.context)]);
 }
 
 // ---------------------------------------------------------------------------

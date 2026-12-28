@@ -21,7 +21,7 @@ const card = (context: string, over: Partial<GateInput> = {}): GateInput => ({
 const trips = (i: GateInput) => evaluateQuestionGate(i).some((f) => f.rule === "unreachable_url");
 
 const FIX_C =
-  "スマホ実機から開けないローカル URL（127.0.0.1 / localhost）またはポート省略表記（例: :7443）が含まれ、到達可能な https:// URL がありません。スマホから直接開ける完全な https:// URL（Tailscale HTTPS 等）と、新版の見分け方・再読み込み手順を添えて出し直してください。";
+  "スマホ実機から開けないローカル URL（127.0.0.1 / localhost）またはポート省略表記（例: :7443）が含まれ、到達可能な https:// URL がありません。スマホから直接開ける完全な https:// URL（Tailscale HTTPS 等）と新版の見分け方・再読み込み手順を添えるか、設定例ならバッククォート（`...`）で囲んで出し直してください。";
 const FIX_D =
   "スマホの SwipeDuck では .md ファイルを直接開けません。図解はモバイル表示できる PNG 画像に変換するか、要点をカード本文へ記載して出し直してください。";
 
@@ -56,6 +56,19 @@ describe("unreachable_url: every spelling of an address the phone cannot open", 
     ["English: open it on your phone", card("Please open http://localhost:3000 on your phone")],
     ["English: check the preview", card("Please check the preview at localhost:3000")],
     ["English: preview link", card("Preview: http://127.0.0.1:4177")],
+    ["no screen wording needed: a backend setting", card("API の接続先を localhost:8080 から 0.0.0.0:8080 へ変えます")],
+    ["no screen wording needed: a port in a backend question", card("リバースプロキシの待ち受けを :8443 にします")],
+    ["no screen wording needed: a preview environment's database", card("プレビュー環境の DB 接続先を localhost:5432 にします")],
+    ["no screen wording needed: API access", card("API から localhost:6379 にアクセスできるようにします")],
+    ["no screen wording needed: a check that is already done", card("画面は確認済みです。Redis は localhost:6379 です")],
+    ["no screen wording needed: a check reported in the past tense", card("ブラウザで確認しました。Redis は localhost:6379 です")],
+    ["no screen wording needed: a check that is not needed", card("画面の確認は不要です。Redis は localhost:6379 です")],
+    ["no screen wording needed: screen sharing", card("画面共有のサーバーは localhost:3478 です")],
+    ["no screen wording needed: English backend talk", card("The worker connects to localhost:6379 and I tested the queue")],
+    ["bare URL on a line of its own", card("スマホで次の URL を開いてください。\nhttp://localhost:3000")],
+    ["URL glued to Japanese", card("スマホでhttp://localhost:3000を開いてください")],
+    ["a config question without backticks", card("サーバー間通信の API 接続先 URL を確認してください。開発環境は http://localhost:8080/api のままでよいですか？")],
+    ["a bare port in a plain sentence", card("確認は :7443 です")],
   ];
   for (const [name, i] of stops) test(`stops: ${name}`, () => expect(trips(i)).toBe(true));
 });
@@ -85,17 +98,14 @@ describe("unreachable_url: lets through", () => {
     ["a three-digit number", card("画面を確認してください :443")],
     ["a host that only starts like localhost", card("画面を確認してください http://localhost.example.test:3000")],
     ["a host that only ends like loopback", card("画面を確認してください http://127.0.0.1.example.test")],
-    ["a backend setting", card("API の接続先を localhost:8080 から 0.0.0.0:8080 へ変えます")],
     ["a database address", card("DB は postgres://localhost:5432 のままです")],
-    ["a port in a backend question", card("リバースプロキシの待ち受けを :8443 にします")],
-    ["a preview environment's database", card("プレビュー環境の DB 接続先を localhost:5432 にします")],
-    ["API access", card("API から localhost:6379 にアクセスできるようにします")],
-    ["a check that is already done", card("画面は確認済みです。Redis は localhost:6379 です")],
-    ["a check reported in the past tense", card("ブラウザで確認しました。Redis は localhost:6379 です")],
-    ["a check that is not needed", card("画面の確認は不要です。Redis は localhost:6379 です")],
-    ["screen sharing", card("画面共有のサーバーは localhost:3478 です")],
-    ["English backend talk", card("The worker connects to localhost:6379 and I tested the queue")],
     ["a preview request without any address", card("画面を確認してください")],
+    ["a backend setting in inline code", card("API の接続先を `localhost:8080` から `0.0.0.0:8080` へ変えます")],
+    ["a backend URL in inline code", card("開発環境は `http://localhost:8080/api` のままでよいですか？")],
+    ["a bare port in inline code, no screen wording", card("待ち受けを `:7443` にします")],
+    ["a local URL in a fenced block, no screen wording", card("設定例です\n```\nhttp://127.0.0.1:4177\n```")],
+    ["a reachable https URL beside a local one, no screen wording", card("Redis は localhost:6379 です。公開は https://preview.example.test です")],
+    ["a time, a ratio and a pseudo-class together", card("12:30 と 23:00 と 16:9 と :hover")],
     ["code sent in its own field", { ...card("画面を確認してください\nhttp://localhost:3000"), prose: "画面を確認してください" }],
   ];
   for (const [name, i] of passes) test(name, () => expect(trips(i)).toBe(false));
@@ -162,11 +172,43 @@ describe("HTTP inbox and MCP", () => {
   test("the same address inside the code field is accepted", async () => {
     expect((await post(app(), { ...ask, context: "画面を確認してください", code: [{ label: "起動", content: "open http://127.0.0.1:4177" }] })).status).toBe(201);
   });
-  test("a config question that says URL is accepted", async () => {
-    expect((await post(app(), { ...ask, context: "サーバー間通信の API 接続先 URL を確認してください。開発環境は http://localhost:8080/api のままでよいですか？" })).status).toBe(201);
+  test("a config question with the address in inline code is accepted", async () => {
+    expect((await post(app(), { ...ask, context: "サーバー間通信の API 接続先 URL を確認してください。開発環境は `http://localhost:8080/api` のままでよいですか？" })).status).toBe(201);
   });
-  test("the same config question without the word URL is accepted", async () => {
-    expect((await post(app(), { ...ask, context: "サーバー間通信の API 接続先を確認してください。開発環境は http://localhost:8080/api のままでよいですか？" })).status).toBe(201);
+  test("the same config question without backticks is refused", async () => {
+    const r = await post(app(), { ...ask, context: "サーバー間通信の API 接続先 URL を確認してください。開発環境は http://localhost:8080/api のままでよいですか？" });
+    expect(r.status).toBe(422);
+    expect(await rulesOf(r)).toEqual(["unreachable_url"]);
+  });
+  test("a bare URL on a line of its own is refused", async () => {
+    expect((await post(app(), { ...ask, context: "スマホで次の URL を開いてください。\nhttp://localhost:3000" })).status).toBe(422);
+  });
+  test("a bare port in a plain sentence is refused", async () => {
+    expect((await post(app(), { ...ask, context: "確認は :7443 です" })).status).toBe(422);
+  });
+  test("a bare port in inline code is accepted", async () => {
+    expect((await post(app(), { ...ask, context: "待ち受けは `:7443` です" })).status).toBe(201);
+  });
+  test("a local address in a fenced block is accepted", async () => {
+    expect((await post(app(), { ...ask, context: "起動例\n```\nopen http://127.0.0.1:4177\n```" })).status).toBe(201);
+  });
+  test("a time, a ratio and a pseudo-class are accepted", async () => {
+    expect((await post(app(), { ...ask, context: "12:30 に 16:9 の :hover を直しました" })).status).toBe(201);
+  });
+  test("a fake https://localhost:8746 is refused", async () => {
+    expect((await post(app(), { ...ask, context: "確認は https://localhost:8746 です" })).status).toBe(422);
+  });
+  test("a fake https://127.0.0.1:7443 is refused", async () => {
+    expect((await post(app(), { ...ask, context: "確認は https://127.0.0.1:7443 です" })).status).toBe(422);
+  });
+  test("a local address beside a reachable https URL is accepted", async () => {
+    expect((await post(app(), { ...ask, context: "手元は http://localhost:3000、スマホは https://preview.example.test です" })).status).toBe(201);
+  });
+  test("the second send of the same local address is not refused again", async () => {
+    const a = app();
+    const body = { ...ask, context: "スマホで確認 http://localhost:3000" };
+    expect((await post(a, body)).status).toBe(422);
+    expect((await post(a, body)).status).toBe(201);
   });
   test("a local address glued to Japanese text is refused", async () => {
     const r = await post(app(), { ...ask, context: "スマホでhttp://localhost:3000を開いてください" });
@@ -290,6 +332,27 @@ describe("Orca", () => {
       expect(r.cards).toBe(1);
       expect(r.notice).toEqual(["markdown_attachment"]);
       expect(r.sent).toHaveLength(1);
+    });
+    test("a bare local address without screen wording: no card, sent back once", async () => {
+      const r = await readLegacy({ events: [plain({ text: "開発環境は http://localhost:8080/api のままでよいですか？" })], question: legacy("開発環境は http://localhost:8080/api のままでよいですか？") });
+      expect(r.cards).toBe(0);
+      expect(r.sent).toHaveLength(1);
+      expect(r.sent[0]).toContain(FIX_C);
+    });
+    test("the same address in inline code is shown and not sent back", async () => {
+      const r = await readLegacy({ events: [plain({ text: "開発環境は `http://localhost:8080/api` のままでよいですか？" })], question: legacy("開発環境は `http://localhost:8080/api` のままでよいですか？") });
+      expect(r.cards).toBe(1);
+      expect(r.sent).toHaveLength(0);
+    });
+    test("a local address before the owner's reply is history: the card shows", async () => {
+      const events: RawEvent[] = [
+        { id: "e1", kind: "comment", at: 1_500_000, data: { text: "スマホで確認 http://localhost:3000" } },
+        { id: "e2", kind: "comment", at: 1_600_000, actor: { kind: "owner" }, data: { text: "ok" } },
+        plain(),
+      ];
+      const r = await readLegacy({ events, question: legacy("確認してください") });
+      expect(r.cards).toBe(1);
+      expect(r.sent).toHaveLength(0);
     });
     test("a Markdown file before the owner's reply is history: the card shows", async () => {
       const events: RawEvent[] = [
