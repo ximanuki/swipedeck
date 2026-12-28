@@ -9,7 +9,7 @@ import { createApp } from "../../src/server";
 import { extractAgentTurns, heldReplyCount, type RawAgentReadEntry } from "../../src/server/agent-channels";
 import { BotAvatars } from "../../src/server/bot-avatars";
 import type { RunResult } from "../../src/server/orca-adapter";
-import { ORCA_PREVIEW_CHARS, ORCA_RESUME_PROMPT, saidShownIn, type AgentThread } from "../../src/shared/agent-chat";
+import { CHAT_TEXT_MAX, ORCA_PREVIEW_CHARS, ORCA_RESUME_PROMPT, saidShownIn, type AgentThread } from "../../src/shared/agent-chat";
 import { installMiniDom, type InstalledDom, type MiniElement } from "./helpers/mini-dom";
 
 const MAIL = "──── From: ORCA_SESSION_ID:4AD561F9 (orca_session_id:4ad561f9) (status) ────\nSubject: 進捗";
@@ -140,8 +140,8 @@ describe("extractAgentTurns: what cuts into a turn", () => {
     expect(heldReplyCount({ text: "a" }, ["a", "b"])).toBe(1);
     expect(heldReplyCount({ text: "x" }, ["a", "b"])).toBe(0);
     // A first reply over the kept length fills the bubble alone: the later replies are not in it.
-    const long = "長".repeat(2100);
-    expect(heldReplyCount({ text: long.slice(0, 2000) }, [long, "b", "c"])).toBe(1);
+    const long = "長".repeat(CHAT_TEXT_MAX + 100);
+    expect(heldReplyCount({ text: long.slice(0, CHAT_TEXT_MAX) }, [long, "b", "c"])).toBe(1);
   });
 });
 
@@ -189,19 +189,19 @@ describe("sync: a reply sent again in the same turn becomes a bubble", () => {
     expect(t.messages[3]!.at).toBe(h.chat.lastActivityAt + 1_000);
   });
 
-  test("a first reply over 2000 characters: the reply after mail is still its own bubble", async () => {
+  test("a first reply over the text limit: the reply after mail is still its own bubble", async () => {
     const h = harness();
-    const LONG = ANSWER + "\n\n" + "補足の段落です。表の行ごとに、気づいた点と直し方を順に書きます。".repeat(70);
-    expect(LONG.length).toBeGreaterThan(2000);
+    const LONG = ANSWER + "\n\n" + "補足の段落です。表の行ごとに、気づいた点と直し方を順に書きます。".repeat(Math.ceil(CHAT_TEXT_MAX / 30));
+    expect(LONG.length).toBeGreaterThan(CHAT_TEXT_MAX);
     await h.send("実装依頼書の内容どう思った？");
     h.botSays([bot(LONG), user(MAIL)], "working");
     let t = await h.thread();
-    expect(h.bubbles(t).at(-1)).toEqual(["agent", LONG.slice(0, 2000), "received"]);
+    expect(h.bubbles(t).at(-1)).toEqual(["agent", LONG.slice(0, CHAT_TEXT_MAX), "received"]);
     h.botSays([bot(AGAIN)], "done");
     t = await h.thread();
     expect(h.bubbles(t)).toEqual([
       ["owner", "実装依頼書の内容どう思った？", "received"],
-      ["agent", LONG.slice(0, 2000), "received"],
+      ["agent", LONG.slice(0, CHAT_TEXT_MAX), "received"],
       ["agent", AGAIN, "received"],
     ]);
   });
