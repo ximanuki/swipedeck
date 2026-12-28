@@ -43,7 +43,7 @@
   flex: none; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0;
   border: 0; background: transparent; color: var(--ink-secondary);
 }
-.prompt-summary .prompt-icon-btn { height: 36px; margin-inline-end: -8px; }
+.prompt-summary .prompt-icon-btn { height: 36px; justify-content: flex-end; padding-inline-end: 6px; }
 .prompt-icon-btn .line-icon { width: 15px; height: 15px; stroke-width: 1.9; }
 .prompt-text-btn {
   flex: none; min-width: 44px; min-height: 44px; padding: 0 10px; border: 0; background: transparent; color: var(--ink-primary);
@@ -69,13 +69,13 @@
 }
 .prompt-check {
   flex: none; display: grid; place-items: center; width: 20px; height: 20px;
-  border: 1.5px solid var(--ink-muted); border-radius: calc(6px * var(--corner-k)); corner-shape: var(--corner-curve, round);
+  border: 1.5px solid var(--ink-secondary); border-radius: calc(6px * var(--corner-k)); corner-shape: var(--corner-curve, round);
 }
 .prompt-check .line-icon { width: 14px; height: 14px; stroke-width: 2.6; opacity: 0; }
 .prompt-pick[aria-pressed="true"] .prompt-check { background: var(--cta-bg); border-color: var(--cta-bg); color: var(--cta-ink); }
 .prompt-pick[aria-pressed="true"] .prompt-check .line-icon { opacity: 1; }
 .prompt-words { flex: 1 1 auto; min-width: 0; display: grid; gap: 2px; }
-.prompt-name { font-size: max(12px, calc(13px * var(--font-scale))); font-weight: 750; line-height: 1.35; overflow-wrap: anywhere; }
+.prompt-name { font-size: max(12px, calc(13px * var(--font-scale))); font-weight: 750; font-synthesis: weight; line-height: 1.35; overflow-wrap: anywhere; } /* buttons switch it off, and the text face has no bold */
 .prompt-full {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
   font-size: max(11px, calc(11.5px * var(--font-scale))); line-height: 1.45; color: var(--ink-secondary); overflow-wrap: anywhere;
@@ -94,7 +94,7 @@
   background: var(--sheet-bg); color: var(--ink-primary); font: 16px/1.5 var(--font-sans); resize: none;
   user-select: text; -webkit-user-select: text;
 }
-.prompts textarea.prompt-field { height: 104px; overflow-y: auto; }
+.prompts textarea.prompt-field { height: 152px; overflow-y: auto; }
 .prompts .prompt-field:focus { outline: 1.5px solid var(--selected-accent-bar); outline-offset: 0; }
 .prompt-editor-acts { display: flex; justify-content: flex-end; gap: 8px; }
 .prompt-editor-acts .btn { height: 44px; min-width: 88px; font-size: 12px; }

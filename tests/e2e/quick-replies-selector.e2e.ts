@@ -56,7 +56,7 @@ function expect(cond: unknown, msg: string): asserts cond {
 
 const tmp = realpathSync(mkdtempSync(join(tmpdir(), "swipeduck-quick-replies-e2e-")));
 mkdirSync(SHOTS, { recursive: true });
-const start = (name: string, over: { liveEnabled?: boolean } = {}) => {
+const start = (name: string, over: { demoMode?: boolean } = {}) => {
   const file = join(tmp, name, "quick-replies.json");
   const live = startServer({
     host: "127.0.0.1", port: 0, providers: "inbox", inboxToken: TOKEN, liveEnabled: true, questionGateEnabled: true,
@@ -75,7 +75,7 @@ type Server = ReturnType<typeof start>;
 const main = start("main");
 const sync = start("sync");
 const legacy = start("legacy");
-const demo = start("demo", { liveEnabled: false });
+const demo = start("demo", { demoMode: true });
 /** The measuring pages and the captures: the owner's own, long and short, and one built-in hidden so that every button is there. */
 const looksServer = start("looks");
 const shotsServer = start("shots");
@@ -442,11 +442,20 @@ try {
         const shown = await setLook(p, look);
         await p.evaluate(() => document.fonts.ready);
         await Bun.sleep(60);
+        // Another design plays the sheet's own entrance again, which scales it: measured once it has landed.
+        await p.evaluate(async () => {
+          const drawer = document.getElementById("drawer")!;
+          const running = document.getAnimations().filter((a) => {
+            const on = (a.effect as KeyframeEffect | null)?.target;
+            return on && (on.contains(drawer) || drawer.contains(on)) && Number.isFinite(a.effect!.getComputedTiming().endTime as number);
+          });
+          await Promise.all(running.map((a) => a.finished.catch(() => {})));
+        });
         const where = `${width} ${locale} ${state} ${look.design ?? `standard/${look.scheme}`} ${look.mode}`;
         expect(shown.design === look.design && shown.mode === look.mode && (look.design || shown.scheme === look.scheme), `Q10: ${where} is on screen (${JSON.stringify(shown)})`);
         const m = await measure(p);
         expect(m.count >= 9, `Q10: ${where} has everything on screen (${m.count})`);
-        if (m.over > 0 || m.outside > 0) problems.push(`${where}: overflow ${JSON.stringify(m)}`);
+        if (m.over > 0 || m.outside > 0) problems.push(`${where}: overflow ${m.over}px, ${m.outside} outside`);
         if (m.press[1] < 44) problems.push(`${where}: ${m.press} to press`);
         if (m.words[1] < 4.5) problems.push(`${where}: words ${m.words}`);
         if (m.marks[1] < 3) problems.push(`${where}: mark ${m.marks}`);
@@ -458,11 +467,6 @@ try {
     }
     await p.context().close();
   })));
-  expect(problems.length === 0, `Q10: ${problems.length} problems\n${problems.slice(0, 40).join("\n")}`);
-  expect(worst.checks === 26 * 3 * 2 * 3 && LOOKS.length === 26, `Q10: ${worst.checks} conditions (${LOOKS.length} looks)`);
-  console.log(`  ✓ Q10 ${LOOKS.length} looks × 390 / 412 / 1440 × ja / en × closed / list / form = ${worst.checks} conditions`);
-  console.log(`  Q10 worst: overflow ${worst.overflow}px, press ${worst.press[1]}px (${worst.press[0]}), words ${worst.words[1].toFixed(2)} (${worst.words[0]}), marks ${worst.marks[1].toFixed(2)} (${worst.marks[0]})`);
-
   // The four captures, side by side on one server that holds what they show.
   shotsServer.put({ hiddenBuiltIns: ["builtin:minimal-first"], custom: [LONG, SECOND] });
   const still = async (page: Page) => {
@@ -499,6 +503,7 @@ try {
       await p.locator(id("prompt-label-input")).fill("反対の立場から検証");
       await p.locator(id("prompt-text-input")).fill("この案に強く反対する人になりきって、いちばん痛い指摘を三つ挙げて。\nそのうえで、それぞれに答えられるか、案を直すべきかを一つずつ判定して。答えられないものは隠さず「まだ分からない」と書いて。");
       await still(p);
+      await p.locator(id("prompt-text-input")).evaluate((el) => { el.scrollTop = 0; });
       await shot(p, "03-mobile-390-light-editor.png");
       await p.context().close();
     })(),
@@ -514,6 +519,10 @@ try {
       await p.context().close();
     })(),
   ]);
+  expect(problems.length === 0, `Q10: ${problems.length} problems\n${[...new Map(problems.map((p) => [p.replace(/^\d+ \S+ /, "").replace(/[\d.]+/g, ""), p])).values()].slice(0, 60).join("\n")}`);
+  expect(worst.checks === 26 * 3 * 2 * 3 && LOOKS.length === 26, `Q10: ${worst.checks} conditions (${LOOKS.length} looks)`);
+  console.log(`  ✓ Q10 ${LOOKS.length} looks × 390 / 412 / 1440 × ja / en × closed / list / form = ${worst.checks} conditions`);
+  console.log(`  Q10 worst: overflow ${worst.overflow}px, press ${worst.press[1]}px (${worst.press[0]}), words ${worst.words[1].toFixed(2)} (${worst.words[0]}), marks ${worst.marks[1].toFixed(2)} (${worst.marks[0]})`);
   expect(errors.length === 0, `no script error in any page: ${errors.join("; ")}`);
   console.log("quick-replies-selector e2e: all passed");
 } finally {
