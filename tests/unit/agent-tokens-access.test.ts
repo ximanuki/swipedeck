@@ -135,6 +135,9 @@ const OWN_CHECKS: Record<string, (t: Ctx, agents: Agents) => Promise<void>> = {
     expect((await poll(atlas, { agent: "Atlas" })).status).toBe(200);
     expect((await poll(forge, { agent: "Atlas" })).status).toBe(403);
     expect((await poll(forge, { askId: theirs.id })).status).toBe(403);
+    for (const resolveTarget of [true, false]) {
+      expect((await poll(forge, { action: "react", agent: "Atlas", emoji: "👍", messageId: "message-0001", resolveTarget })).status).toBe(403);
+    }
   },
   "POST /api/inbox/attachment": async (t, { forge, atlas }) => {
     const mine = (await t.call(forge, "POST", "/api/inbox/attachment", t.file("forge file"))).json.attachment.id;

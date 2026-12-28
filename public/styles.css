@@ -17355,7 +17355,7 @@ html[data-mode="light"] #agentDialog[data-menu-open]::backdrop { --menu-veil: rg
   pointer-events: none;
 }
 #agentDialog .chat-msg-menu-item:active { background: var(--menu-press) }
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
   #agentDialog .chat-msg-menu-item:hover { background: var(--menu-press) }
 }
 #agentDialog .chat-msg-menu-item:focus-visible {
@@ -17464,7 +17464,7 @@ html[data-mode="light"] #agentDialog[data-menu-open]::backdrop { --menu-veil: rg
   color: var(--quote-snippet-ink);
 }
 #agentDialog .thread-copy-text { display: block; white-space: pre-wrap }
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
   #agentDialog .thread-quote:hover { background: color-mix(in srgb, var(--chat-accent) 14%, transparent) }
 }
 #agentDialog .thread-quote:focus-visible { outline: 2px solid var(--quote-rule); outline-offset: 2px }
@@ -17620,16 +17620,16 @@ html[data-mode="light"] #agentDialog[data-menu-open]::backdrop { --menu-veil: rg
 #agentDialog .chat-msg-menu[data-side="beside"] { transform-origin: top left }
 #agentDialog .chat-msg-menu[data-side="beside"][data-align="end"] { transform-origin: top right }
 @media (prefers-reduced-motion: no-preference) {
-  body:not([data-user-motion="off"]) #agentDialog .chat-msg-menu:not([hidden]) {
-    animation: chat-menu-in .2s cubic-bezier(.2, .8, .22, 1);
+  body:not([data-user-motion="off"]) #agentDialog :is(.chat-msg-menu,.chat-reaction-pill):not([hidden]) {
+    animation: chat-menu-in 150ms ease-out;
   }
   body:not([data-user-motion="off"]) #agentDialog .chat-msg-scrim:not([hidden]) {
-    animation: chat-scrim-in .18s ease-out;
+    animation: chat-scrim-in 150ms ease-out;
   }
-  body:not([data-user-motion="off"]) #agentDialog::backdrop { transition: --menu-veil .18s ease-out }
+  body:not([data-user-motion="off"]) #agentDialog::backdrop { transition: --menu-veil 120ms ease-out }
   /* Lift: a whole bubble grows slightly together with its cut-out, from its outer edge (left for the
      agent, right for the owner) so it stays flush with the card; reduced motion keeps the shadow only. */
-  body:not([data-user-motion="off"]) #agentDialog .thread-line .thread-copy { transition: scale .2s cubic-bezier(.2, .8, .22, 1) }
+  body:not([data-user-motion="off"]) #agentDialog .thread-line .thread-copy { transition: scale 150ms ease-out }
   body:not([data-user-motion="off"]) #agentDialog .thread-line.is-menu-target[data-menu-lift="scale"] .thread-copy,
   body:not([data-user-motion="off"]) #agentDialog .chat-msg-scrim[data-lift="scale"] { scale: 1.025 }
   body:not([data-user-motion="off"]) #agentDialog .chat-quote-toast { transition: opacity .18s ease, visibility .18s }
@@ -17640,9 +17640,136 @@ html[data-mode="light"] #agentDialog[data-menu-open]::backdrop { --menu-veil: rg
   body:not([data-user-motion="off"]) #agentDialog .thread-feed > * { transition: translate .16s cubic-bezier(.2, .8, .22, 1) }
 }
 
+/* The strip scrolls independently on small phones. The picker button stays within reach. */
+#agentDialog .chat-reaction-pill {
+  position: absolute;
+  z-index: 31;
+  display: flex;
+  box-sizing: border-box;
+  width: min(364px, 94%);
+  padding: 5px;
+  background: var(--menu-bg);
+  box-shadow: var(--menu-shadow);
+  border: 1px solid var(--menu-edge);
+  border-radius: 100px;
+  corner-shape: var(--corner-curve-pill, round);
+}
+#agentDialog .chat-reaction-pill[hidden] { display: none }
+#agentDialog .chat-reaction-pill > div {
+  display: flex;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+#agentDialog .chat-reaction-pill button,
+#agentDialog .chat-msg-menu[data-picker] button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border-radius: 50%;
+  font-size: 25px;
+  line-height: 1;
+  color: var(--ink-primary);
+}
+#agentDialog .chat-msg-menu[data-picker]:not([hidden]) {
+  display: grid;
+  width: 292px;
+  height: min(280px, 45dvh);
+  padding: 6px 8px;
+  grid-template-columns: repeat(auto-fit, 44px);
+  justify-content: center;
+  overflow-y: auto;
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+}
+#agentDialog .chat-msg-menu[data-picker] > div {
+  grid-column: 1 / -1;
+  font: 620 13px/1.4 var(--font-ui);
+  padding: 9px 8px 4px;
+}
+#agentDialog .thread-reactions {
+  display: flex;
+  flex-wrap: wrap;
+  max-width: 100%;
+  gap: 4px;
+  margin-top: 4px;
+}
+#agentDialog .out .thread-reactions { justify-content: flex-end }
+#agentDialog .thread-reaction,
+#agentDialog .chat-reaction-undo button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  box-sizing: border-box;
+  background: var(--menu-bg);
+  color: var(--ink-primary);
+  padding: 0 10px;
+  font: 600 16px/1.2 var(--font-ui);
+  border-radius: 100px;
+  corner-shape: var(--corner-curve-pill, round);
+  border: 1px solid var(--menu-edge);
+}
+#agentDialog .thread-reaction[data-owner],
+#agentDialog .chat-reaction-undo [data-action="send"],
+#agentDialog :is(.chat-reaction-pill,.chat-msg-menu[data-picker]) button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--menu-bg) 88%, var(--chat-accent));
+  box-shadow: inset 0 0 0 1px var(--chat-accent);
+}
+#agentDialog .thread-reaction[data-pending] { border: 1px dashed currentColor; box-shadow: none }
+#agentDialog .chat-reaction-undo:not([hidden]) {
+  display: flex;
+  align-items: center;
+  color: var(--ink-primary);
+  background: var(--menu-bg);
+  padding: 5px 5px 5px 12px;
+  gap: 5px;
+  border-radius: calc(16px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+  font: 600 13px/1.4 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+#agentDialog .chat-reaction-undo span { flex: 1 }
+#agentDialog .chat-reaction-undo button {
+  font-size: 13px;
+  white-space: nowrap;
+  border-radius: calc(11px * var(--corner-k, 1));
+  corner-shape: var(--corner-curve, round);
+}
+#agentDialog :is(.chat-reaction-pill, .chat-reaction-pill *, .thread-reaction, .chat-reaction-undo *) {
+  -webkit-tap-highlight-color: transparent;
+}
+#agentDialog :is(.chat-reaction-pill button, .chat-msg-menu[data-picker] button, button.thread-reaction, .chat-reaction-undo button):active {
+  outline: 2px solid currentColor;
+  outline-offset: -3px;
+}
+#agentDialog :is(.chat-reaction-pill button, .chat-msg-menu[data-picker] button, button.thread-reaction, .chat-reaction-undo button):focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+@media (hover: hover) and (pointer: fine) {
+  #agentDialog :is(.chat-reaction-pill button, .chat-msg-menu[data-picker] button, button.thread-reaction, .chat-reaction-undo button):hover {
+    outline: 1px solid currentColor;
+    outline-offset: -2px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  body:not([data-user-motion="off"]) #agentDialog :is(.chat-msg-menu,.chat-reaction-pill)[hidden] {
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 120ms ease-out, display 120ms allow-discrete;
+  }
+}
+
 /* 8-Bit and Terminal: sharp everywhere. */
 html:is([data-design="eight"], [data-design="terminal"]) #agentDialog :is(
   .chat-msg-menu,
+  .chat-reaction-pill, .chat-reaction-pill button, .chat-msg-menu[data-picker] button,
+  .thread-reaction, .chat-reaction-undo, .chat-reaction-undo button,
   .chat-msg-menu-item,
   .thread-actions-trigger,
   .thread-quote,

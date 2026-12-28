@@ -61,6 +61,13 @@ describe("placeMenu (vertical card)", () => {
     const owner = placeMenu({ bubble: { left: 160.3 - rim, top: 200, right: 371.3 + rim, bottom: 250 }, bounds, menu, align: "end" });
     expect(owner.left + menu.width).toBeCloseTo(372.3, 5);
   });
+  test("the reaction bar between a top-edge lift and its card has space for full-size targets", () => {
+    const bubble = { top: 110, bottom: 170, left: 14, right: 282 };
+    const p = placeMenu({ bounds, bubble, menu, align: "start", gap: 6, pillHeight: 56 });
+    expect(p.side).toBe("below");
+    expect(p.top).toBe(bubble.bottom + 6 + 56 + 6);
+    expect(inside(p)).toBe(true);
+  });
   test("a menu wider than the bounds starts at the margin", () => {
     const p = placeMenu({ bubble: { left: 18, top: 200, right: 300, bottom: 260 }, bounds: { ...bounds, right: 200 }, menu, align: "end" });
     expect(p.left).toBe(8);

@@ -32,6 +32,7 @@ import { avatarImg, resolveAgentDisplayName } from "./avatars";
 import { bindBackdropDismiss, markBackdropOpened } from "./backdrop";
 import { ChatAttachmentsController, renderBubbleAttachments, retryFailedImages, type BubbleAttachmentHandlers } from "./chat-attachments";
 import { holdReadingPlace, patchFeed, type FeedRow } from "./chat-feed";
+import { createReactionBar, paintReactions } from "./chat-reactions";
 import { createMessageMenu, type MenuAction } from "./chat-message-menu";
 import { createQuoteJumper, paintReplyBar, renderQuoteFrame, type QuoteLabels } from "./chat-quote-view";
 import { bindFeedBotSwipe } from "./chat-swipe";
@@ -433,6 +434,55 @@ export function initAgentDialog(d: DialogOptions) {
       quoteToast.textContent = "";
     }, 2400);
   };
+  const reactions = createReactionBar($("agentInput"), () => paintFeed(), () => showQuoteToast(t("chat.react.canceled")));
+  const reactionWrites = new Map<string, Promise<void>>();
+  let readBadges = new Map<string, ChatMessage["reactions"]>();
+  const sampleIds = new Set<string>();
+  function canReact(m: RenderChatMessage) {
+    return !history && !m.optimistic && CONFIRMED_STATUSES.has(m.status) && channel()?.state === "open" &&
+      !channel()?.closed && !isOfflineExternal() && !isDisconnectedInbox() &&
+      (m.status !== "demo" || sampleIds.has(m.id));
+  }
+  function react(id: string, emoji: string) {
+    const m = paintedMessages.get(id);
+    const key = draftKey();
+    if (!data?.selected || !key || !m || !canReact(m)) return;
+    const { agent, selected } = data;
+    const mode = viewing;
+    const address = JSON.stringify([selected, id]);
+    const remove = m.reactions?.some(r => r.emoji === emoji && r.by === "owner");
+    // Freeze the channel before the timer starts. Order writes to one bubble, even across a switch.
+    const dispatch = () => {
+      const update = (reactionWrites.get(address) ?? Promise.resolve()).then(async () => {
+        const { message } = await apiPost<{ message: ChatMessage }>("/api/agent/reaction", {
+          agent, channel: selected, messageId: id, emoji, action: remove ? "remove" : "add",
+        });
+        if (message.id !== id) throw Error("reaction receipt mismatch");
+        if (fetching) readBadges.set(address, message.reactions);
+        const current = data && draftKey() === key ? data.messages.find(row => row.id === id) : undefined;
+        const cached = current ?? threadCache.get(mode, { agent, channel: selected })?.messages.find(row => row.id === id);
+        if (cached) {
+          cached.reactions = message.reactions;
+          threadCache.upsertMessage(mode, agent, selected, cached, ++responseSeq);
+        }
+        if (current && dialog.open) paintFeed();
+      }).catch(e => {
+        if (dialog.open && draftKey() === key) {
+          showQuoteToast(t(e instanceof AmbiguousSendError ? "chat.react.unknown" : "chat.react.error"));
+          if (e instanceof AmbiguousSendError) void read(selected, true);
+        }
+      }).finally(() => {
+        if (reactionWrites.get(address) === update) reactionWrites.delete(address);
+      });
+      reactionWrites.set(address, update);
+    };
+    if (remove) dispatch();
+    else {
+      const atEnd = feed.scrollHeight - feed.clientHeight - feed.scrollTop < 32;
+      reactions.start(id, emoji, dispatch);
+      if (atEnd) feed.scrollTop = feed.scrollHeight;
+    }
+  }
   const renderReplyBar = () => {
     const key = draftKey();
     const q = key ? quotes.get(key) : undefined;
@@ -745,7 +795,7 @@ export function initAgentDialog(d: DialogOptions) {
    * drawing reads from elsewhere (language, chat, names, the day that decides "09:00" or "12/23 09:00").
    */
   const rowKey = (m: RenderChatMessage) => JSON.stringify([
-    getLocale(), viewing, data?.agent, data?.selected, m,
+    getLocale(), viewing, data?.agent, data?.selected, { ...m, reactions: undefined },
     m.role === "owner" ? channel()?.source : null,
     speakerOf(m.role), formatAnsweredAt(m.at),
     m.arrivedAt === undefined ? null : formatAnsweredAt(m.arrivedAt),
@@ -766,6 +816,7 @@ export function initAgentDialog(d: DialogOptions) {
     feed.setAttribute("aria-label",t(history ? "qz.history" : "chat.messages"));
     const curKey = draftKey();
     const mergedMessages = history ? [] : optimistic.merge(curKey, data.messages);
+    const pending = reactions.current();
     const hasFailed = !history && mergedMessages.some((m) => m.status === "failed");
     const dividerCount = !history && newDivider && newDivider.channelKey === data.selected ? newDivider.count : 0;
     const key = JSON.stringify([
@@ -774,7 +825,7 @@ export function initAgentDialog(d: DialogOptions) {
       history,
       dividerCount,
       history ? data.history : [
-        mergedMessages, data.recent, Boolean(data.working),
+        mergedMessages, data.recent, Boolean(data.working), pending?.id, pending?.emoji, channel()?.closed,
         hasFailed ? draft.value.trim() : "", hasFailed && curKey ? quotes.get(curKey)?.messageId ?? "" : "",
         channel()?.state ?? "",
         channel()?.source ?? "",
@@ -871,6 +922,11 @@ export function initAgentDialog(d: DialogOptions) {
         content.push({
           id: m.id,
           key: rowKey(m),
+          badges: {
+            key: JSON.stringify([canReact(m), m.reactions, pending?.id === m.id ? pending.emoji : null]),
+            paint: row => paintReactions(row, canReact(m) ? m.reactions : undefined,
+              pending?.id === m.id ? pending.emoji : undefined, emoji => react(m.id, emoji)),
+          },
           build: () => {
             const row = bubble(m, bubbleHandlers, failedHandlers, quoteView, { channelSource: channel()?.source });
             menu.decorate(row, m.id);
@@ -955,18 +1011,34 @@ export function initAgentDialog(d: DialogOptions) {
     samples.set(name, seeded);
     return seeded;
   };
+  let demoSession = "";
   const openSample = async (query: ChatQuery): Promise<AgentThread> => {
     const name = query.agent;
     const recent = await apiGet<HistoryResponse>("/api/history?limit=100&agent="+encodeURIComponent(name)).catch(()=>({items:[]}));
     const title = d.state.unsnoozed().find(c => c.botName === name)?.chatTitle ?? t("chat.local");
+    if (!demoSession) {
+      demoSession = newRequestId();
+      try {
+        demoSession = sessionStorage.getItem("swipeduck.sampleChat") || demoSession;
+        sessionStorage.setItem("swipeduck.sampleChat", demoSession);
+      } catch { /* Keep the tab-local key in memory when storage is unavailable. */ }
+    }
+    const sample = await apiPost<{ channel: string; messages: ChatMessage[] }>("/api/agent/thread", { agent: name, demoSession });
     const msgs = ensureDemoSample(name);
+    for (const fixture of sample.messages) {
+      const row = msgs.find(m => m.id === fixture.id || m.id === "demo-" + fixture.role + "-01");
+      if (row) {
+        sampleIds.add(fixture.id);
+        Object.assign(row, { id: fixture.id, reactions: fixture.reactions, at: fixture.at });
+      }
+    }
     const last = msgs.at(-1);
     return {
       ok: true,
       agent: name,
-      selected: name,
+      selected: sample.channel,
       channels: [{
-        key: name,
+        key: sample.channel,
         title,
         source: "demo",
         state: "open",
@@ -1024,6 +1096,7 @@ export function initAgentDialog(d: DialogOptions) {
     },
     onSelect: (channelKey, ctx) => {
       if (!channelKey) return;
+      reactions.flush();
       if (origin) sessionChannels.set(origin.agent, channelKey);
       menu.close();
       menu.endSelect(false);
@@ -1068,6 +1141,8 @@ export function initAgentDialog(d: DialogOptions) {
     const query: ChatQuery & { markRead?: boolean } = {...origin, channel: key, ...(!shouldMarkRead ? { markRead: false } : {})};
     clearTimeout(timer);
     fetching = true;
+    const duringRead = new Map<string, ChatMessage["reactions"]>();
+    readBadges = duringRead;
     let swrHit = false;
     if (!background) {
       attachments.clearAttachStatus();
@@ -1110,6 +1185,11 @@ export function initAgentDialog(d: DialogOptions) {
       const result = reqViewing === "sample" ? await openSample(query) :
         await apiPost<AgentThread>("/api/agent/thread",query,{keepalive:false});
       if (result.agent !== query.agent || (key && result.selected && key !== result.selected)) throw Error();
+      // A slow poll may have started before a badge write committed.
+      if (duringRead.size) for (const message of result.messages) {
+        const address = JSON.stringify([result.selected, message.id]);
+        if (duringRead.has(address)) message.reactions = duringRead.get(address);
+      }
       threadCache.set(reqViewing, query, result, reqSeq);
       if ((!dialog.open && !suspended) || generation !== version || !origin || origin.agent !== query.agent || viewing !== reqViewing) return;
       const oldKey = draftKey();
@@ -1131,6 +1211,8 @@ export function initAgentDialog(d: DialogOptions) {
         }
       }
       const k = draftKey();
+      const pending = reactions.current();
+      if (pending && (oldKey !== k || !result.messages.some(m => m.id === pending.id && canReact(m)))) reactions.cancel();
       if (oldKey !== k) attachments.clearAttachStatus();
       if ((!background && !swrHit) || oldKey !== k) draft.value = k ? drafts.get(k) ?? "" : "";
       if (!background && !data.channels.length && data.history.length) history = true;
@@ -1381,6 +1463,7 @@ export function initAgentDialog(d: DialogOptions) {
 
   function switchAgent(nextAgent: string, step: -1 | 1) {
     if (!dialog.open || !origin || origin.agent === nextAgent) return;
+    reactions.flush();
     keep();
     if (data?.selected) sessionChannels.set(data.agent, data.selected);
     ++generation;
@@ -1434,6 +1517,7 @@ export function initAgentDialog(d: DialogOptions) {
   }
 
   function open(agent: string, card?: Card, initialChannel?: string, opts: { peek?: boolean } = {}) {
+    reactions.flush();
     if (dialog.open) {
       // Preserve any draft for the current channel before switching in place (e.g. notification tap).
       keep();
@@ -1545,6 +1629,11 @@ export function initAgentDialog(d: DialogOptions) {
     selectDone: $("agentSelectDone") as HTMLButtonElement,
     label: (action) => t("chat.quote." + action),
     menuLabel: () => t("chat.quote.menu"),
+    reactionsFor: id => {
+      const m = paintedMessages.get(id);
+      return m && canReact(m) ? m.reactions ?? [] : null;
+    },
+    onReaction: react,
     actionsFor: (id) => {
       const m = paintedMessages.get(id);
       if (!m || history) return [];
@@ -1637,6 +1726,7 @@ export function initAgentDialog(d: DialogOptions) {
   dialog.addEventListener("keydown", endPeek, true);
   dialog.addEventListener("close",()=>{
     if (dialog.open || suspended) return;
+    reactions.flush();
     peek = false;
     keep();
     ++generation;
@@ -1693,6 +1783,7 @@ export function initAgentDialog(d: DialogOptions) {
     if (!data) return;
     if (!nextHistory && !data.channels.length) return;
     if (history === nextHistory) return;
+    reactions.flush();
     menu.close();
     menu.endSelect(false);
     const wasHistory = history;
@@ -1766,6 +1857,7 @@ export function initAgentDialog(d: DialogOptions) {
   /** True while the open chat holds an unsent draft, staged attachment, or in-flight/uncertain send. */
   const isBusy = (): boolean => {
     if (!dialog.open) return false;
+    if (reactions.current() || reactionWrites.size) return true;
     if (draft.value.trim().length > 0) return true;
     const k = draftKey();
     if (k && (drafts.get(k)?.trim().length ?? 0) > 0) return true;
@@ -1775,5 +1867,8 @@ export function initAgentDialog(d: DialogOptions) {
   const close = () => {
     if (dialog.open) dialog.close();
   };
-  return {open, close, isBusy, syncCount, syncUnread, viewingChannel, hasUnsent: () => !!(draft.value.trim() || [...drafts.values()].some((text) => text.trim()) || uncertain.size || optimistic.hasAnyUnsent() || attachments.hasAnyStaged())};
+  const refreshChat = () => {
+    if (dialog.open && viewing === "live" && data?.selected && !history) void read(data.selected, true);
+  };
+  return {open, close, refreshChat, isBusy, syncCount, syncUnread, viewingChannel, hasUnsent: () => !!(reactions.current() || reactionWrites.size || draft.value.trim() || [...drafts.values()].some((text) => text.trim()) || uncertain.size || optimistic.hasAnyUnsent() || attachments.hasAnyStaged())};
 }

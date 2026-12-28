@@ -6,7 +6,7 @@
 
 SwipeDuck は Orca の Bot に加えて、MCP（stdio または Streamable HTTP）か HTTP を話せるエージェントなら何からでも判断カードを受け取れます。この文書は、接続方式・CLI・設定例・API リファレンス・動作確認をまとめたものです。
 
-- **MCP（stdio）**：`bun src/cli.ts mcp`（`"bin"` 経由の `swipeduck mcp`、従来の `bun run mcp` も同じ）が stdio の MCP サーバーです。ツールは `ask_owner`・`get_answer`・`list_asks`・`cancel_ask`・`get_lexicon`・`fill_lexicon_note`・`add_lexicon_word` の 7 つ、リソースは `swipeduck://lexicon`（Markdown）です。
+- **MCP（stdio）**：`bun src/cli.ts mcp`（`"bin"` 経由の `swipeduck mcp`、従来の `bun run mcp` も同じ）が stdio の MCP サーバーです。ツールは `ask_owner`・`get_answer`・`list_asks`・`cancel_ask`・`get_lexicon`・`fill_lexicon_note`・`add_lexicon_word`・`react_chat` の 8 つ、リソースは `swipeduck://lexicon`（Markdown）です。
 - **MCP（Streamable HTTP）**：起動中の SwipeDuck の `POST /mcp` に `Authorization: Bearer <inbox-token>` を付けて直接つなぎます（別プロセス不要）。
 - **HTTP Inbox**：MCP を使わない環境（CI・Webhook・シェル）は `POST /api/inbox/asks` に直接送ります。
 
@@ -78,7 +78,7 @@ Zed（60 秒）・Claude Code HTTP `/mcp`（60 秒）・Cursor／Grok Build／Op
 
 ## 1. MCP ツール・リソースとカード拡張
 
-stdio（`bun src/cli.ts mcp`）と Streamable HTTP（`/mcp`）は同じプロトコルハンドラ（`src/mcp/protocol.ts`）を共有し、次の 7 ツールと 1 リソースを提供します。
+stdio（`bun src/cli.ts mcp`）と Streamable HTTP（`/mcp`）は同じプロトコルハンドラ（`src/mcp/protocol.ts`）を共有し、次の 8 ツールと 1 リソースを提供します。
 
 | 種別 | 名前 / URI | 役割 |
 |---|---|---|
@@ -88,6 +88,7 @@ stdio（`bun src/cli.ts mcp`）と Streamable HTTP（`/mcp`）は同じプロト
 | Tool | `cancel_ask` | 未回答のカードをデッキから取り下げる（`status: "cancelled"`）。回答済みならそのまま返す。 |
 | Tool | `get_lexicon` | オーナーの用語辞書を取得（`section: "all" \| "unknown" \| "known"`）。`unknown` の語は平易に言い換えるか `terms` に注を付ける。 |
 | Tool | `fill_lexicon_note` | 辞書にすでにある語の `（言い直し待ち）` 欄だけへ平易な説明を書き戻す（既存説明の上書き・新規語追加・`known` 変更は行わない）。 |
+| Tool | `react_chat` | チャットの発言に絵文字を 1 つ付ける。取り除くには `action: "remove"` を指定する。対象の選び方は §4.3 を参照。 |
 | Tool | `add_lexicon_word` | オーナーが追加を依頼した語、または知らないと示した語だけを説明付きで新規登録する。推測した語の一括追加は禁止。既存語は上書き・回数変更・known からの降格をしない。 |
 | Resource | `swipeduck://lexicon` | オーナーの用語辞書を `LEXICON.md` 形式の `text/markdown` として読む。 |
 
@@ -205,7 +206,7 @@ SWIPEDUCK_ORCA_BIN="$(which orca)" SWIPEDUCK_ORCA_FROM="swipeduck" bun src/cli.t
 }
 ```
 
-保存後、`swipeduck` と 7 つのツール（および `swipeduck://lexicon` リソース）が表示されれば完了です（180 秒タイムアウト下でも 45 秒上限の待機スライスにより安全に継続できます）。
+保存後、`swipeduck` と 8 つのツール（および `swipeduck://lexicon` リソース）が表示されれば完了です（180 秒タイムアウト下でも 45 秒上限の待機スライスにより安全に継続できます）。
 
 ##### 3. Google Gemini CLI
 
@@ -311,7 +312,7 @@ tool_timeout_sec = 3700
 }
 ```
 
-Settings → MCP で `swipeduck` が有効になり、7 ツールが並べば完了です。
+Settings → MCP で `swipeduck` が有効になり、8 ツールが並べば完了です。
 
 #### その他の対応エージェント（自律型・個人クラウド・ワークスペース向け）
 
@@ -412,7 +413,7 @@ Devin Desktop の MCP 設定 JSON（Settings → MCP Servers）に直接追加�
 
 ```bash
 openclaw mcp add swipeduck --command bun --arg /path/to/swipeduck/src/cli.ts --arg mcp --env SWIPEDUCK_AGENT_NAME=OpenClaw
-openclaw mcp probe     # swipeduck のツール 7 つが出る
+openclaw mcp probe     # swipeduck のツール 8 つが出る
 ```
 
 ##### 11. Hermes（Nous Research）
@@ -970,11 +971,20 @@ curl -sS -X PATCH "$BASE/api/inbox/lexicon" \
 - **登録上限と削除**：同時登録の上限は **128 会話**（超過時 `429 channel_limit`）。不要になった登録はオーナー画面の会話切替シート（または `POST /api/agent/channel/delete`、ブラウザ CSRF 保護の内側）から削除できます。ブラウザ側には 32 桁 hex のハッシュ鍵（`channelKey`）のみ返し、生の `channelId` は露出しません。
 - **会話ごとの未受取上限**：1 つのオフライン会話が全体ログ上限（500 行）を占有して他会話を `409 chat_full` で詰まらせるのを防ぐため、**会話ごとの未受取（`queued`）上限は 50 件**です（超過時は該当会話のみ `409 channel_queue_full` で拒否し、他会話へは影響しません）。
 - **カーソル取得（`since` / `nextCursor`）とロングポーリング（`waitMs`）**：
-  - `poll` 応答は `{ ok: true, messages, nextCursor }` を返します。
+  - `poll` 応答は `{ ok: true, messages, nextCursor }` を返します。未確認のリアクションがある場合は `events` も返します。
   - 任意の `since` に前回の `nextCursor`（不透明文字列・該当会話専用）を渡すと、その位置より新しい未受取メッセージのみ取得します（別会話や不正なカーソルは `400 bad_cursor`）。
   - 任意の `waitMs`（0〜120,000 ms、上限は `INBOX_WAIT_MAX_MS` = 120 秒）を指定すると、新着がない間だけロングポーリング待機し、オーナー送信が届いた瞬間に即時復帰します。クライアント切断・チャンネル削除・サーバー停止時はタイマーと待機リスナーを即座に解放します。
   - **旧クライアント互換**：`since`・`waitMs` を省略した呼び出し（既存 stdio ブリッジ等）は従来どおり未確認の `queued` メッセージを即時最大 50 件返します。
 - **重複防止と分離**：メッセージは `id` で重複排除され、返信は `requestId` による冪等制御（異なる内容での再利用は `409 request_id_conflict`）で 1 通のみ記録されます。カードの回答や他会話とは完全に分離されます。
+
+#### チャットのリアクション
+
+オーナーが絵文字を選ぶと、3 秒後または「今すぐ送る」で通知します。「取り消す」なら通知はありません。待機中に会話を閉じる、別の会話に移る、次の絵文字を追加する場合は、先のリアクションをすぐに送ります。送信済みの絵文字を外しても通知は増えません。
+
+- `poll` の `events` に `{ id, type: "reaction", messageId, emoji, excerpt, at }` が届きます。受信後にイベントの `id` を次回の `ack` 配列に含めてください。`messageId` は絵文字が付いた発言の ID です。発言とイベントはカーソルおよび未受取上限を共有します。
+- 返信や対応の要否は文脈から判断してください。絵文字に固定の指示はありません。Orca には対象発言の ID と抜粋、絵文字が届きます。
+- 絵文字を返すには `POST /api/inbox/chat` に `{ action: "react", agent, channelId, messageId, emoji }` を送ります。自分の反応を外す場合は `remove: true` を追加します。
+- MCP では `react_chat({ agent, channel, messageId, emoji })` を使えます。`channel` には登録した `channelId` または会話キーを指定します。接続設定でエージェントが決まる場合は `agent` を省略できます。`messageId` を省略すると、特定できた会話の最新のオーナー発言が対象になります。候補が複数ある場合は会話を指定してください。
 
 ### 4.4 エージェント向けヘルス確認と生存表示（`GET /api/inbox/health` — Bearer 認証）
 

@@ -2,6 +2,8 @@
 // and a keyboard trigger per row. Also owns the "select text" mode that hands selection back to
 // the platform. DOM is built with createElement / textContent only; message ids never enter a
 // CSS selector string.
+import { STARTER_CHAT_REACTIONS, CHAT_EMOJI_PALETTE, type ChatReaction } from "../shared/agent-chat";
+import { t } from "./i18n";
 import { overlays } from "./overlay-stack";
 import { icon } from "./icons";
 
@@ -66,6 +68,7 @@ export function placeMenu(input: {
   margin?: number;
   /** Bottom of the bubble's own row (its time / status line): a menu below starts under it. */
   belowFrom?: number;
+  pillHeight?: number;
 }): MenuPlacement {
   const { bubble, bounds, menu, align, pointer } = input;
   const gap = input.gap ?? 8;
@@ -75,15 +78,17 @@ export function placeMenu(input: {
   const belowFrom = Math.max(bubble.bottom, input.belowFrom ?? bubble.bottom);
   let side: MenuPlacement["side"];
   let top: number;
-  if (belowFrom + gap <= maxTop) {
+  // If the bar has to go below the bubble, reserve its height before placing the card.
+  const reserve = input.pillHeight && bubble.top - gap - input.pillHeight < minTop ? input.pillHeight + gap : 0;
+  if (belowFrom + gap + reserve <= maxTop) {
     side = "below";
-    top = belowFrom + gap;
+    top = belowFrom + gap + reserve;
   } else if (bubble.top - gap - menu.height >= minTop) {
     side = "above";
     top = bubble.top - gap - menu.height;
-  } else if (bubble.bottom + gap <= maxTop) {
+  } else if (bubble.bottom + gap + reserve <= maxTop) {
     side = "below";
-    top = bubble.bottom + gap;
+    top = bubble.bottom + gap + reserve;
   } else {
     side = "over";
     const visibleTop = Math.max(bubble.top, bounds.top);
@@ -183,6 +188,8 @@ export interface MessageMenuOptions {
   label: (action: MenuAction) => string;
   menuLabel: () => string;
   actionsFor: (id: string) => MenuAction[];
+  reactionsFor: (id: string) => readonly ChatReaction[] | null;
+  onReaction: (id: string, emoji: string) => void;
   triggerLabel: (id: string) => string;
   onAction: (action: MenuAction, id: string) => void;
   onSelectEnd: () => void;
@@ -247,7 +254,11 @@ export function createMessageMenu(o: MessageMenuOptions) {
   preview.setAttribute("data-testid", "chat-msg-preview");
   preview.inert = true;
   preview.hidden = true;
-  dialog.append(cover, scrim, preview, menu);
+  const pill = document.createElement("div");
+  pill.className = "chat-reaction-pill";
+  pill.setAttribute("role", "toolbar");
+  pill.hidden = true;
+  dialog.append(cover, scrim, preview, menu, pill);
 
   let openId: string | null = null;
   let openWidth = 0;
@@ -274,7 +285,9 @@ export function createMessageMenu(o: MessageMenuOptions) {
   const findRow = (id: string | null) => (id === null ? null : rows().find((r) => r.dataset.msgId === id) ?? null);
   const triggerOf = (row: HTMLElement | null) => row?.querySelector<HTMLButtonElement>(".thread-actions-trigger") ?? null;
   const triggers = () => Array.from(feed.querySelectorAll<HTMLButtonElement>(".thread-actions-trigger"));
-  const items = () => Array.from(menu.querySelectorAll<HTMLButtonElement>("[role=menuitem]"));
+  const items = () => [...(pill.hidden ? [] : pill.querySelectorAll<HTMLButtonElement>("button")),
+    ...menu.querySelectorAll<HTMLButtonElement>("button")];
+  const inMenu = (node: EventTarget | null) => node instanceof Node && (menu.contains(node) || pill.contains(node));
 
   /** A press that started on the open menu: only such a press (or the keyboard) runs an item. */
   let menuPressed = false;
@@ -287,7 +300,7 @@ export function createMessageMenu(o: MessageMenuOptions) {
     // release it did not see start (menuPressed); a later tap anywhere is a tap again.
     swallowUntil = 0;
     releaseArmed = false;
-    if (event.target instanceof Node && menu.contains(event.target)) return;
+    if (inMenu(event.target)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
   }, true);
@@ -370,7 +383,9 @@ export function createMessageMenu(o: MessageMenuOptions) {
         break;
       }
     }
-    const minTop = view.top + inset;
+    const pillHeight = pill.hidden ? 0 : pill.offsetHeight;
+    const pillFloor = bounds.top + SHEET_GAP + pillHeight + MENU_GAP;
+    const minTop = Math.max(view.top + inset, pillFloor);
     const maxBottom = below - inset;
     // The edge the eye sees: the lift rim (dark themes draw a 1px outline outside the bubble).
     const rim = parseFloat(getComputedStyle(dialog).getPropertyValue("--menu-rim")) || 0;
@@ -380,7 +395,11 @@ export function createMessageMenu(o: MessageMenuOptions) {
     // Too short to stack a box and the card (a phone on its side): the card goes beside the bubble,
     // never on its words, and the bubble is a copy from its first line using the full height.
     const sideways = room < twoLines;
-    const whole = !sideways && b.top >= view.top - 0.5 && b.bottom <= view.bottom + 0.5 && height <= cap + 0.5;
+    const lift = height * (LIFT_SCALE - 1) / 2;
+    const extra = pillHeight && b.top - rim - lift < pillFloor ? pillHeight + MENU_GAP : 0;
+    const fits = Math.max(b.top - bounds.top, bounds.bottom - b.bottom - extra) >=
+      size.height + MENU_GAP + SHEET_GAP + rim + lift;
+    const whole = fits && !sideways && b.top >= view.top - 0.5 && b.bottom <= view.bottom + 0.5 && height <= cap + 0.5;
     let hole: MenuRect = { ...b };
     let cutAt = 0;
     // A screen too small even for that: no copy, only the card, centred over the dim.
@@ -457,7 +476,7 @@ export function createMessageMenu(o: MessageMenuOptions) {
           // Beside the card: a cut copy fills the height from the top margin; a short one is lifted
           // where it is when it fits between the header and the composer (never over its
           // neighbours), else brought just inside the margins. The card moves, not the copy.
-          const inPlace = b.top - rim >= view.top - 0.5 && b.top + boxHeight + rim <= below + 0.5;
+          const inPlace = b.top - rim >= Math.max(view.top, pillFloor) - 0.5 && b.top + boxHeight + rim <= below + 0.5;
           top = cutAt > 0 ? minTop + rim : inPlace ? b.top : own;
         } else {
           // A copy that fits stays near its own place when the card still fits beside it. A cut one
@@ -530,11 +549,32 @@ export function createMessageMenu(o: MessageMenuOptions) {
         align,
         pointer: anchorPointer,
         gap: MENU_GAP,
+        pillHeight,
         belowFrom: whole ? Math.min(contentBottom, view.bottom) : seen.bottom,
       });
     }
     const dx = d.left + dialog.clientLeft;
     const dy = d.top + dialog.clientTop;
+    if (pillHeight) {
+      // Keep the bar across the top of the lift. When the card opens upwards, flip the bar.
+      const above = placed.side === "below" && seen.top >= pillFloor;
+      const beside = placed.side === "beside" || placed.side === "over";
+      const left = bounds.left + SHEET_GAP;
+      const right = bounds.right - SHEET_GAP;
+      const panelTop = beside ? Math.min(placed.top, seen.top) : seen.top;
+      let y = above || beside ? panelTop - MENU_GAP - pillHeight : seen.bottom + MENU_GAP;
+      let lo = left, hi = right;
+      if (beside && y < bounds.top + SHEET_GAP) {
+        if (placed.left - left > right - placed.left - size.width) hi = placed.left - MENU_GAP;
+        else lo = placed.left + size.width + MENU_GAP;
+        y = bounds.top + SHEET_GAP;
+      }
+      const width = Math.min(364, hi - lo);
+      const x = Math.max(lo, Math.min(hi - width, align === "start" ? seen.left : seen.right - width));
+      pill.style.width = width + "px";
+      pill.style.left = x - dx + "px";
+      pill.style.top = Math.min(y, bounds.bottom - SHEET_GAP - pillHeight) - dy + "px";
+    }
     menu.style.left = placed.left - dx + "px";
     menu.style.top = placed.top - dy + "px";
     menu.dataset.side = placed.side;
@@ -704,6 +744,56 @@ export function createMessageMenu(o: MessageMenuOptions) {
     roomed = [];
   }
 
+  function emojiButton(id: string, emoji: string, attached: readonly ChatReaction[]) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.tabIndex = -1;
+    button.dataset.emoji = emoji;
+    button.textContent = emoji;
+    const mine = attached.some(r => r.emoji === emoji && r.by === "owner");
+    button.setAttribute("aria-pressed", String(mine));
+    button.setAttribute("aria-label", t(mine ? "chat.react.remove" : "chat.react.add", { emoji, who: t("chat.react.owner") }));
+    button.onclick = event => {
+      if (openId !== id || (event.detail && !menuPressed)) return;
+      close(true);
+      o.onReaction(id, emoji);
+    };
+    return button;
+  }
+
+  function paintPill(id: string) {
+    const attached = o.reactionsFor(id);
+    pill.hidden = !attached;
+    if (!attached) return;
+    pill.setAttribute("aria-label", t("chat.react.title"));
+    const track = document.createElement("div");
+    track.append(...STARTER_CHAT_REACTIONS.map(emoji => emojiButton(id, emoji, attached)));
+    const more = document.createElement("button");
+    more.type = "button";
+    more.tabIndex = -1;
+    more.textContent = "＋";
+    more.setAttribute("aria-label", t("chat.react.picker"));
+    more.onclick = event => {
+      if (openId !== id || (event.detail && !menuPressed)) return;
+      pill.hidden = true;
+      menu.replaceChildren();
+      menu.dataset.picker = "true";
+      menu.setAttribute("role", "group");
+      menu.setAttribute("aria-label", t("chat.react.picker"));
+      for (const [key, emojis] of Object.entries(CHAT_EMOJI_PALETTE)) {
+        const title = document.createElement("div");
+        title.textContent = t("chat.react." + key);
+        menu.append(title, ...emojis.map(emoji => emojiButton(id, emoji, attached)));
+      }
+      position();
+      menu.scrollTop = 0;
+      const first = items()[0]!;
+      first.tabIndex = 0;
+      first.focus({ preventScroll: true });
+    };
+    pill.replaceChildren(track, more);
+  }
+
   function open(id: string, via: "touch" | "mouse" | "keyboard", pointer?: { x: number; y: number }) {
     const actions = o.actionsFor(id);
     if (!actions.length) return false;
@@ -715,6 +805,9 @@ export function createMessageMenu(o: MessageMenuOptions) {
     openWidth = innerWidth;
     menuPressed = false;
     anchorPointer = via === "keyboard" ? undefined : pointer;
+    menu.setAttribute("role", "menu");
+    delete menu.dataset.picker;
+    paintPill(id);
     menu.setAttribute("aria-label", o.menuLabel());
     menu.dataset.via = via;
     menu.replaceChildren(...actions.map((action, index) => {
@@ -741,6 +834,7 @@ export function createMessageMenu(o: MessageMenuOptions) {
       });
       return btn;
     }));
+    menu.inert = pill.inert = false;
     menu.hidden = false;
     overlays.open(menu, () => close(true));
     row.classList.add("is-menu-target");
@@ -769,7 +863,7 @@ export function createMessageMenu(o: MessageMenuOptions) {
     sizeWatch?.observe(feed);
     // Moving focus off a visible keyboard trigger must never nudge the feed under the menu.
     const keepTop = feed.scrollTop;
-    items()[0]?.focus({ preventScroll: true });
+    menu.querySelector("button")?.focus({ preventScroll: true });
     if (feed.scrollTop !== keepTop) {
       programmaticUntil = now() + 120;
       feed.scrollTop = keepTop;
@@ -784,17 +878,27 @@ export function createMessageMenu(o: MessageMenuOptions) {
     openId = null;
     anchorPointer = undefined;
     clearRoom();
+    menu.inert = pill.inert = true;
     menu.hidden = true;
+    pill.hidden = true;
     overlays.remove(menu);
-    menu.removeAttribute("data-compact");
-    menu.style.removeProperty("max-height");
+    // Keep the closing card at its measured size until its optional fade finishes.
+    const cleanup = () => {
+      if (openId !== null) return;
+      menu.removeAttribute("data-compact");
+      menu.style.removeProperty("max-height");
+      menu.replaceChildren();
+      pill.replaceChildren();
+    };
+    const fading = [...menu.getAnimations(), ...pill.getAnimations()];
+    if (fading.length) void Promise.allSettled(fading.map(a => a.finished)).then(cleanup);
+    else cleanup();
     scrim.hidden = true;
     cover.hidden = true;
     preview.hidden = true;
     preview.replaceChildren();
     sizeWatch?.disconnect();
     delete dialog.dataset.menuOpen;
-    menu.replaceChildren();
     row?.classList.remove("is-menu-target");
     if (row) {
       delete row.dataset.menuLift;
@@ -936,7 +1040,7 @@ export function createMessageMenu(o: MessageMenuOptions) {
   dialog.addEventListener("pointerdown", (event) => {
     dismissedEvent = null;
     const target = event.target;
-    if (openId !== null && !(target instanceof Node && menu.contains(target))) {
+    if (openId !== null && !inMenu(target)) {
       dismissedEvent = event;
       close(false);
       swallowNextClick();
@@ -991,10 +1095,10 @@ export function createMessageMenu(o: MessageMenuOptions) {
   };
   window.addEventListener("resize", onResize);
   window.visualViewport?.addEventListener("resize", onResize);
-  menu.addEventListener("pointerdown", () => { menuPressed = true; });
+  for (const el of [menu, pill]) el.addEventListener("pointerdown", () => { menuPressed = true; });
 
   // ---- menu keyboard ----
-  menu.addEventListener("keydown", (event) => {
+  for (const el of [menu, pill]) el.addEventListener("keydown", (event) => {
     const list = items();
     const index = list.indexOf(document.activeElement as HTMLButtonElement);
     let next = -1;
@@ -1077,7 +1181,7 @@ export function createMessageMenu(o: MessageMenuOptions) {
       setRoving(rovingId);
       if (openId !== null) {
         const row = findRow(openId);
-        if (!row || !o.actionsFor(openId).length) close(false);
+        if (!row || !o.actionsFor(openId).length || ((!pill.hidden || menu.dataset.picker) && !o.reactionsFor(openId))) close(false);
         else {
           row.classList.add("is-menu-target");
           triggerOf(row)?.setAttribute("aria-expanded", "true");
