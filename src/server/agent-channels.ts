@@ -709,7 +709,8 @@ export class OrcaChats {
       const entry = entries[i];
       if (!entry || entry.kind !== "message" || entry.role !== "user" || typeof entry.text !== "string") continue;
       const text = normChatText(entry.text);
-      if (!text || isOrcaMailHeader(text)) continue;
+      // A reaction event is not the owner's prompt, even when its hidden ledger row has left the ledger.
+      if (!text || isOrcaMailHeader(text) || text.startsWith(REACTION_EVENT_PREFIX)) continue;
       if (isOrcaResumePrompt(text)) {
         if (latest === "none") latest = "resume";
         continue;

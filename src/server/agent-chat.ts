@@ -225,6 +225,8 @@ export class AgentChat {
         }
         if (state?.latest !== "real") auto = "resume";
         safeAsked = state?.asked ?? "";
+        // Defense in depth: a reaction event never becomes the shown prompt, whatever the journal says.
+        if (safeAsked.startsWith(REACTION_EVENT_PREFIX)) safeAsked = "";
       }
       if (safeAsked) {
         if (matchesMessagePreview(wireMessages, safeAsked, PREVIEW_ASKED_MAX)) safeAsked = "";

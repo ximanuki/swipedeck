@@ -6,12 +6,13 @@ import { randomUUID } from "node:crypto";
 import { createApp } from "../../src/server";
 import { BotAvatars } from "../../src/server/bot-avatars";
 import { ChatLog, messageView, type ChatRow } from "../../src/server/chat-log";
-import { extractAgentTurns, InboxChats, matchesUserTurn, type RawAgentReadEntry, type RawAgentReadResult } from "../../src/server/agent-channels";
+import { extractAgentTurns, InboxChats, matchesUserTurn, OrcaChats, type RawAgentReadEntry, type RawAgentReadResult } from "../../src/server/agent-channels";
 import type { RunResult } from "../../src/server/orca-adapter";
 import {
   CHAT_EMOJI_PALETTE, STARTER_CHAT_REACTIONS, isValidReactionEmoji, REACTION_EVENT_PREFIX,
   isMailHeaderPreview,
   matchesMessagePreview,
+  ORCA_RESUME_PROMPT,
   nextPollDelayMs,
   POLL_ACTIVE_MS,
   POLL_IDLE_MS,
@@ -211,6 +212,52 @@ describe("chat reactions", () => {
     expect(JSON.stringify(event)).not.toContain("リアクション");
     // The same word typed by the owner is an ordinary prompt.
     expect((await preview("リアクションを直して")).recent?.asked).toBe("リアクションを直して");
+  });
+
+  test("automatic resume skips a reaction event in the journal and shows the real owner prompt", async () => {
+    const event = REACTION_EVENT_PREFIX + "🚀] 対象発言 (Forge 10:00, id:gone-02): > Continue?";
+    const thread = async (entries: RawAgentReadEntry[], mutate?: (f: ReturnType<typeof local>["fixture"]) => void) => {
+      const { read, app, fixture } = local();
+      Object.assign(fixture.chats[0]!, { lastAsked: ORCA_RESUME_PROMPT, lastActivityAt: Date.now() });
+      fixture.reads["private-home"] = { orcaSessionId: "private-home", kind: "chat", state: "working", entries };
+      mutate?.(fixture);
+      try { return await read(); } finally { app.inbox?.dispose(); }
+    };
+    const user = (text: string): RawAgentReadEntry => ({ kind: "message", role: "user", text });
+    // The hidden ledger row is gone: only the journal knows the real prompt before the event.
+    const t = await thread([user("画面を直して"), user(event), user(ORCA_RESUME_PROMPT)]);
+    expect(t.recent?.auto).toBe("resume");
+    expect(t.recent?.asked).toBe("画面を直して");
+    expect(JSON.stringify(t.recent)).not.toContain(REACTION_EVENT_PREFIX);
+    // An ordinary Japanese prompt keeps working, and a lone reaction event leaves nothing to show.
+    const plain = await thread([user("リアクションを直して"), user(ORCA_RESUME_PROMPT)]);
+    expect(plain.recent?.auto).toBe("resume");
+    expect(plain.recent?.asked).toBe("リアクションを直して");
+    const only = await thread([user(event), user(ORCA_RESUME_PROMPT)]);
+    expect(only.recent?.auto).toBe("resume");
+    expect(only.recent?.asked).toBeFalsy();
+  });
+
+  test("a reaction event from resumeState never becomes the shown prompt (defense in depth)", async () => {
+    const event = REACTION_EVENT_PREFIX + "👍] 対象発言 (Forge 10:00, id:gone-03): > Continue?";
+    const original = OrcaChats.prototype.resumeState;
+    const thread = async (asked: string) => {
+      OrcaChats.prototype.resumeState = async () => ({ latest: "resume", asked });
+      const { read, app, fixture } = local();
+      Object.assign(fixture.chats[0]!, { lastAsked: ORCA_RESUME_PROMPT, lastActivityAt: Date.now() });
+      fixture.reads["private-home"] = { orcaSessionId: "private-home", kind: "chat", state: "working",
+        entries: [{ kind: "message", role: "user", text: ORCA_RESUME_PROMPT }] };
+      try { return await read(); } finally { app.inbox?.dispose(); }
+    };
+    try {
+      const t = await thread(event);
+      expect(t.recent?.auto).toBe("resume");
+      expect(t.recent?.asked).toBeFalsy();
+      expect(JSON.stringify(t)).not.toContain(REACTION_EVENT_PREFIX);
+      const ordinary = await thread("リアクションを直して");
+      expect(ordinary.recent?.auto).toBe("resume");
+      expect(ordinary.recent?.asked).toBe("リアクションを直して");
+    } finally { OrcaChats.prototype.resumeState = original; }
   });
 
   test("demo fixture reactions survive reload in their tab without a runner", async () => {
