@@ -9822,7 +9822,7 @@ html[data-design] #app :is(#card,#cardUnder) .direction-set .opt.is-selected{bor
   #app .card:has(.direction-set) .card-bottom-row .card-confirm-bar{min-height:45px}
   #app .card:has(.direction-set) .opts-head{min-height:35px}
 }
-@media(max-height:460px) and (orientation:landscape){
+@media(max-width:899px) and (max-height:460px) and (orientation:landscape){
   #app>.ledbar:not([hidden]){height:36px;min-height:36px;margin:0}
   #app>.ledbar .led{height:32px}
 }
@@ -9922,7 +9922,6 @@ html[data-design] #app :is(#card,#cardUnder) .direction-set[data-select=multi] .
 #app .card:has(.direction-set) .card-link-pill .clp-text{text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
 #app .card:has(.direction-set) .card-links{gap:6px}
 @media(max-width:899px){
-  #app:has(.direction-set) .top{height:44px;margin-block:2px 3px}
   #app .card:has(.direction-set) .card-scroll{gap:6px}
   #app .card:has(.direction-set) .l1{gap:4px}
   #app .card:has(.direction-set) .l1-decide{margin-block:1px 4px}
@@ -10373,7 +10372,7 @@ html[data-design=porcelain] body #app #arena .card .l1 {
 }
 #app .card .l1:empty {display:none}
 @media(max-width:899px) {
-  html body #app>.top {min-height:var(--touch);margin-block:0}
+  html body #app>.top {height:var(--touch);min-height:var(--touch);margin-block:0}
   html body #app>.ledbar:not([hidden]){padding-inline:var(--outer)}
   html body #app #arena .card-bottom-row{column-gap:var(--gutter)}
   html body #app #arena .card-bottom-row .card-in-switcher:not(:has(.in-sw-btn:disabled + .in-sw-pos + .in-sw-btn:disabled)) {
@@ -10387,7 +10386,7 @@ html[data-design=porcelain] body #app #arena .card .l1 {
 @media(min-width:900px) {
   #app {--outer:16px;--inner:20px;--text-axis:16px}
   html body #app>.top .top-left{width:calc(var(--rail) - 4px)}
-  html body #app>.ledbar:not([hidden]){margin-inline-start:var(--outer)}
+  html body #app>.ledbar:not([hidden]){margin-inline:var(--outer) 304px}
   html body #app .queue-rail .navigator{padding-inline:var(--text-axis)}
   html body #app #arena .card-head {text-align:start}
 }
@@ -16327,6 +16326,35 @@ body .copy-toast[data-tone="error"] {
   max-width: 100%;
   min-height: 48px;
   padding: 4px 8px;
+}
+
+/* Compact rotated stage (landscape phones where safeH < 380px): wrap controls cleanly so all 44px buttons & seek stay 100% visible and tappable */
+.fs .fs-frame.rot[data-rot-compact="true"] .mv-controls {
+  flex-wrap: wrap;
+  justify-content: center;
+  row-gap: 4px;
+  column-gap: 4px;
+  padding: 4px 6px;
+  min-height: 0;
+}
+
+.fs .fs-frame.rot[data-rot-compact="true"] .mv-btn {
+  padding: 0 4px;
+}
+
+.fs .fs-frame.rot[data-rot-compact="true"] .mv-seek {
+  order: 1;
+  flex: 1 0 100%;
+  min-width: 0;
+  width: 100%;
+}
+
+.fs .fs-frame.rot[data-rot-compact="true"] .mv-time {
+  order: 2;
+  flex: 1 0 100%;
+  text-align: center;
+  font-size: 9.5px;
+  line-height: 1.2;
 }
 
 .fs .fs-frame.rot .fs-video {

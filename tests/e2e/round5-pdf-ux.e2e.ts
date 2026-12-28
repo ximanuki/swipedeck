@@ -133,7 +133,7 @@ function buildSyntheticSpecPdf(): Buffer {
     txt("F1", 11, 92, 276, 0.22, 0.26, 0.32, "- Poppler primary (pdftoppm -> stdout, zero temp files)"),
     txt("F1", 11, 92, 252, 0.22, 0.26, 0.32, "- Ghostscript (-dSAFER) automatic fallback"),
     txt("F1", 11, 92, 228, 0.22, 0.26, 0.32, "- Parallel page 1 + /pdf metadata + next-page preload"),
-    txt("F1", 11, 92, 204, 0.22, 0.26, 0.32, "- Pinch zoom, double-tap 2x, 90deg auto-rotate"),
+    txt("F1", 11, 92, 204, 0.22, 0.26, 0.32, "- Pinch zoom, double-tap 2x, manual 90deg rotate"),
     rect(44, 66, 508, 1, 0.82, 0.85, 0.9),
     txt("F1", 10, 44, 46, 0.42, 0.46, 0.52, "SwipeDeck Integrated Spec  |  Synthetic Vector Fixture"),
     txt("F2", 10, 492, 46, 0.1, 0.26, 0.48, "PAGE 01 / 03"),
