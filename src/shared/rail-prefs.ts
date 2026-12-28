@@ -172,6 +172,7 @@ function dedupeNames(items: readonly string[]): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const raw of items) {
+    if (typeof raw !== "string") continue;
     const trimmed = raw.trim();
     if (!trimmed) continue;
     const key = normalizeAgentKey(trimmed);
@@ -632,6 +633,80 @@ export function reorderRailAgent(currentNames: readonly string[], fromIndex: num
   const [moved] = copy.splice(fromIndex, 1);
   copy.splice(toIndex, 0, moved!);
   return copy;
+}
+
+/**
+ * Move within one displayed group. ALL is represented by null, never a bot name.
+ * Replace only visible slots, keeping hidden/absent bots and the other group intact.
+ * A normal move captures the order actually shown (initially newest message first).
+ */
+export function reorderRailGroup(
+  prefs: Pick<RailPrefs, "order" | "pinned">,
+  shown: readonly string[],
+  from: string | null,
+  to: string | null,
+): Pick<RailPrefs, "order" | "pinned"> | null {
+  if (typeof from !== "string" || typeof to !== "string") return null;
+  const fromKey = normalizeAgentKey(from);
+  const toKey = normalizeAgentKey(to);
+  if (!fromKey || !toKey) return null;
+  const cleanPinned = dedupeNames(prefs.pinned);
+  const cleanShown = dedupeNames(shown);
+  const pins = new Set(cleanPinned.map(normalizeAgentKey));
+  const pinned = pins.has(fromKey);
+  const visible = cleanShown.filter(name => pins.has(normalizeAgentKey(name)) === pinned);
+  const keys = visible.map(normalizeAgentKey);
+  const start = keys.indexOf(fromKey);
+  const end = keys.indexOf(toKey);
+  if (start < 0 || end < 0 || start === end) return null;
+  const moved = reorderRailAgent(visible, start, end);
+  const slots = new Set(keys);
+  const base = pinned ? cleanPinned : dedupeNames([...prefs.order, ...cleanShown]);
+  let index = 0;
+  const next = base.map(name => slots.has(normalizeAgentKey(name)) ? moved[index++]! : name);
+  return pinned ? { order: prefs.order, pinned: next } : { order: next, pinned: prefs.pinned };
+}
+
+/**
+ * Reorders one item inside the Settings bot list (where pinned bots appear first in pin order,
+ * followed by normal bots). Updates `pinned` when pinned relative order changes and `order`
+ * when normal relative order changes; returns null if neither group's effective order changed.
+ */
+export function reorderRailSettingsList(
+  prefs: Pick<RailPrefs, "order" | "pinned">,
+  displayed: readonly string[],
+  fromIndex: number,
+  toIndex: number,
+): Pick<RailPrefs, "order" | "pinned"> | null {
+  const list = dedupeNames(displayed);
+  const moved = reorderRailAgent(list, fromIndex, toIndex);
+  if (moved.length === list.length && moved.every((n, i) => normalizeAgentKey(n) === normalizeAgentKey(list[i]!))) {
+    return null;
+  }
+  const cleanPinned = dedupeNames(prefs.pinned);
+  const pinKeys = new Set(cleanPinned.map(normalizeAgentKey));
+  const prevPinned = list.filter((n) => pinKeys.has(normalizeAgentKey(n)));
+  const nextPinnedShown = moved.filter((n) => pinKeys.has(normalizeAgentKey(n)));
+  const prevNormal = list.filter((n) => !pinKeys.has(normalizeAgentKey(n)));
+  const nextNormal = moved.filter((n) => !pinKeys.has(normalizeAgentKey(n)));
+
+  const pinnedChanged =
+    prevPinned.length === nextPinnedShown.length &&
+    prevPinned.some((n, i) => normalizeAgentKey(n) !== normalizeAgentKey(nextPinnedShown[i]!));
+  const normalChanged =
+    prevNormal.length === nextNormal.length &&
+    prevNormal.some((n, i) => normalizeAgentKey(n) !== normalizeAgentKey(nextNormal[i]!));
+
+  if (!pinnedChanged && !normalChanged) return null;
+
+  let nextPinned = prefs.pinned;
+  if (pinnedChanged) {
+    const slots = new Set(nextPinnedShown.map(normalizeAgentKey));
+    let idx = 0;
+    nextPinned = cleanPinned.map((name) => (slots.has(normalizeAgentKey(name)) ? nextPinnedShown[idx++]! : name));
+  }
+  const nextOrder = normalChanged ? moved : prefs.order;
+  return { order: nextOrder, pinned: nextPinned };
 }
 
 /** Toggles `targetName` in/out of the `hidden` list, returning a new array. */

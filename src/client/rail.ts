@@ -1,7 +1,7 @@
 // Bot rail beneath the header: ALL + one LED button per bot (needs-you dot, Proposal B orthogonal
 // working rings: self solid arc / background worker satellite dots / additive both, idle / paused),
 // with edge fades while it overflows horizontally. DOM only (createElement / NS).
-// Bots are ordered newest message first (see shared/rail-recent). The order never moves under a
+// Without a saved order, bots are ordered newest message first (see shared/rail-recent). The order never moves under a
 // finger: it waits while the rail is touched, scrolled or a mouse moves over it, then slides into
 // place, and a tap that starts just after a move opens the bot that was drawn there before it.
 
@@ -27,6 +27,7 @@ import { reduced } from "./motion";
 import { formatAgentLiveness } from "./liveness";
 import { installRailLongPress, pinGlyph, railPinMenuOpen } from "./rail-pins";
 import { bothOrbitSvg, workerOrbitSvg } from "./rail-motion";
+import type { RailPrefsUiController } from "./rail-prefs-ui";
 import type { DeckState } from "./state";
 
 /** Shared by the rail button's tooltip and accessible name. */
@@ -103,7 +104,7 @@ type RailSnapshot = {
   key: string;
   filter: (name: string | null) => void;
   contact?: (agent: string) => void;
-  togglePin?: (agent: string) => void;
+  actions?: Pick<RailPrefsUiController, "togglePin" | "reorder">;
   state?: DeckState;
   unread?: ChatUnreadSummary;
   /** Bot names in the order last drawn, and since when (performance.now()). */
@@ -133,7 +134,7 @@ function flushLater(ledbar: HTMLElement, snapshot: RailSnapshot): void {
     guard.timer = null;
     if (!snapshot.pending || !snapshot.state) return;
     if (guardBusy(guard)) { flushLater(ledbar, snapshot); return; }
-    renderLedBar(snapshot.state, snapshot.filter, snapshot.contact, snapshot.unread, snapshot.togglePin);
+    renderLedBar(snapshot.state, snapshot.filter, snapshot.contact, snapshot.unread, snapshot.actions);
   }, Math.max(0, guard.quietUntil - now()) + 16);
 }
 
@@ -165,6 +166,7 @@ function installGuard(ledbar: HTMLElement, snapshot: RailSnapshot): void {
     guard.intentTimer = null;
   };
   ledbar.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
     const at = now();
     guard.heldSince = at;
     dropIntent();
@@ -243,12 +245,20 @@ function slideMoved(ledbar: HTMLElement, before: readonly ShownRect[]): void {
   }
 }
 
+function orderedEntries(state: DeckState, unread?: ChatUnreadSummary) {
+  const entries = state.botRailEntries();
+  // Settings and a direct drag both save an explicit order. Reset restores recency.
+  const sorted = state.railPrefs.order.length ? entries
+    : orderByNewestMessage(entries, e => e.bot.name, unread?.lastAtByAgent);
+  return orderPinnedFirst(sorted, e => e.bot.name, state.railPrefs.pinned);
+}
+
 export function renderLedBar(
   state: DeckState,
   onFilter: (bot: string | null) => void,
   contact?: (agent: string) => void,
   unread?: ChatUnreadSummary,
-  onTogglePin?: (bot: string) => void,
+  actions?: RailSnapshot["actions"],
 ): void {
   const ledbar = $("ledbar");
   const snapshot: RailSnapshot = railSnapshots.get(ledbar) ?? {
@@ -262,16 +272,19 @@ export function renderLedBar(
   };
   snapshot.contact = contact;
   snapshot.filter = onFilter;
-  snapshot.togglePin = onTogglePin;
+  snapshot.actions = actions;
   snapshot.state = state;
   snapshot.unread = unread;
   railSnapshots.set(ledbar, snapshot);
   installGuard(ledbar, snapshot);
   const guard = snapshot.guard;
-  if (onTogglePin) {
+  if (actions) {
     installRailLongPress(ledbar, {
       setOpen: (open, pinChanged) => {
-        if (open) return;
+        if (open) {
+          guard.heldSince = 0;
+          return;
+        }
         // Closing the menu waits like lifting a finger; an explicit pin toggle settles promptly
         // while keeping the #441 late-tap protection active for taps immediately after the move.
         guard.quietUntil = now() + (pinChanged ? 120 : RAIL_SETTLE_MS);
@@ -281,9 +294,20 @@ export function renderLedBar(
         const k = normalizeAgentKey(bot);
         return (snapshot.state?.railPrefs.pinned ?? []).some((p) => normalizeAgentKey(p) === k);
       },
-      togglePin: (bot) => snapshot.togglePin?.(bot),
+      togglePin: (bot) => snapshot.actions?.togglePin(bot),
+      reorder: (from, to) => {
+        // The user already saw the final slots during the drag. Do not replay a
+        // slide or redirect the next tap to a bot that used to occupy that slot.
+        guard.moved = null;
+        guard.intent = null;
+        guard.quietUntil = 0;
+        snapshot.actions?.reorder(snapshot.order, from, to);
+      },
       openChat: (bot) => (snapshot.contact ? snapshot.contact(bot) : snapshot.filter(bot)),
       displayName: resolveAgentDisplayName,
+      keepAlive: () => {
+        guard.heldSince = now();
+      },
     }, () => vibrateIfActive(8));
   }
   const at = now();
@@ -292,11 +316,7 @@ export function renderLedBar(
     snapshot.pending = true;
     return;
   }
-  const desired = orderPinnedFirst(
-    orderByNewestMessage(state.botRailEntries(), (e) => e.bot.name, unread?.lastAtByAgent),
-    (e) => e.bot.name,
-    state.railPrefs.pinned,
-  );
+  const desired = orderedEntries(state, unread);
   const desiredPinnedKeys = new Set(desired.filter((e) => e.pinned).map((e) => normalizeAgentKey(e.bot.name)));
   const frozen = snapshot.order.length > 0 && guardBusy(guard, at);
   const entries = frozen ? keepShownOrder(desired, (e) => e.bot.name, snapshot.order) : desired;
@@ -492,5 +512,5 @@ export function getDisplayedRailAgents(state: DeckState, unread?: ChatUnreadSumm
     return snapshot.order.slice();
   }
   if (!state.shouldShowBotRail()) return [];
-  return orderByNewestMessage(state.botRailEntries(), (e) => e.bot.name, unread?.lastAtByAgent).map((e) => e.bot.name);
+  return orderedEntries(state, unread).map(e => e.bot.name);
 }
