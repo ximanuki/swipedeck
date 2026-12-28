@@ -1,8 +1,12 @@
 import type { ChatMessage } from "../shared/agent-chat";
 import { t } from "./i18n";
 
+/**
+ * Recorded reactions always show. `remove` is null where the chat cannot be written to: the owner's
+ * own chip is then a plain badge like the others, never a dead button.
+ */
 export function paintReactions(row: HTMLElement, attached: ChatMessage["reactions"], pending: string | undefined,
-  remove: (emoji: string) => void) {
+  remove: ((emoji: string) => void) | null) {
   const old = row.querySelector(".thread-reactions");
   if (!old && !attached?.length && !pending) return;
   const focused = old?.contains(document.activeElement) && (document.activeElement as HTMLElement).dataset.emoji;
@@ -14,18 +18,19 @@ export function paintReactions(row: HTMLElement, attached: ChatMessage["reaction
     const mine = attached?.some(r => r.emoji === emoji && r.by === "owner");
     const agent = attached?.some(r => r.emoji === emoji && r.by === "agent");
     const waiting = emoji === pending;
-    const chip = document.createElement(mine && !waiting ? "button" : "span");
+    const removable = remove && mine && !waiting;
+    const chip = document.createElement(removable ? "button" : "span");
     chip.className = "thread-reaction";
     chip.dataset.emoji = emoji;
     chip.toggleAttribute("data-owner", mine || waiting);
     chip.toggleAttribute("data-pending", waiting);
     chip.textContent = emoji + (agent && (mine || waiting) ? " 2" : "") + (waiting ? " …" : "");
     const who = t(agent ? (mine || waiting ? "chat.react.both" : "chat.react.agent") : "chat.react.owner");
-    if (chip instanceof HTMLButtonElement) {
-      chip.type = "button";
+    if (removable) {
+      (chip as HTMLButtonElement).type = "button";
       chip.addEventListener("click", () => remove(emoji));
     } else chip.setAttribute("role", "img");
-    chip.setAttribute("aria-label", t(waiting ? "chat.react.pending" : mine ? "chat.react.remove" : "chat.react.badge", { who, emoji }));
+    chip.setAttribute("aria-label", t(waiting ? "chat.react.pending" : removable ? "chat.react.remove" : "chat.react.badge", { who, emoji }));
     list.append(chip);
   }
   old?.remove();

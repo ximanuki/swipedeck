@@ -1,6 +1,6 @@
 // #414 long-press menu: pure placement and movement rules.
 import { describe, expect, test } from "bun:test";
-import { classifyLongPressMove, feedRevealDelta, LIFT_MAX_SHARE, lineAlignedBottom, LONG_PRESS_MS, LONG_PRESS_SLOP_PX, placeMenu } from "../../src/client/chat-message-menu";
+import { classifyLongPressMove, feedRevealDelta, LIFT_MAX_SHARE, lineAlignedBottom, LONG_PRESS_MS, LONG_PRESS_SLOP_PX, placeMenu, stackAround } from "../../src/client/chat-message-menu";
 
 const bounds = { left: 0, top: 100, right: 390, bottom: 700 };
 const menu = { width: 212, height: 190 };
@@ -61,16 +61,38 @@ describe("placeMenu (vertical card)", () => {
     const owner = placeMenu({ bubble: { left: 160.3 - rim, top: 200, right: 371.3 + rim, bottom: 250 }, bounds, menu, align: "end" });
     expect(owner.left + menu.width).toBeCloseTo(372.3, 5);
   });
-  test("the reaction bar between a top-edge lift and its card has space for full-size targets", () => {
-    const bubble = { top: 110, bottom: 170, left: 14, right: 282 };
-    const p = placeMenu({ bounds, bubble, menu, align: "start", gap: 6, pillHeight: 56 });
-    expect(p.side).toBe("below");
-    expect(p.top).toBe(bubble.bottom + 6 + 56 + 6);
-    expect(inside(p)).toBe(true);
-  });
   test("a menu wider than the bounds starts at the margin", () => {
     const p = placeMenu({ bubble: { left: 18, top: 200, right: 300, bottom: 260 }, bounds: { ...bounds, right: 200 }, menu, align: "end" });
     expect(p.left).toBe(8);
+  });
+});
+
+describe("stackAround (reaction bar, bubble and card never share a pixel)", () => {
+  const at = (top: number, bottom: number, extra: { card?: number; belowFrom?: number; lo?: number; hi?: number } = {}) =>
+    stackAround({ bubble: { top, bottom }, lo: 8, hi: 560, card: 173, pill: 56, gap: 6, ...extra });
+  test("bar above and card below, under the bubble's own attachments when they fit", () => {
+    expect(at(200, 260)).toEqual({ side: "below", cardTop: 266, pillTop: 138 });
+    expect(at(200, 260, { belowFrom: 300 })).toEqual({ side: "below", cardTop: 306, pillTop: 138 });
+    expect(at(200, 370, { belowFrom: 400 })).toEqual({ side: "below", cardTop: 376, pillTop: 138 });
+  });
+  test("a bubble at the top edge has both below, one near the composer the card above", () => {
+    expect(at(20, 80)).toEqual({ side: "below", cardTop: 148, pillTop: 86 });
+    expect(at(400, 460)).toEqual({ side: "above", cardTop: 221, pillTop: 466 });
+  });
+  test("a bubble at the bottom edge has both above", () => {
+    expect(at(480, 540)).toEqual({ side: "above", cardTop: 239, pillTop: 418 });
+  });
+  test("no room: null, and every answer keeps the gaps inside the sheet", () => {
+    expect(at(150, 420)).toBeNull();
+    for (const card of [143, 173]) for (let height = 40; height <= 240; height += 20) for (let top = 8; top <= 540; top += 4) {
+      const s = at(top, top + height, { card });
+      if (!s) continue;
+      const parts = [[top, top + height], [s.pillTop, s.pillTop + 56], [s.cardTop, s.cardTop + card]].sort((a, b) => a[0]! - b[0]!);
+      expect(parts[1]![0]! - parts[0]![1]!).toBeGreaterThanOrEqual(6);
+      expect(parts[2]![0]! - parts[1]![1]!).toBeGreaterThanOrEqual(6);
+      expect(Math.min(s.pillTop, s.cardTop)).toBeGreaterThanOrEqual(8);
+      expect(Math.max(s.pillTop + 56, s.cardTop + card)).toBeLessThanOrEqual(560);
+    }
   });
 });
 

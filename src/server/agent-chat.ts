@@ -4,6 +4,7 @@ import {
   matchesMessagePreview,
   normPreview,
   PREVIEW_ASKED_MAX,
+  REACTION_EVENT_PREFIX,
   saidShownIn,
   type AgentThread,
   type ChatChannelDeleteResponse,
@@ -198,7 +199,8 @@ export class AgentChat {
     let recent = choice?.recent;
     if (recent) {
       const wireMessages = channelRows.map((r) => ({ text: r.wireText ?? r.text }));
-      let safeAsked = recent.asked ?? "";
+      // A reaction event is not a prompt, even when its hidden row has left the ledger.
+      let safeAsked = recent.asked?.startsWith(REACTION_EVENT_PREFIX) ? "" : recent.asked ?? "";
       // Orca's automatic resume after a usage limit is nobody's words: show a muted line for it and
       // the real prompt before it instead. If the owner sent that exact text here, it stays theirs.
       let auto: "resume" | undefined;
@@ -389,7 +391,7 @@ export class AgentChat {
     }
     const who = target.role === "owner" ? QUOTE_OWNER_WIRE_SPEAKER : agent;
     const wireText = [
-      "[リアクション: " + emoji + "]",
+      REACTION_EVENT_PREFIX + emoji + "]",
       "対象発言 (" + who + " " + formatQuoteHHMM(target.at) + ", id:" + id + "):",
       "> " + excerpt,
       "（オーナーが絵文字リアクションを付けました。文脈から判断して返信・対応・リアクション返し・NO_REPLY を自由に選んでください）",

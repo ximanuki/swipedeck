@@ -15,6 +15,10 @@ assert(executablePath, "Chrome/Chromium required");
 const shots = process.env.SWIPEDUCK_CAPTURE_DIR;
 if (shots) mkdirSync(shots, { recursive: true });
 const agent = "Studio";
+// The server reads this clock: moving it past the 90 s presence window disconnects the Inbox agent.
+const realNow = Date.now;
+let clockSkew = 0;
+Date.now = () => realNow() + clockSkew;
 const secret = crypto.randomUUID() + crypto.randomUUID();
 let calls = 0;
 const { app, server } = startServer({
@@ -33,6 +37,7 @@ const post = async (path: string, body: object, inbox = false) => {
 };
 const chat = (data: object = {}) => post("/api/inbox/chat", { agent, channelId: "studio-review", session: "デザイン相談", action: "poll", ...data }, true);
 const target = "#agentFeed .thread-line[data-role=agent]:last-child";
+const ownerRow = "#agentFeed .thread-line[data-role=owner]";
 const pill = ".chat-reaction-pill";
 const menu = "#agentMsgMenu";
 const bar = ".chat-reaction-undo";
@@ -42,10 +47,10 @@ const sends: string[] = [];
 const updates: string[] = [];
 const errors: string[] = [];
 const browser = await chromium.launch({ executablePath, headless: true });
-async function pageFor(width: number, height: number, locale = "ja-JP") {
+async function pageFor(width: number, height: number, locale = "ja-JP", reducedMotion: "reduce" | "no-preference" = "reduce") {
   const mobile = width < 900;
   const page = await browser.newPage({ viewport: { width, height }, hasTouch: mobile, isMobile: mobile,
-    locale, deviceScaleFactor: 2, reducedMotion: "reduce", serviceWorkers: "block" });
+    locale, deviceScaleFactor: 2, reducedMotion, serviceWorkers: "block" });
   page.setDefaultTimeout(8000);
   page.on("request", req => {
     if (req.url().endsWith("/api/agent/message")) sends.push(req.postDataJSON().text);
@@ -68,12 +73,34 @@ async function choose(p: Page, emoji: string) {
   await trigger(p);
   await p.locator(option(emoji)).click();
 }
+async function hold(p: Page, row = target) {
+  await p.locator(row + " .thread-copy").evaluate(el => el.scrollIntoView({ block: "center" }));
+  await p.waitForTimeout(240);
+  const b = (await p.locator(row + " .thread-copy").boundingBox())!;
+  const cdp = await p.context().newCDPSession(p);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: b.x + 22, y: b.y + 18 }] });
+  await p.waitForTimeout(470);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await cdp.detach();
+  await p.locator(menu).waitFor();
+}
+/** The ring the eye sees on the focused control (none after a touch, back with the first key). */
+const ring = (p: Page) => p.evaluate(async () => {
+  await Promise.allSettled(document.activeElement!.getAnimations().map(a => a.finished));
+  const cs = getComputedStyle(document.activeElement!);
+  return cs.outlineStyle === "none" ? 0 : parseFloat(cs.outlineWidth);
+});
+/** A few pages at once: each has its own viewport and state, and none of these cases sends anything. */
+async function batches<T>(items: readonly T[], run: (item: T) => Promise<void>, size = 4) {
+  for (let i = 0; i < items.length; i += size) await Promise.all(items.slice(i, i + size).map(run));
+}
 async function shot(p: Page, name: string) {
   if (shots) await p.screenshot({ path: join(shots, name + ".png"), animations: "disabled" });
 }
-async function checkMenu(page: Page) {
+async function checkMenu(page: Page, row = target, label = "") {
   assert.deepEqual(await page.locator(pill + " button").allTextContents(), [...STARTER_CHAT_REACTIONS, "＋"]);
-  const state = await page.evaluate(() => {
+  await page.evaluate(() => Promise.allSettled(document.getElementById("agentDialog")!.getAnimations({ subtree: true }).map(a => a.finished)));
+  const state = await page.evaluate(row => {
     const dialog = document.getElementById("agentDialog")!;
     const card = document.getElementById("agentMsgMenu")!;
     const strip = document.querySelector<HTMLElement>(".chat-reaction-pill")!;
@@ -81,21 +108,29 @@ async function checkMenu(page: Page) {
     const m = card.getBoundingClientRect();
     const s = document.querySelector(".chat-msg-scrim")!.getBoundingClientRect();
     const p = strip.getBoundingClientRect();
-    const overlap = (a: DOMRect, b: DOMRect) => a.left < b.right && a.right > b.left && a.bottom > b.top && a.top < b.bottom;
+    const preview = document.querySelector<HTMLElement>(".chat-msg-preview")!;
+    // The lifted bubble: the pressed one where it is, or its copy when it had to move.
+    const lifted = (preview.hidden ? document.querySelector(row + " .thread-copy")! : preview).getBoundingClientRect();
+    const area = (a: DOMRect, b: DOMRect) => Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) *
+      Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
     const buttons = [...card.querySelectorAll("button"), ...strip.querySelectorAll("button")];
     return {
       side: card.dataset.side, above: p.bottom <= s.top && s.bottom <= m.top,
-      clipped: [m, s, p].some(r => !r.width || !r.height || r.top < Math.max(0, d.top) || r.left < Math.max(0, d.left) ||
+      moved: !preview.hidden, empty: document.querySelector(".chat-msg-scrim")!.hasAttribute("data-empty"),
+      cut: preview.querySelector("[data-cut]") !== null, scrolls: card.scrollHeight > card.clientHeight + 1,
+      clipped: [m, s, p, lifted].some(r => !r.width || !r.height || r.top < Math.max(0, d.top) || r.left < Math.max(0, d.left) ||
         r.bottom > Math.min(innerHeight, d.bottom) || r.right > Math.min(innerWidth, d.right)),
-      overlap: overlap(s, m) || overlap(s, p) || overlap(m, p),
+      overlap: [area(lifted, m), area(lifted, p), area(s, m), area(s, p), area(m, p)],
       overflow: Math.max(...[document.documentElement, card, dialog, document.getElementById("agentFeed")!].map(el => el.scrollWidth - el.clientWidth)),
       touch: buttons.every(el => getComputedStyle(el).getPropertyValue("-webkit-tap-highlight-color") === "rgba(0, 0, 0, 0)" &&
         el.getBoundingClientRect().width >= 44 && el.getBoundingClientRect().height >= 44),
-      opacity: getComputedStyle(strip).opacity, boxes: [p, s, m].map(r => [r.x, r.y, r.width, r.height]),
+      opacity: getComputedStyle(strip).opacity, boxes: [p, lifted, m].map(r => [r.x, r.y, r.width, r.height].map(Math.round)),
     };
-  });
-  console.log("geometry", page.viewportSize(), JSON.stringify(state));
-  assert(state.opacity === "1" && !state.clipped && !state.overlap && state.overflow === 0 && state.touch);
+  }, row);
+  const { width, height } = page.viewportSize()!;
+  console.log("geometry", `${width}x${height}`, label, JSON.stringify(state));
+  assert.deepEqual(state.overlap, [0, 0, 0, 0, 0], "0 px² between the lifted bubble, the bar and the menu");
+  assert(state.opacity === "1" && !state.clipped && !state.empty && state.overflow === 0 && state.touch);
   if ([390, 1440].includes(page.viewportSize()!.width)) assert(state.above);
 }
 async function contrast(page: Page, selector: string) {
@@ -119,6 +154,96 @@ async function contrast(page: Page, selector: string) {
     });
   });
 }
+/** The agent is away: the chat stays open, and reactions wait in the ledger like messages do. */
+async function disconnected() {
+  const thread = async () => post("/api/agent/thread", { agent });
+  const messages = (await thread()).messages;
+  const bot = messages.at(-1).id;
+  const owner = messages.at(-2).id;
+  await chat({ ack: ((await chat()).events ?? []).map((e: any) => e.id) });
+  for (const r of messages.at(-1).reactions ?? []) {
+    if (r.by === "owner") await post("/api/agent/reaction", { agent, channel: (await thread()).selected, messageId: bot, emoji: r.emoji, action: "remove" });
+    else await chat({ action: "react", messageId: bot, emoji: r.emoji, remove: true });
+  }
+  await chat({ action: "react", messageId: owner, emoji: "👍" });
+  await chat({ action: "react", messageId: bot, emoji: "👀" });
+  await chat({ action: "react", messageId: bot, emoji: "👍" });
+  clockSkew = 91_000;
+  const { connected, state, closed } = (await thread()).channels[0];
+  assert.deepEqual({ connected, state, closed: !!closed }, { connected: false, state: "open", closed: false });
+  const banner = "#agentStatus[data-inbox-offline]";
+  const cases = ([[320, 568], [844, 390], [390, 844]] as const).flatMap(([width, height]) =>
+    ["carbon", "standard&mode=light"].flatMap(theme => ["ja-JP", "en-US"].map(locale => ({ width, height, theme, locale }))));
+  await batches(cases, async ({ width, height, theme, locale }) => {
+    const p = await pageFor(width, height, locale, theme === "carbon" ? "no-preference" : "reduce");
+    await open(p, theme);
+    await p.locator(banner).waitFor();
+    await p.locator(ownerRow + ' .thread-reaction[data-emoji="👍"]').waitFor();
+    await p.locator(chip("👀")).waitFor();
+    await p.locator(chip("👍")).waitFor();
+    for (const row of [ownerRow, target]) {
+      const label = [theme, locale, row === target ? "bot" : "owner"].join(" ");
+      await hold(p, row);
+      await checkMenu(p, row, label);
+      assert(await p.locator(banner).isVisible());
+      assert.equal(await ring(p), 0);
+      if (theme === "carbon" && locale === "ja-JP" && width === 320) await shot(p, row === target ? "06-320-disconnected-bot" : "07-320-disconnected-owner");
+      if (theme === "carbon" && locale === "ja-JP" && width === 844) await shot(p, row === target ? "08-844-disconnected-bot" : "09-844-disconnected-owner");
+      await p.keyboard.press("Escape");
+      await p.locator(menu).waitFor({ state: "hidden" });
+    }
+    // A bubble partly under the header or the banner: brought forward clear of both.
+    if (theme === "carbon") for (const row of [ownerRow, target]) for (const share of [0, .5, 1]) {
+      await p.locator("#agentFeed").evaluate((el, share) => { el.scrollTop = (el.scrollHeight - el.clientHeight) * share; }, share);
+      await p.waitForTimeout(80);
+      await trigger(p, row);
+      await checkMenu(p, row, [theme, locale, row === target ? "bot" : "owner", "scroll", share].join(" "));
+      await p.keyboard.press("Escape");
+      await p.locator(menu).waitFor({ state: "hidden" });
+    }
+    // The Undo bar and the chips keep full-size targets without a sideways scroll.
+    await choose(p, "👀");
+    const targets = await p.locator(bar + " button, button.thread-reaction, .thread-reaction[data-pending]").evaluateAll(els =>
+      els.map(el => { const r = el.getBoundingClientRect(); return { w: r.width, h: r.height, in: r.left >= 0 && r.right <= innerWidth }; }));
+    assert(targets.length >= 3 && targets.every(r => r.w >= 44 && r.h >= 44 && r.in), JSON.stringify(targets));
+    assert.equal(await p.evaluate(() => Math.max(...[document.documentElement, document.getElementById("agentDialog")!,
+      document.getElementById("agentFeed")!, document.querySelector(".chat-reaction-undo")!].map(el => el.scrollWidth - el.clientWidth))), 0);
+    if (theme === "carbon" && locale === "ja-JP" && width === 320) await shot(p, "10-320-disconnected-undo");
+    await p.locator(bar + " [data-action=undo]").click();
+    await p.close();
+  });
+  const p = await pageFor(390, 844);
+  await open(p);
+  const before = updates.length;
+  await hold(p);
+  await p.locator(pill + " > button").tap();
+  assert(await p.locator(menu + "[data-picker] button").count() >= 48);
+  await p.locator(menu + ' [data-emoji="🎉"]').tap();
+  assert.equal(await ring(p), 0, "no focus ring on the Undo bar after a tap");
+  await p.locator(bar + " [data-action=undo]").tap();
+  await p.waitForTimeout(3200);
+  assert.equal(updates.length, before);
+  await hold(p);
+  await p.locator(option("👀")).tap();
+  await p.locator('.thread-reaction[data-pending][data-emoji="👀"]').waitFor();
+  assert.match(await p.locator(bar).innerText(), /3秒後に送信/);
+  await shot(p, "11-disconnected-undo-merged");
+  await p.locator(bar + " [data-action=send]").tap();
+  await p.locator("button" + chip("👀").split(" ").at(-1)!).filter({ hasText: "2" }).waitFor();
+  await p.locator(chip("👍")).waitFor();
+  await shot(p, "12-disconnected-merged");
+  await open(p);
+  await p.locator(chip("👀")).filter({ hasText: "2" }).tap();
+  await p.locator(target + ' span.thread-reaction[data-emoji="👀"]').waitFor();
+  assert.equal(await p.locator(chip("👀")).textContent(), "👀");
+  assert.deepEqual(updates.slice(before), ["add", "remove"]);
+  assert.equal((await thread()).channels[0].connected, false);
+  const events = (await chat()).events;
+  assert.deepEqual(events.map((e: any) => [e.messageId, e.emoji]), [[bot, "👀"]]);
+  assert.equal((await thread()).channels[0].connected, true);
+  await p.close();
+  console.log("PASS disconnected Inbox: badges, bar, picker, undo, send now, merge, toggle off, delivery on the next poll");
+}
 try {
   const { ask } = app.inbox!.create({ agent, session: "デザイン相談", title: "公開前の確認",
     question: "新しい案内ページを確認しますか？", options: [{ label: "確認する" }, { label: "あとで" }] });
@@ -129,7 +254,7 @@ try {
   await chat({ action: "reply", replyTo: requestId, requestId: crypto.randomUUID(),
     text: "見出しを短くして、写真を大きくしました。この案で公開準備を進めますか？" });
   const messageId = (await post("/api/agent/thread", { agent })).messages.at(-1).id;
-  for (const [width, height] of [[320, 568], [412, 915], [844, 390], [1280, 800], [1440, 900]] as const) {
+  await batches([[320, 568], [412, 915], [844, 390], [1280, 800], [1440, 900]] as const, async ([width, height]) => {
     const p = await pageFor(width, height);
     await open(p, width === 1440 ? "standard&mode=light&scheme=cobalt" : "carbon");
     await p.locator(target + " .thread-copy").click({ button: "right" });
@@ -143,20 +268,21 @@ try {
     }
     if (width === 1440) await shot(p, "05-standard-light-menu");
     await p.close();
-  }
+  });
   const p = await pageFor(390, 844);
   await open(p);
-  const cdp = await p.context().newCDPSession(p);
-  await p.waitForTimeout(240);
-  const b = (await p.locator(target + " .thread-copy").boundingBox())!;
-  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: b.x + 22, y: b.y + 18 }] });
-  await p.waitForTimeout(470);
-  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-  await p.locator(pill).waitFor();
+  await hold(p);
   await checkMenu(p);
+  assert.equal(await ring(p), 0, "no focus ring after a long press");
+  await p.keyboard.press("ArrowDown");
+  assert.equal(await ring(p), 2, "the first key brings the ring back");
+  await p.keyboard.press("Escape");
+  await hold(p);
+  assert.equal(await ring(p), 0);
   await shot(p, "01-carbon-menu");
   await p.locator(pill + " > button").tap();
   assert(await p.locator(menu + "[data-picker] button").count() >= 48);
+  assert.equal(await ring(p), 0, "no focus ring on a tapped picker");
   await shot(p, "02-carbon-picker");
   await p.locator(menu + ' [data-emoji="😂"]').tap();
   assert.match(await p.locator(bar).innerText(), /3秒後に送信/);
@@ -247,16 +373,44 @@ try {
   await trigger(p, '[data-state="failed"]');
   assert.equal(await p.locator(pill).isVisible(), false);
   await p.keyboard.press("Escape");
+  // Chats that take no reaction keep showing the recorded ones, as plain badges.
+  let patch: { state?: string; closed?: boolean; connected?: boolean } = {};
   await p.route("**/api/agent/thread", async route => {
     const response = await route.fetch();
     const json = await response.json();
-    for (const ch of json.channels) Object.assign(ch, { state: "offline", closed: true, connected: false });
+    for (const ch of json.channels) Object.assign(ch, patch);
     await route.fulfill({ response, json });
   });
+  await p.route("**/api/queue*", async route => {
+    const response = await route.fetch();
+    const json = await response.json();
+    for (const bot of json.bots ?? []) if (bot.name === agent) Object.assign(bot, { origin: "external", offline: patch.state === "offline" });
+    await route.fulfill({ response, json });
+  });
+  for (const [name, state] of Object.entries({
+    closed: { state: "offline", closed: true, connected: false },
+    archived: { state: "open", closed: true },
+    offline: { state: "offline", connected: false },
+    paused: { state: "paused" },
+  })) {
+    patch = state;
+    await open(p);
+    await p.locator(target + ' span.thread-reaction[data-owner][data-emoji="✋"]').waitFor();
+    assert.equal(await p.locator("#agentDialog[data-offline-external]").count(), patch.state === "offline" ? 1 : 0, name);
+    await p.locator(target + ' span.thread-reaction[data-emoji="👍"]').waitFor();
+    assert.equal(await p.locator("button.thread-reaction").count(), 0, name);
+    assert.doesNotMatch((await p.locator(target + ' [data-emoji="✋"]').getAttribute("aria-label"))!, /外す/);
+    await trigger(p);
+    assert.equal(await p.locator(pill).isVisible(), false, name);
+    await p.keyboard.press("Escape");
+  }
+  patch = {};
   await open(p);
-  await trigger(p);
-  assert.equal(await p.locator(pill).isVisible(), false);
-  assert.equal(await p.locator(".thread-reaction").count(), 0);
+  await p.locator(target + ' button.thread-reaction[data-emoji="✋"]').waitFor();
+  await p.locator("#agentHistory").click();
+  await p.locator('#agentDialog[data-view="history"]').waitFor();
+  assert.equal(await p.locator(pill).isVisible() || await p.locator(menu).isVisible() || await p.locator(".thread-actions-trigger").count() > 0, false);
+  console.log("PASS read-only badges in closed, archived, offline and paused chats; no reactions in history");
   await p.close();
   const en = await pageFor(390, 844, "en-US");
   await open(en);
@@ -269,6 +423,7 @@ try {
   await en.locator("#agentQuoteToast").filter({ hasText: "Could not update reaction" }).waitFor();
   assert.equal(await en.locator(chip("❓")).count(), 0);
   await en.close();
+  await disconnected();
   const demo = startServer({
     host: "127.0.0.1", port: 0, liveEnabled: false, demoMode: true, demoShareEnabled: false,
     allowedHosts: ["127.0.0.1"], publicUrl: null, inboxStorePath: null, historyStorePath: null, lexiconPath: null,

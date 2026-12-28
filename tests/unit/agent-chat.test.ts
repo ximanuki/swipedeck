@@ -9,7 +9,7 @@ import { ChatLog, messageView, type ChatRow } from "../../src/server/chat-log";
 import { extractAgentTurns, InboxChats, matchesUserTurn, type RawAgentReadEntry, type RawAgentReadResult } from "../../src/server/agent-channels";
 import type { RunResult } from "../../src/server/orca-adapter";
 import {
-  CHAT_EMOJI_PALETTE, STARTER_CHAT_REACTIONS, isValidReactionEmoji,
+  CHAT_EMOJI_PALETTE, STARTER_CHAT_REACTIONS, isValidReactionEmoji, REACTION_EVENT_PREFIX,
   isMailHeaderPreview,
   matchesMessagePreview,
   nextPollDelayMs,
@@ -173,6 +173,44 @@ describe("chat reactions", () => {
       expect(new ChatLog(path + ".messages").find(row.id)?.reactions?.map(r => r.emoji)).toEqual(["🐶"]);
       h.app.inbox?.dispose();
     } finally { app.inbox?.dispose(); rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test("chat list previews skip the hidden row of a reaction", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "chat-badges-"));
+    const path = join(dir, "history");
+    const { read, app } = local({ path });
+    try {
+      const channel = (await read()).channels.find(c => !c.home)!.key;
+      new ChatLog(path + ".messages").save({ agent: "Forge", channel, title: "日報", source: "orca",
+        id: "reaction-02", role: "agent", status: "received", text: "Continue?", at: 123 });
+      const h = local({ path });
+      const body = { agent: "Forge", channel, messageId: "reaction-02", action: "add", emoji: "🚀" };
+      expect((await h.call(url, body)).status).toBe(200);
+      const hidden = new ChatLog(path + ".messages").all().filter(r => r.hidden);
+      expect(hidden.map(r => [r.status, r.channel])).toEqual([["accepted", channel]]);
+      const item = (await h.read()).channels.find(c => c.key === channel)!;
+      expect(item.lastSnippet).toBe("Continue?");
+      expect(item.lastActivityAt).toBe(123);
+      expect(item.working).toBeUndefined();
+      h.app.inbox?.dispose();
+    } finally { app.inbox?.dispose(); rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test("an Orca preview of a reaction event stays private without its ledger row", async () => {
+    const preview = async (lastAsked: string) => {
+      const { read, app, fixture } = local();
+      Object.assign(fixture.chats[0]!, { lastAsked, lastActivityAt: Date.now() });
+      try { return await read(); } finally { app.inbox?.dispose(); }
+    };
+    const plain = await preview("画面を直して");
+    expect(plain.recent?.asked).toBe("画面を直して");
+    expect(plain.channels.find(c => c.home)!.lastSnippet).toBe("画面を直して");
+    const event = await preview(REACTION_EVENT_PREFIX + "🚀] 対象発言 (Forge 10:00, id:gone-01): > Continue?");
+    expect(event.recent?.asked).toBeFalsy();
+    expect(event.channels.find(c => c.home)!.lastSnippet).toBeUndefined();
+    expect(JSON.stringify(event)).not.toContain("リアクション");
+    // The same word typed by the owner is an ordinary prompt.
+    expect((await preview("リアクションを直して")).recent?.asked).toBe("リアクションを直して");
   });
 
   test("demo fixture reactions survive reload in their tab without a runner", async () => {

@@ -37,6 +37,9 @@ const CENTRED_MIN_HEIGHT = 52;
 /** A centred card taller than the room between the header and the composer may lie over them (both
  *  dimmed), keeping this much air to the sheet's edges. */
 const SHEET_GAP = 8;
+/** A reaction bar beside the card shows at least two emoji and the picker button. The widest sheet on a
+ *  phone on its side (520px) always has that much room on one side of the card. */
+const PILL_MIN_WIDTH = 144;
 
 /** The tallest height up to `room` that cuts the card through the middle of a row (never between two
  *  rows), so a scrolling card always shows that more rows follow. */
@@ -68,7 +71,6 @@ export function placeMenu(input: {
   margin?: number;
   /** Bottom of the bubble's own row (its time / status line): a menu below starts under it. */
   belowFrom?: number;
-  pillHeight?: number;
 }): MenuPlacement {
   const { bubble, bounds, menu, align, pointer } = input;
   const gap = input.gap ?? 8;
@@ -78,17 +80,15 @@ export function placeMenu(input: {
   const belowFrom = Math.max(bubble.bottom, input.belowFrom ?? bubble.bottom);
   let side: MenuPlacement["side"];
   let top: number;
-  // If the bar has to go below the bubble, reserve its height before placing the card.
-  const reserve = input.pillHeight && bubble.top - gap - input.pillHeight < minTop ? input.pillHeight + gap : 0;
-  if (belowFrom + gap + reserve <= maxTop) {
+  if (belowFrom + gap <= maxTop) {
     side = "below";
-    top = belowFrom + gap + reserve;
+    top = belowFrom + gap;
   } else if (bubble.top - gap - menu.height >= minTop) {
     side = "above";
     top = bubble.top - gap - menu.height;
-  } else if (bubble.bottom + gap + reserve <= maxTop) {
+  } else if (bubble.bottom + gap <= maxTop) {
     side = "below";
-    top = bubble.bottom + gap + reserve;
+    top = bubble.bottom + gap;
   } else {
     side = "over";
     const visibleTop = Math.max(bubble.top, bounds.top);
@@ -104,6 +104,34 @@ export function placeMenu(input: {
   left = maxLeft < minLeft ? minLeft : Math.max(minLeft, Math.min(left, maxLeft));
   // Left stays sub-pixel: the card's edge lines up with the bubble's (rim included) on 2x screens.
   return { left, top: Math.round(top), side };
+}
+
+/**
+ * Pure stacking of the reaction bar and the card around a bubble that keeps its place, all inside
+ * `lo`..`hi` and `gap` apart: the bar above and the card below; both below; the card above and the
+ * bar below; both above. `null` when none fits, so nothing ever covers the bubble.
+ */
+export function stackAround(input: {
+  bubble: { top: number; bottom: number };
+  /** Bottom of the bubble's attachments and reactions, kept clear when there is room for it. */
+  belowFrom?: number;
+  lo: number;
+  hi: number;
+  card: number;
+  pill: number;
+  gap: number;
+}): { cardTop: number; pillTop: number; side: "above" | "below" } | null {
+  const { bubble, lo, hi, card, pill, gap } = input;
+  const pillAbove = bubble.top - gap - pill;
+  const cardAbove = bubble.top - gap - card;
+  const starts = [Math.max(bubble.bottom, input.belowFrom ?? bubble.bottom), bubble.bottom].map((y) => y + gap);
+  for (const y of starts) {
+    if (pillAbove >= lo && y + card <= hi) return { side: "below", cardTop: y, pillTop: pillAbove };
+    if (y + pill + gap + card <= hi) return { side: "below", cardTop: y + pill + gap, pillTop: y };
+  }
+  for (const y of starts) if (cardAbove >= lo && y + pill <= hi) return { side: "above", cardTop: cardAbove, pillTop: y };
+  if (pillAbove - gap - card >= lo) return { side: "above", cardTop: pillAbove - gap - card, pillTop: pillAbove };
+  return null;
 }
 
 /** Text line fragments merged into lines (bold runs and links overlap their line by more than half). */
@@ -392,14 +420,43 @@ export function createMessageMenu(o: MessageMenuOptions) {
     // The room a box has over or under the card: the feed minus both margins, the card and its gap.
     const room = Math.max(0, maxBottom - minTop - size.height - MENU_GAP - 2 * rim);
     const twoLines = padTop + padBottom + PREVIEW_MIN_LINES * lineHeight;
+    const lift = height * (LIFT_SCALE - 1) / 2;
+    // The edges the bar and the card keep to, and the lowest line of what belongs to the bubble.
+    const lo = bounds.top + SHEET_GAP;
+    const hi = bounds.bottom - SHEET_GAP;
+    const belowFrom = Math.min(contentBottom, view.bottom);
+    const around = (top: number, bottom: number, from = bottom) =>
+      stackAround({ bubble: { top, bottom }, belowFrom: from, lo, hi, card: size.height, pill: pillHeight, gap: MENU_GAP });
+    const fitsAround = () => pillHeight
+      ? !!around(b.top - rim - lift, b.bottom + rim + lift, belowFrom)
+      : Math.max(b.top - bounds.top, bounds.bottom - b.bottom) >= size.height + MENU_GAP + SHEET_GAP + rim + lift;
+    // The width the card takes beside the bubble, and the narrowest copy left next to it.
+    const besideNeed = () => size.width + MENU_GAP + rim + 8;
+    const minWidth = px(bcs.paddingLeft) + px(bcs.paddingRight) + px(bcs.borderLeftWidth) + px(bcs.borderRightWidth) + PREVIEW_MIN_EM * px(bcs.fontSize);
+    const besideWidth = align === "start" ? bounds.right - besideNeed() - b.left : b.right - bounds.left - besideNeed();
+    const besideFits = besideWidth >= Math.min(b.right - b.left - 0.5, minWidth);
+    // A narrow phone with too little room between the header and the composer: the whole sheet is
+    // dimmed, so the bar, the bubble and the card are stacked over it, in the compact rows if needed.
+    const sheetRoom = () => hi - pillFloor - size.height - MENU_GAP - 2 * rim;
+    const wanted = height <= cap + 0.5 ? Math.max(twoLines, height) : twoLines;
+    let overDim = false;
+    if (!besideFits && room < wanted) {
+      if (!menu.dataset.picker && !fitsAround() && sheetRoom() < wanted) {
+        menu.toggleAttribute("data-compact", true);
+        size.width = menu.offsetWidth;
+        size.height = menu.offsetHeight;
+      }
+      overDim = sheetRoom() >= Math.min(twoLines, height);
+      if (!overDim) {
+        menu.removeAttribute("data-compact");
+        size.width = menu.offsetWidth;
+        size.height = menu.offsetHeight;
+      }
+    }
     // Too short to stack a box and the card (a phone on its side): the card goes beside the bubble,
     // never on its words, and the bubble is a copy from its first line using the full height.
-    const sideways = room < twoLines;
-    const lift = height * (LIFT_SCALE - 1) / 2;
-    const extra = pillHeight && b.top - rim - lift < pillFloor ? pillHeight + MENU_GAP : 0;
-    const fits = Math.max(b.top - bounds.top, bounds.bottom - b.bottom - extra) >=
-      size.height + MENU_GAP + SHEET_GAP + rim + lift;
-    const whole = fits && !sideways && b.top >= view.top - 0.5 && b.bottom <= view.bottom + 0.5 && height <= cap + 0.5;
+    const sideways = room < twoLines && !overDim;
+    const whole = fitsAround() && !sideways && b.top >= view.top - 0.5 && b.bottom <= view.bottom + 0.5 && height <= cap + 0.5;
     let hole: MenuRect = { ...b };
     let cutAt = 0;
     // A screen too small even for that: no copy, only the card, centred over the dim.
@@ -411,7 +468,7 @@ export function createMessageMenu(o: MessageMenuOptions) {
     if (!whole) {
       let left = b.left;
       let right = b.right;
-      let limit = room;
+      let limit = overDim ? sheetRoom() : room;
       if (sideways) {
         // Beside the bubble the card keeps a gap to the header and to the composer. A card too tall for
         // that (a fourth row, a short screen) takes the compact rows; still too tall, it is centred on
@@ -432,13 +489,12 @@ export function createMessageMenu(o: MessageMenuOptions) {
         }
         // The card beside the bubble's open side (right of an agent bubble, left of an owner's),
         // inside the sheet; a copy narrower than the bubble only when that side is short of it.
-        const need = size.width + MENU_GAP + rim + 8;
+        const need = besideNeed();
         if (align === "start") right = Math.min(b.right, bounds.right - need);
         else left = Math.max(b.left, bounds.left + need);
         limit = Math.max(0, maxBottom - minTop - 2 * rim);
         // The width floor only bounds a copy that had to be narrowed: a bubble already narrower
         // than that (an "OK", a lone link) is copied at its own width.
-        const minWidth = px(bcs.paddingLeft) + px(bcs.paddingRight) + px(bcs.borderLeftWidth) + px(bcs.borderRightWidth) + PREVIEW_MIN_EM * px(bcs.fontSize);
         const narrowed = right - left < b.right - b.left - 0.5;
         menuOnly = (narrowed && right - left < minWidth) || limit < twoLines;
         if (overSheet) {
@@ -478,6 +534,9 @@ export function createMessageMenu(o: MessageMenuOptions) {
           // neighbours), else brought just inside the margins. The card moves, not the copy.
           const inPlace = b.top - rim >= Math.max(view.top, pillFloor) - 0.5 && b.top + boxHeight + rim <= below + 0.5;
           top = cutAt > 0 ? minTop + rim : inPlace ? b.top : own;
+        } else if (overDim) {
+          // As near its own place as the bar above it and the card below it allow.
+          top = Math.max(pillFloor + rim, Math.min(b.top, hi - size.height - MENU_GAP - rim - boxHeight));
         } else {
           // A copy that fits stays near its own place when the card still fits beside it. A cut one
           // (or one with no room for the card where it is) and its card form one group, centred
@@ -487,6 +546,8 @@ export function createMessageMenu(o: MessageMenuOptions) {
           top = cutAt > 0 || !fitsOwn
             ? minTop + rim + Math.max(0, (maxBottom - minTop) - (boxHeight + 2 * rim + MENU_GAP + size.height)) / 2
             : own;
+          // Its own place leaves the bar no room of its own: just under the bar, the card below it.
+          if (pillHeight && !around(top - rim, top + boxHeight + rim)) top = minTop + rim;
         }
         hole = { left, right, top, bottom: top + boxHeight };
       }
@@ -510,6 +571,11 @@ export function createMessageMenu(o: MessageMenuOptions) {
       bottom: base.bottom + rim + growY,
     };
     let placed: MenuPlacement;
+    let stack: ReturnType<typeof stackAround> = null;
+    const lowest = () => hi - size.height;
+    // Where the bar goes when it cannot lie over the card: which side of it, and how high.
+    let pillLeft = true;
+    let pillAside = lo;
     if (menuOnly) {
       // Compact rows (44px, the tap-target floor) and tighter padding, centred between the header's
       // rule and the composer's frame. Taller than that room, it lies over them too (both dimmed) so
@@ -517,17 +583,19 @@ export function createMessageMenu(o: MessageMenuOptions) {
       // row so the next one peeks out and the rest reads as more.
       menu.toggleAttribute("data-compact", true);
       menu.style.removeProperty("max-height");
-      const sheet = bounds.bottom - bounds.top - 2 * SHEET_GAP;
+      // Too narrow for the bar beside the card: the card keeps to the room under the bar.
+      const under = pillHeight > 0 && (bounds.right - bounds.left - menu.offsetWidth) / 2 - SHEET_GAP - MENU_GAP < PILL_MIN_WIDTH;
+      const sheet = hi - (under ? pillFloor : lo);
       if (menu.offsetHeight > sheet + 0.5) menu.style.maxHeight = peekHeight(menu, Math.max(CENTRED_MIN_HEIGHT, sheet)) + "px";
       size.width = menu.offsetWidth;
       size.height = menu.offsetHeight;
       const band = below - view.top - 2 * CENTRED_GAP;
       const top = (view.top + below - size.height) / 2;
-      const lo = size.height <= band + 0.5 ? view.top + CENTRED_GAP : bounds.top + SHEET_GAP;
-      const hi = size.height <= band + 0.5 ? below - CENTRED_GAP - size.height : bounds.bottom - SHEET_GAP - size.height;
+      const inBand = size.height <= band + 0.5;
+      const centred = Math.max(inBand ? view.top + CENTRED_GAP : lo, Math.min(top, inBand ? below - CENTRED_GAP - size.height : lowest()));
       placed = {
         left: (bounds.left + bounds.right - size.width) / 2,
-        top: Math.round(Math.max(lo, Math.min(top, hi))),
+        top: Math.round(under ? Math.min(Math.max(centred, pillFloor), Math.max(pillFloor, lowest())) : centred),
         side: "over",
       };
       // Nothing is cut out of the dim: a point at the card's centre casts it over the whole sheet.
@@ -535,12 +603,17 @@ export function createMessageMenu(o: MessageMenuOptions) {
       const cy = placed.top + size.height / 2;
       hole = { left: cx, right: cx, top: cy, bottom: cy };
     } else if (sideways) {
-      placed = {
-        left: align === "start" ? seen.right + MENU_GAP : seen.left - MENU_GAP - size.width,
-        // Top-aligned with the copy's edge; moved only as far as the composer (or the sheet's edge) needs.
-        top: Math.round(Math.max(cardTopMin, Math.min(seen.top, cardTopMax))),
-        side: "beside",
-      };
+      const left = align === "start" ? seen.right + MENU_GAP : seen.left - MENU_GAP - size.width;
+      // Top-aligned with the copy's edge; moved only as far as the composer (or the sheet's edge) needs.
+      let top = Math.max(cardTopMin, Math.min(seen.top, cardTopMax));
+      // The bar lies over the copy and the card. A card that reaches higher leaves it the width over the
+      // copy, or the card's far side when the copy is short; with neither, the card comes down under it.
+      const sides = [left - bounds.left, bounds.right - left - size.width].map((w) => w - MENU_GAP - SHEET_GAP);
+      const overCopy = sides[align === "start" ? 0 : 1]! >= PILL_MIN_WIDTH;
+      pillLeft = (align === "start") === overCopy;
+      pillAside = overCopy ? seen.top - MENU_GAP - pillHeight : lo;
+      if (pillHeight && Math.max(...sides) < PILL_MIN_WIDTH) top = Math.max(top, Math.min(pillFloor, lowest()));
+      placed = { left, top: Math.round(top), side: "beside" };
     } else {
       placed = placeMenu({
         bubble: seen,
@@ -549,31 +622,29 @@ export function createMessageMenu(o: MessageMenuOptions) {
         align,
         pointer: anchorPointer,
         gap: MENU_GAP,
-        pillHeight,
-        belowFrom: whole ? Math.min(contentBottom, view.bottom) : seen.bottom,
+        belowFrom: whole ? belowFrom : seen.bottom,
       });
+      if (pillHeight) {
+        stack = around(seen.top, seen.bottom, whole ? belowFrom : seen.bottom);
+        if (stack) placed = { left: placed.left, top: Math.round(stack.cardTop), side: stack.side };
+      }
     }
     const dx = d.left + dialog.clientLeft;
     const dy = d.top + dialog.clientTop;
     if (pillHeight) {
-      // Keep the bar across the top of the lift. When the card opens upwards, flip the bar.
-      const above = placed.side === "below" && seen.top >= pillFloor;
-      const beside = placed.side === "beside" || placed.side === "over";
-      const left = bounds.left + SHEET_GAP;
-      const right = bounds.right - SHEET_GAP;
-      const panelTop = beside ? Math.min(placed.top, seen.top) : seen.top;
-      let y = above || beside ? panelTop - MENU_GAP - pillHeight : seen.bottom + MENU_GAP;
-      let lo = left, hi = right;
-      if (beside && y < bounds.top + SHEET_GAP) {
-        if (placed.left - left > right - placed.left - size.width) hi = placed.left - MENU_GAP;
-        else lo = placed.left + size.width + MENU_GAP;
-        y = bounds.top + SHEET_GAP;
+      let from = bounds.left + SHEET_GAP;
+      let to = bounds.right - SHEET_GAP;
+      let y = stack ? stack.pillTop : Math.min(placed.top, menuOnly ? placed.top : seen.top) - MENU_GAP - pillHeight;
+      if (!stack && y < lo - 0.5) {
+        if (pillLeft) to = placed.left - MENU_GAP;
+        else from = placed.left + size.width + MENU_GAP;
+        y = pillAside;
       }
-      const width = Math.min(364, hi - lo);
-      const x = Math.max(lo, Math.min(hi - width, align === "start" ? seen.left : seen.right - width));
+      const width = Math.min(364, to - from);
+      const x = Math.max(from, Math.min(to - width, align === "start" ? seen.left : seen.right - width));
       pill.style.width = width + "px";
       pill.style.left = x - dx + "px";
-      pill.style.top = Math.min(y, bounds.bottom - SHEET_GAP - pillHeight) - dy + "px";
+      pill.style.top = Math.min(y, hi - pillHeight) - dy + "px";
     }
     menu.style.left = placed.left - dx + "px";
     menu.style.top = placed.top - dy + "px";
@@ -587,8 +658,8 @@ export function createMessageMenu(o: MessageMenuOptions) {
     // Only a bubble shown whole is scaled up (from its outer edge, so it stays flush with the card);
     // a redrawn or faded one keeps its place and gets the shadow only.
     row.dataset.menuLift = whole ? "scale" : "flat";
-    // The row's time line would sit between a card below and the bubble: it steps aside while open.
-    row.toggleAttribute("data-menu-below", placed.side === "below" && whole);
+    // The row's time line would sit between a card (or the bar) below and the bubble: it steps aside while open.
+    row.toggleAttribute("data-menu-below", whole && (placed.side === "below" || (!!stack && stack.pillTop > seen.top)));
     spotlight(bubble, { hole, align, whole, previewed: !whole && !menuOnly, empty: menuOnly, cutAt, fades, seen: { left: b.left, right: b.right, top: Math.max(b.top, view.top), bottom: Math.min(b.bottom, view.bottom) }, moved: Math.abs(hole.top - b.top) > 0.5 }, dx, dy);
     makeRoom(row, rowRect, placed, size.height);
   }
@@ -988,6 +1059,8 @@ export function createMessageMenu(o: MessageMenuOptions) {
     releaseArmed = false;
     swallowUntil = 0;
   }, true);
+  // The mouse press a browser makes of that release would take the focus out of the open menu.
+  feed.addEventListener("mousedown", (event) => { if (openId !== null) event.preventDefault(); });
   // A held link or image is never dragged out of the bubble (Android starts a drag on a long press).
   feed.addEventListener("dragstart", (event) => {
     if ((press || heldPointer !== null) && copyOf(event.target)) event.preventDefault();
@@ -1038,6 +1111,8 @@ export function createMessageMenu(o: MessageMenuOptions) {
 
   // ---- outside press, Escape, Android back ----
   dialog.addEventListener("pointerdown", (event) => {
+    // Focus still moves into an opened menu, but its ring waits for the keyboard (65-chat-quote.css).
+    dialog.toggleAttribute("data-pointer-input", true);
     dismissedEvent = null;
     const target = event.target;
     if (openId !== null && !inMenu(target)) {
@@ -1055,6 +1130,7 @@ export function createMessageMenu(o: MessageMenuOptions) {
     }
   }, true);
   dialog.addEventListener("keydown", (event) => {
+    dialog.removeAttribute("data-pointer-input");
     if (event.key !== "Escape" || event.isComposing) return;
     if (openId !== null) {
       event.preventDefault();

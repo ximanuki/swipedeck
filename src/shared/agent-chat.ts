@@ -327,6 +327,8 @@ export const CHAT_EMOJI_PALETTE = {
   objects: ["🚀","💡","📌","📝","✅","❓","❗","⚠️","⏳","🔍","🛠️","🎯","☕","🍀","🌸","🐶","🐱","🦆"],
 } as const;
 export const CHAT_REACTION_LIMIT = 24;
+/** Opens every reaction event sent to an Orca chat. A preview that starts with it is never shown. */
+export const REACTION_EVENT_PREFIX = "[リアクション: ";
 export interface ChatReaction { emoji: string; by: "owner" | "agent"; at: number }
 
 // Validate whole emoji sequences, including joined families, skin tones and flag pairs.

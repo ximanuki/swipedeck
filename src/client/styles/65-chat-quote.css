@@ -198,7 +198,11 @@ html[data-mode="light"] #agentDialog[data-menu-open]::backdrop { --menu-veil: rg
 @media (hover: hover) and (pointer: fine) {
   #agentDialog .chat-msg-menu-item:hover { background: var(--menu-press) }
 }
-#agentDialog .chat-msg-menu-item:focus-visible {
+/* The menu, the bar and the Undo bar take the focus when they open. Opened with a finger or a mouse
+   they show no ring until a key is pressed (`data-pointer-input`, chat-message-menu.ts). */
+#agentDialog[data-pointer-input] :is(.chat-msg-menu-item, .chat-reaction-pill button, .chat-msg-menu[data-picker] button,
+  .thread-reaction, .thread-actions-trigger, .chat-reaction-undo button):focus-visible:not(:active) { outline: none }
+#agentDialog:not([data-pointer-input]) .chat-msg-menu-item:focus-visible {
   outline: 2px solid var(--quote-rule);
   outline-offset: -2px;
 }
@@ -224,7 +228,7 @@ html[data-mode="light"] #agentDialog[data-menu-open]::backdrop { --menu-veil: rg
 }
 #agentDialog .thread-meta { position: relative }
 /* Shown beside the meta line without changing the row's height (no feed jump on focus moves). */
-#agentDialog .thread-actions-trigger:focus-visible {
+#agentDialog:not([data-pointer-input]) .thread-actions-trigger:focus-visible {
   top: 50%;
   left: calc(100% + 6px);
   transform: translateY(-50%);
@@ -587,7 +591,7 @@ html[data-mode="light"] #agentDialog[data-menu-open]::backdrop { --menu-veil: rg
   outline: 2px solid currentColor;
   outline-offset: -3px;
 }
-#agentDialog :is(.chat-reaction-pill button, .chat-msg-menu[data-picker] button, button.thread-reaction, .chat-reaction-undo button):focus-visible {
+#agentDialog:not([data-pointer-input]) :is(.chat-reaction-pill button, .chat-msg-menu[data-picker] button, button.thread-reaction, .chat-reaction-undo button):focus-visible {
   outline: 2px solid currentColor;
   outline-offset: -2px;
 }

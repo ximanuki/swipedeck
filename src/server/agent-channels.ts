@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import type { AgentThread, ChatAttachment, ChatChannel, ChatMessage } from "../shared/agent-chat";
-import { isValidReactionEmoji, CHAT_TEXT_MAX, isMailHeaderPreview, isOrcaResumePrompt, normPreview, ORCA_PREVIEW_MIN_CUT, RECENT_SAID_FULL_MAX, saidPreviews, saidShownIn } from "../shared/agent-chat";
+import { isValidReactionEmoji, REACTION_EVENT_PREFIX, CHAT_TEXT_MAX, isMailHeaderPreview, isOrcaResumePrompt, normPreview, ORCA_PREVIEW_MIN_CUT, RECENT_SAID_FULL_MAX, saidPreviews, saidShownIn } from "../shared/agent-chat";
 import { agentIdentityKey, isValidBotName } from "../shared/bot-name";
 import { quoteBodyOffset, stripWireQuoteBlock } from "../shared/chat-quote";
 import { REQUEST_ID_RE, type BotStatus, type Card } from "../shared/types";
@@ -630,7 +630,7 @@ export class OrcaChats {
         // this long may be cut; `saidReply` asks the journal before the "…" is shown.
         const saidCut = said && typeof c.lastSaid === "string" && c.lastSaid.length >= ORCA_PREVIEW_MIN_CUT - 1;
         const snippetFromSaid = said ? normPreview(localMediaToWords(saidCut ? dropCutLinkTail(said) : said), 140) : "";
-        const snippetFromAsked = !snippetFromSaid && asked && !isOrcaResumePrompt(asked) && !isMailHeaderPreview(asked) && !asked.startsWith("[リアクション: ")
+        const snippetFromAsked = !snippetFromSaid && asked && !isOrcaResumePrompt(asked) && !isMailHeaderPreview(asked) && !asked.startsWith(REACTION_EVENT_PREFIX)
           ? normPreview(stripWireAttachmentBlock(stripWireQuoteBlock(asked)), 140)
           : "";
         const lastSnippet = snippetFromSaid || snippetFromAsked;

@@ -438,9 +438,11 @@ export function initAgentDialog(d: DialogOptions) {
   const reactionWrites = new Map<string, Promise<void>>();
   let readBadges = new Map<string, ChatMessage["reactions"]>();
   const sampleIds = new Set<string>();
+  // Adding or removing one, not showing it. A disconnected Inbox chat stays open: the event waits in
+  // the ledger for the agent's next poll, exactly like a message.
   function canReact(m: RenderChatMessage) {
     return !history && !m.optimistic && CONFIRMED_STATUSES.has(m.status) && channel()?.state === "open" &&
-      !channel()?.closed && !isOfflineExternal() && !isDisconnectedInbox() &&
+      !channel()?.closed && !isOfflineExternal() &&
       (m.status !== "demo" || sampleIds.has(m.id));
   }
   function react(id: string, emoji: string) {
@@ -924,8 +926,8 @@ export function initAgentDialog(d: DialogOptions) {
           key: rowKey(m),
           badges: {
             key: JSON.stringify([canReact(m), m.reactions, pending?.id === m.id ? pending.emoji : null]),
-            paint: row => paintReactions(row, canReact(m) ? m.reactions : undefined,
-              pending?.id === m.id ? pending.emoji : undefined, emoji => react(m.id, emoji)),
+            paint: row => paintReactions(row, m.reactions, pending?.id === m.id ? pending.emoji : undefined,
+              canReact(m) ? emoji => react(m.id, emoji) : null),
           },
           build: () => {
             const row = bubble(m, bubbleHandlers, failedHandlers, quoteView, { channelSource: channel()?.source });

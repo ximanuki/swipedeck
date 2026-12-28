@@ -153,7 +153,7 @@ On first start SwipeDuck mints `~/.swipeduck/inbox-token` (256-bit, `0600`). Thi
 
 `react_chat` adds one emoji to a message. Pass `action: "remove"` to remove your reaction. Supply `messageId` to target a specific message, or use the latest owner message in a single active channel. Specify `channel` when more than one conversation is active. The agent name can come from the authenticated token or `SWIPEDUCK_AGENT_NAME`.
 
-The browser sends `{ agent, channel, messageId, emoji, action }` to `POST /api/agent/reaction` with the normal chat CSRF protection. An `add` sends one event with the target ID, excerpt and emoji. Undo within three seconds prevents the request. A duplicate add or a `remove` sends no event. Inbox clients should acknowledge each `events[].id` alongside message IDs in the next poll's `ack` array. Each message can carry up to 24 distinct emoji and sender pairs.
+The browser sends `{ agent, channel, messageId, emoji, action }` to `POST /api/agent/reaction` with the normal chat CSRF protection. An `add` sends one event with the target ID, excerpt and emoji. Undo within three seconds prevents the request. A duplicate add or a `remove` sends no event, and a `remove` does not withdraw an event that is still waiting. An Inbox agent that is not connected receives the event on its next poll. Closed, paused and offline chats show their reactions as read-only badges. Inbox clients should acknowledge each `events[].id` alongside message IDs in the next poll's `ack` array. Each message can carry up to 24 distinct emoji and sender pairs.
 
 `add_lexicon_word` adds one term with a plain explanation when the owner asks to add it or says they do not know it. If the term already exists, the tool returns `added: false` with its current state.
 
