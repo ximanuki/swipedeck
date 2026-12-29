@@ -348,6 +348,12 @@ describe("attachments", () => {
     const c = await t.browser("POST", "/api/comment", { cardId: a1.cardId, botName: "Forge", itemNumber: a1.itemNumber, text: "see file", chips: [], mode: "live", confirmLive: true, attachmentIds: [commentId] });
     expect(c.status).toBe(200);
 
+    const clarifyId = await upload("/api/comment/attachment", "clarification file");
+    const ask = await t.ask(forge);
+    const clarify = await t.browser("POST", "/api/clarify", { cardId: ask.cardId, botName: "Forge", itemNumber: ask.itemNumber,
+      mode: "live", confirmLive: true, reason: "visual", attachmentIds: [clarifyId] });
+    expect(clarify.status).toBe(200);
+
     const stepId = await upload("/api/comment/attachment", "per-question file");
     const a2 = await t.ask(forge, { question: undefined, options: undefined, questions: [{ prompt: "One?", options: OPTIONS }, { prompt: "Two?", options: OPTIONS }] });
     const d = await t.answer(a2, { direction: undefined, answers: [{ q: 0, comment: "like this", attachmentIds: [stepId] }, { q: 1, dir: "right" }] });
@@ -357,7 +363,7 @@ describe("attachments", () => {
     const { message } = await t.converse(forge, "Forge", [chatId]);
     expect(message.attachments.map((x: Json) => x.id)).toEqual([chatId]);
 
-    for (const id of [commentId, stepId, chatId]) {
+    for (const id of [commentId, clarifyId, stepId, chatId]) {
       expect((await t.call(forge, "GET", `/api/inbox/attachments/${id}`)).status).toBe(200);
       const other = await t.call(atlas, "GET", `/api/inbox/attachments/${id}`);
       expect([other.status, other.json.code]).toEqual([403, "agent_mismatch"]);

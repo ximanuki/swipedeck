@@ -41,8 +41,8 @@ export class OrcaProvider implements QueueProvider {
     return this.adapter.dispatchDecision(p, "live", attachments);
   }
 
-  async clarify(p: ClarifyPayload): Promise<ClarifyOutcome> {
-    const { request, card, ...result } = await this.adapter.dispatchClarify(p, "live");
+  async clarify(p: ClarifyPayload, attachments?: readonly ResolvedChatAttachment[]): Promise<ClarifyOutcome> {
+    const { request, card, ...result } = await this.adapter.dispatchClarify(p, "live", attachments);
     return { result, request, card: card ?? null };
   }
 

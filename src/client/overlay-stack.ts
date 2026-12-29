@@ -54,6 +54,7 @@ export function showDialog(dialog: HTMLDialogElement): void {
     });
   }
   dialog.showModal();
+  document.dispatchEvent(new CustomEvent("swipedeck:layer-open"));
   overlays.open(dialog, () => {
     // Preserve the dialog's cancel handlers (nested menus, history, busy confirmations).
     if (dialog.dispatchEvent(new Event("cancel", { cancelable: true }))) dialog.close();
@@ -81,6 +82,7 @@ export function showLayer(node: HTMLElement, close: () => void): void {
   // History and settings may be temporarily hidden under a media viewer.
   // They remain on the stack until hideLayer actually dismisses them.
   overlays.open(node, close);
+  document.dispatchEvent(new CustomEvent("swipedeck:layer-open"));
 }
 
 export function hideLayer(node: HTMLElement): void {

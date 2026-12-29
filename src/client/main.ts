@@ -48,7 +48,7 @@ import { stopInlineAudio as stopInlineAudioIn, toggleInlineAudio } from "./media
 import { bindDownloadLinks, mediaWorkPending } from "./media-jobs";
 import { attachDragScroll, bindPointer, SCROLL_EDGE_EPS, type PointerInfo } from "./pointer";
 import { initSheets, onSheetHidden, sheetOpen } from "./sheets/base";
-import { clarifyTarget, dropUndoneClarifyNote, hasUnsavedClarify, initClarifySheet, keepUndoneClarifyNote, openClarifyRecovered, refreshClarifyTarget, type ClarifyDraft } from "./sheets/clarify";
+import { clarifyTarget, hasUnsavedClarify, initClarifySheet, keepUndoneClarify, openClarifyRecovered, refreshClarifyTarget, type ClarifyDraft } from "./sheets/clarify";
 import { closeHold, holdTarget, initHoldSheet, openHold } from "./sheets/hold";
 import { initLexiconSheet, lexiconEntries, lexOp, loadLexicon, openLexicon } from "./sheets/lexicon";
 import { closeOriginal, initOriginalSheet, openOriginal, originalTarget } from "./sheets/original";
@@ -578,6 +578,7 @@ const undoQ = new UndoQueue<Pending>({
       }
       if (p.body.requestId) unsentJournal.remove(p.body.requestId);
       state.restore(p.entry);
+      if (p.kind === "clarify") keepUndoneClarify(p.target, clarifyDraftOf(p));
       if (e instanceof ApiError && ["unknown_attachment", "bad_attachments"].includes(e.code ?? "") && p.draft) {
         const ui = uiOf(p.entry.card);
         ui.draftNote = p.draft.text;
@@ -661,6 +662,7 @@ function finishVerifying(p: Pending, id: number, end: VerifyEnd): void {
         return;
       }
       state.restore(p.entry);
+      if (p.kind === "clarify") keepUndoneClarify(p.target, clarifyDraftOf(p));
       showMessage(t("send.failed", { err: end.error.message }), "error");
       render();
       return;
@@ -680,6 +682,7 @@ function finishVerifying(p: Pending, id: number, end: VerifyEnd): void {
       if (p.body.requestId) unsentJournal.remove(p.body.requestId);
       undoQ.settle(id, "failed", end.kind === "failed" ? end.message : "not received");
       state.restore(p.entry);
+      if (p.kind === "clarify") keepUndoneClarify(p.target, clarifyDraftOf(p));
       showMessage(t("send.failed", { err: end.kind === "failed" ? end.message : t("send.notReceived") }), "error");
       render();
       return;
@@ -810,9 +813,10 @@ function handleTargetRejection(p: Pending, e?: unknown): void {
 
 /** What the owner had filled in on a 分からん that is waiting or was refused. */
 function clarifyDraftOf(p: Pending): ClarifyDraft {
+  if (p.clarifyDraft) return p.clarifyDraft;
   const body = p.body as ClarifyPayload;
   return {
-    note: p.clarifyDraft ?? body.note ?? "",
+    note: body.note ?? "",
     reasons: body.reasons ?? [body.reason],
     visualStyle: body.visualStyle ?? "auto",
     words: (body.unknownTerms ?? []).slice(),
@@ -1749,11 +1753,10 @@ function submitComment(target: TargetSnapshot | null, text: string, chips: strin
   return true;
 }
 
-function sendClarify(target: TargetSnapshot, body: ClarifyPayload, reasonTitle: string): boolean {
+function sendClarify(target: TargetSnapshot, body: ClarifyPayload, reasonTitle: string, draft: ClarifyDraft): boolean {
   if (statusOf(target) !== "live") return false;
   const entry = state.take("comment", null, target.cardId);
   if (!entry) return false;
-  dropUndoneClarifyNote(target.cardId);
   fx.say("ask");
   fx.stamp(t("main.clarify"), "var(--ink-primary)", reasonTitle);
   fx.tone("slam");
@@ -1765,7 +1768,7 @@ function sendClarify(target: TargetSnapshot, body: ClarifyPayload, reasonTitle: 
     body: clarifyBody,
     entry,
     target,
-    clarifyDraft: body.note ?? "",
+    clarifyDraft: draft,
     label: t("main.clarifyPending", { reason: reasonTitle, bot: target.bot, n: target.itemNumber }),
   }, { delayMs: deadlineUndoWindow(entry.card) });
   {
@@ -1778,7 +1781,7 @@ function sendClarify(target: TargetSnapshot, body: ClarifyPayload, reasonTitle: 
         summaryLabel: reasonTitle,
         createdAt: scheduled.createdAt,
         deadline: scheduled.deadline,
-        hadFreeText: Boolean(body.note?.trim()),
+        hadFreeText: Boolean(body.note?.trim() || body.attachmentIds?.length),
         demoMode: summaryMode === "demo",
       });
     }
@@ -1801,7 +1804,7 @@ function undoEntry(id?: number): void {
     const ui = uiOf(p.entry.card);
     ui.draftNote = p.draft.text;
     ui.draftChips = p.draft.chips.slice();
-  } else if (p.kind === "clarify") keepUndoneClarifyNote(p.entry.card.id, clarifyDraftOf(p).note);
+  } else if (p.kind === "clarify") keepUndoneClarify(p.target, clarifyDraftOf(p));
   state.focusAsk(p.entry.card.id, p.entry.card.eventId);
   returningFrom(p.entry.dir);
   fx.tone("undo");

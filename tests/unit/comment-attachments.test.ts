@@ -98,7 +98,7 @@ function makeHarness(opts: { dir?: string; demo?: boolean; liveEnabled?: boolean
     providers: "all",
     publicUrl: null,
     allowedHosts: buildAllowedHosts(""),
-    lexiconPath: null,
+    lexiconPath: opts.dir && !opts.demo ? join(opts.dir, "LEXICON.md") : null,
     historyStorePath: opts.demo ? null : opts.dir ? join(opts.dir, "history.json") : null,
     inboxStorePath: opts.demo ? null : opts.dir ? join(opts.dir, "inbox.json") : null,
     chatAttachmentsDir: opts.dir ? join(opts.dir, "chat-attachments") : null,
@@ -192,6 +192,104 @@ function makeHarness(opts: { dir?: string; demo?: boolean; liveEnabled?: boolean
 
   return { app, sentHandoffs, upload, getRaw, postJson, fetchCards };
 }
+
+describe("Clarification attachments", () => {
+  const payload = (card: Card) => ({
+    cardId: card.id, botName: card.botName, itemNumber: card.itemNumber, mode: "live", confirmLive: true,
+    reason: "visual", reasons: ["visual", "why"], visualStyle: "prototype", note: "この画面の例で", requestId: randomUUID(),
+  });
+
+  test("Orca receives --file once, path-free machine fields and a history snapshot", async () => {
+    const dir = makeTmp();
+    const h = makeHarness({ dir });
+    try {
+      const card = (await h.fetchCards())[0]!;
+      const img = (await h.upload("screen.png", makePng(), "image/png")).data.attachment;
+      const body = { ...payload(card), attachmentIds: [img.id] };
+      expect((await h.postJson("/api/clarify", body)).status).toBe(200);
+      expect((await h.postJson("/api/clarify", body)).status).toBe(200);
+      expect(h.sentHandoffs).toHaveLength(1);
+      const sent = h.sentHandoffs[0]!;
+      expect(sent.files).toHaveLength(1);
+      expect(readFileSync(sent.files[0]!)).toEqual(Buffer.from(makePng()));
+      expect(sent.body).not.toContain(dir);
+      const data = JSON.parse(sent.body.split("swipedeck: ").at(-1)!);
+      expect(data.attachments).toEqual([{ id: img.id, name: img.name, mime: img.mime, size: img.size, kind: img.kind }]);
+      expect(data.reasons).toEqual(["visual", "why"]);
+      const row = (await (await h.getRaw("/api/history?limit=5")).json()).items[0];
+      expect(row.attachments).toEqual([img]);
+      expect((await (await h.getRaw("/api/history/" + encodeURIComponent(row.id))).json()).snapshot.attachments).toEqual([img]);
+    } finally { h.app.inbox?.dispose(); }
+  });
+
+  test("Inbox persists the attachment and MCP gives the agent its authenticated URL", async () => {
+    const dir = makeTmp();
+    const h = makeHarness({ dir });
+    try {
+      const created = await h.postJson("/api/inbox/asks", {
+        agent: "ExternalBot", title: "Check", question: "Proceed?", options: [{ label: "Yes" }, { label: "No" }],
+      }, { auth: "agent" });
+      const ask = created.data.ask;
+      const file = (await h.upload("screen.png", makePng(), "image/png")).data.attachment;
+      const card = (await h.fetchCards()).find(c => c.id === ask.cardId)!;
+      expect((await h.postJson("/api/clarify", { ...payload(card), attachmentIds: [file.id] })).status).toBe(200);
+      const restored = makeHarness({ dir });
+      try {
+        const url = "/api/inbox/attachments/" + file.id;
+        const headers = { authorization: "Bearer " + INBOX_TOKEN };
+        const poll = await (await restored.getRaw("/api/inbox/asks/" + ask.id, headers)).json();
+        expect(poll.ask.resolution.clarify.attachments).toEqual([{ ...file, url }]);
+        expect(poll.ask.resolution.summary).toContain(url);
+        expect(JSON.stringify(poll)).not.toContain(dir);
+        expect((await restored.getRaw(url, headers)).status).toBe(200);
+        const listed = await restored.postJson("/mcp", {
+          jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_asks", arguments: { status: "all" } },
+        }, { auth: "agent", headers: { origin: null } });
+        expect(listed.data.result.structuredContent.asks[0].attachments).toEqual([{ ...file, url }]);
+        expect(listed.data.result.content[0].text).toContain(file.name);
+        const detail = await (await restored.getRaw("/api/history/inbox:" + ask.id)).json();
+        expect(detail.snapshot.attachments).toEqual([file]);
+      } finally { restored.app.inbox?.dispose(); }
+    } finally { h.app.inbox?.dispose(); }
+  });
+
+  test("Markdown accepted for comments cannot be sent directly in a clarification", async () => {
+    const h = makeHarness({ dir: makeTmp() });
+    try {
+      const card = (await h.fetchCards())[0]!;
+      const file = (await h.upload("notes.MD", new TextEncoder().encode("# hello"), "text/plain")).data.attachment;
+      const res = await h.postJson("/api/clarify", { ...payload(card), attachmentIds: [file.id] });
+      expect([res.status, res.data.code]).toEqual([400, "markdown_attachment"]);
+      expect(h.sentHandoffs).toHaveLength(0);
+    } finally { h.app.inbox?.dispose(); }
+  });
+
+  for (const [code, ids] of [["unknown_attachment", ["f".repeat(32)]], ["bad_attachments", ["bad"]]] as const) {
+    test("clarify rejects " + code + " before dispatch", async () => {
+      const h = makeHarness({ dir: makeTmp() });
+      try {
+        const card = (await h.fetchCards())[0]!;
+        const res = await h.postJson("/api/clarify", { ...payload(card), attachmentIds: ids });
+        expect([res.status, res.data.code]).toEqual([400, code]);
+        expect(h.sentHandoffs).toHaveLength(0);
+      } finally { h.app.inbox?.dispose(); }
+    });
+  }
+
+  test("legacy no-file payload retains its machine fields and no --file", async () => {
+    const h = makeHarness({ dir: makeTmp() });
+    try {
+      const card = (await h.fetchCards())[0]!;
+      const res = await h.postJson("/api/clarify", payload(card));
+      expect(res.status).toBe(200);
+      expect(h.sentHandoffs[0]!.files).toEqual([]);
+      expect(JSON.parse(h.sentHandoffs[0]!.body.split("swipedeck: ").at(-1)!)).toEqual({
+        v: 1, item: card.itemNumber, ask: card.eventId, kind: "clarify", reason: "visual", reasons: ["visual", "why"],
+        visualStyle: "prototype", unknownTerms: [], note: "この画面の例で",
+      });
+    } finally { h.app.inbox?.dispose(); }
+  });
+});
 
 describe("Item #384: card comment attachments (Orca, Inbox, Security, History Detail & Demo isolation)", () => {
   test("Orca comment with image + PDF + markdown keeps paths in --file args and out of --body-file, UI and History", async () => {

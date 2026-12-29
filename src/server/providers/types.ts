@@ -63,7 +63,7 @@ export interface QueueProvider {
   fetchQueue(opts?: QueueOptions): Promise<ProviderQueue>;
   fetchBots?(): Promise<{ bots: BotStatus[]; errors?: string[] }>;
   decide(payload: DecisionPayload, attachments?: readonly ResolvedChatAttachment[]): Promise<DispatchResult> | DispatchResult;
-  clarify(payload: ClarifyPayload): Promise<ClarifyOutcome> | ClarifyOutcome;
+  clarify(payload: ClarifyPayload, attachments?: readonly ResolvedChatAttachment[]): Promise<ClarifyOutcome> | ClarifyOutcome;
   comment(payload: CommentPayload, attachments?: readonly ResolvedChatAttachment[]): Promise<DispatchResult> | DispatchResult;
   /** Push notifications of changes (inbox). Returns the unsubscribe function. */
   onChange?(cb: (event: ProviderChangeEvent) => void): () => void;

@@ -59,11 +59,11 @@ export class SandboxProvider implements QueueProvider {
     return result;
   }
 
-  async clarify(p: ClarifyPayload): Promise<ClarifyOutcome> {
+  async clarify(p: ClarifyPayload, attachments?: readonly ResolvedChatAttachment[]): Promise<ClarifyOutcome> {
     const sp: ClarifyPayload = { ...p, mode: "sandbox" };
     const { request, card: _sent, ...result } = await this.adapter.dispatchClarify(sp, "sandbox");
     const card = this.peekCard(String(sp.cardId));
-    const body = card ? formatClarifyMessage(card, request).body : undefined;
+    const body = card ? formatClarifyMessage(card, request, { attachments }).body : undefined;
     this.log.push({ kind: "clarify", cardId: String(sp.cardId), at: Date.now(), detail: request.reasons.join("+"), ...(body ? { body } : {}) });
     return { result, request, card };
   }

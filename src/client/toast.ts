@@ -25,7 +25,7 @@ export interface Pending {
   /** Comment words, kept so a 409 stale-target refusal can hand them back to the owner. */
   draft?: { text: string; chips: string[]; attachments?: ChatAttachment[] };
   /** 分からん note as typed, kept so a 409 refusal can hand it back on the original card. */
-  clarifyDraft?: string;
+  clarifyDraft?: import("./sheets/clarify").ClarifyDraft;
   /** Decide: the chosen option(s) in plain words, for the "your answer did not arrive" notice. */
   answerText?: string;
 }

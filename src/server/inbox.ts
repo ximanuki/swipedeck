@@ -184,7 +184,7 @@ export interface InboxResolution {
   summary: string;
   answers?: InboxAnswer[];
   /** `reasons` / `visualStyle` / `lang` are missing on asks settled before they existed. */
-  clarify?: { reason: ClarifyReason; reasons?: ClarifyReasonId[]; visualStyle?: ClarifyVisualStyle; lang?: ClarifyLang; reasonText: string; request: string; unknownTerms: string[]; note: string | null };
+  clarify?: { reason: ClarifyReason; reasons?: ClarifyReasonId[]; visualStyle?: ClarifyVisualStyle; lang?: ClarifyLang; reasonText: string; request: string; unknownTerms: string[]; note: string | null; attachments?: ChatAttachment[] };
   /** `questionContext`: the question of a multi-question ask the comment was written on (server-resolved). */
   comment?: { text: string; chips: string[]; questionContext?: QuestionContext; attachments?: ChatAttachment[] };
   note?: string | null;
@@ -1124,6 +1124,7 @@ function sanitizeLoadedResolution(raw: unknown): InboxResolution | undefined {
   const {
     answers: rawAnswers,
     comment: rawComment,
+    clarify: rawClarify,
     handling: rawHandling,
     actionOutcome: rawAction,
     wakeTriggered: rawWake,
@@ -1149,17 +1150,11 @@ function sanitizeLoadedResolution(raw: unknown): InboxResolution | undefined {
     out.readBackAt = rawReadBackAt;
   }
 
-  if (rawComment !== undefined) {
-    if (rawComment && typeof rawComment === "object" && !Array.isArray(rawComment)) {
-      const { attachments: rawCommentAtts, ...commentRest } = rawComment as Record<string, unknown>;
-      const safeCommentAtts =
-        rawCommentAtts !== undefined
-          ? sanitizeAttachmentList(rawCommentAtts, undefined, "/api/inbox/attachments")
-          : [];
-      out.comment = safeCommentAtts.length
-        ? { ...commentRest, attachments: safeCommentAtts }
-        : commentRest;
-    }
+  for (const [key, value] of [["comment", rawComment], ["clarify", rawClarify]] as const) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+    const { attachments, ...fields } = value as Record<string, unknown>;
+    const safe = sanitizeAttachmentList(attachments, undefined, "/api/inbox/attachments");
+    out[key] = safe.length ? { ...fields, attachments: safe } : fields;
   }
 
   if (Array.isArray(rawAnswers)) {
@@ -2025,12 +2020,13 @@ export class GenericInbox {
     return { ok: true, sent: true, sandbox: false, handling: "action_required", message: `${rec.agent} #${rec.itemNumber} へ回答を返しました` };
   }
 
-  clarify(p: ClarifyPayload): { result: DispatchResult; request: ClarifyRequest; card: Card } {
+  clarify(p: ClarifyPayload, attachments: readonly ResolvedChatAttachment[] = []): { result: DispatchResult; request: ClarifyRequest; card: Card } {
     const request = checkClarify(p);
     GenericInbox.confirmLive(p);
     const { rec, card } = this.pendingFor(p);
-    const msg = formatClarifyMessage(card, request, { audience: "agent" });
-    const snapshot = buildClarifySnapshot(card, p, request);
+    const attachmentBaseUrl = "/api/inbox/attachments";
+    const msg = formatClarifyMessage(card, request, { audience: "agent", attachments, attachmentBaseUrl });
+    const snapshot = buildClarifySnapshot(card, p, request, attachments.map((a) => attachmentView(a, "/api/comment/attachment")));
     const { reason, reasons, visualStyle, lang, unknownTerms } = request;
     const action = escalate(card, "escalated_clarify");
     this.settle(rec, {
@@ -2040,6 +2036,7 @@ export class GenericInbox {
         reason, reasons, ...(visualStyle ? { visualStyle } : {}), lang, reasonText: reasonTitles(request),
         request: clarifyRequestText(request),
         unknownTerms, note: request.note || null,
+        ...(attachments.length ? { attachments: attachments.map((a) => attachmentView(a, attachmentBaseUrl)) } : {}),
       },
       note: request.note || null,
       handling: "action_required",

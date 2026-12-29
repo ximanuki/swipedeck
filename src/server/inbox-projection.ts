@@ -94,6 +94,7 @@ function compactClarify(c: NonNullable<InboxResolution["clarify"]>) {
     request: c.request,
     unknownTerms: c.unknownTerms,
     note: c.note,
+    ...(c.attachments?.length ? { attachments: c.attachments } : {}),
   };
 }
 

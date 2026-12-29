@@ -23,6 +23,7 @@ import { envValue } from "../server/brand-env";
 import { wikiHint } from "../server/wiki";
 import { DEFAULT_PREAMBLE, defaultMcpLexiconSource, formatLexicon, isPendingNote, LexiconError, validateAddWordInput } from "../server/lexicon";
 import { INBOX_FIELDS_MAX, INBOX_PROJECTABLE_FIELDS, INBOX_VIEW_MODES, type InboxProjectableField, type InboxViewMode } from "../shared/inbox-projection";
+import type { ChatAttachment } from "../shared/agent-chat";
 import { chatFirst, cleanNote, cleanWord } from "../shared/clarify";
 import { isValidReactionEmoji } from "../shared/agent-chat";
 import { isValidBotName } from "../shared/bot-name";
@@ -577,7 +578,7 @@ interface AskView {
       labels?: string[];
       multiBy?: string;
     }>;
-    clarify?: { reason: string; reasons?: string[]; visualStyle?: string; lang?: string; reasonText: string; request?: string; unknownTerms: string[]; note: string | null };
+    clarify?: { reason: string; reasons?: string[]; visualStyle?: string; lang?: string; reasonText: string; request?: string; unknownTerms: string[]; note: string | null; attachments?: ChatAttachment[] };
     comment?: {
       text: string;
       chips: string[];
@@ -611,6 +612,7 @@ function listAttachments(ask: AskView) {
   const r = ask.resolution;
   if (!r || ask.status === "pending") return [];
   const files = [
+    ...(r.clarify?.attachments ?? []).map(file => ({ file, q: undefined })),
     ...(r.comment?.attachments ?? []).map(file => ({ file, q: r.comment?.questionContext?.index })),
     ...(r.answers ?? []).flatMap(answer => (answer.attachments ?? []).map(file => ({ file, q: answer.q }))),
   ];
@@ -749,6 +751,7 @@ export function readableFor(ask: AskView, opts: { timedOut?: boolean; waitSliceE
       if (c?.unknownTerms.length) {
         lines.push(`Unknown words: ${c.unknownTerms.join(", ")} (explain or replace them; pass terms: [{ word, note }] on ask_owner or call fill_lexicon_note to fill pending lexicon entries).`);
       }
+      if (c?.attachments?.length) lines.push(formatConciseAttachments(c.attachments));
       if (c?.note) lines.push(`Owner's note: ${c.note}`);
       const ask = c && chatFirst(c) ? "Share your view in chat and call ask_owner again with choices without waiting for a reply" : "Fix it as follows and call ask_owner again";
       lines.push(c?.request ? `${ask}:\n${c.request}` : "Rewrite the question in plainer words and call ask_owner again.");
@@ -868,7 +871,8 @@ function conciseProjectedText(ask: Record<string, unknown>, fallbackId: string):
     return `${ref} answered${handling}: ${parts.join(" / ")}${note}`;
   }
   if (status === "clarify" && isObject(ask.clarify)) {
-    return `${ref} clarify${handling}: ${reasonCodes(ask.clarify)}`;
+    const files = formatConciseAttachments(ask.clarify.attachments);
+    return `${ref} clarify${handling}: ${reasonCodes(ask.clarify)}${files ? " " + files : ""}`;
   }
   if (status === "comment" && isObject(ask.comment)) {
     const text = typeof ask.comment.text === "string" ? ask.comment.text.trim().slice(0, 120) : "";
@@ -893,6 +897,7 @@ function listResolutionText(resolution: AskView["resolution"]): string {
   const files = formatConciseAttachments([
     ...(resolution.answers ?? []).flatMap((a) => a.attachments ?? []),
     ...(resolution.comment?.attachments ?? []),
+    ...(resolution.clarify?.attachments ?? []),
   ]);
   return ` [${resolution.handling ?? "action_required"}]${files ? `: ${files}` : ""}`;
 }
