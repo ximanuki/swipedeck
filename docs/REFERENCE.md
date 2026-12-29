@@ -85,7 +85,7 @@ bun install --frozen-lockfile
 bun run build
 bun src/cli.ts start                  # LIVE: HTTP Inbox + /mcp + Orca queue (when `orca` CLI is present)
 bun run demo                         # separate, sample-only preview at 127.0.0.1:4178
-bun src/cli.ts mcp                    # stdio MCP server (ask_owner / get_answer / list_asks / cancel_ask / get_lexicon / fill_lexicon_note / add_lexicon_word)
+bun src/cli.ts mcp                    # stdio MCP server (ask_owner / get_answer / list_asks / cancel_ask / get_lexicon / fill_lexicon_note / add_lexicon_word / react_chat)
 bun src/cli.ts doctor                 # verify setup & print copy-pasteable MCP client snippets (no raw token)
 bun src/cli.ts token                  # check ~/.swipeduck/inbox-token status
 bun src/cli.ts qr [--url <url>]       # print a terminal QR for the sanitized server origin (auto-prefers SWIPEDUCK_PUBLIC_URL / Tailscale)
@@ -149,7 +149,11 @@ With the default `SWIPEDUCK_PROVIDERS=auto`, `swipeduck start` always serves the
 
 On first start SwipeDuck mints `~/.swipeduck/inbox-token` (256-bit, `0600`). This **Bearer token** is completely separate from the browser CSRF token: neither credential can access the other's routes.
 
-**1. Stdio MCP (`swipeduck mcp`).** Exposes 7 tools (`ask_owner`, `get_answer`, `list_asks`, `cancel_ask`, `get_lexicon`, `fill_lexicon_note`, `add_lexicon_word`) and 1 resource (`swipeduck://lexicon`). The bridge reads `~/.swipeduck/inbox-token` directly so no secret needs to be placed in your agent config:
+**1. Stdio MCP (`swipeduck mcp`).** Exposes 8 tools (`ask_owner`, `get_answer`, `list_asks`, `cancel_ask`, `get_lexicon`, `fill_lexicon_note`, `add_lexicon_word`, `react_chat`) and 1 resource (`swipeduck://lexicon`). The bridge reads `~/.swipeduck/inbox-token` directly so no secret needs to be placed in your agent config:
+
+`react_chat` adds one emoji to a message. Pass `action: "remove"` to remove your reaction. Supply `messageId` to target a specific message, or use the latest owner message in a single active channel. Specify `channel` when more than one conversation is active. The agent name can come from the authenticated token or `SWIPEDUCK_AGENT_NAME`.
+
+The browser sends `{ agent, channel, messageId, emoji, action }` to `POST /api/agent/reaction` with the normal chat CSRF protection. An `add` sends one event with the target ID, excerpt and emoji. Undo within three seconds prevents the request. A duplicate add or a `remove` sends no event, and a `remove` does not withdraw an event that is still waiting. An Inbox agent that is not connected receives the event on its next poll. Closed, paused and offline chats show their reactions as read-only badges. Inbox clients should acknowledge each `events[].id` alongside message IDs in the next poll's `ack` array. Each message can carry up to 24 distinct emoji and sender pairs.
 
 `add_lexicon_word` adds one term with a plain explanation when the owner asks to add it or says they do not know it. If the term already exists, the tool returns `added: false` with its current state.
 
@@ -187,7 +191,7 @@ curl -sS "http://127.0.0.1:4177/api/inbox/asks/<askId>/wait?timeoutMs=60000" -H 
 |---|---|---|
 | `POST /mcp` | Bearer + Host/Origin | Streamable HTTP MCP (JSON-RPC 2.0 single/batch → `200`, notifications → `202`); `GET /mcp` → `405`, `DELETE /mcp` → `200`. Tools run with the caller's own token, so the scopes and limits of the rows below apply. |
 | `GET /api/inbox/health` | Bearer (`health`) | `{ ok, version, inboxPending, serverTime, activeThresholdMs, webhooks, agents }`. A per-agent token gets only its own entry in `agents`, its own `inboxPending`, and `authenticatedAgent` |
-| `POST /api/inbox/chat` | Bearer (`chat`) | `{ action: "poll" \| "reply", … }`: receive owner messages and answer them (see [INTEGRATIONS.md](INTEGRATIONS.md) §4.3). With a per-agent token, another `agent`, another agent's `askId`, or an attachment it may not read is `403 agent_mismatch` |
+| `POST /api/inbox/chat` | Bearer (`chat`) | `{ action: "poll" \| "reply" \| "react", … }` receives messages and reaction events, sends replies and updates agent reactions (see [INTEGRATIONS.md](INTEGRATIONS.md) §4.3). With a per-agent token, another `agent`, another agent's `askId`, or an attachment it may not read is `403 agent_mismatch` |
 | `POST /api/inbox/attachment` | Bearer (`chat`) | Upload one file (multipart field `file`) to attach to a chat reply. A file uploaded with a per-agent token belongs to that agent. |
 | `POST /api/inbox/asks` | Bearer (`asks`) | `201 { ok, id, cardId, itemNumber, ask, warnings }` (supports structured `options[]`, `multi: true` (top level or per question; 2+ options), `code[]`, `expiresAt` / `timeoutSeconds`, `onTimeout` (`stop` \| `recommended` \| `renotify` \| `cancel`; see [Deadline defaults](#deadline-defaults-ontimeout)), `cancelOnTimeout`, and optional per-agent `idempotencyKey` deduplication across non-cancelled active & retained settled asks returning `200` with `deduplicated: true` — never `409`; a different question under the same key gets a `warnings` entry and the existing ask). A per-agent token files the card under its own agent; another `agent` is `403 agent_mismatch` |
 | `GET /api/inbox/asks?status=pending\|answered\|cancelled\|all&session=&agent=&limit=&view=&fields=` | Bearer (`asks`) | `{ ok, asks }` newest-first (default `status=pending`; `answered` includes `answered`/`clarify`/`comment` and a recommended default applied at the deadline; `cancelled` = withdrawn by the agent or at the deadline; `session`/`agent` case-insensitive substring filters; integer `limit` clamped to `1..100`; optional `view=minimal\|standard\|full` and comma-separated `fields=...` project responses, with `view=minimal` compressing payloads by ~90% while omitted args stay 100% legacy). A per-agent token always gets only its own agent's cards, with or without `agent`; another `agent` is `403 agent_mismatch` |
@@ -487,7 +491,7 @@ src/
   cli/     macOS LaunchAgent service manager (service.ts) & fail-safe execution-approval hook bridge (hook.ts)
   client/  modular UI orchestrator, state/sync, SSE client, i18n (JA/EN), speech, media-card, gestures,
            undo queue, fullscreen viewer, voice drawer, styles/, sheets/ (settings/history/clarify/lexicon/hold/original)
-  mcp/     zero-dependency MCP protocol handler (7 tools + swipeduck://lexicon) & stdio bridge
+  mcp/     zero-dependency MCP protocol handler (8 tools + swipeduck://lexicon) & stdio bridge
   server/  HTTP server, security, summary (/api/summary), providers/ (QueueProvider registry, Orca, Inbox, Sandbox),
            mcp-http (/mcp), events (SSE), history, config-env, ask/card-core, lexicon, bot-avatars, agent-icons
   shared/  types, qr (zero-dep ISO QR v1–10 M encoder), answers, clarify, links, bot-name, themes, color-engine (OKLCH / WCAG)

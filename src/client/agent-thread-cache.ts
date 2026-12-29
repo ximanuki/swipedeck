@@ -29,6 +29,7 @@ function cloneMessage(m: ChatMessage): ChatMessage {
   return {
     ...m,
     ...(m.attachments ? { attachments: m.attachments.map(cloneAttachment) } : {}),
+    ...(m.reactions ? { reactions: m.reactions.map(r => ({ ...r })) } : {}),
     ...(m.quote ? { quote: { ...m.quote } } : {}),
   };
 }

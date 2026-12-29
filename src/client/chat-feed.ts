@@ -6,13 +6,16 @@ import { disconnectHorizontalEdgeFades } from "./scroll-edge-fade";
 export interface FeedRow {
   /** Message id. Two rows never share one element, even when their words are the same. */
   id: string;
-  /** Every value the element shows. Any difference builds the row again. */
+  /** Body and metadata. Badges alone leave the text, selection and focus in place. */
   key: string;
   build: () => HTMLElement;
+  badges?: { key: string; paint: (row: HTMLElement) => void };
 }
 
 /** The key each painted row was built from. Leaves with the element, so a cleared feed starts over. */
 const paintedKeys = new WeakMap<Element, string>();
+
+const badgeKeys = new WeakMap<Element, string>();
 
 const isRow = (el: Element): el is HTMLElement => !!(el as HTMLElement).dataset?.msgId;
 
@@ -50,10 +53,15 @@ export function patchFeed(feed: HTMLElement, plan: ReadonlyArray<HTMLElement | F
     if (!("build" in item)) return item;
     const old = before.get(item.id);
     before.delete(item.id);
-    if (old && paintedKeys.get(old) === item.key) return old;
-    const row = item.build();
-    paintedKeys.set(row, item.key);
-    if (old) carried.push(carryView(old, row));
+    const row = old && paintedKeys.get(old) === item.key ? old : item.build();
+    if (row !== old) {
+      paintedKeys.set(row, item.key);
+      if (old) carried.push(carryView(old, row));
+    }
+    if (item.badges && badgeKeys.get(row) !== item.badges.key) {
+      item.badges.paint(row);
+      badgeKeys.set(row, item.badges.key);
+    }
     return row;
   });
   const keep = new Set<Element>(next);

@@ -2201,7 +2201,8 @@ const liveSync = createLiveSync({
     void updateHistoryReceipts();
     if (!state.current() && loaded) void refreshSummary(true);
   },
-  onChatUnreadEvent: () => {
+  onChatUnreadEvent: reason => {
+    if (reason === "inbox_reply" && !document.hidden) conversations.refreshChat();
     if (!hiddenRest.putOff("chats")) void chatUnread.refresh({ sync: false });
   },
   onRenotifyEvent: (raw) => {

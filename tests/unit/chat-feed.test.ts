@@ -51,6 +51,20 @@ describe("chat feed rows (#568)", () => {
     expect(words()).toEqual(["A", "B", "C"]);
   });
 
+  test("a new reaction only patches its badge group, retaining both message bodies", () => {
+    const painted: string[] = [];
+    const withBadge = (id: string, key: string) => ({
+      ...row(id, id), badges: { key, paint: () => { painted.push(id); } },
+    });
+    patch(withBadge("a", ""), withBadge("b", ""));
+    const original = feed.firstChild;
+    painted.length = built.length = 0;
+    patch(withBadge("a", "👍"), withBadge("b", ""));
+    expect(painted).toEqual(["a"]);
+    expect(built).toEqual([]);
+    expect(feed.firstChild).toBe(original);
+  });
+
   test("a row in its place is never taken out, even for a moment", () => {
     patch(row("a", "A"), row("b", "B"), row("c", "C"));
     const moved: string[] = [];

@@ -29,6 +29,7 @@ const suites = [
   ["persistent-chat-inbox"],
   ["iphone-pwa"],
   ["chat-quote-reply"],
+  ["chat-reactions"],
   ["notifications"],
   ["web-push"],
   ["arena-msg-overlay"],
