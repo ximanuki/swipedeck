@@ -583,6 +583,8 @@ export interface ClarifyPayload extends TargetExpectation {
   /** Words the owner did not know (reason "term"; allowed with other reasons too). */
   unknownTerms?: string[];
   note?: string;
+  /** IDs from the shared comment attachment store. */
+  attachmentIds?: string[];
   /** Idempotency key (REQUEST_ID_RE): a retry with the same key never sends twice. */
   requestId?: string;
 }

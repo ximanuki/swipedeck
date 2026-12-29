@@ -67,8 +67,8 @@ export function inboxHistoryRecord(a: InboxAskView): HistoryRecord | null {
       summary = r.reason === "expired" ? expiredSummary(r.appliedDefault) : "取り下げ（未回答）";
   }
   const safeAttachments =
-    r.status === "comment"
-      ? sanitizeAttachmentList(r.comment?.attachments, CHAT_ATTACH_MAX_COUNT, "/api/comment/attachment")
+    r.status === "comment" || r.status === "clarify"
+      ? sanitizeAttachmentList(r[r.status]?.attachments, CHAT_ATTACH_MAX_COUNT, "/api/comment/attachment")
       : r.status === "answered"
         ? sanitizeAttachmentList(
             (Array.isArray(r.answers) ? r.answers : []).flatMap((ans) => (Array.isArray(ans?.attachments) ? ans.attachments : [])),
@@ -131,8 +131,8 @@ export class InboxProvider implements QueueProvider {
     return this.box().decide(p, attachments);
   }
 
-  clarify(p: ClarifyPayload): ClarifyOutcome {
-    return this.box().clarify(p);
+  clarify(p: ClarifyPayload, attachments?: readonly ResolvedChatAttachment[]): ClarifyOutcome {
+    return this.box().clarify(p, attachments);
   }
 
   comment(p: CommentPayload, attachments?: readonly ResolvedChatAttachment[]): DispatchResult {

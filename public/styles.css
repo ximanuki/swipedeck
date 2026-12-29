@@ -14770,12 +14770,12 @@ body[data-user-motion="off"] #agentDialog :is(.thread-history-btn, .thread-recor
    sharp corners.
    ========================================================================= */
 
-#drawer[data-drag-over="1"] {
+:is(#drawer, #clarifySheet)[data-drag-over="1"] {
   outline: 2px dashed var(--selected-accent-bar, var(--ink-primary));
   outline-offset: -4px;
 }
 
-#drawer .dr-attach-status {
+:is(#drawer, #clarifySheet) .dr-attach-status {
   margin: 0;
   padding: 6px 10px;
   border-radius: calc(var(--r-well, 8px) * var(--corner-k, 1));
@@ -14788,12 +14788,12 @@ body[data-user-motion="off"] #agentDialog :is(.thread-history-btn, .thread-recor
   overflow-wrap: anywhere;
 }
 
-#drawer .dr-attach-status[hidden] {
+:is(#drawer, #clarifySheet) .dr-attach-status[hidden] {
   display: none;
 }
 
 /* Pre-send staging strip above comment composer (completely absent when empty) */
-#drawer .dr-staging {
+:is(#drawer, #clarifySheet) .dr-staging {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -14810,30 +14810,30 @@ body[data-user-motion="off"] #agentDialog :is(.thread-history-btn, .thread-recor
   box-sizing: border-box;
 }
 
-#drawer .dr-staging[hidden] {
+:is(#drawer, #clarifySheet) .dr-staging[hidden] {
   display: none;
 }
 
-#drawer .dr-staging::-webkit-scrollbar {
+:is(#drawer, #clarifySheet) .dr-staging::-webkit-scrollbar {
   display: none;
 }
 
-#drawer .dr-staging[data-fade="end"] {
+:is(#drawer, #clarifySheet) .dr-staging[data-fade="end"] {
   mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent 100%);
   -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent 100%);
 }
 
-#drawer .dr-staging[data-fade="start"] {
+:is(#drawer, #clarifySheet) .dr-staging[data-fade="start"] {
   mask-image: linear-gradient(to right, transparent 0, #000 18px);
   -webkit-mask-image: linear-gradient(to right, transparent 0, #000 18px);
 }
 
-#drawer .dr-staging[data-fade="both"] {
+:is(#drawer, #clarifySheet) .dr-staging[data-fade="both"] {
   mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 calc(100% - 22px), transparent 100%);
   -webkit-mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 calc(100% - 22px), transparent 100%);
 }
 
-#drawer .staged-item {
+:is(#drawer, #clarifySheet) .staged-item {
   position: relative;
   flex: none;
   display: inline-flex;
@@ -14846,17 +14846,17 @@ body[data-user-motion="off"] #agentDialog :is(.thread-history-btn, .thread-recor
   corner-shape: var(--corner-curve, round);
 }
 
-#drawer .staged-item[data-uploading="true"] {
+:is(#drawer, #clarifySheet) .staged-item[data-uploading="true"] {
   opacity: 0.68;
 }
 
-#drawer .staged-item.kind-image {
+:is(#drawer, #clarifySheet) .staged-item.kind-image {
   width: 56px;
   height: 56px;
   padding: 0;
 }
 
-#drawer .staged-thumb {
+:is(#drawer, #clarifySheet) .staged-thumb {
   display: block;
   width: 100%;
   height: 100%;
@@ -14865,14 +14865,14 @@ body[data-user-motion="off"] #agentDialog :is(.thread-history-btn, .thread-recor
   corner-shape: inherit;
 }
 
-#drawer .staged-item:not(.kind-image) {
+:is(#drawer, #clarifySheet) .staged-item:not(.kind-image) {
   height: 46px;
   max-width: min(196px, 60vw);
   padding: 0 28px 0 8px;
   gap: 7px;
 }
 
-#drawer .staged-badge {
+:is(#drawer, #clarifySheet) .staged-badge {
   flex: none;
   min-width: 30px;
   height: 28px;
@@ -14888,14 +14888,14 @@ body[data-user-motion="off"] #agentDialog :is(.thread-history-btn, .thread-recor
   place-items: center;
 }
 
-#drawer .staged-meta {
+:is(#drawer, #clarifySheet) .staged-meta {
   min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 
-#drawer .staged-name {
+:is(#drawer, #clarifySheet) .staged-name {
   font-size: 12px;
   font-weight: 600;
   line-height: 1.25;
@@ -14905,7 +14905,7 @@ body[data-user-motion="off"] #agentDialog :is(.thread-history-btn, .thread-recor
   text-overflow: ellipsis;
 }
 
-#drawer .staged-size {
+:is(#drawer, #clarifySheet) .staged-size {
   font-size: 10.5px;
   line-height: 1.2;
   color: color-mix(in srgb, var(--ink-primary) 80%, var(--card));
@@ -14913,7 +14913,7 @@ body[data-user-motion="off"] #agentDialog :is(.thread-history-btn, .thread-recor
   white-space: nowrap;
 }
 
-#drawer .staged-remove {
+:is(#drawer, #clarifySheet) .staged-remove {
   position: absolute;
   top: -7px;
   right: -7px;
@@ -14932,13 +14932,13 @@ body[data-user-motion="off"] #agentDialog :is(.thread-history-btn, .thread-recor
   -webkit-tap-highlight-color: transparent;
 }
 
-#drawer .staged-remove::before {
+:is(#drawer, #clarifySheet) .staged-remove::before {
   content: "";
   position: absolute;
   inset: -10px;
 }
 
-#drawer .staged-remove .line-icon {
+:is(#drawer, #clarifySheet) .staged-remove .line-icon {
   width: 12px;
   height: 12px;
   stroke-width: 2.5;
@@ -14971,7 +14971,7 @@ body[data-user-motion="off"] #agentDialog :is(.thread-history-btn, .thread-recor
   outline-offset: 0;
 }
 
-#drawer .dr-attach {
+:is(#drawer, #clarifySheet) .dr-attach {
   flex: none;
   width: 44px;
   height: 44px;
@@ -14990,30 +14990,33 @@ body[data-user-motion="off"] #agentDialog :is(.thread-history-btn, .thread-recor
   transition: background-color 0.15s ease, opacity 0.15s ease;
 }
 
-#drawer .dr-attach[hidden] {
+:is(#drawer, #clarifySheet) .dr-attach[hidden] {
   display: none;
 }
 
-#drawer .dr-attach:hover:not([data-disabled="true"]) {
+@media (hover: hover) and (pointer: fine) {
+:is(#drawer, #clarifySheet) .dr-attach:hover:not([data-disabled="true"]) {
   background: color-mix(in srgb, var(--ink-primary) 10%, transparent);
 }
+}
 
-#drawer .dr-attach:active:not([data-disabled="true"]) {
+:is(#drawer, #clarifySheet) .dr-attach:active:not([data-disabled="true"]) {
   background: color-mix(in srgb, var(--ink-primary) 16%, transparent);
 }
 
-#drawer .dr-attach:has(> input:focus-visible) {
+#drawer .dr-attach:has(> input:focus-visible),
+#clarifySheet .dr-attach:has(> input:focus-visible) {
   outline: 2px solid var(--selected-accent-bar, var(--ink-primary));
   outline-offset: 1px;
 }
 
-#drawer .dr-attach[data-disabled="true"] {
+:is(#drawer, #clarifySheet) .dr-attach[data-disabled="true"] {
   opacity: 0.38;
   cursor: default;
   pointer-events: none;
 }
 
-#drawer .dr-attach-input {
+:is(#drawer, #clarifySheet) .dr-attach-input {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -15026,16 +15029,16 @@ body[data-user-motion="off"] #agentDialog :is(.thread-history-btn, .thread-recor
   z-index: 1;
 }
 
-#drawer .dr-attach-input::file-selector-button {
+:is(#drawer, #clarifySheet) .dr-attach-input::file-selector-button {
   cursor: pointer;
 }
 
-#drawer .dr-attach-input:disabled {
+:is(#drawer, #clarifySheet) .dr-attach-input:disabled {
   cursor: default;
   pointer-events: none;
 }
 
-#drawer .dr-attach .line-icon {
+:is(#drawer, #clarifySheet) .dr-attach .line-icon {
   width: 20px;
   height: 20px;
   stroke-width: 2;
@@ -15550,7 +15553,7 @@ body[data-user-motion="off"] #agentDialog :is(.thread-history-btn, .thread-recor
 }
 
 /* Sharp-corner theme overrides: 8-Bit & Terminal (strict 0px corners) */
-html[data-design]:is([data-design="eight"], [data-design="terminal"]) #drawer :is(
+html[data-design]:is([data-design="eight"], [data-design="terminal"]) :is(#drawer, #clarifySheet) :is(
   .dr-composer,
   .dr-composer[data-multiline="true"],
   .dr-attach,
@@ -22842,7 +22845,7 @@ body[data-variant] #clarifySheet :is(.cl-panel, .cl-count) { color: var(--person
   font-size: max(11px, calc(11.5px * var(--font-scale))); font-weight: 700; font-synthesis: weight; line-height: 1.2;
 }
 #clarifySheet .cl-way {
-  padding: 6px 0 5px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  padding: 6px 4px 5px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
   letter-spacing: -.01em; white-space: nowrap;
 }
 #clarifySheet .cl-way .line-icon { width: 18px; height: 18px; stroke-width: 1.6; }
@@ -22855,10 +22858,16 @@ body[data-variant] #clarifySheet :is(.cl-panel, .cl-count) { color: var(--person
 
 /* Quick phrases: one row that scrolls sideways, faded on the side with more. */
 #clarifySheet .clarify-chips {
-  flex-wrap: nowrap; margin: -8px -2px; padding: 8px 2px;
+  flex-wrap: nowrap; margin: -4px -2px; padding: 4px 2px; scrollbar-width: none;
   overflow-x: auto; overscroll-behavior-x: contain; touch-action: pan-x pan-y;
 }
-#clarifySheet .clarify-chips > * { flex: none; }
+#clarifySheet .clarify-chips > * { flex: none; white-space: nowrap; }
+#clarifySheet :is(.clarify-chips .chip, .prompt-toggle, #clarifyClose) { min-height: 44px; }
+#clarifySheet .prompt-toggle::after { height: 52px; }
+#clarifySheet .prompt-fold[data-open="false"] { display: none; }
+#clarifySheet .prompt-list { max-height: min(110px, 20dvh); }
+#clarifySheet .prompt-panel { max-height: min(340px, 48dvh); }
+#clarifySheet .prompt-full { color: var(--ink-primary); }
 /* 52px to press, however small it is drawn. */
 #clarifySheet :is(.dr-chips .chip, #clarifyClose, #clarifySend) { position: relative; }
 #clarifySheet :is(.dr-chips .chip, #clarifyClose, #clarifySend)::after {
@@ -22872,7 +22881,22 @@ body[data-variant] #clarifySheet :is(.cl-panel, .cl-count) { color: var(--person
 
 /* Note and dictation */
 #clarifySheet .cl-note-row { display: flex; align-items: flex-end; gap: 7px; }
-#clarifySheet textarea { flex: 1 1 auto; min-height: 52px; max-height: 98px; padding: 13px 11px; line-height: 1.5; }
+#clarifySheet #clarifyNote::placeholder { font-size: max(13px, .81em); }
+#clarifySheet #clarifyNote { min-width: 0; flex: 1 1 auto; min-height: 52px; max-height: 98px; padding: 13px 11px; line-height: 1.5; }
+#clarifySheet .dr-attach {
+  width: 52px; height: 52px; box-shadow: inset 0 0 0 1px var(--border);
+  border-radius: calc(var(--r-input) * var(--corner-k)); corner-shape: var(--corner-curve, round);
+}
+#clarifySheet .staged-remove {
+  width: 44px; height: 44px; padding: 0; top: -7px; right: -7px;
+  background: transparent; border: 0; box-shadow: none;
+}
+#clarifySheet .staged-remove::before {
+  inset: 0 0 auto auto; width: 24px; height: 24px; border: 2px solid var(--sheet-bg);
+  border-radius: inherit; background: var(--cta-bg); box-sizing: border-box;
+}
+#clarifySheet .staged-remove .line-icon { position: absolute; top: 6px; right: 6px; }
+#clarifySheet button:focus:not(:focus-visible) { outline: none; }
 #clarifySheet .voice-btn {
   width: 52px; height: 52px; padding: 0; justify-content: center;
   border-radius: calc(var(--r-input) * var(--corner-k)); corner-shape: var(--corner-curve, round);
@@ -22924,13 +22948,19 @@ html:is([data-design="eight"], [data-design="terminal"]) #clarifySheet {
   border-radius: 0; corner-shape: round;
 }
 html:is([data-design="eight"], [data-design="terminal"]) #clarifySheet :is(
-  .reason, .reason-dot, .chip, .cl-way, .cl-count, .cl-panel, .cl-preview, .btn, .voice-btn, .dr-target, .tp-lock, .target-stale, textarea, input
+  .prompt-toggle, .prompt-panel, .reason, .reason-dot, .chip, .cl-way, .cl-count, .cl-panel, .cl-preview, .btn, .voice-btn, .dr-target, .tp-lock, .target-stale, textarea, input
 ) {
   border-radius: 0; corner-shape: round;
 }
 
 /* Where the longest names would not fit: two tiles to a line, three ways to show it. */
 html[data-font-scale="xl"] #clarifySheet { --cl-ways: 3; }
+@media (min-width: 386px) and (max-width: 429px) {
+  html:lang(ja):not([data-font-scale="lg"], [data-font-scale="xl"]) #clarifySheet .cl-ways { grid-template-columns: repeat(2, 1fr) 1.18fr 1fr 1.18fr; }
+}
+@media (max-width: 385px) {
+  #clarifySheet { --cl-ways: 3; }
+}
 @media (max-width: 429px) {
   html[data-font-scale="lg"] #clarifySheet { --cl-ways: 3; }
   html[data-font-scale="xl"] #clarifySheet { --cl-cols: 2; }

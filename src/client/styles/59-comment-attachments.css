@@ -8,12 +8,12 @@
    sharp corners.
    ========================================================================= */
 
-#drawer[data-drag-over="1"] {
+:is(#drawer, #clarifySheet)[data-drag-over="1"] {
   outline: 2px dashed var(--selected-accent-bar, var(--ink-primary));
   outline-offset: -4px;
 }
 
-#drawer .dr-attach-status {
+:is(#drawer, #clarifySheet) .dr-attach-status {
   margin: 0;
   padding: 6px 10px;
   border-radius: calc(var(--r-well, 8px) * var(--corner-k, 1));
@@ -26,12 +26,12 @@
   overflow-wrap: anywhere;
 }
 
-#drawer .dr-attach-status[hidden] {
+:is(#drawer, #clarifySheet) .dr-attach-status[hidden] {
   display: none;
 }
 
 /* Pre-send staging strip above comment composer (completely absent when empty) */
-#drawer .dr-staging {
+:is(#drawer, #clarifySheet) .dr-staging {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -48,30 +48,30 @@
   box-sizing: border-box;
 }
 
-#drawer .dr-staging[hidden] {
+:is(#drawer, #clarifySheet) .dr-staging[hidden] {
   display: none;
 }
 
-#drawer .dr-staging::-webkit-scrollbar {
+:is(#drawer, #clarifySheet) .dr-staging::-webkit-scrollbar {
   display: none;
 }
 
-#drawer .dr-staging[data-fade="end"] {
+:is(#drawer, #clarifySheet) .dr-staging[data-fade="end"] {
   mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent 100%);
   -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent 100%);
 }
 
-#drawer .dr-staging[data-fade="start"] {
+:is(#drawer, #clarifySheet) .dr-staging[data-fade="start"] {
   mask-image: linear-gradient(to right, transparent 0, #000 18px);
   -webkit-mask-image: linear-gradient(to right, transparent 0, #000 18px);
 }
 
-#drawer .dr-staging[data-fade="both"] {
+:is(#drawer, #clarifySheet) .dr-staging[data-fade="both"] {
   mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 calc(100% - 22px), transparent 100%);
   -webkit-mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 calc(100% - 22px), transparent 100%);
 }
 
-#drawer .staged-item {
+:is(#drawer, #clarifySheet) .staged-item {
   position: relative;
   flex: none;
   display: inline-flex;
@@ -84,17 +84,17 @@
   corner-shape: var(--corner-curve, round);
 }
 
-#drawer .staged-item[data-uploading="true"] {
+:is(#drawer, #clarifySheet) .staged-item[data-uploading="true"] {
   opacity: 0.68;
 }
 
-#drawer .staged-item.kind-image {
+:is(#drawer, #clarifySheet) .staged-item.kind-image {
   width: 56px;
   height: 56px;
   padding: 0;
 }
 
-#drawer .staged-thumb {
+:is(#drawer, #clarifySheet) .staged-thumb {
   display: block;
   width: 100%;
   height: 100%;
@@ -103,14 +103,14 @@
   corner-shape: inherit;
 }
 
-#drawer .staged-item:not(.kind-image) {
+:is(#drawer, #clarifySheet) .staged-item:not(.kind-image) {
   height: 46px;
   max-width: min(196px, 60vw);
   padding: 0 28px 0 8px;
   gap: 7px;
 }
 
-#drawer .staged-badge {
+:is(#drawer, #clarifySheet) .staged-badge {
   flex: none;
   min-width: 30px;
   height: 28px;
@@ -126,14 +126,14 @@
   place-items: center;
 }
 
-#drawer .staged-meta {
+:is(#drawer, #clarifySheet) .staged-meta {
   min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 
-#drawer .staged-name {
+:is(#drawer, #clarifySheet) .staged-name {
   font-size: 12px;
   font-weight: 600;
   line-height: 1.25;
@@ -143,7 +143,7 @@
   text-overflow: ellipsis;
 }
 
-#drawer .staged-size {
+:is(#drawer, #clarifySheet) .staged-size {
   font-size: 10.5px;
   line-height: 1.2;
   color: color-mix(in srgb, var(--ink-primary) 80%, var(--card));
@@ -151,7 +151,7 @@
   white-space: nowrap;
 }
 
-#drawer .staged-remove {
+:is(#drawer, #clarifySheet) .staged-remove {
   position: absolute;
   top: -7px;
   right: -7px;
@@ -170,13 +170,13 @@
   -webkit-tap-highlight-color: transparent;
 }
 
-#drawer .staged-remove::before {
+:is(#drawer, #clarifySheet) .staged-remove::before {
   content: "";
   position: absolute;
   inset: -10px;
 }
 
-#drawer .staged-remove .line-icon {
+:is(#drawer, #clarifySheet) .staged-remove .line-icon {
   width: 12px;
   height: 12px;
   stroke-width: 2.5;
@@ -209,7 +209,7 @@
   outline-offset: 0;
 }
 
-#drawer .dr-attach {
+:is(#drawer, #clarifySheet) .dr-attach {
   flex: none;
   width: 44px;
   height: 44px;
@@ -228,30 +228,33 @@
   transition: background-color 0.15s ease, opacity 0.15s ease;
 }
 
-#drawer .dr-attach[hidden] {
+:is(#drawer, #clarifySheet) .dr-attach[hidden] {
   display: none;
 }
 
-#drawer .dr-attach:hover:not([data-disabled="true"]) {
+@media (hover: hover) and (pointer: fine) {
+:is(#drawer, #clarifySheet) .dr-attach:hover:not([data-disabled="true"]) {
   background: color-mix(in srgb, var(--ink-primary) 10%, transparent);
 }
+}
 
-#drawer .dr-attach:active:not([data-disabled="true"]) {
+:is(#drawer, #clarifySheet) .dr-attach:active:not([data-disabled="true"]) {
   background: color-mix(in srgb, var(--ink-primary) 16%, transparent);
 }
 
-#drawer .dr-attach:has(> input:focus-visible) {
+#drawer .dr-attach:has(> input:focus-visible),
+#clarifySheet .dr-attach:has(> input:focus-visible) {
   outline: 2px solid var(--selected-accent-bar, var(--ink-primary));
   outline-offset: 1px;
 }
 
-#drawer .dr-attach[data-disabled="true"] {
+:is(#drawer, #clarifySheet) .dr-attach[data-disabled="true"] {
   opacity: 0.38;
   cursor: default;
   pointer-events: none;
 }
 
-#drawer .dr-attach-input {
+:is(#drawer, #clarifySheet) .dr-attach-input {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -264,16 +267,16 @@
   z-index: 1;
 }
 
-#drawer .dr-attach-input::file-selector-button {
+:is(#drawer, #clarifySheet) .dr-attach-input::file-selector-button {
   cursor: pointer;
 }
 
-#drawer .dr-attach-input:disabled {
+:is(#drawer, #clarifySheet) .dr-attach-input:disabled {
   cursor: default;
   pointer-events: none;
 }
 
-#drawer .dr-attach .line-icon {
+:is(#drawer, #clarifySheet) .dr-attach .line-icon {
   width: 20px;
   height: 20px;
   stroke-width: 2;
@@ -788,7 +791,7 @@
 }
 
 /* Sharp-corner theme overrides: 8-Bit & Terminal (strict 0px corners) */
-html[data-design]:is([data-design="eight"], [data-design="terminal"]) #drawer :is(
+html[data-design]:is([data-design="eight"], [data-design="terminal"]) :is(#drawer, #clarifySheet) :is(
   .dr-composer,
   .dr-composer[data-multiline="true"],
   .dr-attach,

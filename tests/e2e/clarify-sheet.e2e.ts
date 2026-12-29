@@ -15,7 +15,9 @@
 //   S15 every theme (each design, and the standard one in each color light and dark) x 320x568 / 390x844 / 1280x800 x ja and en:
 //       nothing wider than the screen, every tile 44px or more, one kind of picture, no phone highlight, corners as the theme has them
 //   S16 "why" together with "visual": both stay picked, only the second opens the panel, and the bot gets both steps
-//   S14 taken back with a note: the note comes back on that card, the reasons start clean, and it never reaches the next card
+//   S14 taken back with a note: the note comes back on that card, the reasons come back, and it never reaches the next card
+//   S17 direct uploads, paste/drop, Markdown refusal, quick replies, undo and file delivery
+//   S18 layout, contrast and input affordances in both languages, including the expanded picker
 // Real Chrome + real server + fake Orca CLI. Synthetic fixtures only.
 
 import "../isolate-data-dir";
@@ -117,6 +119,8 @@ async function withRig(browser: Browser, run: (rig: Rig) => Promise<void>): Prom
     allowedHosts: buildAllowedHosts(""),
     lexiconPath,
     historyStorePath: null,
+    chatAttachmentsDir: join(tmp, "attachments"),
+    quickRepliesPath: join(tmp, "quick-replies.json"),
     inboxStorePath: null,
     botAvatars: new BotAvatars({ botsDir: join(tmp, "no-bots"), assetsDir: join(tmp, "no-assets") }),
     log: () => {},
@@ -490,7 +494,7 @@ const steps: Record<string, (rig: Rig) => Promise<void>> = {
           onend?: () => void;
           start() {}
           stop() {}
-          abort() {}
+          abort() { (window as any).aborted = true; }
         }
         (window as any).SpeechRecognition = class extends Fake {
           constructor() {
@@ -508,10 +512,35 @@ const steps: Record<string, (rig: Rig) => Promise<void>> = {
     expect((await status()) && (await page.getAttribute("#clarifyVoiceBtn", "aria-pressed")) === "true", "shown while listening");
     await page.evaluate(() => (window as any).rec.onerror({ error: "no-speech" }));
     expect((await status()) && (await page.innerText("#clarifyVoiceStatus")).includes("聞き取れません"), "shown on an error");
+    await page.click("#clarifyVoiceBtn");
+    await page.evaluate(() => (window as any).rec.onresult({ results: [{ isFinal: true, 0: { transcript: "補足の音声" } }] }));
+    expect(await page.inputValue("#clarifyNote") === "補足の音声", "dictation reaches the note");
+    await page.click("#clarifyClose");
+    expect(await page.evaluate(() => (window as any).aborted && !(window as any).rec.onresult), "close aborts and detaches");
+    await openSheet(page);
+    await page.click("#clarifyVoiceBtn");
+    await page.evaluate(() => {
+      (window as any).aborted = false;
+      document.getElementById("openNoteDock")!.click();
+    });
+    await page.waitForSelector("#drawer");
+    expect(await page.evaluate(() => (window as any).aborted && !(window as any).rec.onresult), "switching sheets aborts and detaches");
+    await page.click("#drawerClose");
+    await page.click("#clarifyVoiceBtn");
+    await page.evaluate(() => (window as any).rec.onerror({ error: "not-allowed" }));
+    expect(await page.isHidden("#clarifyVoiceBtn") && await page.isHidden("#clarifyVoiceStatus"), "permission denial removes microphone and copy");
     await page.context().close();
     const none = await open(412, 915, { init: () => ["SpeechRecognition", "webkitSpeechRecognition"].forEach((k) => ((window as any)[k] = undefined)) });
     expect((await none.locator("#clarifyVoiceBtn").isHidden()) && (await none.locator("#clarifyVoiceStatus").isHidden()), "no button without support");
     await none.context().close();
+    const denied = await open(390, 844, { init: () => {
+      const query = navigator.permissions.query.bind(navigator.permissions);
+      navigator.permissions.query = (p) => String(p.name) === "microphone"
+        ? Promise.resolve(Object.assign(new EventTarget(), { state: "denied" }) as PermissionStatus)
+        : query(p);
+    } });
+    expect(await denied.isHidden("#clarifyVoiceBtn") && await denied.isHidden("#clarifyVoiceStatus"), "already denied before opening");
+    await denied.context().close();
   },
 
   S10: (rig) =>
@@ -534,7 +563,7 @@ const steps: Record<string, (rig: Rig) => Promise<void>> = {
     expect((await page.getByRole("radiogroup", { name: "どう見たい？" }).count()) === 1, "the ways to show it have a name");
     expect((await page.getAttribute("#clarifyPreview", "role")) === "status", "what the bot is told is read out");
 
-    // Taken back: the card returns, nothing was sent, and the sheet starts clean.
+    // Taken back: the card returns, nothing was sent, and the sheet restores the picks.
     const card = await page.innerText("#card .card-title");
     await page.click(reason("discuss"));
     await page.click(SEND);
@@ -543,7 +572,7 @@ const steps: Record<string, (rig: Rig) => Promise<void>> = {
     await page.waitForSelector("#undoToast", { state: "hidden" });
     expect((await page.innerText("#card .card-title")) === card && !sends.length, "the same card is back and nothing was sent");
     await openSheet(page);
-    expect((await checked(page)).length === 0 && (await page.isDisabled(SEND)), "clean after taking it back");
+    expect((await checked(page)).join() === "visual,discuss" && (await page.isEnabled(SEND)), "all reasons back after undo");
     await page.context().close();
 
     // Motion: a short opening by default, none when the phone or the owner turned it off.
@@ -656,9 +685,8 @@ steps.S14 = async ({ open, sends }) => {
     expect((await page.innerText("#card .card-title")) === card && sends.length === before, "S14: the same card is back and nothing was sent");
     await openSheet(page);
     expect((await page.inputValue("#clarifyNote")) === "他社の例も添えて", `S14: the note is back (${width}px)`);
-    expect((await checked(page)).length === 0 && (await page.isDisabled(SEND)), "S14: the reasons start clean");
+    expect((await checked(page)).join() === "discuss" && (await page.isEnabled(SEND)), "S14: the reason is restored");
     // Edited and taken back again: the latest words; sent for real: the bot reads only those.
-    await page.click(reason("discuss"));
     await page.fill("#clarifyNote", "他社の例を直して");
     await page.click(SEND);
     await page.waitForSelector("#undoToast:not([hidden])");
@@ -666,7 +694,7 @@ steps.S14 = async ({ open, sends }) => {
     await page.waitForSelector("#undoToast", { state: "hidden" });
     await openSheet(page);
     expect((await page.inputValue("#clarifyNote")) === "他社の例を直して", "S14: taken back twice, the latest words");
-    await page.click(reason("discuss"));
+    expect((await checked(page)).join() === "discuss", "S14: second undo also restores the reason");
     await page.click(SEND);
     await page.waitForSelector("#undoToast:not([hidden])");
     await page.click("#sendNowBtn");
@@ -767,6 +795,199 @@ steps.S16 = async ({ open, sends }) => {
   const body = sends[0]?.body ?? "";
   expect(body.includes("分からない理由: 画面・図で見たい（漫画・図解）、なんでそうなったん？") && body.includes(`\n2. ${ja("why").step}`) && body.includes('"reasons":["visual","why"],"visualStyle":"illustration"'), body);
   await page.context().close();
+};
+
+const imageFile = join(import.meta.dir, "../../public/icons/icon-192.png");
+const readyImage = "#clarifyStaging .kind-image:not([data-uploading]) .staged-thumb";
+
+steps.S17 = async ({ open, sends }) => {
+  const page = await open(390, 844);
+  const peer = await open(412, 915);
+  await page.tap(reason("visual"));
+  await page.tap(style("prototype"));
+  await page.tap("#clarifyPrompts .prompt-toggle");
+  await page.tap("[data-testid=clarify-prompt-add]");
+  const prompt = "詳しい図希望".repeat(100);
+  expect(prompt.length === 600, "custom reply at the limit");
+  await page.fill("#clarify-promptLabelInput", "図を追加");
+  await page.fill("#clarify-promptTextInput", prompt);
+  await page.tap("[data-testid=clarify-prompt-save]");
+  await peer.waitForSelector("[data-testid=clarify-custom-chip-0]");
+  expect(await peer.innerText("#clarifyQuickChips button:first-child") === "図を追加", "SSE custom first");
+  await page.tap("#clarifyPrompts .prompt-item:nth-child(2) .prompt-icon-btn");
+  await peer.waitForFunction(() => document.querySelectorAll("#clarifyQuickChips button").length === 5);
+  await page.tap("[data-testid=clarify-prompt-restore]");
+  await peer.waitForFunction(() => document.querySelectorAll("#clarifyQuickChips button").length === 6);
+  await peer.context().close();
+  await page.tap("[data-testid=clarify-custom-chip-0]");
+  await page.tap("[data-testid=clarify-quick-chip-0]");
+  const note = prompt + " / " + BUILT_IN_QUICK_REPLIES[0]!.ja.prompt;
+  expect(await page.inputValue("#clarifyNote") === note && (await checked(page)).join() === "visual", "600 characters + built-in, reason kept");
+  const fileInput = "#clarifyAttachInput";
+  for (const name of ["memo.md", "memo.MARKDOWN"]) {
+    await page.setInputFiles(fileInput, { name, mimeType: "text/plain", buffer: Buffer.from("# memo") });
+    expect(await page.isVisible("#clarifyAttachStatus") && await page.isHidden("#clarifyStaging"), name + " refused");
+  }
+  await page.setInputFiles(fileInput, imageFile);
+  await page.waitForSelector(readyImage);
+  await page.tap("#clarifyStaging .staged-remove");
+  expect(await page.isHidden("#clarifyStaging"), "image removed");
+  for (const action of ["paste", "drop"]) {
+    await page.evaluate((kind) => {
+      const data = new DataTransfer();
+      data.items.add(new File(["read this"], kind + ".txt", { type: "text/plain" }));
+      const event = kind === "paste" ? new ClipboardEvent("paste", { bubbles: true, clipboardData: data })
+        : new DragEvent("drop", { bubbles: true, dataTransfer: data });
+      document.getElementById("clarifyNote")!.dispatchEvent(event);
+    }, action);
+    await page.waitForSelector("#clarifyStaging .kind-text:not([data-uploading])");
+    expect(await page.innerText("#clarifyStaging .staged-name") === action + ".txt", action);
+    await page.tap("#clarifyStaging .staged-remove");
+  }
+  await page.setInputFiles(fileInput, imageFile);
+  await page.waitForSelector(readyImage);
+  await page.tap(SEND);
+  await page.waitForSelector("#undoToast:not([hidden])");
+  await page.click("#undoBtn");
+  await page.waitForSelector("#undoToast", { state: "hidden" });
+  await openSheet(page);
+  await page.waitForSelector(readyImage);
+  expect(!sends.length && await page.inputValue("#clarifyNote") === note && (await checked(page)).join() === "visual" &&
+    await page.getAttribute(style("prototype"), "aria-checked") === "true", "complete draft restored before delivery");
+  await page.click(SEND);
+  await page.waitForSelector("#undoToast:not([hidden])");
+  await page.click("#sendNowBtn");
+  await page.waitForSelector("#undoToast", { state: "hidden" });
+  const message = sends[0]!;
+  expect(sends.length === 1 && message.args.filter(a => a === "--file").length === 1 && message.body.includes("icon-192.png") &&
+    message.body.includes(note) && !message.body.includes(message.args[message.args.indexOf("--file") + 1]!), "one file delivered, no local path");
+  await page.context().close();
+};
+
+const measureComposer = (page: Page) => page.evaluate(() => {
+  const sheet = document.getElementById("clarifySheet")!;
+  const nodes = (selector: string) => [...sheet.querySelectorAll<HTMLElement>(selector)].filter(e =>
+    e.getClientRects().length && getComputedStyle(e).visibility === "visible");
+  const controls = nodes("button, input, textarea");
+  const bounds = controls.map(e => e.getBoundingClientRect());
+  // Scrollable rows and lists clip their children before hit testing.
+  const boxes = controls.map((e, i) => {
+    let { left, right, top, bottom } = bounds[i]!;
+    for (let p = e.parentElement; p && p !== sheet; p = p.parentElement) {
+      const s = getComputedStyle(p);
+      const rect = p.getBoundingClientRect();
+      if (s.overflowX !== "visible") { left = Math.max(left, rect.left); right = Math.min(right, rect.right); }
+      if (s.overflowY !== "visible") { top = Math.max(top, rect.top); bottom = Math.min(bottom, rect.bottom); }
+    }
+    return { left, right, top, bottom };
+  });
+  let overlap = 0;
+  for (const [i, a] of boxes.entries()) for (const b of boxes.slice(i + 1)) {
+    overlap = Math.max(overlap, Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) *
+      Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)));
+  }
+  const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+  const light = (stack: string[]) => {
+    for (const c of ["#fff", ...stack]) {
+      ctx.fillStyle = c;
+      ctx.fillRect(0, 0, 1, 1);
+    }
+    const [r, g, b] = [...ctx.getImageData(0, 0, 1, 1).data].map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+  };
+  const under = (el: Element | null): string[] => (el ? [...under(el === sheet ? null : el.parentElement), getComputedStyle(el).backgroundColor] : []);
+  const contrast = (el: Element, color: string) => {
+    const fill = under(el);
+    const [a, b] = [light(fill), light([...fill, color])];
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  };
+  const labels = nodes(".reason b, .cl-way span, .chip, .prompt-toggle, .prompt-name, .prompt-full, .prompt-text-btn, .prompt-icon-btn, .dr-attach, .voice-btn, .staged-name, .staged-size, .staged-badge, #clarifyNote, .dr-label, .cl-preview, .btn:enabled");
+  const ratios = labels.map(e => ({ name: e.id || e.className, ratio: contrast(e, getComputedStyle(e).color) }));
+  const ways = nodes(".cl-way span");
+  const square = ["eight", "terminal"].includes(document.documentElement.dataset.design ?? "");
+  const corners = nodes(".reason, .prompt-toggle, .chip, .prompt-panel, .voice-btn, .dr-attach, .staged-item, #clarifyNote, .cl-way");
+  const wide = [document.documentElement, sheet, ...nodes("#clarifyBody, .cl-note-row, .prompt-panel, .cl-ways, .cl-way, .prompt-bar")];
+  return {
+    min: Math.min(...bounds.flatMap(b => [b.width, b.height])), overlap,
+    overflow: Math.max(...wide.map(e => e.scrollWidth - e.clientWidth)),
+    worst: ratios.sort((a, b) => a.ratio - b.ratio)[0]!,
+    margin: Math.min(...ways.map(e => (e.parentElement!.getBoundingClientRect().width - e.getBoundingClientRect().width) / 2)),
+    wrap: ways.some(e => e.getBoundingClientRect().height > parseFloat(getComputedStyle(e).lineHeight) + 1),
+    flash: controls.some(e => getComputedStyle(e).getPropertyValue("-webkit-tap-highlight-color") !== "rgba(0, 0, 0, 0)"),
+    corners: corners.filter(e => {
+      const s = getComputedStyle(e);
+      return square ? s.borderRadius !== "0px" : !s.getPropertyValue("corner-shape").includes("superellipse");
+    }).map(e => e.id || e.className),
+    oldBrand: sheet.innerText.includes("SwipeDeck"),
+  };
+});
+
+steps.S18 = async ({ open }) => {
+  const sizes = [[320, 568], [390, 844], [412, 915], [844, 390], [1280, 800], [1440, 900]] as const;
+  const looks = LOOKS.filter(l => l.design || l.scheme === "ink");
+  const failures: string[] = [];
+  let count = 0, min = Infinity, contrast = Infinity, margin = Infinity, overlap = 0, overflow = 0;
+  for (const locale of ["ja-JP", "en-US"]) {
+    const page = await open(390, 844, { context: { locale, hasTouch: true } });
+    await page.tap(reason("visual"));
+    expect(await page.$eval(reason("visual"), e => getComputedStyle(e).outlineStyle === "none"), "no focus ring after tap");
+    await page.keyboard.press("Tab");
+    expect(await page.evaluate(() => document.activeElement?.matches(":focus-visible") && getComputedStyle(document.activeElement).outlineStyle !== "none"), "keyboard focus visible");
+    await page.setInputFiles("#clarifyAttachInput", [imageFile, join(import.meta.dir, "../../package.json")]);
+    await page.waitForSelector(readyImage);
+    await page.waitForSelector("#clarifyStaging .kind-text:not([data-uploading])");
+    await page.click("#clarifyPrompts .prompt-toggle");
+    for (const [width, height] of sizes) {
+      await page.setViewportSize({ width, height });
+      for (const look of looks) {
+        await page.evaluate(async (l) => {
+          const root = document.documentElement;
+          if (l.design) root.dataset.design = l.design;
+          else delete root.dataset.design;
+          (window as any).swipedeckPrefs.set({ scheme: l.scheme, mode: l.mode }, { animate: false });
+          await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+          await document.fonts.ready;
+          await Promise.all(document.getElementById("clarifySheet")!.getAnimations().map(a => a.finished.catch(() => {})));
+        }, look);
+        const at = await measureComposer(page);
+        count++;
+        min = Math.min(min, at.min);
+        contrast = Math.min(contrast, at.worst.ratio);
+        margin = Math.min(margin, at.margin);
+        overlap = Math.max(overlap, at.overlap);
+        overflow = Math.max(overflow, at.overflow);
+        if (at.min < 44 || at.overlap || at.overflow || at.worst.ratio < 4.5 || at.margin < 4 || at.wrap || at.flash || at.corners.length || at.oldBrand) {
+          failures.push([locale, width, look.design ?? look.mode, JSON.stringify(at)].join(" "));
+        }
+      }
+    }
+    await page.context().close();
+  }
+  console.log("S18", { count, min, contrast, margin, overlap, overflow });
+  expect(count === 192 && !failures.length, failures.length + " issues\n" + failures.slice(0, 20).join("\n"));
+};
+
+if (process.env.SWIPEDECK_CAPTURE_DIR) steps.S19 = async ({ open }) => {
+  const shot = async (page: Page, name: string) => {
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({ path: join(process.env.SWIPEDECK_CAPTURE_DIR!, name + ".png"), animations: "disabled" });
+  };
+  const page = await open(390, 844, { design: "carbon" });
+  await shot(page, "carbon-ja-390");
+  await page.tap(reason("visual"));
+  await page.setInputFiles("#clarifyAttachInput", imageFile);
+  await page.waitForSelector(readyImage);
+  await page.tap("#clarifyPrompts .prompt-toggle");
+  await page.evaluate(() => document.getElementById("clarifyPanel")!.scrollIntoView({ block: "start" }));
+  await shot(page, "carbon-ja-390-expanded");
+  await page.context().close();
+  const small = await open(320, 568, { design: "carbon" });
+  await shot(small, "carbon-ja-320");
+  await small.context().close();
+  const en = await open(390, 844, { context: { locale: "en-US" }, prefs: { mode: "light", scheme: "ink" } });
+  await en.evaluate(() => delete document.documentElement.dataset.design);
+  await shot(en, "standard-light-en-390");
+  await en.context().close();
 };
 
 export async function runClarifySheetE2E(): Promise<void> {

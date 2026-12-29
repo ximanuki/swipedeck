@@ -1515,7 +1515,7 @@ export class InboxChats {
 
   /**
    * Whether a per-agent token may use an uploaded file: it uploaded the file itself, or the owner sent
-   * the file to it (chat message, comment, or per-question comment). Rows written by agents never count:
+   * the file to it (chat message, clarification, comment, or per-question comment). Rows written by agents never count:
    * naming an id in a reply is a claim, not a grant.
    */
   mayReadAttachment(attId: string, agentKey: string): boolean {
@@ -1528,7 +1528,7 @@ export class InboxChats {
       this.log.all().some((row) => row.role === "owner" && own(row.agent) && has(row.attachments)) ||
       this.inbox
         .query({ status: "all", exactAgent: agentKey })
-        .some((ask) => has(ask.resolution?.comment?.attachments) || !!ask.resolution?.answers?.some((a) => has(a.attachments)))
+        .some((ask) => has(ask.resolution?.comment?.attachments) || has(ask.resolution?.clarify?.attachments) || !!ask.resolution?.answers?.some((a) => has(a.attachments)))
     );
   }
 

@@ -519,6 +519,19 @@ export function checkDecisionShape(p: DecisionPayload): string {
   return note;
 }
 
+function appendAttachments(lines: string[], opts: MessageAudience & DecisionAttachmentOptions): void {
+  const attachments = opts.attachments ?? [];
+  const baseUrl = opts.attachmentBaseUrl ?? "/api/comment/attachment";
+  if (attachments.length > 0) {
+    if (opts.audience === "agent") {
+      const safeLines = attachments.map((a) => `- ${a.name} (${a.mime}, ${formatAttachmentBytes(a.size)}): ${baseUrl}/${a.id}`);
+      lines.push("", `[添付ファイル]\n${safeLines.join("\n")}`);
+    } else {
+      lines.push("", pathFreeAttBlock(attachments));
+    }
+  }
+}
+
 /** Validated "分からん" request: reasons in screen order, de-duplicated clean words, trimmed note. */
 export interface ClarifyRequest {
   /** Recomputed from `reasons`, never taken from the client. */
@@ -573,7 +586,7 @@ export function checkClarify(p: ClarifyPayload): ClarifyRequest {
 export function formatClarifyMessage(
   card: Card,
   r: ClarifyDetail & { unknownTerms: string[]; note: string },
-  opts: MessageAudience = {},
+  opts: MessageAudience & DecisionAttachmentOptions = {},
 ): { subject: string; body: string } {
   const en = r.lang === "en";
   const reasons = clarifyReasons(r);
@@ -604,6 +617,7 @@ export function formatClarifyMessage(
     }
   }
   if (r.note) lines.push("", en ? `Note: ${r.note}` : `ひとこと: ${r.note}`);
+  appendAttachments(lines, opts);
   lines.push("", en ? "(from SwipeDuck · 分からん)" : "（SwipeDuck から · 分からん）");
   if (opts.audience !== "agent") {
     const n = card.itemNumber;
@@ -619,9 +633,12 @@ export function formatClarifyMessage(
   const hint = wikiHint(r);
   if (hint) lines.push(hint);
   lines.push("");
+  const attachments = opts.attachments?.map(({ id, name, mime, kind, size }) => opts.audience === "agent"
+    ? attachmentView({ id, name, mime, kind, size }, opts.attachmentBaseUrl)
+    : { id, name, mime, kind, size });
   const visual = reasons.includes("visual") ? { visualStyle: r.visualStyle ?? "auto" } : {};
   lines.push(
-    `swipedeck: ${JSON.stringify({ v: 1, item: card.itemNumber, ask: card.eventId ?? null, kind: "clarify", reason: r.reason, reasons, ...visual, unknownTerms: r.unknownTerms, note: r.note || null })}`,
+    `swipedeck: ${JSON.stringify({ v: 1, item: card.itemNumber, ask: card.eventId ?? null, kind: "clarify", reason: r.reason, reasons, ...visual, unknownTerms: r.unknownTerms, note: r.note || null, ...(attachments?.length ? { attachments } : {}) })}`,
   );
   return { subject: clip(`${orcaSubjectBrand()} 分からん #${card.itemNumber}: ${short}`, SUBJECT_MAX), body: lines.join("\n") + "\n" };
 }
@@ -643,7 +660,6 @@ export function formatCommentMessage(
 ): { subject: string; body: string } {
   const ctx = opts.questionContext && opts.questionContext.total > 1 ? opts.questionContext : null;
   const attachments = opts.attachments ?? [];
-  const baseUrl = opts.attachmentBaseUrl ?? "/api/comment/attachment";
   const subject = clip(`${orcaSubjectBrand()} コメント #${card.itemNumber}${ctx ? ` (${ctx.index + 1}/${ctx.total} 問目)` : ""}`, SUBJECT_MAX);
   const lines = [`オーナーが SwipeDuck で #${card.itemNumber}「${card.title}」にコメントしました。`, ""];
   if (ctx) lines.push(questionContextHeader(ctx), "");
@@ -651,14 +667,7 @@ export function formatCommentMessage(
   const trimmed = text.trim();
   if (trimmed) lines.push("", trimmed);
   else if (!chips.length && attachments.length > 0) lines.push("", attachmentOnlyCommentText(attachments.length));
-  if (attachments.length > 0) {
-    if (opts.audience === "agent") {
-      const safeLines = attachments.map((a) => `- ${a.name} (${a.mime}, ${formatAttachmentBytes(a.size)}): ${baseUrl}/${a.id}`);
-      lines.push("", `[添付ファイル]\n${safeLines.join("\n")}`);
-    } else {
-      lines.push("", pathFreeAttBlock(attachments));
-    }
-  }
+  appendAttachments(lines, opts);
   if (card.eventId) lines.push("", `対象の問い: ${card.eventId}`);
   const attSummary =
     !chips.length && !trimmed && attachments.length > 0

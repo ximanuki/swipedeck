@@ -73,19 +73,26 @@ export class PromptPicker {
   private readonly promptName = el("label", "prompt-field-name");
   private readonly fade: { sync(): void };
 
-  constructor(host: HTMLElement, private readonly onChange: () => void) {
+  constructor(host: HTMLElement, private readonly onChange: () => void, private readonly insert?: (prompt: string) => void) {
     host.classList.add("prompts");
     const bar = el("div", "prompt-bar");
     const frame = el("div", "prompt-row-frame");
+    if (insert) {
+      frame.classList.add("cl-chips-frame");
+      frame.id = "clarifyChipsFrame";
+      this.row.id = "clarifyQuickChips";
+      this.row.classList.add("clarify-chips");
+      this.row.setAttribute("data-testid", "quick-chips");
+    }
     frame.append(this.row);
     this.toggle.append(this.toggleText, icon("down"));
-    this.toggle.setAttribute("aria-controls", "promptPanel");
+    this.fold.id = this.prefix + "promptPanel";
+    this.toggle.setAttribute("aria-controls", this.fold.id);
     bar.append(frame, this.toggle);
 
     this.clearBtn.append(icon("close"));
     this.summary.append(this.summaryText, this.clearBtn);
 
-    this.fold.id = "promptPanel";
     this.fold.setAttribute("role", "group");
     const inner = el("div", "prompt-panel");
     const foot = el("div", "prompt-foot");
@@ -93,11 +100,11 @@ export class PromptPicker {
     this.browse.append(this.list, foot);
 
     this.labelInput.type = "text";
-    this.labelInput.id = "promptLabelInput";
+    this.labelInput.id = this.prefix + "promptLabelInput";
     this.labelInput.maxLength = QUICK_REPLY_LABEL_MAX;
     this.labelInput.autocomplete = "off";
     this.labelName.htmlFor = this.labelInput.id;
-    this.promptInput.id = "promptTextInput";
+    this.promptInput.id = this.prefix + "promptTextInput";
     this.promptInput.maxLength = QUICK_REPLY_PROMPT_MAX;
     this.promptInput.rows = 4;
     this.promptName.htmlFor = this.promptInput.id;
@@ -112,6 +119,11 @@ export class PromptPicker {
     clip.append(inner);
     this.fold.append(clip);
     host.replaceChildren(bar, this.summary, this.fold);
+    if (insert) {
+      for (const node of host.querySelectorAll<HTMLElement>("[data-testid]")) {
+        node.setAttribute("data-testid", this.prefix + node.getAttribute("data-testid"));
+      }
+    }
 
     this.labelInput.addEventListener("input", () => this.typed());
     this.promptInput.addEventListener("input", () => this.typed());
@@ -185,7 +197,15 @@ export class PromptPicker {
     this.paint();
   }
 
-  private toggleItem(id: string): void {
+  private get prefix(): string { return this.insert ? "clarify-" : ""; }
+
+  private pick(item: QuickReply): void {
+    if (this.insert) {
+      this.setOpen(false);
+      this.insert(item.prompt);
+      return;
+    }
+    const id = item.id;
     if (!this.selected.delete(id)) this.selected.add(id);
     this.paint();
     this.onChange();
@@ -198,9 +218,9 @@ export class PromptPicker {
     const focused = document.activeElement as HTMLElement | null;
     const focusId = focused && this.list.contains(focused) ? focused.getAttribute("data-testid") : null;
 
-    const ids = chipTestIds(this.items);
+    const ids = chipTestIds(this.items, this.prefix);
     this.row.replaceChildren(...this.items.map((item, i) => {
-      const chip = quickReplyChip(item, ids[i]!, () => this.toggleItem(item.id));
+      const chip = quickReplyChip(item, ids[i]!, () => this.pick(item));
       chip.dataset.prompt = item.id;
       return chip;
     }));
@@ -219,27 +239,30 @@ export class PromptPicker {
 
   private listItem(item: QuickReply): HTMLLIElement {
     const builtIn = isBuiltInQuickReply(item.id);
-    const li = el("li", "prompt-item", "prompt-item");
-    const pick = button("prompt-pick", `prompt-pick-${item.id}`, () => this.toggleItem(item.id));
+    const li = el("li", "prompt-item", this.prefix + "prompt-item");
+    const pick = button("prompt-pick", `${this.prefix}prompt-pick-${item.id}`, () => this.pick(item));
     pick.dataset.prompt = item.id;
-    const box = el("span", "prompt-check");
-    box.append(icon("check"));
+    if (!this.insert) {
+      const box = el("span", "prompt-check");
+      box.append(icon("check"));
+      pick.append(box);
+    }
     const words = el("span", "prompt-words");
     const name = el("b", "prompt-name");
-    name.id = `prompt-name-${item.id}`;
+    name.id = `${this.prefix}prompt-name-${item.id}`;
     name.textContent = item.label;
     const full = el("span", "prompt-full");
     full.textContent = item.prompt;
     words.append(name, full);
-    pick.append(box, words);
+    pick.append(words);
     li.append(pick);
     if (!builtIn) {
-      const edit = button("prompt-text-btn", `prompt-edit-${item.id}`, () => this.startEdit(item));
+      const edit = button("prompt-text-btn", `${this.prefix}prompt-edit-${item.id}`, () => this.startEdit(item));
       edit.textContent = t("prompts.edit");
       edit.setAttribute("aria-describedby", name.id);
       li.append(edit);
     }
-    const drop = button("prompt-icon-btn", `prompt-remove-${item.id}`, () => void this.save((q) => builtIn
+    const drop = button("prompt-icon-btn", `${this.prefix}prompt-remove-${item.id}`, () => void this.save((q) => builtIn
       ? { ...q, hiddenBuiltIns: [...new Set([...q.hiddenBuiltIns, item.id])] }
       : { ...q, custom: q.custom.filter((c) => c.id !== item.id) }));
     drop.append(icon("close"));
@@ -251,7 +274,7 @@ export class PromptPicker {
 
   /** Brings what is already on screen in line with the selection, the panel and the form. */
   private paint(): void {
-    for (const box of [this.row, this.list]) {
+    if (!this.insert) for (const box of [this.row, this.list]) {
       for (const b of box.querySelectorAll<HTMLElement>("[data-prompt]")) b.setAttribute("aria-pressed", String(this.selected.has(b.dataset.prompt!)));
     }
     const n = this.selected.size;
@@ -299,7 +322,7 @@ export class PromptPicker {
     this.editing = null;
     this.message.textContent = "";
     this.paint();
-    ((id && this.list.querySelector<HTMLElement>(`[data-testid="prompt-edit-${id}"]`)) || this.addBtn).focus();
+    ((id && this.list.querySelector<HTMLElement>(`[data-testid="${this.prefix}prompt-edit-${id}"]`)) || this.addBtn).focus();
   }
 
   private async commit(): Promise<void> {

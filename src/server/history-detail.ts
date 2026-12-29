@@ -356,10 +356,11 @@ export function buildClarifySnapshot(
   card: Card | null,
   payload: ClarifyPayload,
   request?: { note?: string },
+  attachments?: readonly ChatAttachment[],
 ): HistoryCardSnapshot | undefined {
-  if (!card) return undefined;
   const note = (request?.note ?? payload.note ?? "").trim() || undefined;
-  return buildUnselectedCardSnapshot(card, note);
+  const snap = card ? buildUnselectedCardSnapshot(card, note) : undefined;
+  return attachments?.length ? sanitizeSnapshot({ ...snap, attachments }) : snap;
 }
 
 /** Captures the full card snapshot when the owner replies with a free comment. */
@@ -442,7 +443,7 @@ export function buildInboxSnapshotFromStored(rec: StoredInboxAskLike): HistoryCa
     CHAT_ATTACH_MAX_COUNT * SNAPSHOT_QUESTIONS_MAX,
     "/api/comment/attachment",
   );
-  const commentAtts = sanitizeAttachmentList(res?.comment?.attachments, CHAT_ATTACH_MAX_COUNT, "/api/comment/attachment");
+  const commentAtts = sanitizeAttachmentList(res?.comment?.attachments ?? res?.clarify?.attachments, CHAT_ATTACH_MAX_COUNT, "/api/comment/attachment");
   const mergedAtts = commentAtts.length ? commentAtts : answerAtts;
   if (mergedAtts.length) snap.attachments = mergedAtts;
 

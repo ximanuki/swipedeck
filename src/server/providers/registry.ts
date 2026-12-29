@@ -15,6 +15,7 @@
 // another card or endpoint is refused (409 request_id_conflict). `outcome()` backs GET /api/outcome.
 
 import { answerLabelOf, attachmentOnlyCommentText, buildDecisionMessage, checkClarify, checkDecisionShape, DispatchError } from "../card-core";
+import { isMarkdownAttachment } from "../../shared/question-gate";
 import { attachmentView, parseAttachmentIds, resolveAttachmentIds, type ChatAttachmentStore } from "../chat-attachments";
 import { clarifySummary, HistoryStore } from "../history";
 import { buildClarifySnapshot, buildCommentSnapshot, buildDecisionSnapshot } from "../history-detail";
@@ -471,6 +472,7 @@ export class ProviderRegistry {
   async clarify(payload: ClarifyPayload): Promise<{ provider: QueueProvider; replayed?: boolean } & ClarifyOutcome> {
     const requestId = readRequestId(payload);
     const cardId = String(payload.cardId);
+    const attachmentIds = parseAttachmentIds(payload.attachmentIds);
     const hit = this.lookup(requestId, "clarify", cardId);
     if (hit && "wait" in hit) return { ...((await hit.wait) as { provider: QueueProvider } & ClarifyOutcome), replayed: true };
     if (hit) {
@@ -481,10 +483,16 @@ export class ProviderRegistry {
       const p = this.route(payload.cardId);
       const peeked = this.guard(p, payload);
       captureTarget(p, peeked);
-      const out = await p.clarify(payload);
+      const attachments = resolveAttachmentIds(attachmentIds, this.attachments);
+      if (attachments.some(({ name, mime }) => isMarkdownAttachment({ path: name, mime }))) {
+        throw new DispatchError("markdown_attachment", "attachmentIds cannot include Markdown files", 400);
+      }
+      const out = await p.clarify(payload, attachments);
       if (out.result.ok) {
+        if (attachmentIds.length) this.attachments?.markReferenced(attachmentIds);
+        const files = attachments.map((a) => attachmentView(a, "/api/comment/attachment"));
         const snapCard = out.card ?? peeked;
-        this.record(p, snapCard, cardId, "clarify", clarifySummary(out.request), requestId, out.result, buildClarifySnapshot(snapCard, payload, out.request));
+        this.record(p, snapCard, cardId, "clarify", clarifySummary(out.request), requestId, out.result, buildClarifySnapshot(snapCard, payload, out.request, files), files);
         this.announce(p, "clarify");
       }
       return { provider: p, ...out };

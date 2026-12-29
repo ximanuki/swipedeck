@@ -152,8 +152,9 @@ describe("Round 5 Part B: Cmd+Enter / Ctrl+Enter submit shortcuts", () => {
     expect(drawer.isOpen).toBe(true);
   });
 
-  test("Clarify sheet #clarifyNote submits via Meta+Enter / Ctrl+Enter when enabled and respects IME guard", () => {
+  function setupClarify() {
     const doc = document;
+    Object.defineProperty(doc, "createDocumentFragment", { configurable: true, value: () => doc.createElement("div") });
     const openBtn = makeEl(doc, "button", "openClarify");
     const backdrop = makeEl(doc, "div", "clarifyBackdrop");
     backdrop.hidden = true;
@@ -176,8 +177,9 @@ describe("Round 5 Part B: Cmd+Enter / Ctrl+Enter submit shortcuts", () => {
     const termInput = makeEl(doc, "input", "termInput");
     const termAdd = makeEl(doc, "button", "termAdd");
     termPick.append(termChips, termInput, termAdd);
-    const chipsFrame = makeEl(doc, "div", "clarifyChipsFrame");
-    chipsFrame.append(makeEl(doc, "div", "clarifyQuickChips"));
+    const chipsFrame = makeEl(doc, "div", "clarifyPrompts");
+    body.append(makeEl(doc, "div", "clarifyStaging"), makeEl(doc, "p", "clarifyAttachStatus"),
+      makeEl(doc, "label", "clarifyAttach"), makeEl(doc, "input", "clarifyAttachInput"));
     const note = makeEl(doc, "textarea", "clarifyNote") as HTMLTextAreaElement;
     const voiceBtn = makeEl(doc, "button", "clarifyVoiceBtn") as HTMLButtonElement;
     const voiceText = makeEl(doc, "span", "clarifyVoiceBtnText");
@@ -195,6 +197,7 @@ describe("Round 5 Part B: Cmd+Enter / Ctrl+Enter submit shortcuts", () => {
     backdrop.appendChild(sheet);
     doc.body.append(openBtn, backdrop);
 
+    let lastDraft: import("../../src/client/sheets/clarify").ClarifyDraft;
     const sent: Array<{ reason: string; note?: string }> = [];
     clarifyMod.initClarifySheet({
       current: () => SAMPLE_CARD,
@@ -203,12 +206,18 @@ describe("Round 5 Part B: Cmd+Enter / Ctrl+Enter submit shortcuts", () => {
       stepOf: () => 0,
       closeViewer: () => {},
       status: () => "live",
-      send: (_snap, payload) => {
+      send: (_snap, payload, _title, draft) => {
+        lastDraft = draft;
         sent.push({ reason: payload.reason, note: payload.note });
         return true;
       },
     });
 
+    return { note, reasons, sent, draft: () => lastDraft };
+  }
+
+  test("Clarify sheet #clarifyNote submits via Meta+Enter / Ctrl+Enter when enabled and respects IME guard", () => {
+    const { note, reasons, sent, draft } = setupClarify();
     clarifyMod.openClarify();
     // No reason picked -> disabled -> Meta+Enter does not send
     note.value = "理由なし";
@@ -245,5 +254,24 @@ describe("Round 5 Part B: Cmd+Enter / Ctrl+Enter submit shortcuts", () => {
     note.dispatchEvent(keyEvent({ key: "Enter", ctrlKey: true }) as unknown as Event);
     expect(sent.length).toBe(2);
     expect(sent[1]).toEqual({ reason: "consequence", note: "Ctrl送信テスト" });
+    expect(draft()).toMatchObject({ note: "Ctrl送信テスト", reasons: ["consequence"], attachments: [] });
+  });
+
+  test("Undo restores the selected reasons, visual choice, words, note and file on the original ask", () => {
+    if (!document.getElementById("clarifySheet")) setupClarify();
+    const target = targetMod.snapshotOf(SAMPLE_CARD);
+    clarifyMod.keepUndoneClarify(target, {
+      reasons: ["visual", "term"], visualStyle: "prototype", words: ["OIDC"], note: "例を見たい",
+      attachments: [{ id: "a".repeat(32), name: "screen.png", kind: "image", size: 50, mime: "image/png" }],
+    });
+    clarifyMod.openClarify();
+    expect((document.getElementById("clarifyNote") as HTMLTextAreaElement).value).toBe("例を見たい");
+    for (const id of ["clarify-reason-visual", "clarify-reason-term", "clarify-visual-prototype"]) {
+      expect(document.querySelector('[data-testid="' + id + '"]')?.getAttribute("aria-checked")).toBe("true");
+    }
+    expect(document.getElementById("termChips")!.querySelector('[data-word="OIDC"]')?.getAttribute("aria-pressed")).toBe("true");
+    expect(document.getElementById("clarifyStaging")!.querySelector(".staged-thumb")?.getAttribute("alt") ??
+      (document.querySelector(".staged-thumb") as HTMLImageElement).alt).toBe("screen.png");
+    clarifyMod.closeClarifySheet();
   });
 });

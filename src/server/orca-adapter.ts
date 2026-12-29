@@ -1829,7 +1829,7 @@ export class OrcaAdapter {
   }
 
   /** LIVE "分からん": sends the hand-off and guards the card. The caller updates the lexicon. */
-  async dispatchClarify(p: ClarifyPayload, runMode: RunMode): Promise<DispatchResult & { request: ClarifyRequest; card?: Card }> {
+  async dispatchClarify(p: ClarifyPayload, runMode: RunMode, attachments: readonly ResolvedChatAttachment[] = []): Promise<DispatchResult & { request: ClarifyRequest; card?: Card }> {
     const request = checkClarify(p);
     if (runMode === "sandbox" || p.mode !== "live") {
       return { ok: true, sent: false, sandbox: true, message: "SANDBOX: 言い直しの依頼はシミュレーションのみ", request };
@@ -1839,12 +1839,13 @@ export class OrcaAdapter {
     this.claim(card);
     let msg: { subject: string; body: string };
     try {
-      msg = formatClarifyMessage(card, request);
+      msg = formatClarifyMessage(card, request, { attachments });
     } catch (e) {
       this.release(card);
       throw e;
     }
-    await this.deliverClaimed(card, msg.subject, msg.body);
+    const files = attachments.map((a) => a.realPath).filter((fp): fp is string => !!fp);
+    await this.deliverClaimed(card, msg.subject, msg.body, files);
     return { ok: true, sent: true, sandbox: false, ...escalate(card, "escalated_clarify"), message: `bot:${card.botName} #${card.itemNumber} へ言い直しを頼みました`, request, card };
   }
 

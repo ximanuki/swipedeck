@@ -88,7 +88,7 @@ body[data-variant] #clarifySheet :is(.cl-panel, .cl-count) { color: var(--person
   font-size: max(11px, calc(11.5px * var(--font-scale))); font-weight: 700; font-synthesis: weight; line-height: 1.2;
 }
 #clarifySheet .cl-way {
-  padding: 6px 0 5px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  padding: 6px 4px 5px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
   letter-spacing: -.01em; white-space: nowrap;
 }
 #clarifySheet .cl-way .line-icon { width: 18px; height: 18px; stroke-width: 1.6; }
@@ -101,10 +101,16 @@ body[data-variant] #clarifySheet :is(.cl-panel, .cl-count) { color: var(--person
 
 /* Quick phrases: one row that scrolls sideways, faded on the side with more. */
 #clarifySheet .clarify-chips {
-  flex-wrap: nowrap; margin: -8px -2px; padding: 8px 2px;
+  flex-wrap: nowrap; margin: -4px -2px; padding: 4px 2px; scrollbar-width: none;
   overflow-x: auto; overscroll-behavior-x: contain; touch-action: pan-x pan-y;
 }
-#clarifySheet .clarify-chips > * { flex: none; }
+#clarifySheet .clarify-chips > * { flex: none; white-space: nowrap; }
+#clarifySheet :is(.clarify-chips .chip, .prompt-toggle, #clarifyClose) { min-height: 44px; }
+#clarifySheet .prompt-toggle::after { height: 52px; }
+#clarifySheet .prompt-fold[data-open="false"] { display: none; }
+#clarifySheet .prompt-list { max-height: min(110px, 20dvh); }
+#clarifySheet .prompt-panel { max-height: min(340px, 48dvh); }
+#clarifySheet .prompt-full { color: var(--ink-primary); }
 /* 52px to press, however small it is drawn. */
 #clarifySheet :is(.dr-chips .chip, #clarifyClose, #clarifySend) { position: relative; }
 #clarifySheet :is(.dr-chips .chip, #clarifyClose, #clarifySend)::after {
@@ -118,7 +124,22 @@ body[data-variant] #clarifySheet :is(.cl-panel, .cl-count) { color: var(--person
 
 /* Note and dictation */
 #clarifySheet .cl-note-row { display: flex; align-items: flex-end; gap: 7px; }
-#clarifySheet textarea { flex: 1 1 auto; min-height: 52px; max-height: 98px; padding: 13px 11px; line-height: 1.5; }
+#clarifySheet #clarifyNote::placeholder { font-size: max(13px, .81em); }
+#clarifySheet #clarifyNote { min-width: 0; flex: 1 1 auto; min-height: 52px; max-height: 98px; padding: 13px 11px; line-height: 1.5; }
+#clarifySheet .dr-attach {
+  width: 52px; height: 52px; box-shadow: inset 0 0 0 1px var(--border);
+  border-radius: calc(var(--r-input) * var(--corner-k)); corner-shape: var(--corner-curve, round);
+}
+#clarifySheet .staged-remove {
+  width: 44px; height: 44px; padding: 0; top: -7px; right: -7px;
+  background: transparent; border: 0; box-shadow: none;
+}
+#clarifySheet .staged-remove::before {
+  inset: 0 0 auto auto; width: 24px; height: 24px; border: 2px solid var(--sheet-bg);
+  border-radius: inherit; background: var(--cta-bg); box-sizing: border-box;
+}
+#clarifySheet .staged-remove .line-icon { position: absolute; top: 6px; right: 6px; }
+#clarifySheet button:focus:not(:focus-visible) { outline: none; }
 #clarifySheet .voice-btn {
   width: 52px; height: 52px; padding: 0; justify-content: center;
   border-radius: calc(var(--r-input) * var(--corner-k)); corner-shape: var(--corner-curve, round);
@@ -170,13 +191,19 @@ html:is([data-design="eight"], [data-design="terminal"]) #clarifySheet {
   border-radius: 0; corner-shape: round;
 }
 html:is([data-design="eight"], [data-design="terminal"]) #clarifySheet :is(
-  .reason, .reason-dot, .chip, .cl-way, .cl-count, .cl-panel, .cl-preview, .btn, .voice-btn, .dr-target, .tp-lock, .target-stale, textarea, input
+  .prompt-toggle, .prompt-panel, .reason, .reason-dot, .chip, .cl-way, .cl-count, .cl-panel, .cl-preview, .btn, .voice-btn, .dr-target, .tp-lock, .target-stale, textarea, input
 ) {
   border-radius: 0; corner-shape: round;
 }
 
 /* Where the longest names would not fit: two tiles to a line, three ways to show it. */
 html[data-font-scale="xl"] #clarifySheet { --cl-ways: 3; }
+@media (min-width: 386px) and (max-width: 429px) {
+  html:lang(ja):not([data-font-scale="lg"], [data-font-scale="xl"]) #clarifySheet .cl-ways { grid-template-columns: repeat(2, 1fr) 1.18fr 1fr 1.18fr; }
+}
+@media (max-width: 385px) {
+  #clarifySheet { --cl-ways: 3; }
+}
 @media (max-width: 429px) {
   html[data-font-scale="lg"] #clarifySheet { --cl-ways: 3; }
   html[data-font-scale="xl"] #clarifySheet { --cl-cols: 2; }
