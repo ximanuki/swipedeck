@@ -51,24 +51,24 @@ function start(over: AppOptions = {}) {
 }
 const doc = (over: Partial<Record<keyof QuickReplies, unknown>> = {}) => ({ version: 1, hiddenBuiltIns: [], custom: [], ...over });
 const one = (over: Record<string, unknown> = {}) => ({ id: "c1", label: "見出し", prompt: "指示文", ...over });
-const BUILT_IN_IDS = ["builtin:think-process", "builtin:drop-or-subtract", "builtin:blindspots", "builtin:polish-ui-ux", "builtin:deeper-research", "builtin:minimal-first", "builtin:report-incident"];
+const BUILT_IN_IDS = ["builtin:drop-or-subtract", "builtin:blindspots", "builtin:polish-ui-ux", "builtin:minimal-first", "builtin:report-incident"];
+/** Built in until わからん took them over (`why`, `verify`). */
+const RETIRED_IDS = ["builtin:think-process", "builtin:deeper-research"];
 
-describe("the seven built-in ones", () => {
+describe("the five built-in ones", () => {
   test("ids, order and wording in both languages are fixed", () => {
     expect(BUILT_IN_QUICK_REPLIES.map((b) => [b.id, b.ja.label, b.ja.prompt, b.en.label, b.en.prompt])).toEqual([
-      ["builtin:think-process", "なんでそうなったん？", "なぜこの結論・選択肢に至ったのか、経緯・原因・判断の前提と思考プロセスを掘り下げて説明して", "Why did this happen?", "Explain how we arrived here — trace the background, root cause, key assumptions, and reasoning process"],
       ["builtin:drop-or-subtract", "やらない案・引き算", "本当に必要か「やらない案・引き算」も含めて考え直して", "Question & subtract", "Re-evaluate whether this is truly needed, including doing less or dropping it"],
       ["builtin:blindspots", "盲点・過剰設計点検", "盲点・抜け漏れ・過剰設計がないか点検して", "Check blindspots", "Check for blindspots, gaps, or over-engineering"],
       ["builtin:polish-ui-ux", "UI/UX 磨き込んで", "操作感・情報設計・余白・コントラスト・スマホ実機目線までプロ水準にUI/UXを磨き直して", "Polish UI/UX", "Refine the UI/UX to production craft — polish interaction feel, information hierarchy, spacing, contrast, and mobile usability"],
-      ["builtin:deeper-research", "リサーチ足りてない？", "リサーチ不足がないか、一次情報・実測・最新や競合の事例まで調べ直して出典つきで出し直して", "Need deeper research?", "Check for research gaps — re-investigate with primary sources, real measurements, and up-to-date or competitor examples, citing sources"],
       ["builtin:minimal-first", "方向性OK・最小骨格で", "方向性OK・まず最小の動く形で早く見せて", "OK · minimal first", "Direction looks good — build and show the minimal working version first"],
       ["builtin:report-incident", "インシデント報告して", "これインシデントとして記録・報告して", "Report as incident", "Log and report this as an incident"],
     ]);
   });
 
   test("the owner's own come first, then the built-in ones that are not hidden, in their order", () => {
-    const q: QuickReplies = { version: 1, hiddenBuiltIns: ["builtin:blindspots", "builtin:think-process"], custom: [one(), one({ id: "c2" })] };
-    expect(visibleQuickReplies(q, "ja").map((i) => i.id)).toEqual(["c1", "c2", "builtin:drop-or-subtract", "builtin:polish-ui-ux", "builtin:deeper-research", "builtin:minimal-first", "builtin:report-incident"]);
+    const q: QuickReplies = { version: 1, hiddenBuiltIns: ["builtin:blindspots", "builtin:drop-or-subtract"], custom: [one(), one({ id: "c2" })] };
+    expect(visibleQuickReplies(q, "ja").map((i) => i.id)).toEqual(["c1", "c2", "builtin:polish-ui-ux", "builtin:minimal-first", "builtin:report-incident"]);
     expect(visibleQuickReplies(defaultQuickReplies(), "en").map((i) => i.id)).toEqual(BUILT_IN_IDS);
   });
 });
@@ -126,7 +126,40 @@ describe("GET / PUT /api/quick-replies", () => {
     expect((await s.call("PUT", doc({ hiddenBuiltIns: BUILT_IN_IDS }))).status).toBe(200);
     expect(visibleQuickReplies((await s.read()).quickReplies, "ja")).toEqual([]);
     await s.call("PUT", doc());
-    expect(visibleQuickReplies((await s.read()).quickReplies, "ja")).toHaveLength(7);
+    expect(visibleQuickReplies((await s.read()).quickReplies, "ja")).toHaveLength(5);
+  });
+
+  test("a save that still names a built-in one that is gone: accepted, dropped, the owner's own untouched", async () => {
+    const custom = [one({ id: "b" }), one({ id: "a", label: "二つ目", prompt: "一行目\n二行目" })];
+    for (const [sent, kept] of [
+      [RETIRED_IDS, []],
+      [["builtin:think-process", "builtin:blindspots", "builtin:deeper-research"], ["builtin:blindspots"]],
+      [["builtin:think-process", "builtin:think-process"], []],
+    ] as const) {
+      const s = start();
+      const res = await s.call("PUT", doc({ hiddenBuiltIns: sent, custom }));
+      expect(res.status).toBe(200);
+      const want = doc({ hiddenBuiltIns: kept, custom });
+      expect(((await res.json()) as QuickRepliesResponse).quickReplies as unknown).toEqual(want);
+      expect(JSON.parse(readFileSync(s.path, "utf8"))).toEqual(want);
+    }
+    // Beside one that never existed, or as an id of the owner's own, it excuses nothing.
+    const s = start();
+    expect((await s.call("PUT", doc({ hiddenBuiltIns: ["builtin:think-process", "builtin:nope"] }))).status).toBe(400);
+    expect((await s.call("PUT", doc({ custom: [one({ id: "builtin:think-process" })] }))).status).toBe(400);
+  });
+
+  test("a file saved before two built-in ones went away is read as it is, not set aside", async () => {
+    const s = start();
+    const custom = [one({ id: "mine" })];
+    const old = JSON.stringify(doc({ hiddenBuiltIns: ["builtin:deeper-research", "builtin:minimal-first", "builtin:think-process"], custom }));
+    writeFileSync(s.path, old);
+    s.restart();
+    const { quickReplies } = await s.read();
+    expect(quickReplies as unknown).toEqual(doc({ hiddenBuiltIns: ["builtin:minimal-first"], custom }));
+    expect(visibleQuickReplies(quickReplies, "ja").map((i) => i.id)).toEqual(["mine", ...BUILT_IN_IDS.filter((id) => id !== "builtin:minimal-first")]);
+    expect(readdirSync(s.dir)).toEqual(["quick-replies.json"]);
+    expect(readFileSync(s.path, "utf8")).toBe(old);
   });
 
   const refused: [string, unknown][] = [
@@ -241,7 +274,7 @@ test("the dedicated incident endpoint is gone", async () => {
   expect(Object.keys(health).filter((k) => /incident/i.test(k))).toEqual([]);
 });
 
-test("a comment carries every selected instruction in full", () => {
+test("a comment carries every selected instruction in full, also from an older page with its seven built-in ones", () => {
   const chips = Array.from({ length: QUICK_REPLY_CUSTOM_MAX + 7 }, (_, i) => `${i}\n`.padEnd(600, "長"));
   expect(checkComment({ cardId: "c", botName: "b", itemNumber: 1, text: "", chips, mode: "live" }).chips).toEqual(chips);
 });
@@ -323,6 +356,13 @@ describe("in the browser", () => {
     await mod.changeQuickReplies((q) => ({ ...q, custom: [...q.custom, one({ id: "from-phone" })] }));
     expect(server.value.custom.map((c) => c.id)).toEqual(["from-pc", "from-phone"]);
     expect(mod.quickRepliesState()).toEqual(server.value);
+  });
+
+  test("a copy that still names a built-in one that is gone keeps the rest of it", async () => {
+    server.value = { version: 1, hiddenBuiltIns: ["builtin:think-process", "builtin:blindspots"], custom: [one({ id: "from-pc" })] };
+    await mod.syncQuickReplies();
+    expect(mod.quickRepliesState()).toEqual({ version: 1, hiddenBuiltIns: ["builtin:blindspots"], custom: [one({ id: "from-pc" })] });
+    expect(mod.quickReplies().map((i) => i.id)).toEqual(["from-pc", "builtin:drop-or-subtract", "builtin:polish-ui-ux", "builtin:minimal-first", "builtin:report-incident"]);
   });
 
   test("a change that cannot be saved is refused and leaves the screen as it was", async () => {

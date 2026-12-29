@@ -95,9 +95,9 @@ try {
     await click("#openClarify");
     assert.equal(await page.locator("#clarifyReasons [data-reason]").count(), 9);
     assert.equal(await dirty(page), false);
-    await click("[data-testid=clarify-reason-dense]");
+    await click("[data-testid=clarify-reason-why]");
     assert.equal(await dirty(page), true);
-    await click("[data-testid=clarify-reason-dense]");
+    await click("[data-testid=clarify-reason-why]");
     assert.equal(await dirty(page), false);
     await page.locator("#clarifyNote").fill("clarification");
     assert.equal(await dirty(page), true);
@@ -156,6 +156,12 @@ try {
     await click("#undoBtn");
     await page.locator("#undoToast").waitFor({ state: "hidden" });
     assert.equal(sends, 0);
+    // Taken back: the words are on the card again, so they still count as unsent until they are cleared.
+    assert.equal(await dirty(page), true);
+    await click("#openNoteDock");
+    assert.equal(await draft.inputValue(), "keep this");
+    await draft.fill("");
+    await click("#drawerClose");
     assert.equal(await dirty(page), false);
     await click("#openQueue");
     assert.equal(await dirty(page), false);

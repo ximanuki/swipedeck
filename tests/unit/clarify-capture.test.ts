@@ -298,7 +298,7 @@ test("events with and without `reasons` are read together, and ?reason= matches 
   expect(shown).toMatchObject({ reason: "visual", reasons: ["visual", "dense"], visualStyle: "video", suggestedWikiKind: "failure" });
   expect(dense).toMatchObject({ reason: "context", reasons: ["dense"], suggestedWikiKind: "context" });
   expect(dense).not.toHaveProperty("visualStyle");
-  const bad = [{ ...dense, reasons: ["why"] }, { ...dense, reasons: [] }, { ...dense, visualStyle: "hologram" }];
+  const bad = [{ ...dense, reasons: ["nope"] }, { ...dense, reasons: [] }, { ...dense, visualStyle: "hologram" }];
   writeFileSync(path, [before, shown, dense, ...bad].map((r) => JSON.stringify(r)).join("\n") + "\n");
   const list = async (reason: string) => ((await (await request(app, `${endpoint}?reason=${reason}`)).json()) as { events: unknown[] }).events;
   expect(await list("dense")).toEqual([dense, shown]);

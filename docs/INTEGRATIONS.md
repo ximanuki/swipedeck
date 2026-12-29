@@ -845,7 +845,7 @@ printf '%s\n' \
 }
 ```
 
-`reasons` は選ばれた理由の全部で、`term`／`visual`／`dense`／`access`／`consequence`／`verify`／`discuss`／`remix`／`reframe` のうち、選ばれた物が 1 つ以上入ります（古い画面から届いた分だけは `context` が 1 つ入ることがあります）。`reason` は、それを `term`／`consequence`／`context`／`visual` の 1 つで表した値です。`visualStyle`（`auto`／`compare`／`illustration`／`video`／`prototype`）は `visual` があるときだけ入ります。古い記録には `reasons`・`visualStyle`・`lang` がありません。`view: "minimal"` では `lang` と `reasonText` を省き、`request` は残します。
+`reasons` は選ばれた理由の全部で、`term`／`visual`／`why`／`access`／`consequence`／`verify`／`discuss`／`remix`／`reframe` のうち、選ばれた物が 1 つ以上入ります（古い画面から届いた分や以前の記録には、今は選べない `dense` が入ることや、`context` が 1 つだけ入ることがあります）。`reason` は、それを `term`／`consequence`／`context`／`visual` の 1 つで表した値です。`visualStyle`（`auto`／`compare`／`illustration`／`video`／`prototype`）は `visual` があるときだけ入ります。古い記録には `reasons`・`visualStyle`・`lang` がありません。`view: "minimal"` では `lang` と `reasonText` を省き、`request` は残します。
 
 ---
 
@@ -959,7 +959,7 @@ curl -sS -X PATCH "$BASE/api/inbox/lexicon" \
 | `POST /api/demo-share/start` | Host + Origin + `X-SwipeDeck-Token` | 任意 JSON `{ minutes?: number }`（1〜60 分、既定 30 分）で本番と完全分離された LAN 体験デモリスナーを起動（稼働中なら再利用）。RFC1918 LAN IP（`192.168/16`・`10/8`・`172.16/12`）を自動検出し、`127.*`・`169.254.*`・Tailscale CGNAT（`100.64.0.0/10`）は除外する。 |
 | `POST /api/demo-share/stop` | Host + Origin + `X-SwipeDeck-Token` | 起動中の LAN 体験デモリスナーを即時停止する（`{ ok: true, active: false }`）。 |
 | `GET /api/quick-replies` | Host + Origin | コメントの定型文を返す（`{ ok, quickReplies: { version: 1, hiddenBuiltIns: string[], custom: { id, label, prompt }[] }, readOnly }`）。Demo モード時と `SWIPEDUCK_LIVE=0` では既定値と `readOnly: true` を返し、変更はそのブラウザ内だけに残る。 |
-| `PUT /api/quick-replies` | Host + Origin + `X-SwipeDeck-Token` | 定型文を丸ごと置き換える（本文は上の `quickReplies` と同じ形）。`custom` は 24 件まで、`label` は 32 文字まで（空なら `prompt` の先頭 18 文字）、`prompt` は 1〜600 文字で改行を保持。不正な値は `400 bad_quick_replies` で、何も書き込まない。Demo モード時と `SWIPEDUCK_LIVE=0` では `403 read_only`。保存すると、開いているほかの画面へ `quick_replies_changed` が届く。 |
+| `PUT /api/quick-replies` | Host + Origin + `X-SwipeDeck-Token` | 定型文を丸ごと置き換える（本文は上の `quickReplies` と同じ形）。`custom` は 24 件まで、`label` は 32 文字まで（空なら `prompt` の先頭 18 文字）、`prompt` は 1〜600 文字で改行を保持。`hiddenBuiltIns` に、なくなった既定の `builtin:think-process`・`builtin:deeper-research` が入っていてもエラーにせず、取り除いて保存する。そのほかの不正な値は `400 bad_quick_replies` で、何も書き込まない。Demo モード時と `SWIPEDUCK_LIVE=0` では `403 read_only`。保存すると、開いているほかの画面へ `quick_replies_changed` が届く。 |
 | `GET /api/events` | Host + Origin（LIVE 時） | Server-Sent Events ストリーム。`connected`・`queue_changed`・`ask_created`・`ask_resolved`・`quick_replies_changed`・`ping`（25 秒間隔）を配信。同時接続は最大 32（超過時 `429 too_many_streams`）。Orca が有効な間は接続クライアントが 1 件以上ある間だけ 10 秒ごとに軽量フィンガープリントをポーリングし、0 件で停止。 |
 | `GET /api/history?limit=` | Host + Origin（LIVE / Demo） | 最近の回答履歴を新しい順に返す（`{ ok: true, items: HistoryRecord[] }`）。`limit` は 1〜100（既定 20）。Orca 履歴（`~/.swipeduck/history.json`、最大 500 件）と Inbox 確定済み記録を統合。 |
 | `GET /api/outcome?requestId=` | Host + Origin | 回答の結果を、任意の冪等キーで照会する。冪等キーは `POST /api/decide`・`/api/clarify`・`/api/comment` の `requestId`（`^[A-Za-z0-9_-]{8,64}$`、不正な値は `400 bad_request_id`）。返り値は `{ ok, state, result?, status?, code?, message? }`。`state` は `sent`・`inflight`・`rejected`・`failed`・`unknown_after_send`・`unknown`（未受信）のいずれか。同じキーの再送は保存済みの結果を `replayed: true` で返し、二重送信しない。別のカードや別の操作に同じキーを使うと `409 request_id_conflict`。Orca 送信が 20 秒タイムアウトで打ち切られた場合は `504 send_unknown` を返し、再送はしない。確認結果は `history.json` に残るため、サーバー再起動後も照会できる。 |

@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { chromium, type Page } from "playwright-core";
 import { createApp } from "../../src/server";
 import { BotAvatars } from "../../src/server/bot-avatars";
+import { BUILT_IN_QUICK_REPLIES } from "../../src/shared/quick-replies";
 import { browserKeys, decryptAes128gcm } from "../unit/helpers/web-push";
 
 const executablePath = [
@@ -489,12 +490,12 @@ try {
     await vs.locator("#commentInput").waitFor();
     // The chips are one row that scrolls sideways: each is pressed where it is after the row brought it into view.
     const drawer = await tapTrack(vs, ["#drawerClose", "#voiceBtn", "[data-testid=prompt-toggle]"]);
-    for (let i = 0; i < 7; i++) {
+    for (let i = 0; i < BUILT_IN_QUICK_REPLIES.length; i++) {
       const chip = `[data-testid=quick-chip-${i}]`;
       await vs.locator(chip).evaluate((e) => e.scrollIntoView({ inline: "center", block: "nearest", behavior: "instant" }));
       drawer.push(...(await tapTrack(vs, [chip])));
     }
-    assert(drawer.length === 10 && drawer.every((r) => r.ok), JSON.stringify(vp) + " comment tap tracks " + JSON.stringify(drawer));
+    assert(drawer.length === 3 + BUILT_IN_QUICK_REPLIES.length && drawer.every((r) => r.ok), JSON.stringify(vp) + " comment tap tracks " + JSON.stringify(drawer));
     await vs.close();
   }
   const land = await phone(true, { width: 844, height: 390 });

@@ -23,7 +23,7 @@ On your phone, follow the arrows on a card and swipe up, down, left, or right. *
 
 ### Decide or ask for more detail
 
-Swipe toward an answer to queue it. If you need more information, open **Clarify** and pick any combination of nine reasons. For example, ask for a shorter comparison and a fact check in one request. Review the instructions, add an optional note, and send them together. **Show me** lets you choose a visual format. **What do you think?** asks the agent to share its view in Chat and send a new card with its recommendation, trade-offs and choices.
+Swipe toward an answer to queue it. If you need more information, open **Clarify** and pick any combination of nine reasons. For example, ask how the agent got here and request a fact check at the same time. Review the instructions, add an optional note, and send them together. **Show me** lets you choose a visual format. **What do you think?** asks the agent to share its view in Chat and send a new card with its recommendation, trade-offs and choices.
 
 ![A design review card next to the nine Clarify tiles with two reasons selected](public/brand/feature-card-workflow-en.png)
 
@@ -189,7 +189,7 @@ Every endpoint below requires the inbox header `Authorization: Bearer <token>`.
 
 - `GET /api/inbox/lexicon/sync-status` reports whether sync is enabled, running, or queued to run again, along with the last result and counts of errors and conflicts.
 - `GET /api/inbox/lexicon` reads the glossary. Use `POST /api/inbox/lexicon` (MCP `add_lexicon_word`) to add one new term and definition at the owner’s request. Existing terms stay unchanged. Use `PATCH /api/inbox/lexicon` to fill in pending definitions.
-- `GET /api/inbox/clarify-events?status=open&reason=context&limit=50` returns `enabled`, `events` ordered newest first, and the filtered `total`. All filters are optional. The `reason` filter matches any entry in a record’s `reasons` array. It accepts `term`, `visual`, `dense`, `access`, `consequence`, `verify`, `discuss`, `remix`, `reframe`, and the legacy value `context`. The limit defaults to 50 and accepts 1–200. An individual agent token only returns records addressed to that agent.
+- `GET /api/inbox/clarify-events?status=open&reason=context&limit=50` returns `enabled`, `events` ordered newest first, and the filtered `total`. All filters are optional. The `reason` filter matches any entry in a record’s `reasons` array. It accepts `term`, `visual`, `why`, `access`, `consequence`, `verify`, `discuss`, `remix`, `reframe`, and the legacy values `context` and `dense`. The limit defaults to 50 and accepts 1–200. An individual agent token only returns records addressed to that agent.
 - `PATCH /api/inbox/clarify-events/:id` accepts JSON such as `{"status":"promoted","promotedRecordPath":"records/example.md"}` to record where you copied a resolution. Use `open`, `promoted`, or `dismissed` for `status`. The optional relative path accepts only ASCII letters, digits, `.`, `_`, `-`, and `/`. It disallows `..`, empty segments, and standalone `.` segments. An individual token receives `404` for another agent’s record.
 
 </details>

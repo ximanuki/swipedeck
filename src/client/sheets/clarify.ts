@@ -336,7 +336,8 @@ export function openClarifyRecovered(snap: TargetSnapshot, card: Card | null, dr
   clarifyCard = card;
   clarifySnap = snap;
   clarifyStatus = status;
-  clarifyReasons = new Set(draft.reasons);
+  // A reason that has since left the screen has no tile to show it or to take it back.
+  clarifyReasons = new Set(draft.reasons.filter((id) => CLARIFY_REASON_IDS.includes(id)));
   clarifyStyle = draft.visualStyle;
   clarifyWords = card ? termCandidates(card, d.knownWords(), undefined, snap.question?.index) : [];
   for (const w of draft.words) if (!clarifyWords.some((x) => sameWord(x, w))) clarifyWords.push(w);

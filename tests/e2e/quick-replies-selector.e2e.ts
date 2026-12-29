@@ -8,12 +8,12 @@
 //   Q7  phrases an earlier version kept in the browser move to the server once.
 //   Q8  わからん shows the same list, and a tap writes the whole instruction into the note.
 //   Q9  the demo: everything works in the browser alone, nothing is written on the server, no error.
-//   Q10 every theme (each design, and the standard one in each color light and dark) x 390 / 412 / 1440 x ja and en:
+//   Q10 every theme (each design, and the standard one in each color light and dark) x 320 / 390 / 412 / 1280 / 1440 x ja and en:
 //       nothing overflows sideways, everything has 44px to press, words and marks can be seen.
 //   Q11 no motion when the owner asked for none.
 //   Q12 taken back (取り消す) after sending a comment: the words and the selected instructions come back on that card, on a phone
 //       and on a PC; an edit is what gets sent; a memo kept with メモとして添える survives; nothing reaches the next card.
-// Captures into .jade/preview/ (untracked).
+// Captures into SWIPEDECK_SHOTS_DIR, or .jade/preview/ (untracked).
 
 import "../isolate-data-dir";
 import { chromium, type Browser, type BrowserContextOptions, type Page } from "playwright-core";
@@ -27,7 +27,7 @@ import { buildAllowedHosts, buildMediaPolicy } from "../../src/server/security";
 import { BUILT_IN_QUICK_REPLIES, defaultQuickReplies, type QuickReplies } from "../../src/shared/quick-replies";
 import { PRESET_SCHEME_IDS, THEME_MODES } from "../../src/shared/themes";
 
-const SHOTS = join(resolve(import.meta.dir, "../.."), ".jade", "preview");
+const SHOTS = process.env.SWIPEDECK_SHOTS_DIR ? resolve(process.env.SWIPEDECK_SHOTS_DIR) : join(resolve(import.meta.dir, "../.."), ".jade", "preview");
 const TOKEN = "quick-replies-e2e-token-".padEnd(48, "q");
 const id = (name: string) => `[data-testid="${name}"]`;
 const [ROW, TOGGLE, PANEL, SUMMARY, EDITOR, ITEM, RESTORE, MSG] = ["prompt-row", "prompt-toggle", "prompt-panel", "prompt-summary", "prompt-editor", "prompt-item", "prompt-restore", "prompt-msg"].map(id) as [string, string, string, string, string, string, string, string];
@@ -216,7 +216,7 @@ try {
     const page = await open(main);
     await openSheet(page);
     const bar = await page.locator(ROW).evaluate((row) => ({ more: row.scrollWidth > row.clientWidth, bar: getComputedStyle(row).scrollbarWidth, tops: new Set([...row.children].map((c) => Math.round(c.getBoundingClientRect().top))).size }));
-    expect(JSON.stringify(await chips(page)) === JSON.stringify(JA.map((b) => b.label)), `Q1: the seven, in order (${await chips(page)})`);
+    expect(JA.length === 5 && JSON.stringify(await chips(page)) === JSON.stringify(JA.map((b) => b.label)), `Q1: the five, in order (${await chips(page)})`);
     expect(bar.more && bar.bar === "none" && bar.tops === 1, `Q1: one row that scrolls sideways without a bar (${JSON.stringify(bar)})`);
     const toggle = page.locator(TOGGLE);
     expect((await toggle.textContent()) === "定型文" && (await toggle.getAttribute("aria-expanded")) === "false" && (await toggle.locator("svg").count()) === 1, "Q1: the button beside the row");
@@ -224,11 +224,11 @@ try {
     expect((await page.locator('[data-testid^="incident"], .incident-band').count()) === 0, "Q1: no incident row");
     expect(!/\p{Emoji_Presentation}|\uFE0F/u.test((await page.locator("#drawer").textContent())!), "Q1: no emoji in the sheet");
     // A finger moves the row, not the sheet: the last one can be reached and pressed.
-    await page.locator(id("quick-chip-6")).scrollIntoViewIfNeeded();
-    await page.locator(id("quick-chip-6")).tap();
-    expect((await page.locator(id("quick-chip-6")).getAttribute("aria-pressed")) === "true", "Q1: the last one can be reached");
-    await page.locator(id("quick-chip-6")).tap();
-    console.log("  ✓ Q1 one sideways row of seven, the button beside it");
+    await page.locator(id("quick-chip-4")).scrollIntoViewIfNeeded();
+    await page.locator(id("quick-chip-4")).tap();
+    expect((await page.locator(id("quick-chip-4")).getAttribute("aria-pressed")) === "true", "Q1: the last one can be reached");
+    await page.locator(id("quick-chip-4")).tap();
+    console.log("  ✓ Q1 one sideways row of five, the button beside it");
 
     // Q2
     await page.locator(id("quick-chip-3")).tap();
@@ -238,10 +238,10 @@ try {
     expect((await page.locator(SUMMARY).evaluate((el) => el.getBoundingClientRect().height)) <= 44, "Q2: the summary is one line");
     await fold(page, true);
     expect((await toggle.getAttribute("aria-expanded")) === "true" && await page.locator(SUMMARY).isHidden(), "Q2: opened, the summary makes room");
-    expect((await page.locator(ITEM).count()) === 7 && (await page.locator(`${PANEL} [aria-pressed="true"]`).count()) === 2, "Q2: the list knows what is selected");
+    expect((await page.locator(ITEM).count()) === 5 && (await page.locator(`${PANEL} [aria-pressed="true"]`).count()) === 2, "Q2: the list knows what is selected");
     const pick = page.locator(id("prompt-pick-builtin:blindspots"));
     await pick.tap();
-    expect((await page.locator(id("quick-chip-2")).getAttribute("aria-pressed")) === "true", "Q2: a tap in the list selects the chip too");
+    expect((await page.locator(id("quick-chip-1")).getAttribute("aria-pressed")) === "true", "Q2: a tap in the list selects the chip too");
     const box = await page.locator(PANEL).evaluate((el) => ({ h: el.getBoundingClientRect().height, scroll: el.querySelector(".prompt-list")!.scrollHeight > el.querySelector(".prompt-list")!.clientHeight }));
     expect(box.h <= 360 && box.scroll, `Q2: the list has a limited height and scrolls inside (${JSON.stringify(box)})`);
     expect(await page.locator(id("comment-send-btn")).evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight), "Q2: the send button stays on screen");
@@ -258,12 +258,12 @@ try {
     expect(await page.locator(RESTORE).isHidden(), "Q4: nothing to bring back yet");
     expect((await page.locator(id("prompt-remove-builtin:minimal-first")).getAttribute("aria-label")) === "この定型文を隠す" && (await page.locator(`${ITEM} [data-testid^="prompt-edit-"]`).count()) === 0, "Q4: a built-in one can only be hidden");
     await page.locator(id("prompt-remove-builtin:minimal-first")).tap();
-    await until("Q4: hidden", async () => (await page.locator(ITEM).count()) === 6);
-    expect(!(await chips(page)).includes(JA[5]!.label) && (await page.locator(RESTORE).textContent()) === "隠した既定を戻す", "Q4: gone from the row, and the way back is there");
+    await until("Q4: hidden", async () => (await page.locator(ITEM).count()) === 4);
+    expect(!(await chips(page)).includes(JA[3]!.label) && (await page.locator(RESTORE).textContent()) === "隠した既定を戻す", "Q4: gone from the row, and the way back is there");
     expect(main.saved()!.hiddenBuiltIns.join() === "builtin:minimal-first", "Q4: saved on the server");
     await page.locator(RESTORE).tap();
-    await until("Q4: back", async () => (await page.locator(ITEM).count()) === 7);
-    expect(await page.locator(RESTORE).isHidden() && main.saved()!.hiddenBuiltIns.length === 0 && (await chips(page))[5] === JA[5]!.label, "Q4: back in its place, and nothing left to bring back");
+    await until("Q4: back", async () => (await page.locator(ITEM).count()) === 5);
+    expect(await page.locator(RESTORE).isHidden() && main.saved()!.hiddenBuiltIns.length === 0 && (await chips(page))[3] === JA[3]!.label, "Q4: back in its place, and nothing left to bring back");
     console.log("  ✓ Q4 hide a built-in one and bring it back");
 
     // Q5
@@ -304,7 +304,7 @@ try {
     const second = main.saved()!.custom[1]!.id;
     expect((await page.locator(id(`prompt-remove-${second}`)).getAttribute("aria-label")) === "この定型文を削除", "Q5: one's own is deleted, not hidden");
     await page.locator(id(`prompt-remove-${second}`)).tap();
-    await until("Q5: deleted", async () => (await page.locator(ITEM).count()) === 8);
+    await until("Q5: deleted", async () => (await page.locator(ITEM).count()) === 6);
     expect(main.saved()!.custom.map((c) => c.id).join() === own, "Q5: only that one is gone");
     console.log("  ✓ Q5 add, edit and delete a long one; a failed save; the same one twice");
 
@@ -356,7 +356,7 @@ try {
     expect((await mobile.locator(id("prompt-text-input")).inputValue()) === "書きかけ", "Q6: words being typed are left alone");
     await mobile.locator(id("prompt-save")).tap();
     await until("Q6: the PC shows the phone's", async () => (await chips(pc))[1] === "書きかけ");
-    await pc.locator(id("prompt-remove-builtin:think-process")).click();
+    await pc.locator(id("prompt-remove-builtin:drop-or-subtract")).click();
     await until("Q6: hidden on both", async () => !(await chips(mobile)).includes(JA[0]!.label));
     expect(sync.saved()!.custom.length === 2 && sync.saved()!.hiddenBuiltIns.length === 1, "Q6: neither undid the other");
     await Promise.all([pc.context().close(), mobile.context().close()]);
@@ -371,7 +371,7 @@ try {
       localStorage.setItem("swipedeck.customChips", JSON.stringify(["スクショも添えて", "  スクショも添えて ", "盲点・抜け漏れ・過剰設計がないか点検して", "LGTM ship it"]));
     });
     await openSheet(page);
-    await until("Q7: moved", async () => (await chips(page)).length === 9);
+    await until("Q7: moved", async () => (await chips(page)).length === 7);
     expect(JSON.stringify(legacy.saved()!.custom.map((c) => c.prompt)) === JSON.stringify(["スクショも添えて", "LGTM ship it"]), "Q7: moved once each, without those already there");
     expect((await page.evaluate(() => localStorage.getItem("swipedeck.customChips"))) === null, "Q7: nothing is left behind");
     await page.reload();
@@ -389,8 +389,8 @@ try {
     await openSheet(page);
     await fold(page, true);
     await add(page, SECOND);
-    await page.locator(id("prompt-remove-builtin:think-process")).tap();
-    await until("Q9: hidden", async () => (await page.locator(ITEM).count()) === 7);
+    await page.locator(id("prompt-remove-builtin:drop-or-subtract")).tap();
+    await until("Q9: hidden", async () => (await page.locator(ITEM).count()) === 5);
     await page.reload();
     await page.locator(`${id("card-title")}:visible`).first().waitFor();
     await openSheet(page);
@@ -529,6 +529,8 @@ try {
   const widths = [
     { width: 390, ctx: phone },
     { width: 412, ctx: { ...phone, viewport: { width: 412, height: 915 } } satisfies BrowserContextOptions },
+    { width: 320, ctx: { ...phone, viewport: { width: 320, height: 568 } } satisfies BrowserContextOptions },
+    { width: 1280, ctx: { ...desktop, viewport: { width: 1280, height: 800 } } satisfies BrowserContextOptions },
     { width: 1440, ctx: desktop },
   ];
   type Least = [string, number];
@@ -538,7 +540,7 @@ try {
     const p = await open(looksServer, { ...ctx, locale });
     await openSheet(p);
     if (locale === "en-US") {
-      expect((await chips(p)).slice(2).join("|") === EN.filter((_, i) => i !== 5).map((b) => b.label).join("|"), "Q10: the English labels");
+      expect((await chips(p)).slice(2).join("|") === EN.filter((_, i) => i !== 3).map((b) => b.label).join("|"), "Q10: the English labels");
       expect((await p.locator(TOGGLE).textContent()) === "Prompts", "Q10: the English button");
     }
     await p.locator(id("custom-chip-0")).click();
@@ -552,7 +554,7 @@ try {
         await p.locator(id("prompt-text-input")).fill(LONG.prompt);
       }
       // The pointer goes away, so that no hover is measured.
-      if (width === 1440) await p.mouse.move(0, 0);
+      if (width >= 1280) await p.mouse.move(0, 0);
       for (const look of LOOKS) {
         const shown = await setLook(p, look);
         await p.evaluate(() => document.fonts.ready);
@@ -569,7 +571,7 @@ try {
         const where = `${width} ${locale} ${state} ${look.design ?? `standard/${look.scheme}`} ${look.mode}`;
         expect(shown.design === look.design && shown.mode === look.mode && (look.design || shown.scheme === look.scheme), `Q10: ${where} is on screen (${JSON.stringify(shown)})`);
         const m = await measure(p);
-        expect(m.count >= 9, `Q10: ${where} has everything on screen (${m.count})`);
+        expect(m.count >= 7, `Q10: ${where} has everything on screen (${m.count})`);
         if (m.over > 0 || m.outside > 0) problems.push(`${where}: overflow ${m.over}px, ${m.outside} outside`);
         if (m.press[1] < 44) problems.push(`${where}: ${m.press} to press`);
         if (m.words[1] < 4.5) problems.push(`${where}: words ${m.words}`);
@@ -635,8 +637,8 @@ try {
     })(),
   ]);
   expect(problems.length === 0, `Q10: ${problems.length} problems\n${[...new Map(problems.map((p) => [p.replace(/^\d+ \S+ /, "").replace(/[\d.]+/g, ""), p])).values()].slice(0, 60).join("\n")}`);
-  expect(worst.checks === 26 * 3 * 2 * 3 && LOOKS.length === 26, `Q10: ${worst.checks} conditions (${LOOKS.length} looks)`);
-  console.log(`  ✓ Q10 ${LOOKS.length} looks × 390 / 412 / 1440 × ja / en × closed / list / form = ${worst.checks} conditions`);
+  expect(worst.checks === 26 * widths.length * 2 * 3 && LOOKS.length === 26, `Q10: ${worst.checks} conditions (${LOOKS.length} looks)`);
+  console.log(`  ✓ Q10 ${LOOKS.length} looks × ${widths.map((w) => w.width).join(" / ")} × ja / en × closed / list / form = ${worst.checks} conditions`);
   console.log(`  Q10 worst: overflow ${worst.overflow}px, press ${worst.press[1]}px (${worst.press[0]}), words ${worst.words[1].toFixed(2)} (${worst.words[0]}), marks ${worst.marks[1].toFixed(2)} (${worst.marks[0]})`);
   expect(errors.length === 0, `no script error in any page: ${errors.join("; ")}`);
   console.log("quick-replies-selector e2e: all passed");

@@ -1,5 +1,6 @@
 // The one table behind "分からん": which reasons exist, in what order and group, and every word about them.
-// To add, drop or reorder a reason, edit CLARIFY_TABLE (and its picture, `clarify_<id>` in src/client/icons.ts).
+// To add or reorder a reason, edit CLARIFY_TABLE (and its picture, `clarify_<id>` in src/client/clarify-icons.ts).
+// To drop one, mark it `retired`: its id lives on in saved records and in pages that are still open.
 // The screen, the server's checks, the message to the agent and the tests all read it; docs/ASKING.md 6.2
 // explains each row to agents. How the buttons are laid out is src/client/styles/77-clarify-sheet.css alone.
 
@@ -11,8 +12,8 @@ type Both<T> = Record<ClarifyLang, T>;
 export const CLARIFY_GROUPS = [
   {
     id: "see",
-    ja: { title: "見え方", show: "見せ方・話し方" },
-    en: { title: "How it is shown", show: "Presentation" },
+    ja: { title: "見え方・経緯", show: "見せ方・いきさつ" },
+    en: { title: "How it is shown, and why", show: "Presentation and story" },
   },
   {
     id: "decide",
@@ -52,6 +53,8 @@ interface ReasonRow extends Both<Wording> {
   chatFirst?: true;
   /** true: never on the screen; only for requests that carry nothing but the old `reason`. `step` is the whole request. */
   oldOnly?: true;
+  /** true: no longer on the screen, but still accepted and named like any other in requests, records and filters. */
+  retired?: true;
   /** The one of the four original values that stands for it, for readers that only know `reason`. */
   legacy: ClarifyReason;
 }
@@ -98,8 +101,29 @@ export const CLARIFY_TABLE = [
     },
   },
   {
+    id: "why",
+    group: "see",
+    legacy: "context",
+    ja: {
+      title: "なんでそうなったん？",
+      lines: ["なんで", "そうなったん？"],
+      hint: "経緯と考えた道筋を説明する",
+      step: "この結論・選択肢に至った経緯、原因、判断の前提、捨てた案とその理由、思考プロセスを、順を追って掘り下げて説明し直す。確かめた事実と推測は分けて書く。",
+      show: { lines: ["なんで", "そうなったの？"], hint: "ここまでの経緯と考えを聞く", action: "いきさつを聞く" },
+    },
+    en: {
+      title: "Why it happened",
+      lines: ["Why did", "this happen?"],
+      hint: "explain how it got here and why",
+      step: "Explain again, step by step and in depth, how you arrived at this conclusion and these options: the background, the root cause, the assumptions behind the judgement, the options you dropped and why, and your reasoning process. Keep verified facts apart from guesses.",
+      show: { lines: ["How did we", "get here?"], hint: "Hear the background and the reasoning", action: "Ask how it got here" },
+    },
+  },
+  {
+    // On the screen until "why" took its place. Pages that are still open, saved records and filters may name it.
     id: "dense",
     group: "see",
+    retired: true,
     legacy: "context",
     ja: {
       title: "文字だらけで重い",
@@ -162,14 +186,14 @@ export const CLARIFY_TABLE = [
       title: "本当に大丈夫？ 調べ直して",
       lines: ["本当に大丈夫？", "調べ直して"],
       hint: "確認と調べ直しをする",
-      step: "確かめたことと、まだのことを分けて書く。抜けを別の目で探し、足りない所は一次情報や実測で調べ直して、出典を付ける。そのうえで、推しを 1 つ示す。",
+      step: "確かめたことと、まだのことを分けて書く。抜けを別の目で探し、最新・競合事例や一次情報・実測のリサーチ不足を補い、出典を付ける。そのうえで、推しを 1 つ示す。",
       show: { lines: ["それ、", "本当？"], hint: "裏を取り直してもらう", action: "裏取りを頼む" },
     },
     en: {
       title: "Are you sure? Check again",
       lines: ["Are you sure?", "Recheck"],
       hint: "verify it and research the gaps",
-      step: "Separate what you have verified from what you have not. Look for gaps with a fresh eye; where it is thin, go back to primary sources or measurements and cite them. Then recommend one option.",
+      step: "Separate what you have verified from what you have not. Look for gaps with a fresh eye; fill the research gaps with current information, competitor examples, primary sources and measurements, and cite them. Then recommend one option.",
       show: { lines: ["Is that", "so?"], hint: "Have the facts checked again", action: "Ask for a fact check" },
     },
   },
@@ -259,14 +283,16 @@ export const CLARIFY_TABLE = [
 type Row = (typeof CLARIFY_TABLE)[number];
 export type ClarifyReasonId = Row["id"];
 /** What the owner can pick; src/client/icons.ts has a picture for each. */
-export type ClarifyPickId = Exclude<Row, { oldOnly: true }>["id"];
+export type ClarifyPickId = Exclude<Row, { oldOnly: true } | { retired: true }>["id"];
 export type ClarifyRow<Id = ClarifyReasonId> = Omit<ReasonRow, "id"> & { id: Id };
 
 const rows: readonly ClarifyRow[] = CLARIFY_TABLE;
 
 /** What the owner can pick, in screen order. */
-export const CLARIFY_ROWS = rows.filter((row): row is ClarifyRow<ClarifyPickId> => !row.oldOnly);
+export const CLARIFY_ROWS = rows.filter((row): row is ClarifyRow<ClarifyPickId> => !row.oldOnly && !row.retired);
 export const CLARIFY_REASON_IDS: readonly ClarifyReasonId[] = CLARIFY_ROWS.map((row) => row.id);
+/** What `reasons` may hold in a request: those, and the retired ones an older page can still send. */
+export const CLARIFY_ACCEPTED_IDS: readonly ClarifyReasonId[] = rows.filter((row) => !row.oldOnly).map((row) => row.id);
 /** Also the values only older screens send, as found in stored records. */
 export const CLARIFY_KNOWN_IDS = rows.map((row) => row.id);
 
