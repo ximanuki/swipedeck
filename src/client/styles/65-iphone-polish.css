@@ -212,6 +212,9 @@ html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet :is(#pho
   }
 }
 
+.dr-body, .dr-context, .dr-entry { display: contents; }
+:is(.dr-body, .dr-context, .dr-entry) > * { flex-shrink: 0; }
+
 /* 7. Landscape phones: a sheet taller than the screen used to start above
       the top edge. Keep a gap under the top edge and clear the Home indicator. */
 @media (max-width: 899px) and (max-height: 500px) and (orientation: landscape) {
@@ -270,4 +273,26 @@ html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet :is(#pho
   #drawer:has(#commentComposer[data-multiline="false"]) {
     scroll-padding-bottom: calc(112px + max(21px, var(--sab, 0px)));
   }
+}
+
+/* With files on a landscape phone, keep the destination and quick replies beside the editor.
+   Only the body scrolls, so the action row never covers the input. */
+@media (min-width: 640px) and (max-width: 899px) and (max-height: 500px) and (orientation: landscape) {
+  #drawer:has(#commentStaging:not([hidden])) .dr-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+    align-items: start;
+    gap: 8px 12px;
+    padding: 4px;
+    margin: -4px;
+    flex-shrink: 1;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  #drawer:has(#commentStaging:not([hidden])) :is(.dr-context, .dr-entry) {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  #drawer .dr-entry { grid-area: 1 / 2 / span 2; }
 }

@@ -130,15 +130,6 @@ body[data-variant] #clarifySheet :is(.cl-panel, .cl-count) { color: var(--person
   width: 52px; height: 52px; box-shadow: inset 0 0 0 1px var(--border);
   border-radius: calc(var(--r-input) * var(--corner-k)); corner-shape: var(--corner-curve, round);
 }
-#clarifySheet .staged-remove {
-  width: 44px; height: 44px; padding: 0; top: -7px; right: -7px;
-  background: transparent; border: 0; box-shadow: none;
-}
-#clarifySheet .staged-remove::before {
-  inset: 0 0 auto auto; width: 24px; height: 24px; border: 2px solid var(--sheet-bg);
-  border-radius: inherit; background: var(--cta-bg); box-sizing: border-box;
-}
-#clarifySheet .staged-remove .line-icon { position: absolute; top: 6px; right: 6px; }
 #clarifySheet button:focus:not(:focus-visible) { outline: none; }
 #clarifySheet .voice-btn {
   width: 52px; height: 52px; padding: 0; justify-content: center;

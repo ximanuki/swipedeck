@@ -9,15 +9,15 @@
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <title>SwipeDuck</title>
-<link rel="manifest" href="/manifest.webmanifest?v=02873088f6" />
-<link rel="icon" type="image/png" sizes="16x16" media="(prefers-color-scheme: light)" data-favicon="light" href="/icons/01-yellow-duckie-favicon-16-light.png?v=02873088f6" />
-<link rel="icon" type="image/png" sizes="16x16" media="(prefers-color-scheme: dark)" data-favicon="dark" href="/icons/01-yellow-duckie-favicon-16-dark.png?v=02873088f6" />
-<link rel="icon" type="image/png" sizes="32x32" media="(prefers-color-scheme: light)" data-favicon="light" href="/icons/01-yellow-duckie-favicon-32-light.png?v=02873088f6" />
-<link rel="icon" type="image/png" sizes="32x32" media="(prefers-color-scheme: dark)" data-favicon="dark" href="/icons/01-yellow-duckie-favicon-32-dark.png?v=02873088f6" />
-<link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png?v=02873088f6" />
-<script src="/skin-init.js?v=02873088f6"></script>
-<link rel="stylesheet" href="/styles.css?v=02873088f6" />
-<script type="module" src="/dist/app.js?v=02873088f6"></script>
+<link rel="manifest" href="/manifest.webmanifest?v=dfe0d061df" />
+<link rel="icon" type="image/png" sizes="16x16" media="(prefers-color-scheme: light)" data-favicon="light" href="/icons/01-yellow-duckie-favicon-16-light.png?v=dfe0d061df" />
+<link rel="icon" type="image/png" sizes="16x16" media="(prefers-color-scheme: dark)" data-favicon="dark" href="/icons/01-yellow-duckie-favicon-16-dark.png?v=dfe0d061df" />
+<link rel="icon" type="image/png" sizes="32x32" media="(prefers-color-scheme: light)" data-favicon="light" href="/icons/01-yellow-duckie-favicon-32-light.png?v=dfe0d061df" />
+<link rel="icon" type="image/png" sizes="32x32" media="(prefers-color-scheme: dark)" data-favicon="dark" href="/icons/01-yellow-duckie-favicon-32-dark.png?v=dfe0d061df" />
+<link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png?v=dfe0d061df" />
+<script src="/skin-init.js?v=dfe0d061df"></script>
+<link rel="stylesheet" href="/styles.css?v=dfe0d061df" />
+<script type="module" src="/dist/app.js?v=dfe0d061df"></script>
 </head>
 <body>
 <div id="app" class="app" data-mode="live">
@@ -25,8 +25,8 @@
     <div class="top-left">
       <button class="brand-trigger" id="showDesign" type="button" aria-haspopup="dialog" aria-controls="designMenu" aria-label="SwipeDuck · テーマを変更" data-i18n-aria="brand.change">
         <span class="hdr-mark hdr-mark-duck" data-testid="brand-mark-c1" data-brand-duck="01-yellow-duckie" aria-hidden="true">
-          <img class="hdr-duck-img hdr-duck-light" src="/icons/01-yellow-duckie-header-18-light.png?v=02873088f6" width="18" height="18" alt="" decoding="sync" />
-          <img class="hdr-duck-img hdr-duck-dark" src="/icons/01-yellow-duckie-header-18-dark.png?v=02873088f6" width="18" height="18" alt="" decoding="sync" />
+          <img class="hdr-duck-img hdr-duck-light" src="/icons/01-yellow-duckie-header-18-light.png?v=dfe0d061df" width="18" height="18" alt="" decoding="sync" />
+          <img class="hdr-duck-img hdr-duck-dark" src="/icons/01-yellow-duckie-header-18-dark.png?v=dfe0d061df" width="18" height="18" alt="" decoding="sync" />
         </span>
         <span class="wordmark" id="headerWordmark" aria-hidden="true"><span class="wm-swipe">Swipe</span><b class="wm-duck">Duck</b></span>
       </button>
@@ -203,8 +203,8 @@
           <span data-icon="check"></span>
           <span class="wordmark-preview" id="logoPreview"><span class="wm-swipe">Swipe</span><b class="wm-duck">Duck</b></span>
           <span class="te-symbol-mark">
-            <img class="hdr-duck-light" src="/icons/01-yellow-duckie-header-18-light.png?v=02873088f6" width="18" height="18" alt="" decoding="sync" />
-            <img class="hdr-duck-dark" src="/icons/01-yellow-duckie-header-18-dark.png?v=02873088f6" width="18" height="18" alt="" decoding="sync" />
+            <img class="hdr-duck-light" src="/icons/01-yellow-duckie-header-18-light.png?v=dfe0d061df" width="18" height="18" alt="" decoding="sync" />
+            <img class="hdr-duck-dark" src="/icons/01-yellow-duckie-header-18-dark.png?v=dfe0d061df" width="18" height="18" alt="" decoding="sync" />
           </span>
         </span>
         <span class="te-confirm" data-i18n="card.confirmHold">長押しで確定</span>
@@ -1187,24 +1187,30 @@
         <button type="button" class="btn paper sm" id="drawerClose" data-testid="comment-close-btn" aria-label="閉じる" data-i18n="drawer.close" data-i18n-aria="html.drawerClose">閉じる</button>
       </div>
     </header>
-    <p class="dr-target" id="drawerTarget" data-testid="comment-target" role="note" aria-label="コメント・メモの宛先"></p>
-    <div class="target-stale" id="drawerStale" data-testid="comment-stale" role="status" hidden></div>
-    <div class="prompts" id="drawerChips" role="group" aria-label="クイック指示" data-i18n-aria="drawer.quickActions"></div>
-    <label class="dr-label" for="commentInput" data-i18n="drawer.label">コメント・メモ（決定に添えるか、そのまま返信できます）</label>
-    <p class="dr-attach-status" id="commentAttachStatus" data-testid="comment-attach-status" role="status" aria-live="polite" hidden></p>
-    <div class="dr-staging" id="commentStaging" data-testid="comment-staging" role="list" data-i18n-aria="chat.attachList" aria-label="添付ファイル" hidden></div>
-    <div class="dr-composer" id="commentComposer" data-multiline="false">
-      <label id="commentAttach" class="dr-attach" data-testid="comment-attach-btn">
-        <span data-icon="plus"></span>
-        <input type="file" id="commentAttachInput" class="dr-attach-input" data-testid="comment-attach-input" multiple accept="image/png,image/jpeg,image/webp,image/svg+xml,.png,.jpg,.jpeg,.webp,.svg,application/pdf,.pdf,text/plain,text/csv,.txt,.md,.json,.csv,.tsv,.yaml,.yml,.docx,.xlsx,.pptx,video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm,audio/mpeg,audio/mp4,audio/wav,.mp3,.m4a,.wav,.ai,.psd" data-i18n-aria="chat.attach" aria-label="ファイルを添付" />
-      </label>
-      <textarea id="commentInput" data-testid="comment-input" rows="1" maxlength="4000" placeholder="そのまま話すか、打ち込んでください" aria-label="コメント・メモ本文" data-i18n-placeholder="drawer.placeholder" data-i18n-aria="drawer.inputAria"></textarea>
+    <div class="dr-body">
+      <div class="dr-context">
+        <p class="dr-target" id="drawerTarget" data-testid="comment-target" role="note" aria-label="コメント・メモの宛先"></p>
+        <div class="target-stale" id="drawerStale" data-testid="comment-stale" role="status" hidden></div>
+        <div class="prompts" id="drawerChips" role="group" aria-label="クイック指示" data-i18n-aria="drawer.quickActions"></div>
+      </div>
+      <div class="dr-entry">
+        <label class="dr-label" for="commentInput" data-i18n="drawer.label">コメント・メモ（決定に添えるか、そのまま返信できます）</label>
+        <p class="dr-attach-status" id="commentAttachStatus" data-testid="comment-attach-status" role="status" aria-live="polite" hidden></p>
+        <div class="dr-staging" id="commentStaging" data-testid="comment-staging" role="list" data-i18n-aria="chat.attachList" aria-label="添付ファイル" hidden></div>
+        <div class="dr-composer" id="commentComposer" data-multiline="false">
+          <label id="commentAttach" class="dr-attach" data-testid="comment-attach-btn">
+            <span data-icon="plus"></span>
+            <input type="file" id="commentAttachInput" class="dr-attach-input" data-testid="comment-attach-input" multiple accept="image/png,image/jpeg,image/webp,image/svg+xml,.png,.jpg,.jpeg,.webp,.svg,application/pdf,.pdf,text/plain,text/csv,.txt,.md,.json,.csv,.tsv,.yaml,.yml,.docx,.xlsx,.pptx,video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm,audio/mpeg,audio/mp4,audio/wav,.mp3,.m4a,.wav,.ai,.psd" data-i18n-aria="chat.attach" aria-label="ファイルを添付" />
+          </label>
+          <textarea id="commentInput" data-testid="comment-input" rows="1" maxlength="4000" placeholder="そのまま話すか、打ち込んでください" aria-label="コメント・メモ本文" data-i18n-placeholder="drawer.placeholder" data-i18n-aria="drawer.inputAria"></textarea>
+        </div>
+        <div class="dr-voice">
+          <button type="button" class="voice-btn" id="voiceBtn" data-testid="voice-btn" aria-label="音声入力を開始" data-i18n-aria="voice.ariaStart" aria-pressed="false"><span class="vb-dot" aria-hidden="true"></span><span id="voiceBtnText" data-i18n="voice.label">音声入力</span></button>
+          <span class="voice-status" id="voiceStatus" data-testid="voice-status" role="status" aria-label="音声入力の状態" data-i18n="voice.idle" data-i18n-aria="drawer.voiceStatusAria">日本語（ja-JP）で聞き取ります</span>
+        </div>
+      </div>
+      <p class="dr-attach-status" id="noteAttachmentHint" role="status" hidden></p>
     </div>
-    <div class="dr-voice">
-      <button type="button" class="voice-btn" id="voiceBtn" data-testid="voice-btn" aria-label="音声入力を開始" data-i18n-aria="voice.ariaStart" aria-pressed="false"><span class="vb-dot" aria-hidden="true"></span><span id="voiceBtnText" data-i18n="voice.label">音声入力</span></button>
-      <span class="voice-status" id="voiceStatus" data-testid="voice-status" role="status" aria-label="音声入力の状態" data-i18n="voice.idle" data-i18n-aria="drawer.voiceStatusAria">日本語（ja-JP）で聞き取ります</span>
-    </div>
-    <p class="dr-attach-status" id="noteAttachmentHint" role="status" hidden></p>
     <div class="dr-actions">
       <button type="button" class="btn paper" id="noteSave" data-testid="note-save-btn" aria-label="決定に添えるメモとして保存" data-i18n="drawer.saveNote" data-i18n-aria="drawer.saveNoteAria">メモとして添える</button>
       <button type="button" class="btn ink" id="commentSend" data-testid="comment-send-btn" aria-label="コメントで返信して次へ" aria-keyshortcuts="Meta+Enter Control+Enter" data-i18n="drawer.send" data-i18n-aria="drawer.send">コメントで返信して次へ</button>

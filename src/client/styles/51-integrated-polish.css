@@ -841,7 +841,9 @@ html[data-design="terminal"] .fs-pdf-page-img {
   html[data-design] body #app > .dock .dock-btn::after {
     content: "";
     position: absolute;
-    inset: -5px 0;
+    inset: 50% 0 auto;
+    height: 44px;
+    transform: translateY(-50%);
   }
 
   html body #app > .dock .dock-btn > span[data-icon],

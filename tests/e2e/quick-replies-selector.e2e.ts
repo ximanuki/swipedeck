@@ -13,6 +13,7 @@
 //   Q11 no motion when the owner asked for none.
 //   Q12 taken back (取り消す) after sending a comment: the words and the selected instructions come back on that card, on a phone
 //       and on a PC; an edit is what gets sent; a memo kept with メモとして添える survives; nothing reaches the next card.
+//   Q13 dock and attachment hit areas, and the comment field after picking a phrase and a PNG.
 // Captures into SWIPEDECK_SHOTS_DIR, or .jade/preview/ (untracked).
 
 import "../isolate-data-dir";
@@ -204,12 +205,80 @@ const measure = (page: Page) => page.evaluate(() => {
   return { over: Math.max(...over), outside, press: least(press), words: least(words), marks: least(marks), rows, top, count: press.length };
 });
 
+/** Count consecutive integer CSS pixels that actually dispatch to the control, including its pseudo-elements. */
+const hitTargets = (page: Page, selector: string, grid = false) => page.locator(selector).evaluateAll((buttons, grid) =>
+  buttons.map(button => {
+    const r = button.getBoundingClientRect();
+    const x = Math.floor(r.left + r.width / 2), y = Math.floor(r.top + r.height / 2);
+    const hit = (x: number, y: number) => button.contains(document.elementFromPoint(x, y));
+    const span = (center: number, check: (n: number) => boolean) => {
+      if (!check(center)) return 0;
+      let start = center, end = center;
+      while (check(start - 1)) start--;
+      while (check(end + 1)) end++;
+      return end - start + 1;
+    };
+    const height = span(y, row => hit(x, row));
+    if (!grid) return { height };
+    const width = span(x, col => hit(col, y));
+    let hits = 0;
+    for (let row = y - 22; row < y + 22; row++) {
+      for (let col = x - 22; col < x + 22; col++) if (hit(col, row)) hits++;
+    }
+    return { height, width, hits };
+  }), grid);
+
+async function checkCommentTargets() {
+  const failures: string[] = [];
+  for (const locale of ["ja-JP", "en-US"]) for (const design of ["carbon", null]) {
+    for (const [width, height] of [[320, 568], [390, 844], [412, 915], [844, 390], [1280, 800], [1440, 900]] as const) {
+      const where = `${width}x${height} ${locale} ${design ?? "standard"}`;
+      const page = await open(main, { ...(width < 900 ? phone : desktop), locale, viewport: { width, height }, reducedMotion: "reduce" });
+      const mode = design ? "dark" : "light";
+      const look = await setLook(page, { design, scheme: "ink", mode });
+      expect(look.design === design && look.mode === mode, where);
+      await page.evaluate(() => document.fonts.ready);
+      const dock = (await hitTargets(page, "#dock .dock-btn")).map(b => b.height);
+      if (dock.length !== 4 || Math.min(...dock) < 44) failures.push(`${where} dock ${dock}`);
+      await openSheet(page);
+      const first = page.locator("#drawerChips .chip").first();
+      if (width < 900) await first.tap();
+      else await first.click();
+      await page.locator("#drawer .prompt-summary").waitFor();
+      await page.setInputFiles("#commentAttachInput", join(import.meta.dir, "../../public/icons/icon-192.png"));
+      await page.locator("#commentStaging .kind-image:not([data-uploading])").waitFor();
+      const [remove] = await hitTargets(page, "#commentStaging .staged-remove", true);
+      if (!remove || remove.height < 44 || (remove.width ?? 0) < 44 || remove.hits !== 44 * 44) {
+        failures.push(`${where} remove ${JSON.stringify(remove)}`);
+      }
+      // Read in place, before any action that could scroll the input into view.
+      const layout = await page.locator("#commentInput").evaluate(input => {
+        const r = input.getBoundingClientRect();
+        const center = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === input;
+        const overlap = [...document.querySelectorAll("#noteSave, #commentSend")].reduce((area, btn) => {
+          const b = btn.getBoundingClientRect();
+          return area + Math.max(0, Math.min(r.right, b.right) - Math.max(r.left, b.left)) *
+            Math.max(0, Math.min(r.bottom, b.bottom) - Math.max(r.top, b.top));
+        }, 0);
+        return { center, overlap, overflow: document.documentElement.scrollWidth - innerWidth };
+      });
+      console.log("Q13", where, JSON.stringify({ dock, remove, ...layout }));
+      if (layout.overflow || (width === 844 && (layout.overlap || !layout.center))) failures.push(`${where} input ${JSON.stringify(layout)}`);
+      if (width === 844 && !design && locale === "ja-JP") await shot(page, "comment-844x390-light.png");
+      await page.context().close();
+    }
+  }
+  expect(!failures.length, failures.join("\n"));
+}
+
 try {
   await Promise.all([main, sync, legacy, looksServer, shotsServer].map(seed));
   // Each look comments on three cards, and each stays waiting on the server: ten is plenty.
   for (let i = 0; i < 10; i++) await seed(undoServer);
   await seed(undoMemoServer);
   browser = await chromium.launch({ executablePath: chromePath(), headless: true });
+
+  await checkCommentTargets();
 
   const journey = async () => {
     // Q1
