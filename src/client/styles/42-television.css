@@ -212,11 +212,9 @@ html[data-design=onair] {
   #app #undoToast .ut-bar i {background:#ffe374}
   #app #undoToast .bot-av-mini {width:29px;height:29px;border-radius:50%;box-shadow:0 0 0 1px #fff8;}
   #app .card-scroll .evidence-tools, #clarifySheet .dr-target {background:var(--panel-well);border:1px solid var(--panel-line);border-radius:13px}
-  #clarifySheet {gap:9px; padding:13px 17px calc(14px + var(--sab));max-width:498px;}
   #clarifySheet .dr-head > .bot-av {display:none}
   #clarifySheet #clarifyTitle {font-size:17px; font-weight:650; letter-spacing:0;}
   #clarifyClose {font-size:12.5px; min-height:34px; border-radius:18px; padding-inline:13px;}
-  #clarifySheet #clarifyBody {gap:8px; padding:1px 2px 4px;display:flex;flex-direction:column;}
   #clarifyReasons .reason {background:var(--card);border:1.5px solid color-mix(in srgb,var(--ink-primary) 23%,var(--option-bg));border-radius:14px;}
   #clarifyReasons .reason b {font:620 calc(13.5px * var(--font-scale))/1.3 var(--panel-type);font-synthesis:none;}
   #clarifyReasons .reason[aria-checked=true] {background:var(--option-selected-bg);border:2px solid var(--ink-primary);box-shadow:0 2px var(--ink-primary);}
@@ -225,9 +223,8 @@ html[data-design=onair] {
   #clarifySheet .cl-way {background:var(--card);border-color:var(--panel-line);border-radius:11px;}
   #clarifySheet .cl-way[aria-checked=true] {background:var(--ink-primary);border-color:var(--ink-primary);color:var(--card);}
   #clarifySheet .cl-preview {background:var(--panel-well);border-color:var(--panel-line);border-radius:13px;}
-  #clarifySheet .chip {background-color:var(--card);border-color:var(--panel-line);border-radius:11px;font-weight:510;}
-  #clarifySheet .chip:is([aria-pressed=true],[aria-checked=true]) {background-color:var(--ink-primary);color:var(--card)}
-  #clarifySheet textarea {border-radius:13px; background:var(--card);border-color:var(--panel-line);padding:13px 12px;}
+  #clarifySheet .term-chips .chip {background-color:var(--card);border-color:var(--panel-line);border-radius:11px;font-weight:510;}
+  #clarifySheet .term-chips .chip:is([aria-pressed=true],[aria-checked=true]) {background-color:var(--ink-primary);color:var(--card)}
   #clarifySheet .dr-target .bot-av {width:39px;height:39px;object-fit:cover;}
   #clarifySheet #clarifySend, #themeEditor #themeSave {border-radius:13px; min-height:46px; background:var(--cta-bg);color:var(--cta-ink);font-weight:630;border:1px solid var(--ink-primary);box-shadow:0 2px var(--ink-primary);}
   #clarifySheet #clarifySend:disabled {color:var(--ink-muted);background:var(--panel-hit);border-color:transparent;box-shadow:none;opacity:.88;}
@@ -241,11 +238,9 @@ html[data-design=onair] {
   html[data-design=onair] body #app .top {background:color-mix(in srgb,var(--canvas) 86%,transparent)}
   html[data-design=onair] body #app .queue-rail {background-color:var(--surface-rail);background-image:var(--air-stock);background-blend-mode:multiply;background-size:384px;}
   html[data-design=onair] body #app .top .wordmark {font-size:clamp(28px,2.35vw,34px)}
-  html[data-design=onair] #clarifySheet {padding:18px 20px 21px;}
   html[data-design=onair] #app .card .card-head .bot-chip {font-size:16px}
 }
 @media(max-width:373px),(max-height:713px) {
-  html[data-design=onair] #clarifySheet {padding:12px;gap:7px;}
   html[data-design=onair] #clarifySheet .dr-target .bot-av {width:30px;height:30px;}
   html[data-design=onair] #themeEditor #edit-sound .te-voice {padding:6px; margin-block:8px;}
   html[data-design=onair] #themeEditor #edit-sound .te-voice label {gap:3px;}

@@ -73,15 +73,13 @@ export class PromptPicker {
   private readonly promptName = el("label", "prompt-field-name");
   private readonly fade: { sync(): void };
 
-  constructor(host: HTMLElement, private readonly onChange: () => void, private readonly insert?: (prompt: string) => void) {
+  constructor(host: HTMLElement, private readonly onChange: () => void, private readonly writeSelection?: (before: string[], next: string[]) => boolean) {
     host.classList.add("prompts");
     const bar = el("div", "prompt-bar");
     const frame = el("div", "prompt-row-frame");
-    if (insert) {
-      frame.classList.add("cl-chips-frame");
+    if (writeSelection) {
       frame.id = "clarifyChipsFrame";
       this.row.id = "clarifyQuickChips";
-      this.row.classList.add("clarify-chips");
       this.row.setAttribute("data-testid", "quick-chips");
     }
     frame.append(this.row);
@@ -119,7 +117,7 @@ export class PromptPicker {
     clip.append(inner);
     this.fold.append(clip);
     host.replaceChildren(bar, this.summary, this.fold);
-    if (insert) {
+    if (writeSelection) {
       for (const node of host.querySelectorAll<HTMLElement>("[data-testid]")) {
         node.setAttribute("data-testid", this.prefix + node.getAttribute("data-testid"));
       }
@@ -186,9 +184,15 @@ export class PromptPicker {
   }
 
   clear(): void {
+    this.writeSelection?.(this.prompts(), []);
+    this.detach();
+    this.onChange();
+  }
+
+  /** Once the user edits the inserted text, it belongs to the note. */
+  detach(): void {
     this.selected.clear();
     this.paint();
-    this.onChange();
   }
 
   private setOpen(open: boolean): void {
@@ -197,24 +201,28 @@ export class PromptPicker {
     this.paint();
   }
 
-  private get prefix(): string { return this.insert ? "clarify-" : ""; }
+  private get prefix(): string { return this.writeSelection ? "clarify-" : ""; }
 
   private pick(item: QuickReply): void {
-    if (this.insert) {
-      this.setOpen(false);
-      this.insert(item.prompt);
+    const before = this.prompts();
+    const adding = !this.selected.delete(item.id);
+    if (adding) this.selected.add(item.id);
+    if (this.writeSelection && !this.writeSelection(before, this.prompts())) {
+      if (adding) this.selected.delete(item.id);
+      else this.selected.add(item.id);
       return;
     }
-    const id = item.id;
-    if (!this.selected.delete(id)) this.selected.add(id);
     this.paint();
     this.onChange();
   }
 
   /** Rebuilds the row and the list from the current quick replies. The form is left alone: someone may be typing in it. */
   render(): void {
+    const before = this.prompts();
     this.items = quickReplies();
     for (const id of [...this.selected]) if (!this.items.some((i) => i.id === id)) this.selected.delete(id);
+    // An edit on another device must never rewrite an existing note.
+    if (this.writeSelection && before.join(" / ") !== this.prompts().join(" / ")) this.selected.clear();
     const focused = document.activeElement as HTMLElement | null;
     const focusId = focused && this.list.contains(focused) ? focused.getAttribute("data-testid") : null;
 
@@ -242,11 +250,9 @@ export class PromptPicker {
     const li = el("li", "prompt-item", this.prefix + "prompt-item");
     const pick = button("prompt-pick", `${this.prefix}prompt-pick-${item.id}`, () => this.pick(item));
     pick.dataset.prompt = item.id;
-    if (!this.insert) {
-      const box = el("span", "prompt-check");
-      box.append(icon("check"));
-      pick.append(box);
-    }
+    const box = el("span", "prompt-check");
+    box.append(icon("check"));
+    pick.append(box);
     const words = el("span", "prompt-words");
     const name = el("b", "prompt-name");
     name.id = `${this.prefix}prompt-name-${item.id}`;
@@ -274,7 +280,7 @@ export class PromptPicker {
 
   /** Brings what is already on screen in line with the selection, the panel and the form. */
   private paint(): void {
-    if (!this.insert) for (const box of [this.row, this.list]) {
+    for (const box of [this.row, this.list]) {
       for (const b of box.querySelectorAll<HTMLElement>("[data-prompt]")) b.setAttribute("aria-pressed", String(this.selected.has(b.dataset.prompt!)));
     }
     const n = this.selected.size;

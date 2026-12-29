@@ -1,6 +1,4 @@
-// Unified comment & memo sheet: quick replies (prompt-picker.ts), textarea, memo save, and dictation
-// through the shared SpeechController (language follows the UI locale). Per-card unsaved drafts
-// survive close / backdrop tap and are cleared only by submit, memo save or 消す.
+// Comment and memo sheet. Per-card unsaved drafts survive dismissal and clear on submit, save or deletion.
 
 import { SheetAttachments } from "./sheet-attachments";
 import { hideLayer, showLayer } from "./overlay-stack";
@@ -9,13 +7,10 @@ import type { Card } from "../shared/types";
 import { bindBackdropDismiss, markBackdropOpened } from "./backdrop";
 import { $ } from "./dom";
 import { endDoublePress, guardDoublePress } from "./double-press";
-import { speechLang, t } from "./i18n";
+import { t } from "./i18n";
 import { PromptPicker } from "./prompt-picker";
-import { SpeechController, type SpeechCtor } from "./speech";
 import { snapshotOf, type TargetSnapshot, type TargetStatus } from "./target";
 import { renderStaleNotice, renderTargetPill } from "./target-pill";
-
-export { getSpeechCtor } from "./speech";
 
 /** Memo text = selected quick replies (each in full) first, then the typed text, joined with " / " (empty parts dropped). */
 export function mergeNote(chips: readonly string[], text: string): string {
@@ -28,9 +23,6 @@ export interface DrawerEls {
   target: HTMLElement;
   chips: HTMLElement;
   input: HTMLTextAreaElement;
-  voiceBtn: HTMLButtonElement;
-  voiceText: HTMLElement;
-  voiceStatus: HTMLElement;
   noteSave: HTMLButtonElement;
   noteAttachmentHint?: HTMLElement | null;
   noteClear: HTMLButtonElement;
@@ -57,9 +49,6 @@ export function drawerElements(): DrawerEls {
     target: $("drawerTarget"),
     chips: $("drawerChips"),
     input: $("commentInput") as HTMLTextAreaElement,
-    voiceBtn: $("voiceBtn") as HTMLButtonElement,
-    voiceText: $("voiceBtnText"),
-    voiceStatus: $("voiceStatus"),
     noteSave: $("noteSave") as HTMLButtonElement,
     noteAttachmentHint: document.getElementById("noteAttachmentHint"),
     noteClear: $("noteClear") as HTMLButtonElement,
@@ -110,9 +99,36 @@ export interface DrawerCardState {
   attachments?: ChatAttachment[];
 }
 
+/** Grow from one to four lines, then scroll inside the field. */
+export function fitSheetInput(inp: HTMLTextAreaElement, composer = inp.closest?.<HTMLElement>(".dr-composer")): void {
+  if (!inp.style) return;
+
+  const cs = typeof getComputedStyle === "function" ? getComputedStyle(inp) : null;
+  const lineH = Number.parseFloat(cs?.lineHeight ?? "") || 24;
+  const padTop = Number.parseFloat(cs?.paddingTop ?? "") || 10;
+  const padBot = Number.parseFloat(cs?.paddingBottom ?? "") || 10;
+  const padY = padTop + padBot;
+  const oneLine = Math.max(44, Math.round(lineH + padY));
+  const max4Lines = Math.round(lineH * 4 + padY);
+
+  if (!inp.value) {
+    inp.style.height = `${oneLine}px`;
+    inp.style.overflowY = "hidden";
+    if (composer) composer.dataset.multiline = "false";
+    return;
+  }
+
+  inp.style.height = "auto";
+  const measured = typeof inp.scrollHeight === "number" && inp.scrollHeight > 0 ? inp.scrollHeight : oneLine;
+  const clamped = Math.max(oneLine, Math.min(measured, max4Lines));
+  const isMultiline = clamped > oneLine + 4 || inp.value.includes("\n");
+  inp.style.height = `${clamped}px`;
+  inp.style.overflowY = measured > max4Lines + 1 ? "auto" : "hidden";
+  if (composer) composer.dataset.multiline = isMultiline ? "true" : "false";
+}
+
 export class VoiceDrawer {
   private readonly picker: PromptPicker;
-  private speech: SpeechController;
   private cardState: DrawerCardState | null = null;
   /** Immutable destination captured on open; submissions are bound to it, never to "the current card". */
   private snap: TargetSnapshot | null = null;
@@ -137,7 +153,6 @@ export class VoiceDrawer {
     private onClose: () => void,
     private onSaveNote?: (text: string) => void,
     private onOpen?: () => void,
-    speechCtor?: SpeechCtor | null,
   ) {
     this.picker = new PromptPicker(els.chips, () => {
       this.fitInput();
@@ -177,56 +192,14 @@ export class VoiceDrawer {
       if (target?.closest(".prompt-editor")) return;
       this.handleShortcut(e);
     });
-    this.speech = new SpeechController({
-      btn: els.voiceBtn,
-      statusEl: els.voiceStatus,
-      textEl: els.voiceText,
-      inputEl: els.input,
-      getLang: speechLang,
-      onTranscript: () => {
-        this.fitInput();
-        this.refreshSend();
-      },
-      ...(speechCtor !== undefined ? { ctor: speechCtor } : {}),
-    });
     this.files = new SheetAttachments(els, () => this.status === "live" && !this.submitting, () => {
       this.renderAttachments();
       this.refreshSend();
     });
   }
 
-  /**
-   * Auto-grows `#commentInput` cleanly from 1 line (44px) up to 4 lines (then scrolls inside).
-   * Toggles `data-multiline="true"` on `#commentComposer` once content exceeds 1 line so the
-   * composer switches from a vertically centered 1-line capsule to a bottom-aligned multi-line box.
-   */
   fitInput(): void {
-    const inp = this.els.input;
-    const composer = this.els.composer ?? inp.closest?.<HTMLElement>(".dr-composer") ?? null;
-    if (!inp.style) return;
-
-    const cs = typeof getComputedStyle === "function" ? getComputedStyle(inp) : null;
-    const lineH = Number.parseFloat(cs?.lineHeight ?? "") || 24;
-    const padTop = Number.parseFloat(cs?.paddingTop ?? "") || 10;
-    const padBot = Number.parseFloat(cs?.paddingBottom ?? "") || 10;
-    const padY = padTop + padBot;
-    const oneLine = Math.max(44, Math.round(lineH + padY));
-    const max4Lines = Math.round(lineH * 4 + padY);
-
-    if (!inp.value) {
-      inp.style.height = `${oneLine}px`;
-      inp.style.overflowY = "hidden";
-      if (composer) composer.dataset.multiline = "false";
-      return;
-    }
-
-    inp.style.height = "auto";
-    const measured = typeof inp.scrollHeight === "number" && inp.scrollHeight > 0 ? inp.scrollHeight : oneLine;
-    const clamped = Math.max(oneLine, Math.min(measured, max4Lines));
-    const isMultiline = clamped > oneLine + 4 || inp.value.includes("\n");
-    inp.style.height = `${clamped}px`;
-    inp.style.overflowY = measured > max4Lines + 1 ? "auto" : "hidden";
-    if (composer) composer.dataset.multiline = isMultiline ? "true" : "false";
+    fitSheetInput(this.els.input, this.els.composer);
   }
 
   private renderAttachments(): void {
@@ -246,10 +219,6 @@ export class VoiceDrawer {
 
   addFiles(files: readonly File[]): Promise<void> {
     return this.files.addFiles(files);
-  }
-
-  get supported(): boolean {
-    return this.speech.supported;
   }
 
   get isOpen(): boolean {
@@ -310,7 +279,6 @@ export class VoiceDrawer {
     this.renderTarget();
     this.renderAttachments();
     if (this.isOpen) this.applyMode();
-    this.speech.refreshIdle();
   }
 
   /** The selected quick replies, each in full, in the order on screen. */
@@ -339,7 +307,6 @@ export class VoiceDrawer {
     this.els.noteClear.hidden = !st.note.trim() && !(st.draftNote ?? "").trim();
     this.applyMode();
     this.renderTarget();
-    this.speech.refreshIdle();
     const wasHidden = this.els.backdrop.hidden;
     this.els.backdrop.hidden = false;
     showLayer(this.els.backdrop, () => this.close());
@@ -357,7 +324,6 @@ export class VoiceDrawer {
   }
 
   private hide(): void {
-    this.speech.stop();
     this.els.backdrop.hidden = true;
     hideLayer(this.els.backdrop);
     document.body.classList.remove("sheet-open");

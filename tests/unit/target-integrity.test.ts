@@ -279,14 +279,14 @@ describe("comment drawer stale lock", () => {
 
   test("A leaves mid-composition: draft intact, pill locked on A, Send blocked, no submit", () => {
     const mk = (tag: string) => document.createElement(tag) as unknown as MiniElement;
-    const els = { backdrop: mk("div"), drawer: mk("div"), target: mk("p"), chips: mk("div"), input: mk("textarea"), voiceBtn: mk("button"), voiceText: mk("span"), voiceStatus: mk("span"), noteSave: mk("button"), noteClear: mk("button"), send: mk("button"), close: mk("button"), stale: mk("div") };
+    const els = { backdrop: mk("div"), drawer: mk("div"), target: mk("p"), chips: mk("div"), input: mk("textarea"), noteSave: mk("button"), noteClear: mk("button"), send: mk("button"), close: mk("button"), stale: mk("div") };
     els.backdrop.hidden = true;
     const submits: Array<{ text: string }> = [];
     let accept = true;
     const d = new drawerMod.VoiceDrawer(els as unknown as import("../../src/client/voice-drawer").DrawerEls, (s) => {
       submits.push(s);
       return accept;
-    }, () => {}, undefined, undefined, null);
+    }, () => {});
     const ui: { note: string; draftNote?: string } = { note: "" };
     d.open(cardA(), ui);
     expect(els.target.dataset.cardId).toBe(cardA().id);

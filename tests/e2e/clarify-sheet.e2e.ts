@@ -3,11 +3,11 @@
 //       in reach on each screen, low screens, and one panel under the first line that points at its tiles
 //   S2  nothing picked at first; several reasons, on and off; the line that says what the bot is told
 //   S3  how to show it: opens with its reason, starts at おまかせ, arrow keys, remembered while open
-//   S4  the quick phrases stay on one sideways row and go into the note in full; the note grows to 3 lines
+//   S4  the quick phrases stay on one sideways row and go into the note in full; the note grows to 4 lines
 //   S5  the words of a refused (409) request all come back
 //   S6  sent: the bot gets only the picked steps, in the language of the screen; the words reach the lexicon
 //   S7  On Air keeps its own words; 8-Bit / Terminal have square corners; largest text is never cut
-//   S8  dictation: a 52px microphone, a status line only while it matters, nothing at all without support
+//   S8  no dictation controls, including on browsers that support speech
 //   S10, S11 discuss alone: the button, receipt and card request, in every theme and language
 //   S12 the bar that waits to send shows the whole reason, on every width, without growing
 //   S9  taken back before it is sent; names for a screen reader; no motion when the owner asked for none
@@ -18,6 +18,7 @@
 //   S14 taken back with a note: the note comes back on that card, the reasons come back, and it never reaches the next card
 //   S17 direct uploads, paste/drop, Markdown refusal, quick replies, undo and file delivery
 //   S18 layout, contrast and input affordances in both languages, including the expanded picker
+//   S20 sibling symmetry: shared entry, touch tracks and attachment layout
 // Real Chrome + real server + fake Orca CLI. Synthetic fixtures only.
 
 import "../isolate-data-dir";
@@ -161,14 +162,14 @@ const layout = (page: Page) =>
       visible: reasons.filter((r) => r.getBoundingClientRect().top >= body.top - 1 && r.getBoundingClientRect().bottom <= body.bottom + 1).length,
       columns: reasons.filter((r) => r.getBoundingClientRect().top === reasons[0]!.getBoundingClientRect().top).length,
       widest: Math.max(...reasons.map((r) => r.getBoundingClientRect().width)),
-      /** Everything that can be pressed and is under 52px, counting the invisible part around it. */
-      tight: [...document.querySelectorAll<HTMLElement>("#clarifySheet :is(button, input, textarea)")].filter((e) => e.getClientRects().length && Math.max(e.getBoundingClientRect().height, parseFloat(getComputedStyle(e, "::after").height) || 0) < 52).map((e) => e.id || e.className),
+      /** 52px on the reason sheet, 44px on shared controls, including the invisible press tracks. */
+      tight: [...document.querySelectorAll<HTMLElement>("#clarifySheet :is(button, input, textarea)")].filter((e) => e.getClientRects().length && getComputedStyle(e).visibility === "visible" && Math.max(e.getBoundingClientRect().height, parseFloat(getComputedStyle(e, "::after").height) || 0) < (e.closest(".prompts, .dr-entry") ? 44 : 52)).map((e) => e.id || e.className),
       threeLines: reasons.filter((r) => { const b = r.querySelector("b")!; return b.getBoundingClientRect().height > parseFloat(getComputedStyle(b).lineHeight) * 2 + 1; }).map((r) => r.dataset.reason),
       sheetTop: box("#clarifySheet").top,
       sendBottom: box("#clarifySend").bottom,
       sendHeight: box("#clarifySend").height,
       previewHeight: document.querySelector("#clarifyPreview")!.getClientRects().length ? box("#clarifyPreview").height : 0,
-      cut: shown.filter((e) => !e.closest(".cl-chips-frame, .cl-sr, #clarifyVoiceStatus, .target-pill") && e.clientWidth > 0 && e.scrollWidth > e.clientWidth + 1).map((e) => e.id || e.className),
+      cut: shown.filter((e) => !e.closest(".prompt-row-frame, .dr-grip, .cl-sr, .target-pill") && e.clientWidth > 0 && e.scrollWidth > e.clientWidth + 1).map((e) => e.id || e.className),
       small: shown.filter((e) => [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent!.trim()) && parseFloat(getComputedStyle(e).fontSize) < 11).map((e) => e.id || e.className),
       sideways: document.documentElement.scrollWidth - innerWidth,
     };
@@ -376,12 +377,24 @@ const steps: Record<string, (rig: Rig) => Promise<void>> = {
     await page.click("[data-testid=clarify-quick-chip-0]");
     const note = await page.inputValue("#clarifyNote");
     expect(note === `他社の例も添えて / ${BUILT_IN_QUICK_REPLIES[0]!.ja.prompt}`, `phrases join the note: ${note}`);
+    expect(await page.innerText("#clarifyPrompts .prompt-summary-text") === BUILT_IN_QUICK_REPLIES[0]!.ja.prompt, "selected phrase summary");
+    await page.tap("#clarifyPrompts .prompt-toggle");
+    await page.waitForSelector("#clarifyPrompts .prompt-pick[aria-pressed=true] .prompt-check");
+    await page.tap("#clarifyPrompts .prompt-toggle");
+    await page.tap("#clarifyPrompts .prompt-summary .prompt-icon-btn");
+    expect(await page.inputValue("#clarifyNote") === "他社の例も添えて", "clear preserves typed note");
+    await page.tap("[data-testid=clarify-quick-chip-0]");
+    await page.fill("#clarifyNote", "手で編集");
+    expect(await page.isHidden("#clarifyPrompts .prompt-summary"), "typing detaches the edited phrase");
+    await page.fill("#clarifyNote", "a".repeat(4000));
+    await page.tap("[data-testid=clarify-quick-chip-0]");
+    expect(await page.inputValue("#clarifyNote") === "a".repeat(4000) && await page.isHidden("#clarifyPrompts .prompt-summary"), "limit rejects whole phrase");
     const noteHeight = () => page.$eval("#clarifyNote", (n) => n.getBoundingClientRect().height);
     await page.fill("#clarifyNote", "");
     const one = await noteHeight();
     await page.fill("#clarifyNote", "1\n2\n3\n4\n5\n6");
     const max = await noteHeight();
-    expect(one >= 52 && one <= 54 && max > 90 && max <= 99, `one line to three: ${one} -> ${max}`);
+    expect(one === 44 && max === 116, `one line to four: ${one} -> ${max}`);
     await page.context().close();
   },
 
@@ -487,60 +500,16 @@ const steps: Record<string, (rig: Rig) => Promise<void>> = {
   },
 
   S8: async ({ open }) => {
-    const page = await open(412, 915, {
-      init: () => {
-        class Fake {
-          onerror?: (e: { error: string }) => void;
-          onend?: () => void;
-          start() {}
-          stop() {}
-          abort() { (window as any).aborted = true; }
-        }
-        (window as any).SpeechRecognition = class extends Fake {
-          constructor() {
-            super();
-            (window as any).rec = this;
-          }
-        };
-      },
-    });
-    const mic = await page.locator("#clarifyVoiceBtn").boundingBox();
-    expect(mic!.width >= 52 && mic!.height >= 52 && (await page.getAttribute("#clarifyVoiceBtn", "aria-label")) === "音声入力を開始", `microphone ${JSON.stringify(mic)}`);
-    const status = () => page.$eval("#clarifyVoiceStatus", (s) => s.getBoundingClientRect().height > 4);
-    expect(!(await status()), "no status line at rest");
-    await page.click("#clarifyVoiceBtn");
-    expect((await status()) && (await page.getAttribute("#clarifyVoiceBtn", "aria-pressed")) === "true", "shown while listening");
-    await page.evaluate(() => (window as any).rec.onerror({ error: "no-speech" }));
-    expect((await status()) && (await page.innerText("#clarifyVoiceStatus")).includes("聞き取れません"), "shown on an error");
-    await page.click("#clarifyVoiceBtn");
-    await page.evaluate(() => (window as any).rec.onresult({ results: [{ isFinal: true, 0: { transcript: "補足の音声" } }] }));
-    expect(await page.inputValue("#clarifyNote") === "補足の音声", "dictation reaches the note");
-    await page.click("#clarifyClose");
-    expect(await page.evaluate(() => (window as any).aborted && !(window as any).rec.onresult), "close aborts and detaches");
-    await openSheet(page);
-    await page.click("#clarifyVoiceBtn");
-    await page.evaluate(() => {
-      (window as any).aborted = false;
-      document.getElementById("openNoteDock")!.click();
-    });
-    await page.waitForSelector("#drawer");
-    expect(await page.evaluate(() => (window as any).aborted && !(window as any).rec.onresult), "switching sheets aborts and detaches");
-    await page.click("#drawerClose");
-    await page.click("#clarifyVoiceBtn");
-    await page.evaluate(() => (window as any).rec.onerror({ error: "not-allowed" }));
-    expect(await page.isHidden("#clarifyVoiceBtn") && await page.isHidden("#clarifyVoiceStatus"), "permission denial removes microphone and copy");
-    await page.context().close();
-    const none = await open(412, 915, { init: () => ["SpeechRecognition", "webkitSpeechRecognition"].forEach((k) => ((window as any)[k] = undefined)) });
-    expect((await none.locator("#clarifyVoiceBtn").isHidden()) && (await none.locator("#clarifyVoiceStatus").isHidden()), "no button without support");
-    await none.context().close();
-    const denied = await open(390, 844, { init: () => {
-      const query = navigator.permissions.query.bind(navigator.permissions);
-      navigator.permissions.query = (p) => String(p.name) === "microphone"
-        ? Promise.resolve(Object.assign(new EventTarget(), { state: "denied" }) as PermissionStatus)
-        : query(p);
-    } });
-    expect(await denied.isHidden("#clarifyVoiceBtn") && await denied.isHidden("#clarifyVoiceStatus"), "already denied before opening");
-    await denied.context().close();
+    for (const init of [
+      () => { (window as any).SpeechRecognition = class {}; },
+      () => { (window as any).SpeechRecognition = (window as any).webkitSpeechRecognition = undefined; },
+    ]) {
+      const page = await open(412, 915, { init });
+      for (const id of ["#clarifySheet", "#drawer"]) {
+        expect(!await page.locator(id + " :is(.dr-voice, .voice-btn, .voice-status, [data-icon=mic], [data-i18n^='voice.'])").count(), id + " no dictation controls");
+      }
+      await page.context().close();
+    }
   },
 
   S10: (rig) =>
@@ -854,6 +823,7 @@ steps.S17 = async ({ open, sends }) => {
   await page.waitForSelector(readyImage);
   expect(!sends.length && await page.inputValue("#clarifyNote") === note && (await checked(page)).join() === "visual" &&
     await page.getAttribute(style("prototype"), "aria-checked") === "true", "complete draft restored before delivery");
+  expect(await page.innerText("#clarifyPrompts .prompt-summary-text") === note, "undo restores summary and input together");
   await page.click(SEND);
   await page.waitForSelector("#undoToast:not([hidden])");
   await page.click("#sendNowBtn");
@@ -869,7 +839,12 @@ const measureComposer = (page: Page) => page.evaluate(() => {
   const nodes = (selector: string) => [...sheet.querySelectorAll<HTMLElement>(selector)].filter(e =>
     e.getClientRects().length && getComputedStyle(e).visibility === "visible");
   const controls = nodes("button, input, textarea");
-  const bounds = controls.map(e => e.getBoundingClientRect());
+  const bounds = controls.map(e => {
+    const b = e.getBoundingClientRect();
+    const height = Math.max(b.height, parseFloat(getComputedStyle(e, "::after").height) || 0);
+    const extra = (height - b.height) / 2;
+    return { left: b.left, right: b.right, width: b.width, height, top: b.top - extra, bottom: b.bottom + extra };
+  });
   // Scrollable rows and lists clip their children before hit testing.
   const boxes = controls.map((e, i) => {
     let { left, right, top, bottom } = bounds[i]!;
@@ -901,12 +876,12 @@ const measureComposer = (page: Page) => page.evaluate(() => {
     const [a, b] = [light(fill), light([...fill, color])];
     return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
   };
-  const labels = nodes(".reason b, .cl-way span, .chip, .prompt-toggle, .prompt-name, .prompt-full, .prompt-text-btn, .prompt-icon-btn, .dr-attach, .voice-btn, .staged-name, .staged-size, .staged-badge, #clarifyNote, .dr-label, .cl-preview, .btn:enabled");
+  const labels = nodes(".reason b, .cl-way span, .chip, .prompt-toggle, .prompt-name, .prompt-full, .prompt-text-btn, .prompt-icon-btn, .dr-attach, .staged-name, .staged-size, .staged-badge, #clarifyNote, .dr-label, .cl-preview, .btn:enabled");
   const ratios = labels.map(e => ({ name: e.id || e.className, ratio: contrast(e, getComputedStyle(e).color) }));
   const ways = nodes(".cl-way span");
   const square = ["eight", "terminal"].includes(document.documentElement.dataset.design ?? "");
-  const corners = nodes(".reason, .prompt-toggle, .chip, .prompt-panel, .voice-btn, .dr-attach, .staged-item, #clarifyNote, .cl-way");
-  const wide = [document.documentElement, sheet, ...nodes("#clarifyBody, .cl-note-row, .prompt-panel, .cl-ways, .cl-way, .prompt-bar")];
+  const corners = nodes(".reason, .prompt-toggle, .chip, .prompt-panel, .dr-composer, .staged-item, .cl-way");
+  const wide = [document.documentElement, sheet, ...nodes("#clarifyBody, .dr-composer, .prompt-panel, .cl-ways, .cl-way, .prompt-bar")];
   return {
     min: Math.min(...bounds.flatMap(b => [b.width, b.height])), overlap,
     overflow: Math.max(...wide.map(e => e.scrollWidth - e.clientWidth)),
@@ -988,6 +963,117 @@ if (process.env.SWIPEDECK_CAPTURE_DIR) steps.S19 = async ({ open }) => {
   await en.evaluate(() => delete document.documentElement.dataset.design);
   await shot(en, "standard-light-en-390");
   await en.context().close();
+};
+
+/** Compare rendered parts across two independent sheets, including their real hit tracks. */
+const sheetParts = (page: Page, selector: string) => page.locator(selector).evaluate(async sheet => {
+  await document.fonts.ready;
+  await Promise.all(sheet.getAnimations({ subtree: true }).map(a => a.finished.catch(() => {})));
+  const get = (s: string) => sheet.querySelector<HTMLElement>(s)!;
+  const rect = (s: string) => get(s).getBoundingClientRect();
+  const part = (s: string) => {
+    const e = get(s);
+    const b = rect(s);
+    const css = getComputedStyle(e);
+    return {
+      width: b.width, height: b.height, hit: Math.max(b.height, parseFloat(getComputedStyle(e, "::after").height) || 0),
+      border: css.border, radius: css.borderRadius, shape: css.getPropertyValue("corner-shape"),
+      background: css.backgroundColor, color: css.color, padding: css.padding, gap: css.gap, shadow: css.boxShadow,
+      font: css.font, outline: css.outline, highlight: css.getPropertyValue("-webkit-tap-highlight-color"),
+    };
+  };
+  const grip = rect(":scope > .dr-grip");
+  const bounds = sheet.getBoundingClientRect();
+  const capsule = rect(".dr-composer");
+  const footer = rect(".dr-actions, .cl-preview");
+  const structure = [
+    ".dr-entry > .dr-staging + .dr-composer > label.dr-attach:first-child > input[type=file][multiple]",
+    ".dr-composer > .dr-attach + textarea:last-child",
+    ".prompt-bar .prompt-row .chip[aria-pressed]", ".prompt-panel .prompt-pick .prompt-check",
+  ].every(s => !!get(s));
+  return {
+    structure, centered: grip.left + grip.right === bounds.left + bounds.right,
+    inset: grip.top - bounds.top, grip: part(".dr-grip"), capsule: part(".dr-composer"),
+    plus: part(".dr-attach"), field: part(".dr-composer textarea"), icon: part(".dr-attach .line-icon"),
+    plusInset: rect(".dr-attach").left - capsule.left,
+    chip: part(".prompt-row .chip"), toggle: part(".prompt-toggle"),
+    remove: get(".staged-remove") ? part(".staged-remove") : null,
+    clearance: footer.top - capsule.bottom,
+    visible: [".dr-composer", ".staged-remove"].filter(s => get(s)).every(s => {
+      const b = rect(s);
+      return [b.top + 1, b.bottom - 1].every(y => get(s).contains(document.elementFromPoint(b.left + b.width / 2, y)));
+    }),
+  };
+});
+
+steps.S20 = async ({ open }) => {
+  const cases = [
+    [390, 844, "carbon", "ja-JP"], [390, 844, "", "en-US"], [844, 390, "", "ja-JP"],
+    [390, 844, "eight", "ja-JP"], [390, 844, "terminal", "en-US"],
+  ] as const;
+  for (const [width, height, design, locale] of cases) {
+    const name = [width, height, design || "light", locale].join("-");
+    const page = await open(width, height, { design, context: { locale, deviceScaleFactor: 2 },
+      prefs: design ? undefined : { mode: "light", scheme: "ink" } });
+    if (!design) await page.evaluate(() => delete document.documentElement.dataset.design);
+    const capture = async (sheet: string, state: string) => {
+      const { clearance, visible, ...parts } = await sheetParts(page, sheet);
+      const at = name + "-" + state + "-" + sheet.slice(1);
+      if (process.env.SWIPEDECK_SHOTS_DIR) {
+        if (!["terminal", "eight"].includes(design)) await page.screenshot({ path: join(process.env.SWIPEDECK_SHOTS_DIR, at + ".png"), animations: "disabled" });
+        console.log(at, JSON.stringify({ clearance, visible, ...parts }));
+      }
+      expect(!/そのまま話す|音声入力|聞き取り|speak|dictate|listening in/i.test(await page.locator(sheet).innerText() + await page.getAttribute(sheet + " .dr-composer textarea", "placeholder")), at + " no dictation hints");
+      expect(parts.structure && parts.centered && parts.grip.width === 36 && parts.grip.height === 4, at + " handle and structure");
+      expect(parts.capsule.height === parts.field.height + 6 && (state === "summary" || parts.capsule.height === 50) && parts.plusInset === 3 && parts.plus.border.startsWith("0px") && parts.plus.shadow === "none", at + " integrated capsule");
+      for (const b of [parts.plus, parts.field, parts.toggle, parts.chip, parts.remove]) {
+        if (b) expect(b.width >= 44 && b.hit >= 44 && b.highlight === "rgba(0, 0, 0, 0)", at + " touch target " + JSON.stringify(b));
+      }
+      if (state === "attached") expect(parts.remove && parts.remove.width >= 44 && parts.remove.height >= 44 &&
+        parts.remove.background === "rgba(0, 0, 0, 0)", at + " transparent remove");
+      if (width === 390 || state === "attached") expect(visible && clearance >= 0, at + " controls clipped, clearance " + clearance);
+      return parts;
+    };
+    const check = async (sheet: string) => {
+      const initial = await capture(sheet, "initial");
+      if (sheet === "#clarifySheet") await page.tap(reason("visual"));
+      await page.setInputFiles(sheet + " .dr-attach-input", imageFile);
+      await page.waitForSelector(sheet + " .kind-image:not([data-uploading]) .staged-thumb");
+      const attached = await capture(sheet, "attached");
+      if (design === "carbon") {
+        const toggle = page.locator(sheet + " .prompt-toggle");
+        await toggle.tap();
+        const list = page.locator(sheet + " .prompt-list");
+        await list.locator(".prompt-pick").first().waitFor();
+        const visible = await list.evaluate(e => {
+          const r = e.getBoundingClientRect();
+          return e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + 12));
+        });
+        expect(visible, sheet + " unfolded list in reach");
+        await capture(sheet, "picker");
+        await list.locator(".prompt-pick").first().tap();
+        await toggle.tap();
+        await page.locator(sheet + " .prompt-summary").waitFor();
+        await capture(sheet, "summary");
+        await page.tap(sheet + " .prompt-summary .prompt-icon-btn");
+      }
+      const input = page.locator(sheet + " .dr-composer textarea");
+      await input.fill("1\n2\n3\n4\n5");
+      const grown = await sheetParts(page, sheet);
+      expect(grown.field.height === 116 && grown.capsule.outline !== "none", name + " growth and focus");
+      return { initial, attached, multiline: grown.capsule };
+    };
+    const clarify = await check("#clarifySheet");
+    await page.tap("#clarifyClose");
+    await page.tap("#openNoteDock");
+    const comment = await check("#drawer");
+    for (const state of ["initial", "attached", "multiline"] as const) {
+      const differences = Object.keys(comment[state]).filter(k => JSON.stringify(Reflect.get(comment[state], k)) !== JSON.stringify(Reflect.get(clarify[state], k)));
+      expect(!differences.length, name + " " + state + " differ: " + differences.join(", "));
+    }
+    console.log("S20 identical", name);
+    await page.context().close();
+  }
 };
 
 export async function runClarifySheetE2E(): Promise<void> {

@@ -2991,29 +2991,6 @@ html[data-mode="dark"] .st-sw-plum { --sw-surf: #2B2535; --sw-base: #201C28; --s
   outline-offset: 0;
 }
 
-.dr-voice { display: flex; align-items: center; gap: 10px; }
-.voice-btn {
-  flex: none;
-  height: 36px;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 0 12px;
-  border-radius: var(--r-pill);
-  corner-shape: var(--corner-curve-pill, round);
-  border: 1px solid var(--border);
-  background: var(--sheet-well-bg);
-  color: var(--ink-primary);
-  font-size: 12px;
-  font-weight: 700;
-}
-.vb-dot { width: 7px; height: 7px; border-radius: 50%; corner-shape: round; background: var(--signal-red); }
-.voice-btn[aria-pressed="true"] { background: var(--cta-bg); color: var(--cta-ink); border-color: var(--cta-bg); }
-.voice-btn[aria-pressed="true"] .vb-dot { background: var(--cta-signal-red); }
-.voice-btn.unsupported { border-style: dashed; background: transparent; color: var(--ink-muted); }
-.voice-btn.unsupported .vb-dot { background: var(--border-strong); }
-.voice-status { font-size: 11px; color: var(--ink-secondary); line-height: 1.4; min-width: 0; }
-
 .hold-lead { margin: 0; font-size: calc(12.5px * var(--font-scale)); line-height: 1.6; color: var(--ink-secondary); }
 
 /* Buttons */
@@ -3141,7 +3118,6 @@ body[data-own-cta] .hold-sheet .hold-btn { background: var(--personal-cta); colo
 
 /* Clarify + Lexicon Sheets */
 .cv-sheet-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 8px; padding-bottom: 4px; }
-.cv-sheet-body .dr-voice { flex: none; }
 .history-sheet { min-height: min(60dvh, 360px); }
 .history-sheet .cv-sheet-body { flex: 1 1 auto; }
 .cv-sheet h3 { margin: 4px 0 0; font-size: 12px; font-weight: 750; }
@@ -5233,10 +5209,6 @@ html[data-scheme="custom"] { --status-ink: var(--ink-primary); }
   line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-}
-
-.clarify-chips {
-  margin-bottom: 2px;
 }
 
 /* Settings QR 1-Second Connect & Isolated Guest Demo 2-Tab Panel */
@@ -9438,11 +9410,9 @@ html[data-design=onair] {
   #app #undoToast .ut-bar i {background:#ffe374}
   #app #undoToast .bot-av-mini {width:29px;height:29px;border-radius:50%;box-shadow:0 0 0 1px #fff8;}
   #app .card-scroll .evidence-tools, #clarifySheet .dr-target {background:var(--panel-well);border:1px solid var(--panel-line);border-radius:13px}
-  #clarifySheet {gap:9px; padding:13px 17px calc(14px + var(--sab));max-width:498px;}
   #clarifySheet .dr-head > .bot-av {display:none}
   #clarifySheet #clarifyTitle {font-size:17px; font-weight:650; letter-spacing:0;}
   #clarifyClose {font-size:12.5px; min-height:34px; border-radius:18px; padding-inline:13px;}
-  #clarifySheet #clarifyBody {gap:8px; padding:1px 2px 4px;display:flex;flex-direction:column;}
   #clarifyReasons .reason {background:var(--card);border:1.5px solid color-mix(in srgb,var(--ink-primary) 23%,var(--option-bg));border-radius:14px;}
   #clarifyReasons .reason b {font:620 calc(13.5px * var(--font-scale))/1.3 var(--panel-type);font-synthesis:none;}
   #clarifyReasons .reason[aria-checked=true] {background:var(--option-selected-bg);border:2px solid var(--ink-primary);box-shadow:0 2px var(--ink-primary);}
@@ -9451,9 +9421,8 @@ html[data-design=onair] {
   #clarifySheet .cl-way {background:var(--card);border-color:var(--panel-line);border-radius:11px;}
   #clarifySheet .cl-way[aria-checked=true] {background:var(--ink-primary);border-color:var(--ink-primary);color:var(--card);}
   #clarifySheet .cl-preview {background:var(--panel-well);border-color:var(--panel-line);border-radius:13px;}
-  #clarifySheet .chip {background-color:var(--card);border-color:var(--panel-line);border-radius:11px;font-weight:510;}
-  #clarifySheet .chip:is([aria-pressed=true],[aria-checked=true]) {background-color:var(--ink-primary);color:var(--card)}
-  #clarifySheet textarea {border-radius:13px; background:var(--card);border-color:var(--panel-line);padding:13px 12px;}
+  #clarifySheet .term-chips .chip {background-color:var(--card);border-color:var(--panel-line);border-radius:11px;font-weight:510;}
+  #clarifySheet .term-chips .chip:is([aria-pressed=true],[aria-checked=true]) {background-color:var(--ink-primary);color:var(--card)}
   #clarifySheet .dr-target .bot-av {width:39px;height:39px;object-fit:cover;}
   #clarifySheet #clarifySend, #themeEditor #themeSave {border-radius:13px; min-height:46px; background:var(--cta-bg);color:var(--cta-ink);font-weight:630;border:1px solid var(--ink-primary);box-shadow:0 2px var(--ink-primary);}
   #clarifySheet #clarifySend:disabled {color:var(--ink-muted);background:var(--panel-hit);border-color:transparent;box-shadow:none;opacity:.88;}
@@ -9467,11 +9436,9 @@ html[data-design=onair] {
   html[data-design=onair] body #app .top {background:color-mix(in srgb,var(--canvas) 86%,transparent)}
   html[data-design=onair] body #app .queue-rail {background-color:var(--surface-rail);background-image:var(--air-stock);background-blend-mode:multiply;background-size:384px;}
   html[data-design=onair] body #app .top .wordmark {font-size:clamp(28px,2.35vw,34px)}
-  html[data-design=onair] #clarifySheet {padding:18px 20px 21px;}
   html[data-design=onair] #app .card .card-head .bot-chip {font-size:16px}
 }
 @media(max-width:373px),(max-height:713px) {
-  html[data-design=onair] #clarifySheet {padding:12px;gap:7px;}
   html[data-design=onair] #clarifySheet .dr-target .bot-av {width:30px;height:30px;}
   html[data-design=onair] #themeEditor #edit-sound .te-voice {padding:6px; margin-block:8px;}
   html[data-design=onair] #themeEditor #edit-sound .te-voice label {gap:3px;}
@@ -14764,7 +14731,7 @@ body[data-user-motion="off"] #agentDialog :is(.thread-history-btn, .thread-recor
 }
 /* =========================================================================
    CARD COMMENT ATTACHMENTS & HISTORY DETAIL MEDIA (#384)
-   Unified "+" native file-input composer inside #drawer (matching #agentDialog),
+   Shared "+" native file-input composer (matching #agentDialog),
    pre-send staging strip, drag-over ring, inline status, and path-free
    attachment rendering + plain-text preview inside #historySheet.
    Honors all 15 themes (16 variants), WCAG AA >= 4.5:1, 0px horizontal
@@ -14954,8 +14921,14 @@ body[data-user-motion="off"] #agentDialog :is(.thread-history-btn, .thread-recor
   stroke-width: 2.5;
 }
 
+.dr-entry :is(button, input, textarea) { -webkit-tap-highlight-color: transparent; }
+.dr-entry button:focus:not(:focus-visible) { outline: none; }
+.dr-entry button:focus-visible { outline: 2px solid var(--focus-ring, var(--selected-accent-bar)); outline-offset: 1px; }
+.dr-entry .staged-remove:focus-visible { outline-offset: -2px; }
+.dr-entry .staged-remove:active { opacity: .75; }
+
 /* Composer bar: sleek 1-line capsule (~50px) that smoothly auto-grows up to 4 lines */
-#drawer .dr-composer {
+:is(#drawer, #clarifySheet) .dr-composer {
   display: flex;
   align-items: center;
   gap: 4px;
@@ -14971,12 +14944,12 @@ body[data-user-motion="off"] #agentDialog :is(.thread-history-btn, .thread-recor
   transition: border-radius 0.14s ease, border-color 0.14s ease;
 }
 
-#drawer .dr-composer[data-multiline="true"] {
+:is(#drawer, #clarifySheet) .dr-composer[data-multiline="true"] {
   align-items: flex-end;
   border-radius: calc(18px * var(--corner-k, 1));
 }
 
-#drawer .dr-composer:has(> textarea:focus) {
+:is(#drawer, #clarifySheet) .dr-composer:has(> textarea:focus) {
   outline: 1.5px solid var(--selected-accent-bar, var(--ink-primary));
   outline-offset: 0;
 }
@@ -15055,7 +15028,7 @@ body[data-user-motion="off"] #agentDialog :is(.thread-history-btn, .thread-recor
   pointer-events: none;
 }
 
-#drawer .dr-composer textarea {
+:is(#drawer, #clarifySheet) .dr-composer textarea {
   flex: 1 1 auto;
   min-width: 0;
   min-height: 44px;
@@ -15076,20 +15049,20 @@ body[data-user-motion="off"] #agentDialog :is(.thread-history-btn, .thread-recor
   overflow-wrap: anywhere;
 }
 
-#drawer .dr-composer textarea:placeholder-shown {
+:is(#drawer, #clarifySheet) .dr-composer textarea:placeholder-shown {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-#drawer .dr-composer textarea::placeholder {
+:is(#drawer, #clarifySheet) .dr-composer textarea::placeholder {
   font-size: 13px;
   line-height: 24px;
   color: var(--ink-muted);
   opacity: 1;
 }
 
-#drawer .dr-composer textarea:focus {
+:is(#drawer, #clarifySheet) .dr-composer textarea:focus {
   outline: none;
 }
 
@@ -17919,14 +17892,14 @@ html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet :is(#pho
 @media (max-width: 899px) {
   /* 6. Tap tracks of at least 44px without changing what is drawn. */
   #settingsSheet :is(.st-inline-seg, #languageSeg) button,
-  #drawer :is(.dr-chips .chip, #drawerClose, .voice-btn),
-  #clarifySheet :is(.dr-chips .chip, #clarifyClose, .voice-btn),
+  #drawer :is(.dr-chips .chip, #drawerClose),
+  #clarifySheet :is(.dr-chips .chip, #clarifyClose),
   :is(#historyClose, #lexClose) {
     position: relative;
   }
   #settingsSheet :is(.st-inline-seg, #languageSeg) button::after,
-  #drawer :is(.dr-chips .chip, #drawerClose, .voice-btn)::after,
-  #clarifySheet :is(.dr-chips .chip, #clarifyClose, .voice-btn)::after,
+  #drawer :is(.dr-chips .chip, #drawerClose)::after,
+  #clarifySheet :is(.dr-chips .chip, #clarifyClose)::after,
   :is(#historyClose, #lexClose)::after {
     content: "";
     position: absolute;
@@ -17977,7 +17950,7 @@ html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet :is(#pho
      indicator inset is counted once (max, not 21px + inset), and everything
      above the buttons must fit as opened: a wider sheet keeps the quick-reply
      chips on one row (extra or longer chips scroll sideways), so the input
-     and the voice button end above the pinned row on a 375px-tall screen. */
+     ends above the pinned row on a 375px-tall screen. */
   #drawer {
     max-width: 640px;
     gap: 8px;
@@ -17987,6 +17960,7 @@ html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet :is(#pho
        textarea) and while typing (which aligns the caret line). */
     scroll-padding-bottom: calc(68px + max(21px, var(--sab, 0px)));
   }
+  #clarifyBody .dr-entry { gap: 8px; }
   #drawer .dr-chips {
     flex-wrap: nowrap;
     overflow-x: auto;
@@ -18013,19 +17987,10 @@ html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet :is(#pho
     background-size: 384px;
   }
 }
-/* Landscape with the keyboard up (resizes-content): there is still room for
-   the one-line input box and the voice button above the pinned row, so
-   scroll far enough to show both. A grown input keeps the space for text. */
-@media (max-width: 899px) and (min-height: 188px) and (max-height: 260px) and (orientation: landscape) {
-  #drawer:has(#commentComposer[data-multiline="false"]) {
-    scroll-padding-bottom: calc(112px + max(21px, var(--sab, 0px)));
-  }
-}
-
 /* With files on a landscape phone, keep the destination and quick replies beside the editor.
    Only the body scrolls, so the action row never covers the input. */
 @media (min-width: 640px) and (max-width: 899px) and (max-height: 500px) and (orientation: landscape) {
-  #drawer:has(#commentStaging:not([hidden])) .dr-body {
+  :is(#drawer, #clarifySheet):has(.dr-staging:not([hidden])) .dr-body {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
     align-items: start;
@@ -18036,12 +18001,17 @@ html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet :is(#pho
     overflow-y: auto;
     overscroll-behavior: contain;
   }
-  #drawer:has(#commentStaging:not([hidden])) :is(.dr-context, .dr-entry) {
+  :is(#drawer, #clarifySheet):has(.dr-staging:not([hidden])) :is(.dr-context, .dr-entry) {
     display: flex;
     flex-direction: column;
     gap: 8px;
   }
   #drawer .dr-entry { grid-area: 1 / 2 / span 2; }
+  #clarifySheet:has(.dr-staging:not([hidden])) .dr-body { grid-template-rows: minmax(0, 1fr); }
+  #clarifySheet:has(.dr-staging:not([hidden])) .dr-context {
+    --cl-cols: 2; --cl-ways: 3;
+    min-height: 0; align-self: stretch; overflow-y: auto; overscroll-behavior: contain;
+  }
 }
 /* Question gate: the quiet line on a question that was let through incomplete, and its settings row. */
 .gate-note {
@@ -22820,14 +22790,13 @@ html[data-lite="true"] #app #arena .risk-hard .risk-band .line-icon {
 /* The 分からん sheet, laid out from src/shared/clarify-reasons.ts. Only the middle scrolls; the title, the line that
    says what the bot will be told, and the send button always stay on screen. */
 #clarifyBackdrop { padding-bottom: var(--clarify-kb, 0px); }
-#clarifySheet { max-height: min(92dvh, calc(100dvh - var(--clarify-kb, 0px) - 8px)); padding: 9px 15px calc(10px + var(--sab, 0px)); }
+#clarifySheet { max-height: min(92dvh, calc(100dvh - var(--clarify-kb, 0px) - 8px)); padding: 10px 15px calc(10px + var(--sab, 0px)); }
 #clarifySheet :is(button, input, textarea) { -webkit-tap-highlight-color: transparent; }
 #clarifySheet :is(h4, p) { margin: 0; }
-#clarifySheet ::placeholder { color: var(--ink-secondary); opacity: 1; }
-#clarifyBody { flex: 0 1 auto; gap: 8px; padding: 2px; margin-inline: -2px; }
+#clarifySheet #termInput::placeholder { color: var(--ink-secondary); opacity: 1; }
+#clarifyBody { display: flex; flex: 0 1 auto; gap: 10px; padding: 4px; margin-inline: -4px; }
 #clarifyBody > * { flex: none; }
-#clarifySheet .cl-sr,
-#clarifyVoiceStatus:not([data-state="listening"], [data-state="error"]) {
+#clarifySheet .cl-sr {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
 }
 
@@ -22918,43 +22887,12 @@ body[data-variant] #clarifySheet :is(.cl-panel, .cl-count) { color: var(--person
 #clarifySheet .term-chips .lex-empty { margin-inline: 2px; color: inherit; }
 #clarifySheet .term-add > * { min-height: 52px; }
 
-/* Quick phrases: one row that scrolls sideways, faded on the side with more. */
-#clarifySheet .clarify-chips {
-  flex-wrap: nowrap; margin: -4px -2px; padding: 4px 2px; scrollbar-width: none;
-  overflow-x: auto; overscroll-behavior-x: contain; touch-action: pan-x pan-y;
-}
-#clarifySheet .clarify-chips > * { flex: none; white-space: nowrap; }
-#clarifySheet :is(.clarify-chips .chip, .prompt-toggle, #clarifyClose) { min-height: 44px; }
-#clarifySheet .prompt-toggle::after { height: 52px; }
-#clarifySheet .prompt-fold[data-open="false"] { display: none; }
-#clarifySheet .prompt-list { max-height: min(110px, 20dvh); }
-#clarifySheet .prompt-panel { max-height: min(340px, 48dvh); }
-#clarifySheet .prompt-full { color: var(--ink-primary); }
-/* 52px to press, however small it is drawn. */
-#clarifySheet :is(.dr-chips .chip, #clarifyClose, #clarifySend) { position: relative; }
-#clarifySheet :is(.dr-chips .chip, #clarifyClose, #clarifySend)::after {
+#clarifySheet #clarifyClose { min-height: 44px; }
+#clarifySheet :is(#clarifyClose, #clarifySend) { position: relative; }
+#clarifySheet :is(#clarifyClose, #clarifySend)::after {
   content: ""; position: absolute; inset: 50% 0 auto; height: max(100%, 52px); transform: translateY(-50%);
 }
-#clarifySheet .cl-chips-frame[data-overflow="end"] > .clarify-chips { mask-image: linear-gradient(to left, rgb(0 0 0 / .2), #000 36px); }
-#clarifySheet .cl-chips-frame[data-overflow="start"] > .clarify-chips { mask-image: linear-gradient(to right, rgb(0 0 0 / .2), #000 36px); }
-#clarifySheet .cl-chips-frame[data-overflow="both"] > .clarify-chips {
-  mask-image: linear-gradient(to right, rgb(0 0 0 / .2), #000 36px calc(100% - 36px), rgb(0 0 0 / .2));
-}
-
-/* Note and dictation */
-#clarifySheet .cl-note-row { display: flex; align-items: flex-end; gap: 7px; }
-#clarifySheet #clarifyNote::placeholder { font-size: max(13px, .81em); }
-#clarifySheet #clarifyNote { min-width: 0; flex: 1 1 auto; min-height: 52px; max-height: 98px; padding: 13px 11px; line-height: 1.5; }
-#clarifySheet .dr-attach {
-  width: 52px; height: 52px; box-shadow: inset 0 0 0 1px var(--border);
-  border-radius: calc(var(--r-input) * var(--corner-k)); corner-shape: var(--corner-curve, round);
-}
 #clarifySheet button:focus:not(:focus-visible) { outline: none; }
-#clarifySheet .voice-btn {
-  width: 52px; height: 52px; padding: 0; justify-content: center;
-  border-radius: calc(var(--r-input) * var(--corner-k)); corner-shape: var(--corner-curve, round);
-}
-#clarifySheet .voice-btn .line-icon { width: 19px; height: 19px; }
 
 /* What the bot will be told */
 #clarifySheet .cl-preview {
@@ -22967,24 +22905,24 @@ body[data-variant] #clarifySheet :is(.cl-panel, .cl-count) { color: var(--person
 #clarifySheet #clarifySend { flex: none; min-height: 46px; }
 
 /* Reaction: the state itself changes at once, only its color eases. */
-#clarifySheet :is(.reason, .chip, .cl-way, .voice-btn, #clarifySend, #clarifyClose) {
+#clarifySheet :is(.reason, .term-chips .chip, .cl-way, #clarifySend, #clarifyClose) {
   transition: scale 140ms cubic-bezier(.22, 1, .36, 1), background-color 140ms, border-color 140ms;
 }
-#clarifySheet :is(.reason, .chip, .cl-way, .voice-btn, #clarifySend, #clarifyClose):active:not(:disabled) { scale: .97; transition-duration: 80ms; }
+#clarifySheet :is(.reason, .term-chips .chip, .cl-way, #clarifySend, #clarifyClose):active:not(:disabled) { scale: .97; transition-duration: 80ms; }
 #clarifySheet #clarifySend:active:not(:disabled) { scale: .985; }
-#clarifySheet :is(.reason, .chip, .cl-way, .voice-btn):focus-visible { outline: 2px solid var(--focus-ring, var(--selected-accent-bar)); outline-offset: 1px; }
+#clarifySheet :is(.reason, .term-chips .chip, .cl-way):focus-visible { outline: 2px solid var(--focus-ring, var(--selected-accent-bar)); outline-offset: 1px; }
 @media (hover: hover) and (pointer: fine) {
-  #clarifySheet :is(.reason[aria-checked="false"], .cl-way[aria-checked="false"], .voice-btn):hover { border-color: var(--border-strong); }
+  #clarifySheet :is(.reason[aria-checked="false"], .cl-way[aria-checked="false"]):hover { border-color: var(--border-strong); }
 }
 @media (prefers-reduced-motion: no-preference) {
   body:not([data-user-motion="off"]) #clarifySheet .cl-panel { animation: clarify-open 160ms cubic-bezier(.22, 1, .36, 1); }
   body:not([data-user-motion="off"]) #clarifySheet .reason[aria-checked="true"] > .line-icon { animation: clarify-pick 200ms cubic-bezier(.22, 1, .36, 1); }
 }
 @media (prefers-reduced-motion: reduce) {
-  #clarifySheet :is(.reason, .chip, .cl-way, .voice-btn, #clarifySend, #clarifyClose):active { scale: none !important; }
+  #clarifySheet :is(.reason, .term-chips .chip, .cl-way, #clarifySend, #clarifyClose):active { scale: none !important; }
   #clarifySheet .reason-dot { transition: none; }
 }
-body[data-user-motion="off"] #clarifySheet :is(.reason, .chip, .cl-way, .voice-btn, #clarifySend, #clarifyClose):active { scale: none; }
+body[data-user-motion="off"] #clarifySheet :is(.reason, .term-chips .chip, .cl-way, #clarifySend, #clarifyClose):active { scale: none; }
 body[data-user-motion="off"] #clarifySheet .reason-dot { transition: none; }
 @keyframes clarify-open { from { opacity: 0; transform: translateY(-4px); } }
 @keyframes clarify-pick { from { transform: scale(.84); } }
@@ -22994,16 +22932,6 @@ body[data-user-motion="off"] #clarifySheet .reason-dot { transition: none; }
   #clarifySheet :is(.cl-way[aria-checked="true"], .term-chips .chip[aria-pressed="true"]) {
     forced-color-adjust: none; background: Highlight; border-color: Highlight; color: HighlightText;
   }
-}
-
-/* Square machines: the same shape as their settings sheet. */
-html:is([data-design="eight"], [data-design="terminal"]) #clarifySheet {
-  border-radius: 0; corner-shape: round;
-}
-html:is([data-design="eight"], [data-design="terminal"]) #clarifySheet :is(
-  .prompt-toggle, .prompt-panel, .reason, .reason-dot, .chip, .cl-way, .cl-count, .cl-panel, .cl-preview, .btn, .voice-btn, .dr-target, .tp-lock, .target-stale, textarea, input
-) {
-  border-radius: 0; corner-shape: round;
 }
 
 /* Where the longest names would not fit: two tiles to a line, three ways to show it. */
@@ -23031,17 +22959,39 @@ html[data-font-scale="xl"] #clarifySheet { --cl-ways: 3; }
 
 /* Low screens: landscape, or a keyboard. The note and the send button come first. */
 @media (max-height: 500px) {
-  #clarifySheet { max-width: 640px; gap: 6px; padding-block: 8px calc(8px + var(--sab, 0px)); }
+  #clarifySheet { max-width: 640px; gap: 6px; padding-block: 10px calc(8px + var(--sab, 0px)); }
 }
 /* Landscape: the picture beside the name, so three lines of tiles stay in reach. */
 @media (max-height: 500px) and (min-width: 560px) {
   #clarifySheet .reason { min-height: 52px; padding: 5px 24px 5px 14px; flex-direction: row; justify-content: flex-start; gap: 12px; text-align: start; }
   #clarifySheet .reason[aria-checked="true"] { padding: 4px 23px 4px 13px; }
+  /* In the narrower column the label needs room for two lines beside the icon. */
+  #clarifySheet:has(.dr-staging:not([hidden])) .reason { padding-inline: 6px 20px; gap: 5px; }
+  #clarifySheet:has(.dr-staging:not([hidden])) .reason[aria-checked="true"] { padding-inline: 5px 19px; }
+  #clarifySheet:has(.dr-staging:not([hidden])) .reason-dot { right: 2px; }
+  #clarifySheet:has(.dr-staging:not([hidden])) .cl-panel { scroll-margin-bottom: 4px; }
 }
 @media (max-height: 500px) { #clarifySheet .cl-preview { -webkit-line-clamp: 1; padding-block: 4px; } }
-#clarifyBackdrop:is([data-room="tight"], [data-room="tiny"]) #clarifySheet { gap: 6px; padding-block: 8px; }
+#clarifyBackdrop:is([data-room="tight"], [data-room="tiny"]) #clarifySheet { gap: 6px; padding-block: 10px 8px; }
 #clarifyBackdrop[data-room="tight"] .cl-preview { -webkit-line-clamp: 1; padding-block: 4px; }
 #clarifyBackdrop[data-room="tiny"] .cl-preview { display: none; }
+
+/* Give the entry its own space when the reasons or the picker unfold.
+   Short screens and keyboards keep a single scroller for the entire body. */
+.clarify-sheet .dr-entry { display: flex; flex-direction: column; gap: 10px; }
+#clarifySheet:has(.dr-staging:not([hidden]), .prompt-fold[data-open="true"]) {
+  max-height: calc(100dvh - var(--clarify-kb, 0px) - 10px - var(--sat, 0px));
+}
+@media (min-height: 700px) {
+  #clarifyBackdrop[data-room="full"] #clarifyBody .dr-context {
+    display: flex; flex-direction: column; gap: 8px; flex: 0 1 auto;
+    padding: 4px; margin: -4px; overflow-y: auto; overscroll-behavior: contain;
+  }
+  #clarifySheet:has(.dr-staging:not([hidden])) .reason {
+    min-height: 68px; padding-block: 2px; gap: 3px;
+  }
+  #clarifySheet:has(.dr-staging:not([hidden])) .reason[aria-checked="true"] { padding-block: 1px; }
+}
 /* The settings sheet, the fullscreen viewer and the comment sheet opened from it (#542):
    the file name on a phone, the mark of a save or share in progress, square corners on 8-Bit and
    Terminal, focus rings on the viewer's dark ground, and 44px to press on touch devices. */
@@ -23135,9 +23085,9 @@ body[data-user-motion="off"] .fs-hud-btn[aria-busy="true"]::after {
 
 /* 3. 8-Bit and Terminal: no rounded corner anywhere, whatever is added to these surfaces later. */
 html:is([data-design="eight"], [data-design="terminal"]) :is(#settingsSheet, #fs, #drawer, .cv-sheet, .orig-sheet, .hold-sheet),
-html:is([data-design="eight"], [data-design="terminal"]) :is(#settingsSheet, #fs, #drawer) *,
-html:is([data-design="eight"], [data-design="terminal"]) :is(#settingsSheet, #fs, #drawer) *::before,
-html:is([data-design="eight"], [data-design="terminal"]) :is(#settingsSheet, #fs, #drawer) *::after {
+html:is([data-design="eight"], [data-design="terminal"]) :is(#settingsSheet, #fs, #drawer, #clarifySheet) *,
+html:is([data-design="eight"], [data-design="terminal"]) :is(#settingsSheet, #fs, #drawer, #clarifySheet) *::before,
+html:is([data-design="eight"], [data-design="terminal"]) :is(#settingsSheet, #fs, #drawer, #clarifySheet) *::after {
   border-radius: 0 !important;
   corner-shape: round !important;
 }
@@ -23182,11 +23132,11 @@ html:is([data-design="eight"], [data-design="terminal"]) :is(#settingsSheet, #fs
 @media (pointer: coarse) {
   /* Drawn as before, with an unseen track around it. */
   #settingsSheet :is(.st-inline-seg button, #languageSeg button, .qr-tab-btn, .mcp-copy-btn, .cs-switch),
-  #drawer :is(#noteClear, #drawerClose, .dr-chips .chip, .voice-btn),
+  #drawer :is(#noteClear, #drawerClose, .dr-chips .chip),
   #fs .au-pill { position: relative; }
   #settingsSheet :is(.st-inline-seg button, #languageSeg button, .qr-tab-btn, .mcp-copy-btn)::after,
   #settingsSheet .cs-switch::before,
-  #drawer :is(#noteClear, #drawerClose, .dr-chips .chip, .voice-btn)::after,
+  #drawer :is(#noteClear, #drawerClose, .dr-chips .chip)::after,
   #fs .au-pill::after {
     content: "";
     position: absolute;
@@ -23881,7 +23831,7 @@ html:is([data-design="eight"], [data-design="terminal"]) #openSettings[data-upda
 html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet #androidUpdate :is(button, progress) {
   border-radius: 0;
 }
-/* Quick replies in the comment sheet (prompt-picker.ts): one sideways row of chips, a summary of what is selected, and
+/* Quick replies in the comment and clarification sheets (prompt-picker.ts): one sideways row of chips, a summary of what is selected, and
    the list that unfolds under them. Everything is drawn small and pressed at 44px, by finger or by mouse. */
 .prompts { display: flex; flex-direction: column; min-width: 0; }
 .prompts [hidden] { display: none !important; }
@@ -23891,20 +23841,19 @@ html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet #android
 .prompt-bar { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .prompt-row-frame { flex: 1 1 auto; min-width: 0; }
 /* The padding is room for the 44px press tracks and the focus ring inside the scroller. */
-#drawer .prompt-row {
+:is(#drawer, #clarifySheet) .prompt-row {
   flex-wrap: nowrap; padding: 4px 3px; margin: -4px -3px;
   overflow: auto hidden; overscroll-behavior-x: contain; touch-action: pan-x pan-y; scrollbar-width: none;
 }
-#drawer .prompt-row::-webkit-scrollbar { display: none; }
-#drawer .prompt-row .chip { flex: none; height: 36px; min-width: 44px; padding: 0 12px; white-space: nowrap; }
-#clarifySheet .clarify-chips .chip { min-width: 44px; }
+:is(#drawer, #clarifySheet) .prompt-row::-webkit-scrollbar { display: none; }
+:is(#drawer, #clarifySheet) .prompt-row .chip { flex: none; height: 36px; min-width: 44px; padding: 0 12px; white-space: nowrap; }
 .prompt-row-frame[data-overflow="end"] > .prompt-row { mask-image: linear-gradient(to left, rgb(0 0 0 / .2), #000 28px); }
 .prompt-row-frame[data-overflow="start"] > .prompt-row { mask-image: linear-gradient(to right, rgb(0 0 0 / .2), #000 28px); }
 .prompt-row-frame[data-overflow="both"] > .prompt-row {
   mask-image: linear-gradient(to right, rgb(0 0 0 / .2), #000 28px calc(100% - 28px), rgb(0 0 0 / .2));
 }
-#drawer .prompt-row .chip, .prompt-toggle, .prompt-summary .prompt-icon-btn { position: relative; }
-#drawer .prompt-row .chip::after, .prompt-toggle::after, .prompt-summary .prompt-icon-btn::after {
+:is(#drawer, #clarifySheet) .prompt-row .chip, .prompt-toggle, .prompt-summary .prompt-icon-btn { position: relative; }
+:is(#drawer, #clarifySheet) .prompt-row .chip::after, .prompt-toggle::after, .prompt-summary .prompt-icon-btn::after {
   content: ""; position: absolute; inset: 50% 0 auto; height: max(100%, 44px); transform: translateY(-50%);
 }
 
@@ -23987,11 +23936,11 @@ html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet #android
 /* Inside the panel a ring drawn outside would be cut off. */
 .prompt-panel button:focus-visible { outline-offset: -3px; }
 
-.prompt-toggle, #drawer .prompt-row .chip, .prompt-icon-btn, .prompt-text-btn { transition: scale 140ms cubic-bezier(.22, 1, .36, 1); }
-:is(.prompt-toggle, .prompt-icon-btn, .prompt-text-btn, #drawer .prompt-row .chip):active:not(:disabled) { scale: .97; transition-duration: 80ms; }
+.prompt-toggle, :is(#drawer, #clarifySheet) .prompt-row .chip, .prompt-icon-btn, .prompt-text-btn { transition: scale 140ms cubic-bezier(.22, 1, .36, 1); }
+:is(.prompt-toggle, .prompt-icon-btn, .prompt-text-btn, :is(#drawer, #clarifySheet) .prompt-row .chip):active:not(:disabled) { scale: .97; transition-duration: 80ms; }
 .prompt-pick:active { background: var(--well); }
 @media (hover: hover) and (pointer: fine) {
-  .prompt-toggle:hover, #drawer .prompt-row .chip:hover { border-color: var(--ink-muted); }
+  .prompt-toggle:hover, :is(#drawer, #clarifySheet) .prompt-row .chip:hover { border-color: var(--ink-muted); }
   .prompt-pick:hover, .prompt-panel :is(.prompt-icon-btn, .prompt-text-btn):hover { background: var(--well); }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -24006,7 +23955,7 @@ body[data-user-motion="off"] .prompts button:active { scale: none !important; }
 #drawer:has(.prompt-fold[data-open="true"]) > * { flex-shrink: 0; }
 
 @media (forced-colors: active) {
-  :is(.prompt-pick, #drawer .prompt-row .chip)[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  :is(.prompt-pick, :is(#drawer, #clarifySheet) .prompt-row .chip)[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
 }
 
 /* The wide terminal face on the narrowest phones: the two buttons under the comment take a second line instead of the edge. */

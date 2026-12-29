@@ -415,10 +415,6 @@
   overflow: hidden;
 }
 
-.clarify-chips {
-  margin-bottom: 2px;
-}
-
 /* Settings QR 1-Second Connect & Isolated Guest Demo 2-Tab Panel */
 .qr-tabs {
   display: grid;

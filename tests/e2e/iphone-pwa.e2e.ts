@@ -489,7 +489,7 @@ try {
     await vs.locator("#openNoteDock").tap();
     await vs.locator("#commentInput").waitFor();
     // The chips are one row that scrolls sideways: each is pressed where it is after the row brought it into view.
-    const drawer = await tapTrack(vs, ["#drawerClose", "#voiceBtn", "[data-testid=prompt-toggle]"]);
+    const drawer = await tapTrack(vs, ["#drawerClose", "#commentAttach", "[data-testid=prompt-toggle]"]);
     for (let i = 0; i < BUILT_IN_QUICK_REPLIES.length; i++) {
       const chip = `[data-testid=quick-chip-${i}]`;
       await vs.locator(chip).evaluate((e) => e.scrollIntoView({ inline: "center", block: "nearest", behavior: "instant" }));
@@ -543,7 +543,7 @@ try {
         sheet: { top: sheet.top, bottom: sheet.bottom },
         composer: box("#commentComposer"),
         input: box("#commentInput"),
-        voice: box("#voiceBtn"),
+        attach: box("#commentAttach"),
         actions: box(".dr-actions"),
         buttons: { top: Math.min(...buttons.map((r) => r.top)), bottom: Math.max(...buttons.map((r) => r.bottom)) },
       };
@@ -557,13 +557,13 @@ try {
     assert(geo.sheet.top >= 8, "sheet stays below the top edge " + why);
     assert.equal(overlap(geo.composer, geo.actions), 0, "reply row must not cover the input box " + why);
     assert.equal(overlap(geo.input, geo.actions), 0, "reply row must not cover the textarea " + why);
-    assert.equal(overlap(geo.voice, geo.actions), 0, "reply row must not cover the voice button " + why);
+    assert.equal(overlap(geo.attach, geo.actions), 0, "reply row must not cover the attachment button " + why);
     assert(geo.composer.top >= geo.sheet.top, "the input box is not scrolled out of the sheet " + why);
     assert(geo.buttons.bottom <= geo.viewport - 21, "reply buttons clear the Home indicator " + why);
     console.log(JSON.stringify(vp), "sab 21: input", geo.composer.top.toFixed(1) + "-" + geo.composer.bottom.toFixed(1),
       "reply row from", geo.actions.top.toFixed(1), "clearance", (geo.actions.top - geo.composer.bottom).toFixed(1) + "px");
     // R3 Nit-1: with the keyboard up, scrolling to the field and typing into it
-    // both leave the whole input box and the voice button above the reply row.
+    // both leave the whole input box and the attachment button above the reply row.
     await lp.locator("#commentInput").focus();
     await lp.setViewportSize({ width: vp.width, height: 190 });
     for (const how of ["scrollIntoView", "typing"] as const) {
@@ -578,14 +578,14 @@ try {
           sheetTop: d.getBoundingClientRect().top,
           inputTop: box("#commentInput").top,
           composerBottom: box("#commentComposer").bottom,
-          voiceBottom: box("#voiceBtn").bottom,
+          attachBottom: box("#commentAttach").bottom,
           actionsTop: box(".dr-actions").top,
         };
       });
       const where = JSON.stringify({ vp, how, ...kb });
       assert(kb.inputTop >= kb.sheetTop, "the textarea stays inside the sheet " + where);
       assert(kb.composerBottom <= kb.actionsTop, "reply row must not cover the input box's bottom edge " + where);
-      assert(kb.voiceBottom <= kb.actionsTop, "reply row must not cover the voice button " + where);
+      assert(kb.attachBottom <= kb.actionsTop, "reply row must not cover the attachment button " + where);
     }
     await lp.close();
   }

@@ -234,11 +234,11 @@ async function main(): Promise<void> {
     await waitForCard(page, codeId);
     expect((await page.getAttribute("[data-testid=opt-left]", "aria-selected")) === "true", "undo retained the selected option");
 
-    // Clarify voice controls are mounted below the note and deck remains visible behind scrim.
+    // Clarify uses the shared file + note capsule and the deck stays visible behind the scrim.
     await page.locator("[data-testid=open-clarify-btn]").click();
     await page.waitForSelector("#clarifyBackdrop:not([hidden])");
-    expect(await page.locator("[data-testid=clarify-voice-btn]").count() === 1, "clarify has a voice input button");
-    expect(await page.locator("[data-testid=clarify-voice-status]").count() === 1, "clarify has a voice status line");
+    expect(await page.locator("#clarifySheet .dr-composer > .dr-attach + #clarifyNote").isVisible(), "clarify has an integrated file and note input");
+    expect(await page.locator("#clarifySheet :is(.voice-btn, .voice-status)").count() === 0, "clarify has no dictation controls");
     expect(await page.evaluate(() => getComputedStyle(document.getElementById("card")!).visibility !== "hidden"), "card deck stays visible behind Clarify scrim");
     await page.locator("#clarifyClose").click();
     await page.locator("[data-testid=open-settings-btn]").click();

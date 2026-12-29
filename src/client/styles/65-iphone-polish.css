@@ -172,14 +172,14 @@ html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet :is(#pho
 @media (max-width: 899px) {
   /* 6. Tap tracks of at least 44px without changing what is drawn. */
   #settingsSheet :is(.st-inline-seg, #languageSeg) button,
-  #drawer :is(.dr-chips .chip, #drawerClose, .voice-btn),
-  #clarifySheet :is(.dr-chips .chip, #clarifyClose, .voice-btn),
+  #drawer :is(.dr-chips .chip, #drawerClose),
+  #clarifySheet :is(.dr-chips .chip, #clarifyClose),
   :is(#historyClose, #lexClose) {
     position: relative;
   }
   #settingsSheet :is(.st-inline-seg, #languageSeg) button::after,
-  #drawer :is(.dr-chips .chip, #drawerClose, .voice-btn)::after,
-  #clarifySheet :is(.dr-chips .chip, #clarifyClose, .voice-btn)::after,
+  #drawer :is(.dr-chips .chip, #drawerClose)::after,
+  #clarifySheet :is(.dr-chips .chip, #clarifyClose)::after,
   :is(#historyClose, #lexClose)::after {
     content: "";
     position: absolute;
@@ -230,7 +230,7 @@ html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet :is(#pho
      indicator inset is counted once (max, not 21px + inset), and everything
      above the buttons must fit as opened: a wider sheet keeps the quick-reply
      chips on one row (extra or longer chips scroll sideways), so the input
-     and the voice button end above the pinned row on a 375px-tall screen. */
+     ends above the pinned row on a 375px-tall screen. */
   #drawer {
     max-width: 640px;
     gap: 8px;
@@ -240,6 +240,7 @@ html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet :is(#pho
        textarea) and while typing (which aligns the caret line). */
     scroll-padding-bottom: calc(68px + max(21px, var(--sab, 0px)));
   }
+  #clarifyBody .dr-entry { gap: 8px; }
   #drawer .dr-chips {
     flex-wrap: nowrap;
     overflow-x: auto;
@@ -266,19 +267,10 @@ html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet :is(#pho
     background-size: 384px;
   }
 }
-/* Landscape with the keyboard up (resizes-content): there is still room for
-   the one-line input box and the voice button above the pinned row, so
-   scroll far enough to show both. A grown input keeps the space for text. */
-@media (max-width: 899px) and (min-height: 188px) and (max-height: 260px) and (orientation: landscape) {
-  #drawer:has(#commentComposer[data-multiline="false"]) {
-    scroll-padding-bottom: calc(112px + max(21px, var(--sab, 0px)));
-  }
-}
-
 /* With files on a landscape phone, keep the destination and quick replies beside the editor.
    Only the body scrolls, so the action row never covers the input. */
 @media (min-width: 640px) and (max-width: 899px) and (max-height: 500px) and (orientation: landscape) {
-  #drawer:has(#commentStaging:not([hidden])) .dr-body {
+  :is(#drawer, #clarifySheet):has(.dr-staging:not([hidden])) .dr-body {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
     align-items: start;
@@ -289,10 +281,15 @@ html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet :is(#pho
     overflow-y: auto;
     overscroll-behavior: contain;
   }
-  #drawer:has(#commentStaging:not([hidden])) :is(.dr-context, .dr-entry) {
+  :is(#drawer, #clarifySheet):has(.dr-staging:not([hidden])) :is(.dr-context, .dr-entry) {
     display: flex;
     flex-direction: column;
     gap: 8px;
   }
   #drawer .dr-entry { grid-area: 1 / 2 / span 2; }
+  #clarifySheet:has(.dr-staging:not([hidden])) .dr-body { grid-template-rows: minmax(0, 1fr); }
+  #clarifySheet:has(.dr-staging:not([hidden])) .dr-context {
+    --cl-cols: 2; --cl-ways: 3;
+    min-height: 0; align-self: stretch; overflow-y: auto; overscroll-behavior: contain;
+  }
 }
