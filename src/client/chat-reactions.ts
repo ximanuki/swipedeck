@@ -24,7 +24,12 @@ export function paintReactions(row: HTMLElement, attached: ChatMessage["reaction
     chip.dataset.emoji = emoji;
     chip.toggleAttribute("data-owner", mine || waiting);
     chip.toggleAttribute("data-pending", waiting);
-    chip.textContent = emoji + (agent && (mine || waiting) ? " 2" : "") + (waiting ? " …" : "");
+    const badge = document.createElement("span");
+    badge.className = "thread-reaction-badge";
+    badge.textContent = emoji;
+    if (agent && (mine || waiting)) badge.append(" 2");
+    if (waiting) badge.append(" …");
+    chip.append(badge);
     const who = t(agent ? (mine || waiting ? "chat.react.both" : "chat.react.agent") : "chat.react.owner");
     if (removable) {
       (chip as HTMLButtonElement).type = "button";
@@ -34,7 +39,11 @@ export function paintReactions(row: HTMLElement, attached: ChatMessage["reaction
     list.append(chip);
   }
   old?.remove();
-  if (list.childElementCount) row.querySelector(".thread-meta")?.before(list);
+  if (list.childElementCount) {
+    const bubble = row.querySelector(".thread-copy");
+    if (bubble) bubble.after(list);
+    else row.querySelector(".thread-meta")?.before(list);
+  }
   if (focused) {
     const match = Array.from(list.querySelectorAll("button")).find(b => b.dataset.emoji === focused);
     (match ?? row.querySelector<HTMLButtonElement>(".thread-actions-trigger"))?.focus({ preventScroll: true });

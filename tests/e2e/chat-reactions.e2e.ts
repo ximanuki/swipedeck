@@ -7,7 +7,7 @@ import { chromium, type Page } from "playwright-core";
 import { surfaces } from "../../src/client/surfaces";
 import { startServer } from "../../src/server";
 import { BotAvatars } from "../../src/server/bot-avatars";
-import { STARTER_CHAT_REACTIONS } from "../../src/shared/agent-chat";
+import { CHAT_EMOJI_PALETTE, CHAT_REACTION_LIMIT, STARTER_CHAT_REACTIONS } from "../../src/shared/agent-chat";
 
 const executablePath = [process.env.SWIPEDUCK_CHROME, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   Bun.which("chromium"), Bun.which("google-chrome")].find((p): p is string => !!p && existsSync(p));
@@ -133,8 +133,8 @@ async function checkMenu(page: Page, row = target, label = "") {
   assert(state.opacity === "1" && !state.clipped && !state.empty && state.overflow === 0 && state.touch);
   if ([390, 1440].includes(page.viewportSize()!.width)) assert(state.above);
 }
-async function contrast(page: Page, selector: string) {
-  return page.locator(selector).evaluateAll(elements => {
+async function contrast(page: Page, selector: string, property: "color" | "borderTopColor" = "color") {
+  return page.locator(selector).evaluateAll((elements, property) => {
     const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
     const paint = (css: string) => { ctx.fillStyle = css; ctx.fillRect(0, 0, 1, 1); };
     const lum = () => {
@@ -148,12 +148,100 @@ async function contrast(page: Page, selector: string) {
       paint("white");
       for (const layer of chain.reverse()) paint(getComputedStyle(layer).backgroundColor);
       const bg = lum();
-      paint(getComputedStyle(el).color);
+      paint(getComputedStyle(el)[property]);
       const fg = lum();
       return (Math.max(bg, fg) + .05) / (Math.min(bg, fg) + .05);
     });
-  });
+  }, property);
 }
+/** Add a short exchange below the reconnected thread. Exercise both ends of the
+ * ledger limit, a merged count, an owner bubble and a one-line Markdown reply. */
+async function checkCorners() {
+  const thread = () => post("/api/agent/thread", { agent });
+  const { selected: channel, messages } = await thread();
+  const [first, bot] = messages;
+  const requestId = crypto.randomUUID();
+  await post("/api/agent/message", { agent, channel, requestId, confirmSend: true, text: "この案でお願いします。" });
+  await chat({ action: "reply", replyTo: requestId, requestId: crypto.randomUUID(), text: "了解！" });
+  const [owner, short] = (await thread()).messages.slice(-2);
+  await chat({ action: "react", messageId: bot.id, emoji: "🎉" });
+  await chat({ action: "react", messageId: owner.id, emoji: "❤️" });
+  for (const messageId of [bot.id, short.id]) {
+    await post("/api/agent/reaction", { agent, channel, messageId, emoji: "👍", action: "add" });
+  }
+  const dir = process.env.SWIPEDUCK_CORNER_SHOTS_DIR;
+  const themes = { carbon: "carbon", "standard-light": "standard&mode=light" };
+  if (dir) {
+    mkdirSync(dir, { recursive: true });
+    for (const [name, theme] of Object.entries(themes)) {
+      const p = await pageFor(390, 844);
+      await open(p, theme);
+      await p.screenshot({ path: join(dir, name + "-390x844-short.png"), scale: "css" });
+      await p.close();
+    }
+  }
+  for (const emoji of Object.values(CHAT_EMOJI_PALETTE).flat().filter(e => e !== "👍").slice(0, CHAT_REACTION_LIMIT - 1)) {
+    await chat({ action: "react", messageId: first.id, emoji });
+  }
+  const sizes = [[390, 844], [320, 568], [844, 390], [412, 915]] as const;
+  for (const [width, height] of sizes) for (const [name, theme] of Object.entries(themes)) {
+    const p = await pageFor(width, height);
+    await open(p, theme);
+    const rows = p.locator("#agentFeed .thread-line");
+    await rows.nth(1).locator("button.thread-reaction").filter({ hasText: "👍 2" }).waitFor();
+    const label = `${name}-${width}x${height}`;
+    const metrics = await rows.evaluateAll(lines => lines.map(line => {
+      const body = line.querySelector(".thread-copy")!;
+      const b = body.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(body);
+      const last = Math.max(...Array.from(range.getClientRects(), r => r.bottom));
+      const targets = Array.from(line.querySelectorAll(".thread-reaction"), e => e.getBoundingClientRect());
+      const badges = Array.from(line.querySelectorAll(".thread-reaction-badge"), e => e.getBoundingClientRect());
+      const top = Math.min(...badges.map(r => r.top));
+      const bottom = Math.max(...badges.map(r => r.bottom));
+      const next = line.nextElementSibling?.querySelector(".thread-copy")?.getBoundingClientRect();
+      return {
+        count: badges.length, lines: new Set(badges.map(r => r.top)).size, overlap: b.bottom - top,
+        inset: b.right - Math.max(...badges.filter(r => r.top === top).map(r => r.right)),
+        textGap: top - last, metaGap: line.querySelector(".thread-meta")!.getBoundingClientRect().top - bottom,
+        nextGap: next ? next.top - bottom : null, height: badges[0]!.height,
+        hit: Math.min(...targets.flatMap(r => [r.width, r.height])),
+        overflow: Math.max(...[document.documentElement, document.getElementById("agentDialog")!, line.parentElement!, line,
+          line.querySelector(".thread-reactions")!].map(el => el.scrollWidth - el.clientWidth),
+          ...targets.flatMap(r => [-r.left, r.right - innerWidth, b.left - r.left, r.right - b.right])),
+      };
+    }));
+    console.log("corners", label, JSON.stringify(metrics));
+    assert.deepEqual(metrics.map(m => m.count), [CHAT_REACTION_LIMIT, 3, 1, 1]);
+    assert(metrics[0]!.lines > 1 && metrics.slice(1).every(m => m.lines === 1));
+    for (const m of metrics) {
+      assert(m.overlap >= 8 && m.overlap <= 10 && m.inset >= 0 && m.inset <= 12 && m.height < 32);
+      assert(m.textGap > 0 && m.metaGap > 0 && (m.nextGap === null || m.nextGap > 0));
+      assert(m.hit >= 44 && m.overflow === 0);
+    }
+    for (const i of [1, 3]) {
+      const button = rows.nth(i).locator("button.thread-reaction");
+      await button.evaluate(el => el.scrollIntoView({ block: "center" }));
+      assert(await button.evaluate(el => {
+        const r = el.getBoundingClientRect();
+        return ([[0, -21], [0, 21], [-21, 0], [21, 0]] as const).every(([x, y]) =>
+          el.contains(document.elementFromPoint(r.left + r.width / 2 + x, r.top + r.height / 2 + y)));
+      }), "the transparent edges of each 44px target receive taps");
+      if (dir && width !== 412 && (i === 1 || width !== 390)) {
+        if (width > height && i === 1) await rows.nth(i).evaluate(el => el.scrollIntoView({ block: "start" }));
+        await p.screenshot({ path: join(dir, label + (i === 1 ? "-merged.png" : "-short.png")), scale: "css" });
+      }
+    }
+    if (dir && width > height) {
+      await rows.nth(2).evaluate(el => el.scrollIntoView({ block: "center" }));
+      await p.screenshot({ path: join(dir, label + "-owner.png"), scale: "css" });
+    }
+    await p.close();
+  }
+  console.log("PASS corner badges, wrapping, hit testing, final lines, timestamps and following bubbles");
+}
+
 /** The agent is away: the chat stays open, and reactions wait in the ledger like messages do. */
 async function disconnected() {
   const thread = async () => post("/api/agent/thread", { agent });
@@ -217,7 +305,7 @@ async function disconnected() {
   const before = updates.length;
   await hold(p);
   await p.locator(pill + " > button").tap();
-  assert(await p.locator(menu + "[data-picker] button").count() >= 48);
+  assert.equal(await p.locator(menu + "[data-picker] button").count(), 72);
   await p.locator(menu + ' [data-emoji="🎉"]').tap();
   assert.equal(await ring(p), 0, "no focus ring on the Undo bar after a tap");
   await p.locator(bar + " [data-action=undo]").tap();
@@ -281,7 +369,7 @@ try {
   assert.equal(await ring(p), 0);
   await shot(p, "01-carbon-menu");
   await p.locator(pill + " > button").tap();
-  assert(await p.locator(menu + "[data-picker] button").count() >= 48);
+  assert.equal(await p.locator(menu + "[data-picker] button").count(), 72);
   assert.equal(await ring(p), 0, "no focus ring on a tapped picker");
   await shot(p, "02-carbon-picker");
   await p.locator(menu + ' [data-emoji="😂"]').tap();
@@ -326,6 +414,7 @@ try {
   assert.deepEqual(updates, ["add", "remove", "add", "remove"]);
   assert.equal((await chat()).events.length, 1);
   console.log("PASS send now, reload, live reverse, count merge, silent removal, expiry");
+  await post("/api/agent/reaction", { agent, channel, messageId, emoji: "👍", action: "add" });
   for (const { id, mode } of [{ id: "standard", mode: "light" }, { id: "standard", mode: "dark" }, ...surfaces]) {
     await open(p, id + "&mode=" + mode);
     await trigger(p);
@@ -334,21 +423,25 @@ try {
       return [cs.borderTopLeftRadius, cs.getPropertyValue("corner-shape")];
     });
     const ratios = await contrast(p, ".chat-reaction-pill > button, .chat-msg-menu-item");
+    const borders = await contrast(p, ".thread-reaction-badge", "borderTopColor");
     await p.locator(option("👀")).click();
-    ratios.push(...await contrast(p, ".thread-reaction, .chat-reaction-undo > *"));
-    const styles = await p.locator(".thread-reaction, .chat-reaction-undo, .chat-reaction-undo button").evaluateAll(els =>
+    ratios.push(...await contrast(p, ".thread-reaction-badge, .chat-reaction-undo > *"));
+    const styles = await p.locator(".thread-reaction-badge, .chat-reaction-undo, .chat-reaction-undo button").evaluateAll(els =>
       els.map(el => {
         const cs = getComputedStyle(el);
         return [cs.borderTopLeftRadius, cs.getPropertyValue("corner-shape"), cs.getPropertyValue("-webkit-tap-highlight-color")];
       }));
     const min = Math.min(...ratios);
-    console.log(id, mode, "minimum contrast", min.toFixed(2), shape);
-    assert(ratios.length >= 9 && min >= 4.5);
+    assert.equal(await p.locator(chip("👍")).textContent(), "👍 2");
+    const edge = Math.min(...borders, ...await contrast(p, ".thread-reaction-badge", "borderTopColor"));
+    console.log(id, mode, "minimum contrast", min.toFixed(2), "badge border", edge.toFixed(2), shape);
+    assert(ratios.length >= 9 && min >= 4.5 && edge >= 3);
     if (id === "eight" || id === "terminal") assert(shape[0] === "0px" && styles.every(([radius]) => radius === "0px"));
-    if (id === "carbon") assert(shape[1] === "superellipse(1.25)" && styles.every(([, curve]) => curve === "superellipse(1.4)" || curve === "superellipse(1.25)"));
+    else assert(shape[1] === "superellipse(1.25)" && styles.every(([, curve]) => curve === "superellipse(1.4)" || curve === "superellipse(1.25)"));
     assert(styles.every(([, , tap]) => tap === "rgba(0, 0, 0, 0)"));
     await p.locator(bar + " [data-action=undo]").click();
   }
+  await post("/api/agent/reaction", { agent, channel, messageId, emoji: "👍", action: "remove" });
   await choose(p, "❤️");
   await choose(p, "✋");
   await p.locator(chip("❤️")).waitFor();
@@ -424,6 +517,7 @@ try {
   assert.equal(await en.locator(chip("❓")).count(), 0);
   await en.close();
   await disconnected();
+  await checkCorners();
   const demo = startServer({
     host: "127.0.0.1", port: 0, liveEnabled: false, demoMode: true, demoShareEnabled: false,
     allowedHosts: ["127.0.0.1"], publicUrl: null, inboxStorePath: null, historyStorePath: null, lexiconPath: null,
