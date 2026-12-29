@@ -1,4 +1,4 @@
-// SwipeDuck MCP bridge: JSON-RPC 2.0 message handling and the seven tools (no I/O of its own except
+// SwipeDuck MCP bridge: JSON-RPC 2.0 message handling and the tools (no I/O of its own except
 // HTTP calls to the SwipeDuck inbox through the injected `fetch`). The stdio transport is in ./index.ts.
 //
 // The same handler serves the stdio bridge (./index.ts) and the Streamable HTTP endpoint `/mcp` on the
@@ -24,7 +24,9 @@ import { wikiHint } from "../server/wiki";
 import { DEFAULT_PREAMBLE, defaultMcpLexiconSource, formatLexicon, isPendingNote, LexiconError, validateAddWordInput } from "../server/lexicon";
 import { INBOX_FIELDS_MAX, INBOX_PROJECTABLE_FIELDS, INBOX_VIEW_MODES, type InboxProjectableField, type InboxViewMode } from "../shared/inbox-projection";
 import { chatFirst, cleanNote, cleanWord } from "../shared/clarify";
-import { ACTION_IDS, type ActionOutcome } from "../shared/types";
+import { isValidReactionEmoji } from "../shared/agent-chat";
+import { isValidBotName } from "../shared/bot-name";
+import { REQUEST_ID_RE, ACTION_IDS, type ActionOutcome } from "../shared/types";
 import { validateAskKeys } from "../server/action-input";
 import type { LexiconEntry, OptionOnSelect, OptionWake, ResolutionHandling } from "../shared/types";
 
@@ -443,6 +445,22 @@ export function buildTools(capS: number = MAX_RPC_WAIT_SECONDS) {
         },
       },
       required: ["word", "note"],
+    },
+  },
+  {
+    name: "react_chat",
+    title: "React to a chat message",
+    description: "Add or remove your emoji on a SwipeDuck message. Omit messageId for the latest owner message in a single active channel. Supply channel when several are open.",
+    inputSchema: {
+      type: "object", additionalProperties: false,
+      properties: {
+        agent: { type: "string", description: "Your agent name, if not configured." },
+        channel: { type: "string", description: "Inbox channelId or SwipeDuck channel key." },
+        messageId: { type: "string", description: "Target message ID." },
+        emoji: { type: "string", description: "One emoji." },
+        action: { type: "string", enum: ["add", "remove"] },
+      },
+      required: ["emoji"],
     },
   },
   ] as const;
@@ -1375,6 +1393,20 @@ export function createMcpHandler(cfg: McpConfig) {
         if (!items.length) lines.push("(no matching asks)");
         else lines.push(`Call get_answer({ askId, waitSeconds: ${advertisedCapS} }) to wait for or inspect any ask in full.`);
         return toolResult({ count: items.length, filters, asks: items }, lines.join("\n"));
+      }
+      case "react_chat": {
+        const agent = args.agent === undefined ? cfg.agentName : args.agent;
+        if (Object.keys(args).some(k => !["agent", "channel", "messageId", "emoji", "action"].includes(k)) ||
+            (agent !== undefined && !isValidBotName(agent)) || !isValidReactionEmoji(args.emoji) ||
+            (args.action !== undefined && args.action !== "add" && args.action !== "remove") ||
+            [args.channel, args.messageId].some(v => v !== undefined && (typeof v !== "string" || !REQUEST_ID_RE.test(v)))) {
+          throw new RpcError(INVALID_PARAMS, "Expected a single emoji, a valid target and add or remove");
+        }
+        const result = await http("POST", "/api/inbox/chat", {
+          action: "react", resolveTarget: true, agent, channel: args.channel, messageId: args.messageId,
+          emoji: args.emoji, remove: args.action === "remove",
+        }, signal);
+        return toolResult(result, args.action === "remove" ? "Reaction removed." : "Reaction added.");
       }
       case "cancel_ask": {
         const id = askIdArg(args);

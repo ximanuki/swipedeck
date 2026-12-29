@@ -1,5 +1,5 @@
 // Fullscreen multimedia inspection modal: unlimited (1..N) photo / SVG / video / audio viewer,
-// edge-to-edge #050507, 90° auto-rotation for landscape images/SVGs on portrait screens,
+// edge-to-edge #050507, upright 0° default with manual 90° orientation toggle,
 // pinch-zoom transform layer, filmstrip jump bar, interactive video & hardware-instrument audio players,
 // and strict media-lifecycle cleanup on slide change / close.
 
@@ -12,11 +12,12 @@ import { t } from "./i18n";
 import { resolveShareMode } from "./media-actions";
 import { isMediaBusy, onMediaJobsChange, saveMedia, shareMedia } from "./media-jobs";
 
-/** Landscape visual media (aspect > 1.25) on a portrait viewport is rotated 90° to fill the screen. */
+/** Legacy landscape aspect threshold kept for reference; automatic rotation is disabled (Item #658). */
 export const ROTATE_ASPECT = 1.25;
 
-export function shouldRotate(aspect: number, vw: number, vh: number): boolean {
-  return aspect > ROTATE_ASPECT && vh > vw;
+/** Default auto-rotation is disabled: media always opens upright (0°) until the user toggles 縦横切替. */
+export function shouldRotate(_aspect: number, _vw: number, _vh: number): boolean {
+  return false;
 }
 
 /** Area of the media box once rotated to fill a portrait viewport (bounding box = viewport). */
@@ -680,8 +681,8 @@ export class FullscreenController {
   private pdfFallback = false;
   private pdfLoadSeq = 0;
   private pdfPreloaded = new Set<string>();
-  /** User override from 縦横切替. null = automatic. */
-  private manualRotate: boolean | null = null;
+  /** Explicit manual 90° rotation state from 縦横切替; resets to false on open/slide-change/close. */
+  private manualRotate = false;
   private hudHidden = false;
   private nativeFullscreen = false;
   private immersiveFallback = false;
@@ -1177,7 +1178,7 @@ export class FullscreenController {
     this.compareA = a;
     this.compareB = b;
     this.comparePct = clampComparePct(opts.comparePct ?? 50);
-    this.manualRotate = null;
+    this.manualRotate = false;
     this.nativeFullscreen = Boolean(getNativeFullscreenElement());
     this.immersiveFallback = false;
     this.lastNativeExitAt = 0;
@@ -1205,7 +1206,7 @@ export class FullscreenController {
         this.comparePct = 50;
       }
     }
-    this.manualRotate = null;
+    this.manualRotate = false;
     this.renderSlide();
     this.onSlideChange?.();
   }
@@ -1216,7 +1217,7 @@ export class FullscreenController {
     if (clamped === this.index) return false;
     this.stopActiveMedia();
     this.index = clamped;
-    this.manualRotate = null;
+    this.manualRotate = false;
     this.renderSlide();
     this.onSlideChange?.();
     return true;
@@ -1792,6 +1793,8 @@ export class FullscreenController {
     this.immersiveFallback = false;
     this.lastNativeExitAt = 0;
     this.hudHidden = false;
+    this.manualRotate = false;
+    this.rotated = false;
     this.hidePdfBar();
     this.stopActiveMedia();
     resetCompareDrag();
@@ -1801,6 +1804,9 @@ export class FullscreenController {
     this.els.root.classList.remove("is-hud-hidden", "is-native-fs", "is-fs-fallback");
     this.els.root.dataset.hud = "visible";
     this.els.root.dataset.fullscreen = "off";
+    this.els.root.dataset.rotated = "false";
+    this.els.rotateBtn.setAttribute("aria-pressed", "false");
+    this.els.rotateBtn.setAttribute("aria-label", t("fullscreen.orientationUpright"));
     this.els.root.style.removeProperty?.("--fs-hud-top-h");
     this.els.root.style.removeProperty?.("--fs-hud-bot-h");
     document.body?.style?.removeProperty?.("--fs-hud-top-h");
@@ -1835,6 +1841,7 @@ export class FullscreenController {
     this.els.frame.style.removeProperty?.("--fs-rot-w");
     this.els.frame.style.removeProperty?.("--fs-rot-h");
     this.els.frame.style.removeProperty?.("--fs-rot-cy");
+    delete this.els.frame.dataset.rotCompact;
   }
 
   private updateLayoutMetrics(): void {
@@ -1877,12 +1884,16 @@ export class FullscreenController {
     this.els.frame.style.setProperty("--fs-rot-w", `${safeH}px`);
     this.els.frame.style.setProperty("--fs-rot-h", `${safeW}px`);
     this.els.frame.style.setProperty("--fs-rot-cy", `${safeTop + safeH / 2}px`);
+    if (safeH < 380) {
+      this.els.frame.dataset.rotCompact = "true";
+    } else {
+      delete this.els.frame.dataset.rotCompact;
+    }
   }
 
   private applyRotation(): void {
     const canRotate = this.canRotateCurrent();
-    const auto = canRotate && shouldRotate(this.aspect, window.innerWidth, window.innerHeight);
-    this.rotated = canRotate ? (this.manualRotate ?? auto) : false;
+    this.rotated = canRotate && this.manualRotate;
     this.els.frame.classList.toggle("rot", this.rotated);
     this.els.root.dataset.rotated = String(this.rotated);
     this.els.rotateBtn.hidden = !canRotate;

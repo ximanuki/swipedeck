@@ -147,9 +147,9 @@ describe("rail source guards", () => {
     expect(railPins).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
   });
 
-  test("long-press uses 500ms / 10px thresholds and suppresses tap highlight & callout", () => {
-    expect(railPins).toMatch(/RAIL_LONG_PRESS_MS\s*=\s*500/);
-    expect(railPins).toMatch(/RAIL_LONG_PRESS_SLOP_PX\s*=\s*10/);
+  test("long-press uses 420ms / 8px thresholds and suppresses tap highlight & callout", () => {
+    expect(railPins).toMatch(/RAIL_LONG_PRESS_MS\s*=\s*420/);
+    expect(railPins).toMatch(/RAIL_LONG_PRESS_SLOP_PX\s*=\s*8/);
     expect(pinCss).toContain("-webkit-tap-highlight-color: transparent;");
     expect(pinCss).toContain("-webkit-touch-callout: none;");
   });

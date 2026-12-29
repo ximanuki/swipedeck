@@ -317,6 +317,25 @@ html:is([data-design="eight"], [data-design="terminal"]) .opt-wake {
   flex: none;
   white-space: nowrap;
 }
+/* Optical vertical centering inside confirm pills: trim asymmetric font ascent/descent
+   half-leading (e.g. SD Neo Sans deep descender, Barlow high headroom) while keeping
+   symmetric block padding on .cc-label so CJK strokes and Latin descenders never clip
+   under overflow: hidden. */
+@supports (text-box-trim: trim-both) {
+  .card-confirm-bar .cc-label,
+  .card-confirm-bar .cc-hint {
+    text-box-trim: trim-both;
+    text-box-edge: cap alphabetic;
+  }
+  .card-confirm-bar .cc-label {
+    padding-block: 0.28em;
+  }
+}
+/* LockKeyhole SVG ink sits ~0.5px below viewBox midpoint because the solid lock body
+   fills the lower half while the curved shackle apex anti-aliases softly at y=2. */
+.card-confirm-bar .cc-left .line-icon {
+  transform: translateY(-0.5px);
+}
 
 /* 「コメントで答える」: last row of a multi-question option list (tap only, never a swipe edge).
    Neutral slate: dashed hairline + muted comment glyph; answered = solid hairline, slate badge and a

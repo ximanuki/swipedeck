@@ -111,6 +111,46 @@ function makeHarness(opts: { dir?: string; clock?: () => number; secret?: string
   return { dir, secret, app, logs, call, poll, reply, thread, send, dispose };
 }
 
+test("reaction events wake pending polls once per add, support cursor/ack and reverse HTTP + MCP", async () => {
+  const h = makeHarness();
+  try {
+    await h.poll();
+    const channel = (await h.thread()).selected!;
+    const messageId = (await h.send({ channel })).data.message.id;
+    await h.poll({ ack: [messageId] });
+    const waiting = h.poll({ waitMs: 2000 });
+    await Bun.sleep(25);
+    const body = { agent: "Muse", channel, messageId, emoji: "🔥", action: "add" };
+    for (let n = 0; n < 2; n++) expect((await h.call("/api/agent/reaction", body)).status).toBe(200);
+    const result = (await waiting).data;
+    expect(result.messages).toEqual([]);
+    expect(result.events).toEqual([{ type: "reaction", messageId, emoji: "🔥", id: expect.any(String),
+      at: expect.any(Number), excerpt: "オフライン送信テスト" }]);
+    expect((await h.poll({ since: result.nextCursor })).data.events).toBeUndefined();
+    await h.poll({ ack: [result.events[0].id] });
+    expect((await h.thread()).messages).toHaveLength(1);
+    const reverse = { action: "react", messageId, emoji: "🔥" };
+    expect((await h.reply({ ...reverse, emoji: "not emoji" })).status).toBe(400);
+    expect((await h.reply({ ...reverse, remove: "yes" })).status).toBe(400);
+    expect((await h.reply({ ...reverse, channelId: "wrong-channel" })).status).toBe(404);
+    expect((await h.reply(reverse)).status).toBe(200);
+    expect((await h.thread()).messages[0]?.reactions?.map(r => r.by)).toEqual(["owner", "agent"]);
+    expect((await h.reply({ ...reverse, remove: true })).status).toBe(200);
+    await h.call("/api/agent/reaction", { ...body, action: "remove" });
+    expect((await h.poll()).data.events).toBeUndefined();
+    const tool = async (args: object) => (await h.call("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call",
+      params: { name: "react_chat", arguments: { agent: "Muse", emoji: "👍", ...args } } }, "agent",
+      { accept: "application/json, text/event-stream" })).data;
+    expect((await tool({ emoji: "bad" })).error.code).toBe(-32602);
+    expect((await tool({})).result.isError).toBe(false);
+    expect((await h.thread()).messages[0]?.reactions).toEqual([{ by: "agent", emoji: "👍", at: expect.any(Number) }]);
+    await h.poll({ channelId: "another-session" });
+    expect((await tool({})).result.isError).toBe(true);
+    expect((await tool({ channel: "chan-u4-alpha", messageId, action: "remove" })).result.isError).toBe(false);
+    expect((await h.thread({ channel })).messages[0]?.reactions).toEqual([]);
+  } finally { h.dispose(); }
+});
+
 describe("#421 U4: Persistent Agent Chat Inbox", () => {
   test("AC1 + AC2 + AC3: offline send survives server restart, delayed pickup replies once, isolated from cards and other channels", async () => {
     const dir = makeDir();

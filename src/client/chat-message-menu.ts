@@ -2,6 +2,8 @@
 // and a keyboard trigger per row. Also owns the "select text" mode that hands selection back to
 // the platform. DOM is built with createElement / textContent only; message ids never enter a
 // CSS selector string.
+import { STARTER_CHAT_REACTIONS, CHAT_EMOJI_PALETTE, type ChatReaction } from "../shared/agent-chat";
+import { t } from "./i18n";
 import { overlays } from "./overlay-stack";
 import { icon } from "./icons";
 
@@ -35,6 +37,9 @@ const CENTRED_MIN_HEIGHT = 52;
 /** A centred card taller than the room between the header and the composer may lie over them (both
  *  dimmed), keeping this much air to the sheet's edges. */
 const SHEET_GAP = 8;
+/** A reaction bar beside the card shows at least two emoji and the picker button. The widest sheet on a
+ *  phone on its side (520px) always has that much room on one side of the card. */
+const PILL_MIN_WIDTH = 144;
 
 /** The tallest height up to `room` that cuts the card through the middle of a row (never between two
  *  rows), so a scrolling card always shows that more rows follow. */
@@ -99,6 +104,34 @@ export function placeMenu(input: {
   left = maxLeft < minLeft ? minLeft : Math.max(minLeft, Math.min(left, maxLeft));
   // Left stays sub-pixel: the card's edge lines up with the bubble's (rim included) on 2x screens.
   return { left, top: Math.round(top), side };
+}
+
+/**
+ * Pure stacking of the reaction bar and the card around a bubble that keeps its place, all inside
+ * `lo`..`hi` and `gap` apart: the bar above and the card below; both below; the card above and the
+ * bar below; both above. `null` when none fits, so nothing ever covers the bubble.
+ */
+export function stackAround(input: {
+  bubble: { top: number; bottom: number };
+  /** Bottom of the bubble's attachments and reactions, kept clear when there is room for it. */
+  belowFrom?: number;
+  lo: number;
+  hi: number;
+  card: number;
+  pill: number;
+  gap: number;
+}): { cardTop: number; pillTop: number; side: "above" | "below" } | null {
+  const { bubble, lo, hi, card, pill, gap } = input;
+  const pillAbove = bubble.top - gap - pill;
+  const cardAbove = bubble.top - gap - card;
+  const starts = [Math.max(bubble.bottom, input.belowFrom ?? bubble.bottom), bubble.bottom].map((y) => y + gap);
+  for (const y of starts) {
+    if (pillAbove >= lo && y + card <= hi) return { side: "below", cardTop: y, pillTop: pillAbove };
+    if (y + pill + gap + card <= hi) return { side: "below", cardTop: y + pill + gap, pillTop: y };
+  }
+  for (const y of starts) if (cardAbove >= lo && y + pill <= hi) return { side: "above", cardTop: cardAbove, pillTop: y };
+  if (pillAbove - gap - card >= lo) return { side: "above", cardTop: pillAbove - gap - card, pillTop: pillAbove };
+  return null;
 }
 
 /** Text line fragments merged into lines (bold runs and links overlap their line by more than half). */
@@ -183,6 +216,8 @@ export interface MessageMenuOptions {
   label: (action: MenuAction) => string;
   menuLabel: () => string;
   actionsFor: (id: string) => MenuAction[];
+  reactionsFor: (id: string) => readonly ChatReaction[] | null;
+  onReaction: (id: string, emoji: string) => void;
   triggerLabel: (id: string) => string;
   onAction: (action: MenuAction, id: string) => void;
   onSelectEnd: () => void;
@@ -247,7 +282,11 @@ export function createMessageMenu(o: MessageMenuOptions) {
   preview.setAttribute("data-testid", "chat-msg-preview");
   preview.inert = true;
   preview.hidden = true;
-  dialog.append(cover, scrim, preview, menu);
+  const pill = document.createElement("div");
+  pill.className = "chat-reaction-pill";
+  pill.setAttribute("role", "toolbar");
+  pill.hidden = true;
+  dialog.append(cover, scrim, preview, menu, pill);
 
   let openId: string | null = null;
   let openWidth = 0;
@@ -274,7 +313,9 @@ export function createMessageMenu(o: MessageMenuOptions) {
   const findRow = (id: string | null) => (id === null ? null : rows().find((r) => r.dataset.msgId === id) ?? null);
   const triggerOf = (row: HTMLElement | null) => row?.querySelector<HTMLButtonElement>(".thread-actions-trigger") ?? null;
   const triggers = () => Array.from(feed.querySelectorAll<HTMLButtonElement>(".thread-actions-trigger"));
-  const items = () => Array.from(menu.querySelectorAll<HTMLButtonElement>("[role=menuitem]"));
+  const items = () => [...(pill.hidden ? [] : pill.querySelectorAll<HTMLButtonElement>("button")),
+    ...menu.querySelectorAll<HTMLButtonElement>("button")];
+  const inMenu = (node: EventTarget | null) => node instanceof Node && (menu.contains(node) || pill.contains(node));
 
   /** A press that started on the open menu: only such a press (or the keyboard) runs an item. */
   let menuPressed = false;
@@ -287,7 +328,7 @@ export function createMessageMenu(o: MessageMenuOptions) {
     // release it did not see start (menuPressed); a later tap anywhere is a tap again.
     swallowUntil = 0;
     releaseArmed = false;
-    if (event.target instanceof Node && menu.contains(event.target)) return;
+    if (inMenu(event.target)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
   }, true);
@@ -370,17 +411,52 @@ export function createMessageMenu(o: MessageMenuOptions) {
         break;
       }
     }
-    const minTop = view.top + inset;
+    const pillHeight = pill.hidden ? 0 : pill.offsetHeight;
+    const pillFloor = bounds.top + SHEET_GAP + pillHeight + MENU_GAP;
+    const minTop = Math.max(view.top + inset, pillFloor);
     const maxBottom = below - inset;
     // The edge the eye sees: the lift rim (dark themes draw a 1px outline outside the bubble).
     const rim = parseFloat(getComputedStyle(dialog).getPropertyValue("--menu-rim")) || 0;
     // The room a box has over or under the card: the feed minus both margins, the card and its gap.
     const room = Math.max(0, maxBottom - minTop - size.height - MENU_GAP - 2 * rim);
     const twoLines = padTop + padBottom + PREVIEW_MIN_LINES * lineHeight;
+    const lift = height * (LIFT_SCALE - 1) / 2;
+    // The edges the bar and the card keep to, and the lowest line of what belongs to the bubble.
+    const lo = bounds.top + SHEET_GAP;
+    const hi = bounds.bottom - SHEET_GAP;
+    const belowFrom = Math.min(contentBottom, view.bottom);
+    const around = (top: number, bottom: number, from = bottom) =>
+      stackAround({ bubble: { top, bottom }, belowFrom: from, lo, hi, card: size.height, pill: pillHeight, gap: MENU_GAP });
+    const fitsAround = () => pillHeight
+      ? !!around(b.top - rim - lift, b.bottom + rim + lift, belowFrom)
+      : Math.max(b.top - bounds.top, bounds.bottom - b.bottom) >= size.height + MENU_GAP + SHEET_GAP + rim + lift;
+    // The width the card takes beside the bubble, and the narrowest copy left next to it.
+    const besideNeed = () => size.width + MENU_GAP + rim + 8;
+    const minWidth = px(bcs.paddingLeft) + px(bcs.paddingRight) + px(bcs.borderLeftWidth) + px(bcs.borderRightWidth) + PREVIEW_MIN_EM * px(bcs.fontSize);
+    const besideWidth = align === "start" ? bounds.right - besideNeed() - b.left : b.right - bounds.left - besideNeed();
+    const besideFits = besideWidth >= Math.min(b.right - b.left - 0.5, minWidth);
+    // A narrow phone with too little room between the header and the composer: the whole sheet is
+    // dimmed, so the bar, the bubble and the card are stacked over it, in the compact rows if needed.
+    const sheetRoom = () => hi - pillFloor - size.height - MENU_GAP - 2 * rim;
+    const wanted = height <= cap + 0.5 ? Math.max(twoLines, height) : twoLines;
+    let overDim = false;
+    if (!besideFits && room < wanted) {
+      if (!menu.dataset.picker && !fitsAround() && sheetRoom() < wanted) {
+        menu.toggleAttribute("data-compact", true);
+        size.width = menu.offsetWidth;
+        size.height = menu.offsetHeight;
+      }
+      overDim = sheetRoom() >= Math.min(twoLines, height);
+      if (!overDim) {
+        menu.removeAttribute("data-compact");
+        size.width = menu.offsetWidth;
+        size.height = menu.offsetHeight;
+      }
+    }
     // Too short to stack a box and the card (a phone on its side): the card goes beside the bubble,
     // never on its words, and the bubble is a copy from its first line using the full height.
-    const sideways = room < twoLines;
-    const whole = !sideways && b.top >= view.top - 0.5 && b.bottom <= view.bottom + 0.5 && height <= cap + 0.5;
+    const sideways = room < twoLines && !overDim;
+    const whole = fitsAround() && !sideways && b.top >= view.top - 0.5 && b.bottom <= view.bottom + 0.5 && height <= cap + 0.5;
     let hole: MenuRect = { ...b };
     let cutAt = 0;
     // A screen too small even for that: no copy, only the card, centred over the dim.
@@ -392,7 +468,7 @@ export function createMessageMenu(o: MessageMenuOptions) {
     if (!whole) {
       let left = b.left;
       let right = b.right;
-      let limit = room;
+      let limit = overDim ? sheetRoom() : room;
       if (sideways) {
         // Beside the bubble the card keeps a gap to the header and to the composer. A card too tall for
         // that (a fourth row, a short screen) takes the compact rows; still too tall, it is centred on
@@ -413,13 +489,12 @@ export function createMessageMenu(o: MessageMenuOptions) {
         }
         // The card beside the bubble's open side (right of an agent bubble, left of an owner's),
         // inside the sheet; a copy narrower than the bubble only when that side is short of it.
-        const need = size.width + MENU_GAP + rim + 8;
+        const need = besideNeed();
         if (align === "start") right = Math.min(b.right, bounds.right - need);
         else left = Math.max(b.left, bounds.left + need);
         limit = Math.max(0, maxBottom - minTop - 2 * rim);
         // The width floor only bounds a copy that had to be narrowed: a bubble already narrower
         // than that (an "OK", a lone link) is copied at its own width.
-        const minWidth = px(bcs.paddingLeft) + px(bcs.paddingRight) + px(bcs.borderLeftWidth) + px(bcs.borderRightWidth) + PREVIEW_MIN_EM * px(bcs.fontSize);
         const narrowed = right - left < b.right - b.left - 0.5;
         menuOnly = (narrowed && right - left < minWidth) || limit < twoLines;
         if (overSheet) {
@@ -457,8 +532,11 @@ export function createMessageMenu(o: MessageMenuOptions) {
           // Beside the card: a cut copy fills the height from the top margin; a short one is lifted
           // where it is when it fits between the header and the composer (never over its
           // neighbours), else brought just inside the margins. The card moves, not the copy.
-          const inPlace = b.top - rim >= view.top - 0.5 && b.top + boxHeight + rim <= below + 0.5;
+          const inPlace = b.top - rim >= Math.max(view.top, pillFloor) - 0.5 && b.top + boxHeight + rim <= below + 0.5;
           top = cutAt > 0 ? minTop + rim : inPlace ? b.top : own;
+        } else if (overDim) {
+          // As near its own place as the bar above it and the card below it allow.
+          top = Math.max(pillFloor + rim, Math.min(b.top, hi - size.height - MENU_GAP - rim - boxHeight));
         } else {
           // A copy that fits stays near its own place when the card still fits beside it. A cut one
           // (or one with no room for the card where it is) and its card form one group, centred
@@ -468,6 +546,8 @@ export function createMessageMenu(o: MessageMenuOptions) {
           top = cutAt > 0 || !fitsOwn
             ? minTop + rim + Math.max(0, (maxBottom - minTop) - (boxHeight + 2 * rim + MENU_GAP + size.height)) / 2
             : own;
+          // Its own place leaves the bar no room of its own: just under the bar, the card below it.
+          if (pillHeight && !around(top - rim, top + boxHeight + rim)) top = minTop + rim;
         }
         hole = { left, right, top, bottom: top + boxHeight };
       }
@@ -491,6 +571,11 @@ export function createMessageMenu(o: MessageMenuOptions) {
       bottom: base.bottom + rim + growY,
     };
     let placed: MenuPlacement;
+    let stack: ReturnType<typeof stackAround> = null;
+    const lowest = () => hi - size.height;
+    // Where the bar goes when it cannot lie over the card: which side of it, and how high.
+    let pillLeft = true;
+    let pillAside = lo;
     if (menuOnly) {
       // Compact rows (44px, the tap-target floor) and tighter padding, centred between the header's
       // rule and the composer's frame. Taller than that room, it lies over them too (both dimmed) so
@@ -498,17 +583,19 @@ export function createMessageMenu(o: MessageMenuOptions) {
       // row so the next one peeks out and the rest reads as more.
       menu.toggleAttribute("data-compact", true);
       menu.style.removeProperty("max-height");
-      const sheet = bounds.bottom - bounds.top - 2 * SHEET_GAP;
+      // Too narrow for the bar beside the card: the card keeps to the room under the bar.
+      const under = pillHeight > 0 && (bounds.right - bounds.left - menu.offsetWidth) / 2 - SHEET_GAP - MENU_GAP < PILL_MIN_WIDTH;
+      const sheet = hi - (under ? pillFloor : lo);
       if (menu.offsetHeight > sheet + 0.5) menu.style.maxHeight = peekHeight(menu, Math.max(CENTRED_MIN_HEIGHT, sheet)) + "px";
       size.width = menu.offsetWidth;
       size.height = menu.offsetHeight;
       const band = below - view.top - 2 * CENTRED_GAP;
       const top = (view.top + below - size.height) / 2;
-      const lo = size.height <= band + 0.5 ? view.top + CENTRED_GAP : bounds.top + SHEET_GAP;
-      const hi = size.height <= band + 0.5 ? below - CENTRED_GAP - size.height : bounds.bottom - SHEET_GAP - size.height;
+      const inBand = size.height <= band + 0.5;
+      const centred = Math.max(inBand ? view.top + CENTRED_GAP : lo, Math.min(top, inBand ? below - CENTRED_GAP - size.height : lowest()));
       placed = {
         left: (bounds.left + bounds.right - size.width) / 2,
-        top: Math.round(Math.max(lo, Math.min(top, hi))),
+        top: Math.round(under ? Math.min(Math.max(centred, pillFloor), Math.max(pillFloor, lowest())) : centred),
         side: "over",
       };
       // Nothing is cut out of the dim: a point at the card's centre casts it over the whole sheet.
@@ -516,12 +603,17 @@ export function createMessageMenu(o: MessageMenuOptions) {
       const cy = placed.top + size.height / 2;
       hole = { left: cx, right: cx, top: cy, bottom: cy };
     } else if (sideways) {
-      placed = {
-        left: align === "start" ? seen.right + MENU_GAP : seen.left - MENU_GAP - size.width,
-        // Top-aligned with the copy's edge; moved only as far as the composer (or the sheet's edge) needs.
-        top: Math.round(Math.max(cardTopMin, Math.min(seen.top, cardTopMax))),
-        side: "beside",
-      };
+      const left = align === "start" ? seen.right + MENU_GAP : seen.left - MENU_GAP - size.width;
+      // Top-aligned with the copy's edge; moved only as far as the composer (or the sheet's edge) needs.
+      let top = Math.max(cardTopMin, Math.min(seen.top, cardTopMax));
+      // The bar lies over the copy and the card. A card that reaches higher leaves it the width over the
+      // copy, or the card's far side when the copy is short; with neither, the card comes down under it.
+      const sides = [left - bounds.left, bounds.right - left - size.width].map((w) => w - MENU_GAP - SHEET_GAP);
+      const overCopy = sides[align === "start" ? 0 : 1]! >= PILL_MIN_WIDTH;
+      pillLeft = (align === "start") === overCopy;
+      pillAside = overCopy ? seen.top - MENU_GAP - pillHeight : lo;
+      if (pillHeight && Math.max(...sides) < PILL_MIN_WIDTH) top = Math.max(top, Math.min(pillFloor, lowest()));
+      placed = { left, top: Math.round(top), side: "beside" };
     } else {
       placed = placeMenu({
         bubble: seen,
@@ -530,11 +622,30 @@ export function createMessageMenu(o: MessageMenuOptions) {
         align,
         pointer: anchorPointer,
         gap: MENU_GAP,
-        belowFrom: whole ? Math.min(contentBottom, view.bottom) : seen.bottom,
+        belowFrom: whole ? belowFrom : seen.bottom,
       });
+      if (pillHeight) {
+        stack = around(seen.top, seen.bottom, whole ? belowFrom : seen.bottom);
+        if (stack) placed = { left: placed.left, top: Math.round(stack.cardTop), side: stack.side };
+      }
     }
     const dx = d.left + dialog.clientLeft;
     const dy = d.top + dialog.clientTop;
+    if (pillHeight) {
+      let from = bounds.left + SHEET_GAP;
+      let to = bounds.right - SHEET_GAP;
+      let y = stack ? stack.pillTop : Math.min(placed.top, menuOnly ? placed.top : seen.top) - MENU_GAP - pillHeight;
+      if (!stack && y < lo - 0.5) {
+        if (pillLeft) to = placed.left - MENU_GAP;
+        else from = placed.left + size.width + MENU_GAP;
+        y = pillAside;
+      }
+      const width = Math.min(364, to - from);
+      const x = Math.max(from, Math.min(to - width, align === "start" ? seen.left : seen.right - width));
+      pill.style.width = width + "px";
+      pill.style.left = x - dx + "px";
+      pill.style.top = Math.min(y, hi - pillHeight) - dy + "px";
+    }
     menu.style.left = placed.left - dx + "px";
     menu.style.top = placed.top - dy + "px";
     menu.dataset.side = placed.side;
@@ -547,8 +658,8 @@ export function createMessageMenu(o: MessageMenuOptions) {
     // Only a bubble shown whole is scaled up (from its outer edge, so it stays flush with the card);
     // a redrawn or faded one keeps its place and gets the shadow only.
     row.dataset.menuLift = whole ? "scale" : "flat";
-    // The row's time line would sit between a card below and the bubble: it steps aside while open.
-    row.toggleAttribute("data-menu-below", placed.side === "below" && whole);
+    // The row's time line would sit between a card (or the bar) below and the bubble: it steps aside while open.
+    row.toggleAttribute("data-menu-below", whole && (placed.side === "below" || (!!stack && stack.pillTop > seen.top)));
     spotlight(bubble, { hole, align, whole, previewed: !whole && !menuOnly, empty: menuOnly, cutAt, fades, seen: { left: b.left, right: b.right, top: Math.max(b.top, view.top), bottom: Math.min(b.bottom, view.bottom) }, moved: Math.abs(hole.top - b.top) > 0.5 }, dx, dy);
     makeRoom(row, rowRect, placed, size.height);
   }
@@ -704,6 +815,56 @@ export function createMessageMenu(o: MessageMenuOptions) {
     roomed = [];
   }
 
+  function emojiButton(id: string, emoji: string, attached: readonly ChatReaction[]) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.tabIndex = -1;
+    button.dataset.emoji = emoji;
+    button.textContent = emoji;
+    const mine = attached.some(r => r.emoji === emoji && r.by === "owner");
+    button.setAttribute("aria-pressed", String(mine));
+    button.setAttribute("aria-label", t(mine ? "chat.react.remove" : "chat.react.add", { emoji, who: t("chat.react.owner") }));
+    button.onclick = event => {
+      if (openId !== id || (event.detail && !menuPressed)) return;
+      close(true);
+      o.onReaction(id, emoji);
+    };
+    return button;
+  }
+
+  function paintPill(id: string) {
+    const attached = o.reactionsFor(id);
+    pill.hidden = !attached;
+    if (!attached) return;
+    pill.setAttribute("aria-label", t("chat.react.title"));
+    const track = document.createElement("div");
+    track.append(...STARTER_CHAT_REACTIONS.map(emoji => emojiButton(id, emoji, attached)));
+    const more = document.createElement("button");
+    more.type = "button";
+    more.tabIndex = -1;
+    more.textContent = "＋";
+    more.setAttribute("aria-label", t("chat.react.picker"));
+    more.onclick = event => {
+      if (openId !== id || (event.detail && !menuPressed)) return;
+      pill.hidden = true;
+      menu.replaceChildren();
+      menu.dataset.picker = "true";
+      menu.setAttribute("role", "group");
+      menu.setAttribute("aria-label", t("chat.react.picker"));
+      for (const [key, emojis] of Object.entries(CHAT_EMOJI_PALETTE)) {
+        const title = document.createElement("div");
+        title.textContent = t("chat.react." + key);
+        menu.append(title, ...emojis.map(emoji => emojiButton(id, emoji, attached)));
+      }
+      position();
+      menu.scrollTop = 0;
+      const first = items()[0]!;
+      first.tabIndex = 0;
+      first.focus({ preventScroll: true });
+    };
+    pill.replaceChildren(track, more);
+  }
+
   function open(id: string, via: "touch" | "mouse" | "keyboard", pointer?: { x: number; y: number }) {
     const actions = o.actionsFor(id);
     if (!actions.length) return false;
@@ -715,6 +876,9 @@ export function createMessageMenu(o: MessageMenuOptions) {
     openWidth = innerWidth;
     menuPressed = false;
     anchorPointer = via === "keyboard" ? undefined : pointer;
+    menu.setAttribute("role", "menu");
+    delete menu.dataset.picker;
+    paintPill(id);
     menu.setAttribute("aria-label", o.menuLabel());
     menu.dataset.via = via;
     menu.replaceChildren(...actions.map((action, index) => {
@@ -741,6 +905,7 @@ export function createMessageMenu(o: MessageMenuOptions) {
       });
       return btn;
     }));
+    menu.inert = pill.inert = false;
     menu.hidden = false;
     overlays.open(menu, () => close(true));
     row.classList.add("is-menu-target");
@@ -769,7 +934,7 @@ export function createMessageMenu(o: MessageMenuOptions) {
     sizeWatch?.observe(feed);
     // Moving focus off a visible keyboard trigger must never nudge the feed under the menu.
     const keepTop = feed.scrollTop;
-    items()[0]?.focus({ preventScroll: true });
+    menu.querySelector("button")?.focus({ preventScroll: true });
     if (feed.scrollTop !== keepTop) {
       programmaticUntil = now() + 120;
       feed.scrollTop = keepTop;
@@ -784,17 +949,27 @@ export function createMessageMenu(o: MessageMenuOptions) {
     openId = null;
     anchorPointer = undefined;
     clearRoom();
+    menu.inert = pill.inert = true;
     menu.hidden = true;
+    pill.hidden = true;
     overlays.remove(menu);
-    menu.removeAttribute("data-compact");
-    menu.style.removeProperty("max-height");
+    // Keep the closing card at its measured size until its optional fade finishes.
+    const cleanup = () => {
+      if (openId !== null) return;
+      menu.removeAttribute("data-compact");
+      menu.style.removeProperty("max-height");
+      menu.replaceChildren();
+      pill.replaceChildren();
+    };
+    const fading = [...menu.getAnimations(), ...pill.getAnimations()];
+    if (fading.length) void Promise.allSettled(fading.map(a => a.finished)).then(cleanup);
+    else cleanup();
     scrim.hidden = true;
     cover.hidden = true;
     preview.hidden = true;
     preview.replaceChildren();
     sizeWatch?.disconnect();
     delete dialog.dataset.menuOpen;
-    menu.replaceChildren();
     row?.classList.remove("is-menu-target");
     if (row) {
       delete row.dataset.menuLift;
@@ -884,6 +1059,8 @@ export function createMessageMenu(o: MessageMenuOptions) {
     releaseArmed = false;
     swallowUntil = 0;
   }, true);
+  // The mouse press a browser makes of that release would take the focus out of the open menu.
+  feed.addEventListener("mousedown", (event) => { if (openId !== null) event.preventDefault(); });
   // A held link or image is never dragged out of the bubble (Android starts a drag on a long press).
   feed.addEventListener("dragstart", (event) => {
     if ((press || heldPointer !== null) && copyOf(event.target)) event.preventDefault();
@@ -934,9 +1111,11 @@ export function createMessageMenu(o: MessageMenuOptions) {
 
   // ---- outside press, Escape, Android back ----
   dialog.addEventListener("pointerdown", (event) => {
+    // Focus still moves into an opened menu, but its ring waits for the keyboard (65-chat-quote.css).
+    dialog.toggleAttribute("data-pointer-input", true);
     dismissedEvent = null;
     const target = event.target;
-    if (openId !== null && !(target instanceof Node && menu.contains(target))) {
+    if (openId !== null && !inMenu(target)) {
       dismissedEvent = event;
       close(false);
       swallowNextClick();
@@ -951,6 +1130,7 @@ export function createMessageMenu(o: MessageMenuOptions) {
     }
   }, true);
   dialog.addEventListener("keydown", (event) => {
+    dialog.removeAttribute("data-pointer-input");
     if (event.key !== "Escape" || event.isComposing) return;
     if (openId !== null) {
       event.preventDefault();
@@ -991,10 +1171,10 @@ export function createMessageMenu(o: MessageMenuOptions) {
   };
   window.addEventListener("resize", onResize);
   window.visualViewport?.addEventListener("resize", onResize);
-  menu.addEventListener("pointerdown", () => { menuPressed = true; });
+  for (const el of [menu, pill]) el.addEventListener("pointerdown", () => { menuPressed = true; });
 
   // ---- menu keyboard ----
-  menu.addEventListener("keydown", (event) => {
+  for (const el of [menu, pill]) el.addEventListener("keydown", (event) => {
     const list = items();
     const index = list.indexOf(document.activeElement as HTMLButtonElement);
     let next = -1;
@@ -1077,7 +1257,7 @@ export function createMessageMenu(o: MessageMenuOptions) {
       setRoving(rovingId);
       if (openId !== null) {
         const row = findRow(openId);
-        if (!row || !o.actionsFor(openId).length) close(false);
+        if (!row || !o.actionsFor(openId).length || ((!pill.hidden || menu.dataset.picker) && !o.reactionsFor(openId))) close(false);
         else {
           row.classList.add("is-menu-target");
           triggerOf(row)?.setAttribute("aria-expanded", "true");

@@ -7,18 +7,20 @@ import {
   cloneOverrides,
   cloneRailPrefs,
   defaultRailPrefs,
-  moveRailAgent,
   normalizeAgentKey,
   RAIL_AVATAR_MAX_BYTES,
   RAIL_DISPLAY_NAME_MAX,
-  reorderRailAgent,
+  reorderRailGroup,
+  reorderRailSettingsList,
   sanitizeDisplayName,
   sanitizeRailPrefs,
   toggleRailAgentHidden,
   toggleRailAgentPinned,
   type RailAgentOverride,
+  type RailDisplayEntry,
   type RailPrefs,
 } from "../shared/rail-prefs";
+import { orderByNewestMessage, orderPinnedFirst } from "../shared/rail-recent";
 import { pickerAccept } from "./android-app";
 import { ApiError, deleteRailAvatar, fetchRailPrefs, putRailPrefs, uploadRailAvatar } from "./api";
 import {
@@ -37,8 +39,10 @@ import type { DeckState } from "./state";
 export interface RailPrefsUiDeps {
   state: DeckState;
   fx: Fx;
-  /** True in isolated demo preview: edits remain in memory and never write to server files. */
+  /** True in isolated demo preview: server persists rail prefs in memory (zero disk writes). */
   isDemo?: () => boolean;
+  /** Returns latest message timestamps per agent so Settings matches the top rail's recency order. */
+  getLastAtByAgent?: () => Readonly<Record<string, number>> | undefined;
   onChange: () => void;
   /** Invoked on save failure so callers can surface errors even while Settings is closed. */
   onSaveError?: (message: string) => void;
@@ -49,6 +53,7 @@ export interface RailPrefsUiController {
   syncFromServer(): Promise<void>;
   applyQueuePrefs(raw: unknown): void;
   togglePin(agentName: string): void;
+  reorder(shown: string[], from: string, to: string): void;
 }
 
 interface DragRowMetric {
@@ -213,12 +218,14 @@ async function prepareAvatarUpload(file: File): Promise<{ ok: true; blob: Blob; 
 
 export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
   const listEl = document.getElementById("railPrefsList");
+  const iconOnlyBtn = document.getElementById("railIconOnlyToggle") as HTMLButtonElement | null;
+  const iconOnlyLabel = document.getElementById("railIconOnlyLabel");
   const resetBtn = document.getElementById("railPrefsReset") as HTMLButtonElement | null;
   const statusEl = document.getElementById("railPrefsStatus");
 
   let lastConfirmed: RailPrefs = defaultRailPrefs();
   let saveInFlight = false;
-  let queuedPayload: { order: string[]; hidden: string[]; pinned: string[]; overrides?: Record<string, RailAgentOverride> } | null = null;
+  let queuedPayload: { order: string[]; hidden: string[]; pinned: string[]; iconOnly: boolean; overrides?: Record<string, RailAgentOverride> } | null = null;
   let editGeneration = 0;
   let statusTimer: number | null = null;
   let lastRenderKey = "";
@@ -230,6 +237,15 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
   let avatarBusy = false;
 
   const isDemoMode = () => deps.isDemo?.() === true;
+
+  /** Effective Settings list order matching the top rail: pinned first in pin order, then normal group. */
+  function displayedEntries(): RailDisplayEntry[] {
+    const entries = deps.state.allRailEntries();
+    const sorted = deps.state.railPrefs.order.length
+      ? entries
+      : orderByNewestMessage(entries, (e) => e.bot.name, deps.getLastAtByAgent?.());
+    return orderPinnedFirst(sorted, (e) => e.bot.name, deps.state.railPrefs.pinned);
+  }
 
   function syncPinNote(): void {
     if (!listEl) return;
@@ -272,10 +288,6 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
   }
 
   async function flushSave(): Promise<void> {
-    if (isDemoMode()) {
-      queuedPayload = null;
-      return;
-    }
     if (saveInFlight) return;
     saveInFlight = true;
     try {
@@ -293,6 +305,7 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
               JSON.stringify(cur.order) === JSON.stringify(clean.prefs.order) &&
               JSON.stringify(cur.hidden) === JSON.stringify(clean.prefs.hidden) &&
               JSON.stringify(cur.pinned) === JSON.stringify(clean.prefs.pinned) &&
+              (cur.iconOnly === true) === (clean.prefs.iconOnly === true) &&
               JSON.stringify(cur.overrides ?? null) === JSON.stringify(clean.prefs.overrides ?? null);
             deps.state.setRailPrefs(clean.prefs);
             if (!unchanged) {
@@ -322,29 +335,28 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
     order: string[],
     hidden: string[],
     pinned: string[],
-    opts: { overrides?: Record<string, RailAgentOverride>; includeOverrides?: boolean; statusMsg?: string } = {},
+    opts: { iconOnly?: boolean; overrides?: Record<string, RailAgentOverride>; includeOverrides?: boolean; statusMsg?: string } = {},
   ): void {
     editGeneration++;
+    const nextIconOnly = opts.iconOnly !== undefined ? opts.iconOnly : deps.state.railPrefs.iconOnly === true;
     const nextOverrides = opts.includeOverrides ? cloneOverrides(opts.overrides) : cloneOverrides(deps.state.railPrefs.overrides);
     const optimistic: RailPrefs = {
       v: 1,
       order: order.slice(),
       hidden: hidden.slice(),
       pinned: pinned.slice(),
+      iconOnly: nextIconOnly,
       ...(nextOverrides ? { overrides: nextOverrides } : {}),
       updatedAt: Date.now(),
     };
-    applyPrefs(optimistic, isDemoMode());
+    applyPrefs(optimistic, false);
     deps.fx.lockTick();
     if (opts.statusMsg) setStatus(opts.statusMsg, false, 2000);
-    if (isDemoMode()) {
-      if (!opts.statusMsg) setStatus(t("railPrefs.saved"), false, 2000);
-      return;
-    }
     queuedPayload = {
       order: optimistic.order,
       hidden: optimistic.hidden,
       pinned: optimistic.pinned,
+      iconOnly: nextIconOnly,
       ...(opts.includeOverrides ? { overrides: nextOverrides ?? {} } : {}),
     };
     void flushSave();
@@ -356,10 +368,13 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
   }
 
   function moveAgentByStep(agentName: string, delta: -1 | 1): void {
-    const currentNames = deps.state.allRailEntries().map((e) => e.bot.name);
-    const nextOrder = moveRailAgent(currentNames, agentName, delta);
-    if (JSON.stringify(nextOrder) === JSON.stringify(currentNames)) return;
-    commitLocal(nextOrder, deps.state.railPrefs.hidden, deps.state.railPrefs.pinned);
+    const currentNames = displayedEntries().map((e) => e.bot.name);
+    const key = normalizeAgentKey(agentName);
+    const fromIdx = currentNames.findIndex((n) => normalizeAgentKey(n) === key);
+    if (fromIdx < 0) return;
+    const next = reorderRailSettingsList(deps.state.railPrefs, currentNames, fromIdx, fromIdx + delta);
+    if (!next) return;
+    commitLocal(next.order, deps.state.railPrefs.hidden, next.pinned);
     focusHandle(agentName);
   }
 
@@ -370,14 +385,28 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
     btn?.focus({ preventScroll: true });
   }
 
+  function reorder(shown: string[], from: string, to: string): void {
+    const prefs = deps.state.railPrefs;
+    const next = reorderRailGroup(prefs, shown, from, to);
+    if (next) commitLocal(next.order, prefs.hidden, next.pinned);
+  }
+
   function togglePin(agentName: string): void {
     const nextPinned = toggleRailAgentPinned(deps.state.railPrefs.pinned, agentName);
     commitLocal(deps.state.railPrefs.order, deps.state.railPrefs.hidden, nextPinned);
   }
 
-  /** Resets order, visibility & pins; preserves per-agent displayName and custom avatar overrides. */
+  function toggleIconOnly(): void {
+    const nextIconOnly = deps.state.railPrefs.iconOnly !== true;
+    commitLocal(deps.state.railPrefs.order, deps.state.railPrefs.hidden, deps.state.railPrefs.pinned, {
+      iconOnly: nextIconOnly,
+    });
+    iconOnlyBtn?.focus({ preventScroll: true });
+  }
+
+  /** Resets order, visibility, pins & icon-only mode; preserves per-agent displayName and custom avatar overrides. */
   function resetOrderAndVisibility(): void {
-    commitLocal([], [], [], { statusMsg: t("railPrefs.resetDone") });
+    commitLocal([], [], [], { iconOnly: false, statusMsg: t("railPrefs.resetDone") });
   }
 
   // -------------------------------------------------------------------------
@@ -588,10 +617,10 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
 
     const changed = commit && drag.currentIndex !== drag.startIndex;
     if (changed) {
-      const nextOrder = reorderRailAgent(drag.startNames, drag.startIndex, drag.currentIndex);
-      if (JSON.stringify(nextOrder) !== JSON.stringify(drag.startNames)) {
+      const next = reorderRailSettingsList(deps.state.railPrefs, drag.startNames, drag.startIndex, drag.currentIndex);
+      if (next) {
         deferredRender = false;
-        commitLocal(nextOrder, deps.state.railPrefs.hidden, deps.state.railPrefs.pinned);
+        commitLocal(next.order, deps.state.railPrefs.hidden, next.pinned);
         focusHandle(drag.agent);
         return;
       }
@@ -724,11 +753,15 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
     }
 
     syncPinNote();
-    const entries = deps.state.allRailEntries();
+    const iconOnly = deps.state.railPrefs.iconOnly === true;
+    if (iconOnlyBtn) iconOnlyBtn.setAttribute("aria-checked", String(iconOnly));
+    if (iconOnlyLabel) iconOnlyLabel.textContent = iconOnly ? "ON" : "OFF";
+    const entries = displayedEntries();
     const hasResettable =
       deps.state.railPrefs.order.length > 0 ||
       deps.state.railPrefs.hidden.length > 0 ||
-      deps.state.railPrefs.pinned.length > 0;
+      deps.state.railPrefs.pinned.length > 0 ||
+      iconOnly;
     if (resetBtn) {
       resetBtn.disabled = !hasResettable;
     }
@@ -736,6 +769,7 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
     const renderKey = JSON.stringify([
       document.documentElement.lang,
       hasResettable,
+      iconOnly,
       expandedAgent,
       editError,
       avatarBusy,
@@ -1081,13 +1115,16 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
     moveAgentByStep(agent, e.key === "ArrowUp" ? -1 : 1);
   });
 
+  iconOnlyBtn?.addEventListener("click", () => {
+    toggleIconOnly();
+  });
+
   resetBtn?.addEventListener("click", () => {
     if (resetBtn.disabled) return;
     resetOrderAndVisibility();
   });
 
   async function syncFromServer(): Promise<void> {
-    if (isDemoMode()) return;
     const startedGen = editGeneration;
     try {
       const res = await fetchRailPrefs();
@@ -1104,7 +1141,7 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
   }
 
   function applyQueuePrefs(raw: unknown): void {
-    if (isDemoMode() || saveInFlight || queuedPayload) return;
+    if (saveInFlight || queuedPayload) return;
     const clean = sanitizeRailPrefs(raw);
     if (!clean.ok) return;
     if (lastConfirmed.updatedAt > 0 && clean.prefs.updatedAt > 0 && clean.prefs.updatedAt < lastConfirmed.updatedAt) {
@@ -1115,6 +1152,7 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
       JSON.stringify(clean.prefs.order) === JSON.stringify(lastConfirmed.order) &&
       JSON.stringify(clean.prefs.hidden) === JSON.stringify(lastConfirmed.hidden) &&
       JSON.stringify(clean.prefs.pinned) === JSON.stringify(lastConfirmed.pinned) &&
+      (clean.prefs.iconOnly === true) === (lastConfirmed.iconOnly === true) &&
       JSON.stringify(clean.prefs.overrides ?? null) === JSON.stringify(lastConfirmed.overrides ?? null);
     lastConfirmed = cloneRailPrefs(clean.prefs);
     deps.state.setRailPrefs(clean.prefs);
@@ -1124,5 +1162,5 @@ export function initRailPrefsUi(deps: RailPrefsUiDeps): RailPrefsUiController {
     }
   }
 
-  return { render, syncFromServer, applyQueuePrefs, togglePin };
+  return { render, syncFromServer, applyQueuePrefs, togglePin, reorder };
 }

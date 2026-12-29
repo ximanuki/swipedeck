@@ -68,7 +68,7 @@ export function createLiveSync(opts: {
   isLoaded: () => boolean;
   onHealth?: (health: HealthResponse) => void;
   onSummaryEvent?: () => void;
-  onChatUnreadEvent?: () => void;
+  onChatUnreadEvent?: (reason?: string) => void;
   /** The quick replies were saved on some device, or the stream was away long enough to have missed it. */
   onQuickRepliesEvent?: () => void;
   /** Fired on SSE `ask_renotify` (U2 onTimeout:"renotify" reminder for in-page notifications). */
@@ -127,7 +127,7 @@ export function createLiveSync(opts: {
         hadStream = true;
       }
       if (ev.type === "chat_unread_changed") {
-        opts.onChatUnreadEvent?.();
+        opts.onChatUnreadEvent?.((ev.data as { reason?: string } | null)?.reason);
       }
       if (ev.type === "quick_replies_changed") opts.onQuickRepliesEvent?.();
       if (ev.type === "ask_renotify") {

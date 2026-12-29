@@ -5,12 +5,14 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { createApp } from "../../src/server";
 import { BotAvatars } from "../../src/server/bot-avatars";
-import { ChatLog } from "../../src/server/chat-log";
-import { extractAgentTurns, InboxChats, matchesUserTurn, type RawAgentReadEntry, type RawAgentReadResult } from "../../src/server/agent-channels";
+import { ChatLog, messageView, type ChatRow } from "../../src/server/chat-log";
+import { extractAgentTurns, InboxChats, matchesUserTurn, OrcaChats, type RawAgentReadEntry, type RawAgentReadResult } from "../../src/server/agent-channels";
 import type { RunResult } from "../../src/server/orca-adapter";
 import {
+  CHAT_EMOJI_PALETTE, STARTER_CHAT_REACTIONS, isValidReactionEmoji, REACTION_EVENT_PREFIX,
   isMailHeaderPreview,
   matchesMessagePreview,
+  ORCA_RESUME_PROMPT,
   nextPollDelayMs,
   POLL_ACTIVE_MS,
   POLL_IDLE_MS,
@@ -79,6 +81,198 @@ function local(opts: {path?:string;demo?:boolean;off?:boolean;inboxOnly?:boolean
   const sent = () => fixture.calls.filter(a=>a[0]==="agent"&&a[1]==="send");
   return {fixture,app,call,read,post,pull,sent};
 }
+
+describe("chat reactions", () => {
+  const url = "/api/agent/reaction";
+  test("single emoji, not arbitrary text, identifiers, controls, unpaired or concatenated sequences", () => {
+    const palette = Object.values(CHAT_EMOJI_PALETTE).flat();
+    expect(new Set(palette).size).toBeGreaterThanOrEqual(48);
+    for (const emoji of [...STARTER_CHAT_REACTIONS, ...palette, "👨‍👩‍👧‍👦", "🇯🇵", "👍🏽", "👩🏾‍🚀"]) {
+      expect(isValidReactionEmoji(emoji), emoji).toBe(true);
+    }
+    for (const bad of ["", " ", "a", "1", "1️⃣", "<b>", "👍👍", "👍a", "👍\n", "👀\0", "🚀‍", "🏽", "🇯", "👍".repeat(20), null, 1, []]) {
+      expect(isValidReactionEmoji(bad), String(bad)).toBe(false);
+    }
+  });
+
+  test("legacy ledgers load, views are detached, invalid badges or hidden markers fail closed", () => {
+    const dir = mkdtempSync(join(tmpdir(), "chat-reactions-"));
+    try {
+      const path = join(dir, "chat.json");
+      const row: ChatRow = { agent: "Forge", channel: "a".repeat(32), title: "Home", source: "orca",
+        id: "reaction-01", role: "owner", status: "received", text: "Continue?", at: 123 };
+      const load = (fields: object) => {
+        writeFileSync(path, JSON.stringify({ v: 1, rows: [{ ...row, ...fields }] }), { mode: 0o600 });
+        return new ChatLog(path);
+      };
+      expect(messageView(load({}).find(row.id)!)).not.toHaveProperty("reactions");
+      expect(() => messageView(load({ hidden: true }).find(row.id)!)).toThrow();
+      for (const hidden of [0, false, null, "yes"]) expect(load({ hidden }).isCorrupt()).toBe(true);
+      const all = Object.values(CHAT_EMOJI_PALETTE).flat().slice(0, 25).map((emoji, at) => ({ emoji, at, by: "owner" }));
+      const log = load({ reactions: all.slice(0, 24) });
+      const view = messageView(log.find(row.id)!);
+      expect(view.reactions).toHaveLength(24);
+      view.reactions![0]!.at = 99;
+      expect(log.find(row.id)!.reactions![0]!.at).toBe(0);
+      expect(() => log.react(row, { emoji: "💙", at: 3, by: "agent" }, false)).toThrow();
+      for (const bad of [null, {}, [null], [all[0], all[0]], all, [{ ...all[0], by: "user" }],
+        [{ ...all[0], emoji: "hi" }], [{ ...all[0], at: -1 }], [{ ...all[0], at: 1.5 }], [{ ...all[0], extra: true }]]) {
+        expect(load({ reactions: bad }).isCorrupt()).toBe(true);
+      }
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test("neutral Orca dispatch is idempotent, hidden through restart and sync, removal never calls runner", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "chat-badges-"));
+    const path = join(dir, "history");
+    const { read, call, fixture, app, sent } = local({ path });
+    try {
+      const channel = (await read()).selected!;
+      const row: ChatRow = { agent: "Forge", channel, title: "Home", source: "orca",
+        id: "reaction-01", role: "agent", status: "received", text: "Continue?", at: 123 };
+      new ChatLog(path + ".messages").save(row);
+      const h = local({ path });
+      const body = { agent: "Forge", channel, messageId: row.id, action: "add", emoji: "🚀" };
+      expect((await call(url)).status).toBe(405);
+      for (const auth of ["none", "agent"] as const) expect((await call(url, body, auth)).status).toBe(403);
+      for (const field of Object.keys(body)) {
+        for (const value of [undefined, null, [], 1, "!", ""]) {
+          expect((await h.call(url, { ...body, [field]: value })).status).toBe(400);
+        }
+      }
+      for (const extra of [{ agent: "Other" }, { channel: "b".repeat(32) }, { messageId: "missing-01" }]) {
+        expect((await h.call(url, { ...body, ...extra })).status).toBe(404);
+      }
+      expect(h.fixture.calls).toEqual([]);
+      const responses = await Promise.all([h.call(url, body), h.call(url, body)]);
+      expect(responses.map(r => r.status)).toEqual([200, 200]);
+      expect(h.sent()).toHaveLength(1);
+      const wire = h.fixture.body;
+      expect(wire).toContain("[リアクション: 🚀]");
+      expect(wire).toContain("id:reaction-01):\n> Continue?");
+      expect(wire).toContain("NO_REPLY");
+      const ledger = new ChatLog(path + ".messages");
+      expect(ledger.find(row.id)?.reactions).toEqual([{ emoji: "🚀", by: "owner", at: expect.any(Number) }]);
+      expect(ledger.all().filter(r => r.hidden)).toHaveLength(1);
+      expect((await h.read()).messages).toHaveLength(1);
+      h.fixture.reads["private-home"] = { orcaSessionId: "private-home", kind: "chat", state: "done", entries: [
+        { kind: "message", role: "user", text: wire }, { kind: "message", role: "assistant", text: "Noted" },
+      ] };
+      expect((await h.read()).messages.map(m => [m.role, m.text])).toEqual([["agent", "Continue?"], ["agent", "Noted"]]);
+      h.fixture.calls.length = 0;
+      expect((await h.call(url, body)).status).toBe(200);
+      expect((await h.call(url, { ...body, action: "remove" })).data.message.reactions).toEqual([]);
+      expect(h.fixture.calls).toEqual([]);
+      expect(sent()).toHaveLength(0);
+      expect((await h.call(url, { ...body, emoji: "🐶" })).status).toBe(200);
+      h.fixture.reads["private-home"]!.entries!.push(
+        { kind: "message", role: "user", text: h.fixture.body }, { kind: "message", role: "assistant", text: "NO_REPLY" });
+      expect((await h.read()).messages).toHaveLength(2);
+      expect(new ChatLog(path + ".messages").all().filter(r => r.hidden).map(r => r.status)).toEqual(["received", "received"]);
+      h.fixture.mode = 4;
+      expect((await h.call(url, { ...body, emoji: "🎯" })).status).toBeGreaterThanOrEqual(400);
+      expect(new ChatLog(path + ".messages").find(row.id)?.reactions?.map(r => r.emoji)).toEqual(["🐶"]);
+      h.app.inbox?.dispose();
+    } finally { app.inbox?.dispose(); rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test("chat list previews skip the hidden row of a reaction", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "chat-badges-"));
+    const path = join(dir, "history");
+    const { read, app } = local({ path });
+    try {
+      const channel = (await read()).channels.find(c => !c.home)!.key;
+      new ChatLog(path + ".messages").save({ agent: "Forge", channel, title: "日報", source: "orca",
+        id: "reaction-02", role: "agent", status: "received", text: "Continue?", at: 123 });
+      const h = local({ path });
+      const body = { agent: "Forge", channel, messageId: "reaction-02", action: "add", emoji: "🚀" };
+      expect((await h.call(url, body)).status).toBe(200);
+      const hidden = new ChatLog(path + ".messages").all().filter(r => r.hidden);
+      expect(hidden.map(r => [r.status, r.channel])).toEqual([["accepted", channel]]);
+      const item = (await h.read()).channels.find(c => c.key === channel)!;
+      expect(item.lastSnippet).toBe("Continue?");
+      expect(item.lastActivityAt).toBe(123);
+      expect(item.working).toBeUndefined();
+      h.app.inbox?.dispose();
+    } finally { app.inbox?.dispose(); rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test("an Orca preview of a reaction event stays private without its ledger row", async () => {
+    const preview = async (lastAsked: string) => {
+      const { read, app, fixture } = local();
+      Object.assign(fixture.chats[0]!, { lastAsked, lastActivityAt: Date.now() });
+      try { return await read(); } finally { app.inbox?.dispose(); }
+    };
+    const plain = await preview("画面を直して");
+    expect(plain.recent?.asked).toBe("画面を直して");
+    expect(plain.channels.find(c => c.home)!.lastSnippet).toBe("画面を直して");
+    const event = await preview(REACTION_EVENT_PREFIX + "🚀] 対象発言 (Forge 10:00, id:gone-01): > Continue?");
+    expect(event.recent?.asked).toBeFalsy();
+    expect(event.channels.find(c => c.home)!.lastSnippet).toBeUndefined();
+    expect(JSON.stringify(event)).not.toContain("リアクション");
+    // The same word typed by the owner is an ordinary prompt.
+    expect((await preview("リアクションを直して")).recent?.asked).toBe("リアクションを直して");
+  });
+
+  test("automatic resume skips a reaction event in the journal and shows the real owner prompt", async () => {
+    const event = REACTION_EVENT_PREFIX + "🚀] 対象発言 (Forge 10:00, id:gone-02): > Continue?";
+    const thread = async (entries: RawAgentReadEntry[], mutate?: (f: ReturnType<typeof local>["fixture"]) => void) => {
+      const { read, app, fixture } = local();
+      Object.assign(fixture.chats[0]!, { lastAsked: ORCA_RESUME_PROMPT, lastActivityAt: Date.now() });
+      fixture.reads["private-home"] = { orcaSessionId: "private-home", kind: "chat", state: "working", entries };
+      mutate?.(fixture);
+      try { return await read(); } finally { app.inbox?.dispose(); }
+    };
+    const user = (text: string): RawAgentReadEntry => ({ kind: "message", role: "user", text });
+    // The hidden ledger row is gone: only the journal knows the real prompt before the event.
+    const t = await thread([user("画面を直して"), user(event), user(ORCA_RESUME_PROMPT)]);
+    expect(t.recent?.auto).toBe("resume");
+    expect(t.recent?.asked).toBe("画面を直して");
+    expect(JSON.stringify(t.recent)).not.toContain(REACTION_EVENT_PREFIX);
+    // An ordinary Japanese prompt keeps working, and a lone reaction event leaves nothing to show.
+    const plain = await thread([user("リアクションを直して"), user(ORCA_RESUME_PROMPT)]);
+    expect(plain.recent?.auto).toBe("resume");
+    expect(plain.recent?.asked).toBe("リアクションを直して");
+    const only = await thread([user(event), user(ORCA_RESUME_PROMPT)]);
+    expect(only.recent?.auto).toBe("resume");
+    expect(only.recent?.asked).toBeFalsy();
+  });
+
+  test("a reaction event from resumeState never becomes the shown prompt (defense in depth)", async () => {
+    const event = REACTION_EVENT_PREFIX + "👍] 対象発言 (Forge 10:00, id:gone-03): > Continue?";
+    const original = OrcaChats.prototype.resumeState;
+    const thread = async (asked: string) => {
+      OrcaChats.prototype.resumeState = async () => ({ latest: "resume", asked });
+      const { read, app, fixture } = local();
+      Object.assign(fixture.chats[0]!, { lastAsked: ORCA_RESUME_PROMPT, lastActivityAt: Date.now() });
+      fixture.reads["private-home"] = { orcaSessionId: "private-home", kind: "chat", state: "working",
+        entries: [{ kind: "message", role: "user", text: ORCA_RESUME_PROMPT }] };
+      try { return await read(); } finally { app.inbox?.dispose(); }
+    };
+    try {
+      const t = await thread(event);
+      expect(t.recent?.auto).toBe("resume");
+      expect(t.recent?.asked).toBeFalsy();
+      expect(JSON.stringify(t)).not.toContain(REACTION_EVENT_PREFIX);
+      const ordinary = await thread("リアクションを直して");
+      expect(ordinary.recent?.auto).toBe("resume");
+      expect(ordinary.recent?.asked).toBe("リアクションを直して");
+    } finally { OrcaChats.prototype.resumeState = original; }
+  });
+
+  test("demo fixture reactions survive reload in their tab without a runner", async () => {
+    const { call, fixture } = local({ demo: true, off: true });
+    const query = { agent: "DesignBot", demoSession: randomUUID() };
+    const read = async (demoSession = query.demoSession) => (await call("/api/agent/thread", { ...query, demoSession })).data;
+    const sample = await read();
+    const body = { agent: query.agent, channel: sample.channel, messageId: sample.messages[1].id, action: "add", emoji: "👍" };
+    expect((await call(url, body)).status).toBe(200);
+    expect((await read()).messages[1].reactions[0].emoji).toBe("👍");
+    expect((await read(randomUUID())).messages[1].reactions).toBeUndefined();
+    expect((await call(url, { ...body, action: "remove" })).data.message.reactions).toEqual([]);
+    expect(fixture.calls).toEqual([]);
+  });
+});
 
 describe("direct agent messages",()=>{
   test("card pins the exact side chat via orca agent send; no answer, suppression or orchestration fallback",async()=>{
@@ -397,10 +591,11 @@ describe("direct agent messages",()=>{
       const first=local({path});
       const channel=(await first.read()).selected!;
       first.app.inbox?.dispose();
+      const legacyText="旧形式の質問".padEnd(2000,"あ");
       // Write a legacy v1 log row (no transport / priorMatches, old orchestration thread).
       writeFileSync(path+".messages",JSON.stringify({v:1,rows:[{
         id:"legacy-row-1",role:"owner",agent:"Forge",channel,title:"Home",source:"orca",
-        text:"旧形式の質問",at:1000,status:"accepted",thread:"old-uuid-1",mailId:"msg_old",
+        text:legacyText,at:1000,status:"accepted",thread:"old-uuid-1",mailId:"msg_old",
       }]})+"\n",{mode:0o600});
 
       const second=local({path});
@@ -408,13 +603,14 @@ describe("direct agent messages",()=>{
       second.fixture.reads["private-home"]={
         orcaSessionId:"private-home",kind:"chat",state:"done",
         entries:[
-          {kind:"message",role:"user",text:"旧形式の質問"},
+          {kind:"message",role:"user",text:legacyText},
           {kind:"message",role:"assistant",text:"旧形式へのPC応答（誤マッチさせない）"},
         ],
       };
       // Legacy row must remain readable and never be synced as an agent-transport turn.
       const before=await second.read({channel});
       expect(before.messages).toHaveLength(1);
+      expect(before.messages[0]!.text).toBe(legacyText);
       expect(before.messages[0]!.id).toBe("legacy-row-1");
       expect(before.messages[0]!.status).toBe("accepted");
 
@@ -439,13 +635,33 @@ describe("direct agent messages",()=>{
     }finally{rmSync(dir,{recursive:true,force:true});}
   });
 
-  test("closed chats, stale bot id, paused bot, missing auth, overlong text and arbitrary destinations fail closed",async()=>{
+  test("owner text round-trips at 10,000 UTF-16 units and rejects one more before dispatch", async()=>{
+    const dir=mkdtempSync(join(tmpdir(),"sd-chat-limit-"));
+    const path=join(dir,"answers.json");
+    const {read,post,sent,app}=local({path});
+    try {
+      const channel=(await read()).selected!;
+      const texts=["x".repeat(10000),"あ".repeat(10000)];
+      for(const text of texts) {
+        expect((await post({channel,text,requestId:randomUUID()})).status).toBe(200);
+      }
+      const rejected=await post({channel,text:"x".repeat(10001),requestId:randomUUID()});
+      expect([rejected.status,rejected.data.code]).toEqual([400,"bad_message"]);
+      expect(sent()).toHaveLength(2);
+      expect(new ChatLog(path+".messages").all().map(row=>row.text)).toEqual(texts);
+    } finally {
+      app.inbox?.dispose();
+      rmSync(dir,{recursive:true,force:true});
+    }
+  });
+
+  test("closed chats, stale bot id, paused bot, missing auth, invalid text and arbitrary destinations fail closed",async()=>{
     const {read,call,post,fixture,sent,app}=local();
     const channel=(await read()).selected;
     expect((await call("/api/agent/message",{},"none")).status).toBe(403);
     expect((await call("/api/agent/thread",{},"agent")).status).toBe(403);
     expect((await call("/api/inbox/chat",{},"browser")).status).toBe(401);
-    for(const text of ["","   ","\0","x".repeat(2001)])expect((await post({channel,text})).status).toBe(400);
+    for(const text of ["","   ","\0"])expect((await post({channel,text})).status).toBe(400);
     expect((await post({channel,confirmSend:false})).status).toBe(403);
     expect((await post({channel,agent:"--to"})).status).toBe(400);
     expect((await post({channel:"private-home"})).status).toBe(400);

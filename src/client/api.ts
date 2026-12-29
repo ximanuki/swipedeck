@@ -311,7 +311,7 @@ export const putAgentTokensPolicy = (patch: Partial<AgentTokenPolicy>): Promise<
 export const fetchQuickReplies = (): Promise<QuickRepliesResponse> => apiGet<QuickRepliesResponse>("/api/quick-replies", { signal: AbortSignal.timeout?.(8_000) });
 export const putQuickReplies = (q: QuickReplies): Promise<QuickRepliesResponse> =>
   apiPut<QuickRepliesResponse>("/api/quick-replies", q, { keepalive: false, signal: AbortSignal.timeout?.(8_000) });
-export const putRailPrefs = (p: Pick<RailPrefs, "order" | "hidden" | "overrides"> & { pinned?: string[] }): Promise<RailPrefsResponse> =>
+export const putRailPrefs = (p: Pick<RailPrefs, "order" | "hidden" | "overrides"> & { pinned?: string[]; iconOnly?: boolean }): Promise<RailPrefsResponse> =>
   apiPut<RailPrefsResponse>(
     "/api/rail-prefs",
     {
@@ -319,6 +319,7 @@ export const putRailPrefs = (p: Pick<RailPrefs, "order" | "hidden" | "overrides"
       order: p.order,
       hidden: p.hidden,
       ...(p.pinned !== undefined ? { pinned: p.pinned } : {}),
+      ...(p.iconOnly !== undefined ? { iconOnly: p.iconOnly } : {}),
       ...(p.overrides !== undefined ? { overrides: p.overrides } : {}),
     },
     { keepalive: false },

@@ -1,8 +1,10 @@
 import {
   isOrcaResumePrompt,
+  isValidReactionEmoji,
   matchesMessagePreview,
   normPreview,
   PREVIEW_ASKED_MAX,
+  REACTION_EVENT_PREFIX,
   saidShownIn,
   type AgentThread,
   type ChatChannelDeleteResponse,
@@ -110,7 +112,7 @@ export class AgentChat {
    */
   private resolveQuote(agent: string, channel: string, quoteId: string): ChatQuote {
     const row = this.log.find(quoteId);
-    if (!row || row.agent !== agent || row.channel !== channel || row.status === "sending") {
+    if (!row || row.hidden || row.agent !== agent || row.channel !== channel || row.status === "sending") {
       throw new DispatchError("quote_unavailable","quoted message unavailable",409);
     }
     return makeChatQuote(row);
@@ -188,7 +190,7 @@ export class AgentChat {
     for (const r of channelRows) {
       if (r.role === "agent" && r.replyTo) repliedOwnerIds.add(r.replyTo);
     }
-    const messages = channelRows.slice(-100).map((row) => {
+    const messages = channelRows.filter(row => !row.hidden).slice(-100).map((row) => {
       const view = messageView(row);
       return row.role === "owner" && row.source === "inbox" && repliedOwnerIds.has(row.id)
         ? { ...view, replied: true as const }
@@ -197,7 +199,8 @@ export class AgentChat {
     let recent = choice?.recent;
     if (recent) {
       const wireMessages = channelRows.map((r) => ({ text: r.wireText ?? r.text }));
-      let safeAsked = recent.asked ?? "";
+      // A reaction event is not a prompt, even when its hidden row has left the ledger.
+      let safeAsked = recent.asked?.startsWith(REACTION_EVENT_PREFIX) ? "" : recent.asked ?? "";
       // Orca's automatic resume after a usage limit is nobody's words: show a muted line for it and
       // the real prompt before it instead. If the owner sent that exact text here, it stays theirs.
       let auto: "resume" | undefined;
@@ -222,6 +225,8 @@ export class AgentChat {
         }
         if (state?.latest !== "real") auto = "resume";
         safeAsked = state?.asked ?? "";
+        // Defense in depth: a reaction event never becomes the shown prompt, whatever the journal says.
+        if (safeAsked.startsWith(REACTION_EVENT_PREFIX)) safeAsked = "";
       }
       if (safeAsked) {
         if (matchesMessagePreview(wireMessages, safeAsked, PREVIEW_ASKED_MAX)) safeAsked = "";
@@ -280,7 +285,7 @@ export class AgentChat {
     const history = this.registry.historyItems(100, agent, source).map((r) => stripHistorySnapshot(this.withReceipt(r)));
     const enrichedChannels = available.map((r) => {
       const ch = { ...r.channel };
-      const rows = this.log.forChannel(ch.key);
+      const rows = this.log.forChannel(ch.key).filter(row => !row.hidden);
       if (rows.length) {
         let newest = rows[0]!;
         let newestAt = Math.max(newest.at, newest.placedAt ?? 0);
@@ -329,6 +334,91 @@ export class AgentChat {
     return seen && shown !== undefined && seen.shown === shown && seen.at === at ? seen.orca : shown;
   }
 
+  /** MCP allows an omitted target only when the conversation is unambiguous. */
+  async reactFromTool(agent: string, query: Record<string, unknown>) {
+    if (!this.inbox) throw new DispatchError("inbox_disabled", "inbox unavailable", 403);
+    const id = query.messageId === undefined ? undefined : checkRequestId(query.messageId);
+    const requested = query.channel === undefined ? undefined : checkRequestId(query.channel);
+    const match = requested && this.inbox.list(agent).find(r => this.inbox?.lookup(r.channel.key)?.channelId === requested);
+    let channel = match ? match.channel.key : requested;
+    if (id && !channel) channel = this.log.find(id)?.channel;
+    if (!id) {
+      const { routes } = await this.routes(agent);
+      const active = routes.filter(r => r.channel.state === "open" && !r.channel.closed && r.channel.connected !== false &&
+        (!channel || r.channel.key === channel));
+      if (active.length !== 1) throw new DispatchError("choose_channel", "specify one active channel", 409);
+      channel = active[0]!.channel.key;
+    }
+    if (!channel) throw new DispatchError("unknown_message", "no matching message", 404);
+    const messageId = id ?? this.log.forChannel(channel)
+      .filter(r => r.agent === agent && r.role === "owner" && !r.hidden && r.status !== "sending" && r.status !== "unknown")
+      .sort((a, b) => b.at - a.at)[0]?.id;
+    if (!messageId) throw new DispatchError("unknown_message", "no owner message in this channel", 404);
+    return this.inbox.react(agent, channel, { ...query, messageId });
+  }
+
+  async react(raw: unknown, demo: boolean) {
+    const query = object(raw);
+    const agent = name(query.agent);
+    const channel = key(query.channel);
+    const id = checkRequestId(query.messageId);
+    const { emoji, action } = query;
+    if (!isValidReactionEmoji(emoji) || (action !== "add" && action !== "remove")) {
+      throw new DispatchError("bad_reaction", "expected one emoji and add or remove", 400);
+    }
+    const target = this.log.reactionTarget(agent, channel, id);
+    const result = () => ({ ok: true, message: messageView(this.log.reactionTarget(agent, channel, id)) });
+    const reaction = { by: "owner" as const, emoji, at: Date.now() };
+    if (action === "remove" || demo) {
+      this.log.react(target, reaction, action === "remove");
+      return result();
+    }
+    if (target.reactions?.some(r => r.by === "owner" && r.emoji === emoji)) return result();
+    const excerpt = makeChatQuote(target).snippet;
+    const base = { id: crypto.randomUUID(), agent, channel, title: target.title, hidden: true, role: "owner" } as const;
+    if (target.source === "inbox") {
+      const inbox = this.inbox;
+      if (!inbox?.lookup(channel)) throw new DispatchError("chat_closed", "channel unavailable", 409);
+      const at = Math.max(Date.now(), ...this.log.forChannel(channel).map(r => r.at + 1));
+      if (this.log.react(target, reaction, false, { ...base, at, source: "inbox", status: "queued",
+        eventEmoji: emoji, replyTo: id, text: excerpt })) inbox.wakeChannel(channel);
+      return result();
+    }
+    const orca = this.orca;
+    const route = orca && (await orca.list(agent).catch(() => {
+      throw new DispatchError("chat_unavailable", "unable to verify destination", 503);
+    })).find(r => r.channel.key === channel);
+    if (!orca || !route?.chatId || route.channel.state !== "open") {
+      throw new DispatchError("chat_closed", "channel unavailable", 409);
+    }
+    const who = target.role === "owner" ? QUOTE_OWNER_WIRE_SPEAKER : agent;
+    const wireText = [
+      REACTION_EVENT_PREFIX + emoji + "]",
+      "対象発言 (" + who + " " + formatQuoteHHMM(target.at) + ", id:" + id + "):",
+      "> " + excerpt,
+      "（オーナーが絵文字リアクションを付けました。文脈から判断して返信・対応・リアクション返し・NO_REPLY を自由に選んでください）",
+    ].join("\n");
+    const prior = await orca.countPriorMatches(route.chatId, wireText);
+    const event: ChatRow = { ...base, at: Date.now(), text: wireText, wireText, source: "orca", status: "sending",
+      transport: "agent", priorMatches: prior === undefined ? undefined : this.computePriorMatches(channel, wireText, prior) };
+    // Re-check atomically after both async lookups. A racing add can have won the reservation.
+    if (!this.log.react(target, reaction, false, event)) return result();
+    try {
+      const mailId = await orca.adapter.message(agent, route.chatId, wireText);
+      this.log.save({ ...event, status: "accepted", mailId });
+    } catch (err) {
+      if (err instanceof DispatchError && err.code === "chat_rejected") {
+        this.log.reject(event.id);
+        const latest = this.log.find(id);
+        if (latest?.reactions?.includes(reaction)) this.log.react(latest, reaction, true);
+        throw err;
+      }
+      this.log.save({ ...event, status: "unknown" });
+      throw new DispatchError("send_unknown", "reaction delivery unconfirmed", 504);
+    }
+    return result();
+  }
+
   async send(raw: unknown): Promise<ChatReceipt> {
     const query = object(raw);
     if (query.confirmSend !== true) throw new DispatchError("confirm_required","explicit send required",403);
@@ -342,7 +432,7 @@ export class AgentChat {
       const previous = this.log.find(id);
       if (!previous) return;
       if (
-        previous.agent !== agent ||
+        previous.hidden || previous.agent !== agent ||
         previous.channel !== channel ||
         previous.role !== "owner" ||
         previous.text !== text ||

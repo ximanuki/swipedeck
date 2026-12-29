@@ -40,10 +40,13 @@ html[data-design=onair] #app {
   }
   .opt.is-selected .opt-label,.opt.is-selected .opt-rec,.opt.is-checked .opt-label {color:inherit}
   .card .card-bottom-row .card-confirm-bar {
-    border:1.5px solid var(--ink-primary);border-radius:calc(14px * var(--corner-k));
+    border-radius:calc(14px * var(--corner-k));
+  }
+  .card .card-bottom-row .card-confirm-bar:where(:not([aria-disabled="true"])) {
+    border:1.5px solid var(--ink-primary);
     box-shadow:0 3px 0 var(--ink-primary);
   }
-  .card .card-confirm-bar:active {translate:0 1px;box-shadow:0 1px 0 var(--ink-primary)}
+  .card .card-confirm-bar:where(:not([aria-disabled="true"])):active {translate:0 1px;box-shadow:0 1px 0 var(--ink-primary)}
   .card .cc-label {font-family:var(--own-copy,"SD Neo Sans Bold",sans-serif);font-weight:600}
   .dock {padding-top:14px}
   .dock-btn {font-weight:600}

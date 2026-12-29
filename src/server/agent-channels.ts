@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import type { AgentThread, ChatAttachment, ChatChannel, ChatMessage } from "../shared/agent-chat";
-import { CHAT_TEXT_MAX, isMailHeaderPreview, isOrcaResumePrompt, normPreview, ORCA_PREVIEW_MIN_CUT, RECENT_SAID_FULL_MAX, saidPreviews, saidShownIn } from "../shared/agent-chat";
+import { isValidReactionEmoji, REACTION_EVENT_PREFIX, CHAT_TEXT_MAX, isMailHeaderPreview, isOrcaResumePrompt, normPreview, ORCA_PREVIEW_MIN_CUT, RECENT_SAID_FULL_MAX, saidPreviews, saidShownIn } from "../shared/agent-chat";
 import { agentIdentityKey, isValidBotName } from "../shared/bot-name";
 import { quoteBodyOffset, stripWireQuoteBlock } from "../shared/chat-quote";
 import { REQUEST_ID_RE, type BotStatus, type Card } from "../shared/types";
@@ -32,6 +32,18 @@ export interface Destination {
 function digest(...parts: string[]) {
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32);
 }
+/** The sample text and uploads stay client-side. Only fixture identities and badges live here. */
+export function demoReactionRows(log: ChatLog, agent: string, session: string) {
+  const channel = digest("demo", agent, session);
+  const messages = (["owner", "agent"] as const).map(role => {
+    const id = digest(channel, role);
+    if (!log.find(id)) log.save({ id, agent, channel, title: agent, source: "demo", role, status: "demo",
+      at: Date.now() - (role === "owner" ? 90_000 : 45_000), text: "" });
+    return messageView(log.find(id)!);
+  });
+  return { ok: true, channel, messages };
+}
+
 /** The id of the first follow-up bubble under an owner message (the one every version knows). */
 export function followUpBubbleId(channel: string, parentId: string): string {
   return digest("agent-reply-more", channel, parentId);
@@ -127,6 +139,8 @@ export interface AgentTurn {
   userText: string;
   shortened: boolean;
   assistantTexts: string[];
+  /** An explicit silent completion can settle a reaction without creating a bubble. */
+  silent?: true;
   /**
    * The bot's replies after an Orca mail notice, up to the next real prompt. Orca delivers mail into
    * a running turn too (the bot may then send its answer again), so these are still the bot's words
@@ -243,6 +257,10 @@ export function extractAgentTurns(
     if (!current || segStart >= segEnd) return;
     const effectiveEnd = holdOpen ? workingTailEnd(list, segStart, segEnd) : segEnd;
     if (segStart >= effectiveEnd) return;
+    const last = list[effectiveEnd - 1];
+    if (!afterMail && last?.kind === "message" && last.role === "assistant" && last.text?.trim() === "NO_REPLY") {
+      current.silent = true;
+    }
     const texts = afterMail ? current.followUpTexts : current.assistantTexts;
     const positions = afterMail ? current.followUpAt : current.assistantAt;
     for (const { at, text } of finalSegmentReplies(list, segStart, effectiveEnd)) {
@@ -419,6 +437,10 @@ export function newEntriesFrom(prev: readonly string[], next: readonly string[])
 /** Bot replies are joined into one bubble with a blank line between them. */
 const REPLY_JOIN = "\n\n";
 
+// Logs written before the 10,000-unit limit do not record which cap was used.
+const LEGACY_CHAT_TEXT_MAX = 2000;
+const LEGACY_CHAT_WIRE_TEXT_MAX = LEGACY_CHAT_TEXT_MAX + 4096;
+
 /**
  * How many of a turn's replies, from the first, a saved bubble already holds (0 when the bubble is
  * not this turn's). Compared the way the bubble was saved: its wire text when attachments were
@@ -426,11 +448,14 @@ const REPLY_JOIN = "\n\n";
  */
 export function heldReplyCount(saved: Pick<ChatRow, "text" | "wireText">, texts: readonly string[]): number {
   const want = saved.wireText ?? saved.text;
-  const max = saved.wireText !== undefined ? CHAT_WIRE_TEXT_MAX : CHAT_TEXT_MAX;
+  const wire = saved.wireText !== undefined;
+  const max = wire ? CHAT_WIRE_TEXT_MAX : CHAT_TEXT_MAX;
+  const legacyMax = wire ? LEGACY_CHAT_WIRE_TEXT_MAX : LEGACY_CHAT_TEXT_MAX;
   // Smallest first: once the first k replies already fill the kept length, every larger k cuts to the
   // same text, and only the smallest one says which replies the bubble really shows.
   for (let k = 1; k <= texts.length; k++) {
-    if (texts.slice(0, k).join(REPLY_JOIN).slice(0, max) === want) return k;
+    const joined = texts.slice(0, k).join(REPLY_JOIN);
+    if (joined.slice(0, max) === want || (want.length === legacyMax && joined.slice(0, legacyMax) === want)) return k;
   }
   return 0;
 }
@@ -605,7 +630,7 @@ export class OrcaChats {
         // this long may be cut; `saidReply` asks the journal before the "…" is shown.
         const saidCut = said && typeof c.lastSaid === "string" && c.lastSaid.length >= ORCA_PREVIEW_MIN_CUT - 1;
         const snippetFromSaid = said ? normPreview(localMediaToWords(saidCut ? dropCutLinkTail(said) : said), 140) : "";
-        const snippetFromAsked = !snippetFromSaid && asked && !isOrcaResumePrompt(asked) && !isMailHeaderPreview(asked)
+        const snippetFromAsked = !snippetFromSaid && asked && !isOrcaResumePrompt(asked) && !isMailHeaderPreview(asked) && !asked.startsWith(REACTION_EVENT_PREFIX)
           ? normPreview(stripWireAttachmentBlock(stripWireQuoteBlock(asked)), 140)
           : "";
         const lastSnippet = snippetFromSaid || snippetFromAsked;
@@ -684,7 +709,8 @@ export class OrcaChats {
       const entry = entries[i];
       if (!entry || entry.kind !== "message" || entry.role !== "user" || typeof entry.text !== "string") continue;
       const text = normChatText(entry.text);
-      if (!text || isOrcaMailHeader(text)) continue;
+      // A reaction event is not the owner's prompt, even when its hidden ledger row has left the ledger.
+      if (!text || isOrcaMailHeader(text) || text.startsWith(REACTION_EVENT_PREFIX)) continue;
       if (isOrcaResumePrompt(text)) {
         if (latest === "none") latest = "resume";
         continue;
@@ -833,6 +859,7 @@ export class OrcaChats {
     // The owner message each journal turn was matched to: its send time bounds the turns before it.
     const turnOwner = new Map<number, ChatRow>();
     // Owner rows whose turn has a reply to place (or already placed), with that turn.
+    const updates = new Map<string, ChatRow>();
     const answered: Array<{ parent: ChatRow; turn: AgentTurn; primaryTexts?: string[] }> = [];
 
     // Always reserve turns already consumed by received rows whose saved reply matches (the whole
@@ -879,7 +906,9 @@ export class OrcaChats {
       }
       // Mail that cut in before any reply leaves the replies after it as this message's answer.
       if (!matched.assistantTexts.length && !matched.followUpTexts.length) {
-        if (matched.isLastTurn && read.state !== "done") working = true;
+        if (parent.hidden && matched.silent && read.state === "done") {
+          updates.set(parent.id, { ...parent, status: "received" });
+        } else if (matched.isLastTurn && read.state !== "done") working = true;
         continue;
       }
       answered.push({
@@ -891,7 +920,6 @@ export class OrcaChats {
     const now = this.now();
     const lastTurn = turns.at(-1);
     const lastReply = lastTurn ? allTexts(lastTurn).at(-1) : undefined;
-    const updates = new Map<string, ChatRow>();
     const current = (id: string) => updates.get(id) ?? log.find(id);
     // One bot bubble: attachments swapped for their cards, the raw text kept only when they were.
     const replyRow = (parent: ChatRow, id: string, texts: string[], from: number): ChatRow => {
@@ -1126,6 +1154,8 @@ export interface InboxOwnerMessageEvent {
 }
 
 export interface InboxPollResult {
+  /** Acknowledge event ids with the same ack list and cursor as queued messages. */
+  events?: { id: string; type: "reaction"; messageId: string; emoji: string; excerpt: string; at: number }[];
   ok: true;
   messages: ChatMessage[];
   nextCursor: string;
@@ -1311,7 +1341,7 @@ export class InboxChats {
     }
   }
 
-  private wakeChannel(channelKey: string): void {
+  wakeChannel(channelKey: string): void {
     const set = this.waiters.get(channelKey);
     if (!set || !set.size) return;
     for (const waiter of Array.from(set)) waiter.wake();
@@ -1449,7 +1479,7 @@ export class InboxChats {
     return out;
   }
 
-  private collectPollMessages(channelKey: string, since: InboxPollCursor | null): { messages: ChatMessage[]; nextCursor: string } {
+  private collectPollMessages(channelKey: string, since: InboxPollCursor | null): Omit<InboxPollResult, "ok"> {
     const ownerRows = this.log
       .forChannel(channelKey)
       .filter((m) => m.role === "owner")
@@ -1475,7 +1505,10 @@ export class InboxChats {
       cursorId = "";
     }
     return {
-      messages: batch.map(messageView),
+      messages: batch.filter(r => !r.hidden).map(messageView),
+      ...(batch.some(r => r.eventEmoji) ? { events: batch.filter(r => r.eventEmoji).map(r => ({
+        id: r.id, type: "reaction" as const, messageId: r.replyTo!, emoji: r.eventEmoji!, excerpt: r.text, at: r.at,
+      })) } : {}),
       nextCursor: encodeInboxCursor(channelKey, cursorAt, cursorId),
     };
   }
@@ -1499,7 +1532,7 @@ export class InboxChats {
     );
   }
 
-  private resolveChatAgent(
+  resolveChatAgent(
     rawAgent: unknown,
     auth?: { authenticatedAgent?: string | null; strictAgentBinding?: boolean },
   ): string {
@@ -1582,8 +1615,7 @@ export class InboxChats {
     }
     if (!wasConnected) this.onChannelChange?.("channel_connected");
     this.onAgentActivity?.(agent);
-    const { messages, nextCursor } = this.collectPollMessages(channelKey, since);
-    return { channelKey, since, waitMs, result: { ok: true, messages, nextCursor } };
+    return { channelKey, since, waitMs, result: { ok: true, ...this.collectPollMessages(channelKey, since) } };
   }
 
   /** Synchronous handler for immediate poll & reply (kept compatible with synchronous callers). */
@@ -1619,7 +1651,7 @@ export class InboxChats {
       return this.executeReply(raw, auth);
     }
     const { channelKey, since, waitMs, result } = this.executePoll(raw, auth);
-    if (result.messages.length > 0 || waitMs <= 0 || this.disposed || opts.signal?.aborted) {
+    if (result.messages.length > 0 || result.events?.length || waitMs <= 0 || this.disposed || opts.signal?.aborted) {
       return result;
     }
     opts.onWait?.(waitMs);
@@ -1631,7 +1663,7 @@ export class InboxChats {
       ch.liveUntil = Math.max(ch.liveUntil, doneAt + INBOX_CHANNEL_LIVE_MS);
     }
     const after = this.collectPollMessages(channelKey, since);
-    return { ok: true, messages: after.messages, nextCursor: after.nextCursor };
+    return { ok: true, ...after };
   }
 
   private executeReply(
@@ -1641,7 +1673,11 @@ export class InboxChats {
     const agent = this.resolveChatAgent(raw.agent, auth);
     const id = checkRequestId(raw.channelId);
     const channel = digest("inbox", agent, id);
-    if (raw.action !== "reply") throw new DispatchError("bad_action", "use poll or reply");
+    if (raw.action === "react") {
+      if (!this.channels.has(channel)) throw new DispatchError("unknown_channel", "no such channel", 404);
+      return this.react(agent, channel, raw);
+    }
+    if (raw.action !== "reply") throw new DispatchError("bad_action", "use poll, reply or react");
     const parent = this.parent(channel, raw.replyTo);
     const attachmentIds = parseAttachmentIds(raw.attachmentIds);
     const text = attachmentIds.length > 0 ? optionalMessageText(raw.text) : messageText(raw.text);
@@ -1667,6 +1703,15 @@ export class InboxChats {
       if (attachmentIds.length > 0) this.attachments?.markReferenced(attachmentIds);
     }
     this.onAgentActivity?.(agent);
+    return { ok: true };
+  }
+
+  react(agent: string, channel: string, raw: Record<string, unknown>): { ok: true } {
+    if (!isValidReactionEmoji(raw.emoji) || (raw.remove !== undefined && typeof raw.remove !== "boolean")) {
+      throw new DispatchError("bad_reaction", "expected one emoji and an optional boolean remove", 400);
+    }
+    const row = this.log.reactionTarget(agent, channel, checkRequestId(raw.messageId));
+    this.log.react(row, { by: "agent", emoji: raw.emoji, at: this.now() }, raw.remove === true);
     return { ok: true };
   }
 

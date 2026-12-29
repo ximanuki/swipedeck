@@ -56,7 +56,7 @@ html[data-design="dawn"][data-scheme="ink"][data-mode="light"] {
   .card.focused .opt-head-r:not(:has(.no,.opt-rec)) { display: none; }
   .card.focused .opt-radio { position: absolute; right: 14px; color: var(--selection); }
   .card.focused .opt.is-selected { padding-inline: 34px; }
-  .card .card-confirm-bar { box-shadow: 0 4px 12px rgb(16 28 51 / 14%); }
+  .card .card-confirm-bar:where(:not([aria-disabled="true"])) { box-shadow: 0 4px 12px rgb(16 28 51 / 14%); }
   .card .card-in-switcher { height: 30px; }
   .app .dock-grid { border-radius: 60px; background: rgb(251 251 252 / 49%); padding: 5px; height: 59px; backdrop-filter: blur(23px); box-shadow: inset 0 1px 0 rgb(255 255 255 / 63%); }
   .app .dock-btn { color: #24272A; }
@@ -130,7 +130,7 @@ html[data-design="marine"][data-scheme="ink"][data-mode="dark"] {
   .card .opt .opt-head-r { margin: 0 0 0 auto; }
   .card .opt .opt-rec { padding: 3px 8px; font-size: 11px; font-weight: 500; border-radius: 20px; background: rgb(103 178 255 / 28%); color: #CAEEFF; }
   .card .opt.is-selected .opt-radio { margin-left: 0; }
-  .card .card-bottom-row .card-confirm-bar { background: linear-gradient(#307DEC,#246AD6); color: white; box-shadow: inset 0 1px 0 #A3CEFF,0 7px 21px rgb(3 41 97 / 25%); }
+  .card .card-bottom-row .card-confirm-bar:where(:not([aria-disabled="true"])) { background: linear-gradient(#2468CC,#1B56B2); color: white; box-shadow: inset 0 1px 0 #A3CEFF,0 7px 21px rgb(3 41 97 / 25%); }
   .card .cc-label { font-weight: 540; }
   .app .dock-grid { border-top: 1px solid var(--study-edge); border-radius: 0; padding-top: 7px; }
   @media (min-width: 900px) {

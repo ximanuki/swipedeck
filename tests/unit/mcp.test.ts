@@ -164,7 +164,7 @@ describe("MCP stdio server (real process)", () => {
     c.notify("notifications/initialized");
     expect((await c.request("ping")).result).toEqual({});
     const list = await c.request("tools/list");
-    expect(list.result.tools.map((t: Json) => t.name)).toEqual(["ask_owner", "get_answer", "list_asks", "cancel_ask", "get_lexicon", "fill_lexicon_note", "add_lexicon_word"]);
+    expect(list.result.tools.map((t: Json) => t.name)).toEqual(["ask_owner", "get_answer", "list_asks", "cancel_ask", "get_lexicon", "fill_lexicon_note", "add_lexicon_word", "react_chat"]);
     const ask = list.result.tools[0];
     expect(ask.description).toContain("terms");
     expect(ask.inputSchema.required).toEqual(["title"]);

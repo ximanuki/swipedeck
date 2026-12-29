@@ -1,6 +1,6 @@
 // Kid Duckie 01 (01-yellow-duckie, left-facing F1 spec) icon regression tests:
 //   - Web favicons (16/32 Light+Dark, favicon.ico 16+32), 18px header Light/Dark, PWA 192/512 + maskable + badge-96
-//   - Crisp pixel-art invariants (softPixels === 0, #F4F1EA dark rim protection, exact 2x 32px scaling)
+//   - Crisp pixel-art invariants (softPixels === 0, zero white/light-gray dark halo, exact 2x 32px scaling)
 //   - 2x2 OS x App dark-sync favicon logic in public/skin-init.js (Dark iff OS dark OR App dark)
 //   - Android adaptive VectorDrawables (66dp/72dp safe zone, 76.6-82.7% scale) + mipmap mdpi..xxxhdpi legacy & round PNGs
 import { describe, expect, test } from "bun:test";
@@ -13,8 +13,15 @@ const ROOT = resolve(import.meta.dir, "../..");
 
 const RIM_HEX = "f4f1eaff";
 const PAPER_HEX = "f4f1eaff";
-const LIGHT_PALETTE = new Set(["24160fff", "f2ad28ff", "ff6f2cff", "ffe042ff"]);
-const DARK_PALETTE = new Set([...LIGHT_PALETTE, RIM_HEX]);
+const DUCKIE_CORE_PALETTE = new Set(["24160fff", "f2ad28ff", "ff6f2cff", "ffe042ff"]);
+
+function isLightNeutralHalo(r: number, g: number, b: number, a: number): boolean {
+  if (a === 0) return false;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  // White / light-gray / warm-paper halo range (high luminance, low saturation)
+  return max >= 180 && min >= 160 && max - min <= 32;
+}
 
 function hexAt(rgba: Uint8Array, w: number, x: number, y: number): string {
   const o = (y * w + x) * 4;
@@ -48,7 +55,7 @@ describe("Kid Duckie 01 Web & PWA icons", () => {
     }
   });
 
-  test("16px/32px favicons and 18px headers are crisp pixel art (softPixels=0), dark variants have #F4F1EA rim, and 32px is exact 2x", () => {
+  test("16px/32px favicons and 18px headers are crisp pixel art (softPixels=0), dark variants have zero white/gray rim, and 32px is exact 2x", () => {
     const pixelFiles: ReadonlyArray<readonly [string, number, boolean]> = [
       ["01-yellow-duckie-favicon-16-light.png", 16, false],
       ["01-yellow-duckie-favicon-16-dark.png", 16, true],
@@ -61,36 +68,35 @@ describe("Kid Duckie 01 Web & PWA icons", () => {
     for (const [name, size, isDark] of pixelFiles) {
       const { width, height, rgba } = decodePngRgba(readFileSync(join(ROOT, "public/icons", name)));
       expect([width, height], name).toEqual([size, size]);
-      const palette = isDark ? DARK_PALETTE : LIGHT_PALETTE;
       let soft = 0;
       let clear = 0;
+      let haloPixels = 0;
       const seen = new Set<string>();
       for (let y = 0; y < size; y++) {
         for (let x = 0; x < size; x++) {
-          const a = rgba[(y * size + x) * 4 + 3]!;
+          const o = (y * size + x) * 4;
+          const r = rgba[o]!;
+          const g = rgba[o + 1]!;
+          const b = rgba[o + 2]!;
+          const a = rgba[o + 3]!;
           if (a === 0) clear++;
           else if (a < 255) soft++;
-          else seen.add(hexAt(rgba, size, x, y));
+          else {
+            seen.add(hexAt(rgba, size, x, y));
+            if (isLightNeutralHalo(r, g, b, a)) haloPixels++;
+          }
         }
       }
       expect(soft, `${name} softPixels`).toBe(0);
       expect(clear, `${name} must have transparent background`).toBeGreaterThan(0);
-      for (const color of seen) expect(palette.has(color), `${name} off-palette ${color}`).toBe(true);
-      expect(seen.has(RIM_HEX), `${name} #F4F1EA rim`).toBe(isDark);
-
+      expect(haloPixels, `${name} white/light-gray halo pixels`).toBe(0);
+      for (const color of seen) expect(DUCKIE_CORE_PALETTE.has(color), `${name} off-palette ${color}`).toBe(true);
+      expect(seen.has(RIM_HEX), `${name} must not contain #F4F1EA rim`).toBe(false);
+      expect(seen.size, `${name} preserves all 4 Kid Duckie 01 colors`).toBe(4);
       if (isDark) {
-        // Every dark outline pixel (#24160F) must be buffered from transparent pixels by opaque neighbors (rim/fill).
-        for (let y = 0; y < size; y++) {
-          for (let x = 0; x < size; x++) {
-            if (hexAt(rgba, size, x, y) !== "24160fff") continue;
-            for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
-              const nx = x + dx;
-              const ny = y + dy;
-              if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
-              expect(rgba[(ny * size + nx) * 4 + 3], `${name} unrimmed outline at ${x},${y}`).toBe(255);
-            }
-          }
-        }
+        // Dark icon matches official light Kid Duckie 01 silhouette pixel-for-pixel without any outer rim.
+        const lightPair = decodePngRgba(readFileSync(join(ROOT, "public/icons", name.replace("-dark.png", "-light.png"))));
+        expect(Buffer.from(rgba).equals(Buffer.from(lightPair.rgba)), `${name} matches official rimless silhouette`).toBe(true);
       }
     }
 
@@ -110,6 +116,33 @@ describe("Kid Duckie 01 Web & PWA icons", () => {
     expect(ico.readUInt16LE(4)).toBe(2);
     expect([ico[6], ico[7]]).toEqual([16, 16]);
     expect([ico[22], ico[23]]).toEqual([32, 32]);
+  });
+
+  test("dark brand mark SVG, dark lockup duck region, and header/editor CSS carry zero white/gray halo", () => {
+    const darkSvg = readFileSync(join(ROOT, "assets/brand/mark-on-dark.svg"), "utf8");
+    const lightSvg = readFileSync(join(ROOT, "assets/brand/mark-on-light.svg"), "utf8");
+    expect(darkSvg).not.toMatch(/#f4f1ea|#fff(?:fff)?|#e[0-9a-f]{5}|#d[0-9a-f]{5}/i);
+    expect(darkSvg).toBe(lightSvg);
+
+    const lockupDark = decodePngRgba(readFileSync(join(ROOT, "assets/brand/lockup-on-dark.png")));
+    let lockupDuckHalo = 0;
+    // Left duck region of 1160x244 lockup (x < 260) must have zero #F4F1EA / light-gray halo pixels
+    for (let y = 0; y < lockupDark.height; y++) {
+      for (let x = 0; x < 260; x++) {
+        const o = (y * lockupDark.width + x) * 4;
+        if (isLightNeutralHalo(lockupDark.rgba[o]!, lockupDark.rgba[o + 1]!, lockupDark.rgba[o + 2]!, lockupDark.rgba[o + 3]!)) {
+          lockupDuckHalo++;
+        }
+      }
+    }
+    expect(lockupDuckHalo, "lockup-on-dark.png duck region halo pixels").toBe(0);
+
+    // Header and Theme Editor symbol CSS must not apply drop-shadow, filter, box-shadow, or halo outline to duck marks.
+    const css = readFileSync(join(ROOT, "public/styles.css"), "utf8");
+    for (const rule of css.matchAll(/([^{}]*(?:\.hdr-mark|\.hdr-duck-img|\.hdr-duck-dark|\.te-symbol-mark)[^{}]*)\{([^}]*)\}/g)) {
+      const body = rule[2]!;
+      expect(body, `CSS rule ${rule[1]!.trim()} must not add halo filter/shadow`).not.toMatch(/\b(?:filter|drop-shadow|box-shadow|outline)\s*:/i);
+    }
   });
 
   test("PWA icons, apple-touch-icon.png (180x180 opaque #F4F1EA), and badge are byte-deterministic and match scripts/build.ts outputs", () => {

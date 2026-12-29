@@ -6,6 +6,9 @@ import {
   CHAT_ATTACH_MAX_COUNT,
   CHAT_ATTACH_MIME_MAX_LEN,
   CHAT_TEXT_MAX,
+  CHAT_REACTION_LIMIT,
+  isValidReactionEmoji,
+  type ChatReaction,
   isChatAttachmentKind,
   type ChatAttachment,
   type ChatMessage,
@@ -22,6 +25,9 @@ export type ChatTransport = "agent" | "orchestration";
 export const CHAT_WIRE_TEXT_MAX = CHAT_TEXT_MAX + 4096;
 
 export interface ChatRow extends ChatMessage {
+  /** Delivery anchor only. Inbox events use replyTo for the target and text for the excerpt. */
+  hidden?: true;
+  eventEmoji?: string;
   agent: string;
   channel: string;
   title: string;
@@ -79,6 +85,19 @@ const LIMIT = 500;
  * conversations with `chat_full`.
  */
 export const CHAT_CHANNEL_QUEUED_MAX = 50;
+function validReactions(items: unknown): boolean {
+  if (!Array.isArray(items) || items.length > CHAT_REACTION_LIMIT) return false;
+  const seen = new Set<string>();
+  for (const r of items) {
+    if (!r || typeof r !== "object" || Object.keys(r).length !== 3 || !isValidReactionEmoji(r.emoji) ||
+        (r.by !== "owner" && r.by !== "agent") || !Number.isSafeInteger(r.at) || r.at < 0) return false;
+    const key = r.by + r.emoji;
+    if (seen.has(key)) return false;
+    seen.add(key);
+  }
+  return true;
+}
+
 const isRow = (r: ChatRow) =>
   r && isValidBotName(r.agent) && typeof r.channel === "string" && /^[0-9a-f]{32}$/.test(r.channel) &&
   typeof r.title === "string" && typeof r.id === "string" && REQUEST_ID_RE.test(r.id) &&
@@ -92,10 +111,16 @@ const isRow = (r: ChatRow) =>
   (r.placedAt === undefined || (typeof r.placedAt === "number" && Number.isFinite(r.placedAt))) &&
   (r.seq === undefined || (typeof r.seq === "number" && Number.isSafeInteger(r.seq) && r.seq >= 1)) &&
   (r.attachments === undefined || (Array.isArray(r.attachments) && r.attachments.length <= CHAT_ATTACH_MAX_COUNT && r.attachments.every(isAttachmentMeta))) &&
+  (r.reactions === undefined || validReactions(r.reactions)) &&
+  (r.hidden === undefined || (r.hidden === true && r.role === "owner")) &&
+  (r.eventEmoji === undefined || (r.hidden && r.source === "inbox" && isValidReactionEmoji(r.eventEmoji) &&
+    typeof r.replyTo === "string" && REQUEST_ID_RE.test(r.replyTo))) &&
   (r.quote === undefined || (r.role === "owner" && isChatQuote(r.quote)));
 
 export function messageView(row: ChatRow): ChatMessage {
+  if (row.hidden) throw new DispatchError("unknown_message", "no such message", 404);
   const view = baseView(row);
+  if (row.reactions) view.reactions = row.reactions.map(({ emoji, by, at }) => ({ emoji, by, at }));
   // A reply dated back to where it belongs says when it really reached the chat.
   return row.role === "agent" && row.placedAt !== undefined && row.placedAt > row.at ? { ...view, arrivedAt: row.placedAt } : view;
 }
@@ -162,12 +187,33 @@ export class ChatLog {
   forAgent(agent: string) { return this.rows.filter(r => r.agent === agent); }
   forChannel(key: string) { return this.rows.filter(r => r.channel === key); }
 
+  reactionTarget(agent: string, channel: string, id: string): ChatRow {
+    const row = this.find(id);
+    if (!row || row.agent !== agent || row.channel !== channel || row.hidden ||
+        row.status === "sending" || row.status === "unknown") {
+      throw new DispatchError("unknown_message", "no such message in channel", 404);
+    }
+    return row;
+  }
+
+  /** Commit the badge and any delivery reservation together, before external I/O. */
+  react(target: ChatRow, reaction: ChatReaction, remove: boolean, event?: ChatRow): boolean {
+    const row = this.reactionTarget(target.agent, target.channel, target.id);
+    const current = row.reactions ?? [];
+    const kept = current.filter(r => r.by !== reaction.by || r.emoji !== reaction.emoji);
+    if ((kept.length < current.length) !== remove) return false;
+    if (!remove) kept.push(reaction);
+    if (!validReactions(kept)) throw new DispatchError("reaction_limit", "too many reactions", 409);
+    this.replace([{ ...row, reactions: kept }, ...(event ? [event] : [])], [], row.id);
+    return true;
+  }
+
   save(...updates: ChatRow[]): void {
     this.replace(updates, []);
   }
 
   /** Saves `updates` and removes the rows in `remove`, in one write. */
-  replace(updates: readonly ChatRow[], remove: Iterable<string>): void {
+  replace(updates: readonly ChatRow[], remove: Iterable<string>, reactingTo?: string): void {
     const gone = new Set(remove);
     if (!updates.length && !gone.size) return;
     const prevById = new Map<string, ChatRow>();
@@ -182,6 +228,8 @@ export class ChatLog {
         // Existing ID update (including v0.6.1 legacy rows with seq === undefined): never allocate a new seq.
         const seq = rawRow.seq ?? prev.seq;
         row = seq !== undefined ? { ...rawRow, seq } : rawRow;
+        // Journal and receipt writes can have taken their snapshot before a badge changed.
+        if (prev.reactions && reactingTo !== row.id) row = { ...row, reactions: prev.reactions };
         if (seq !== undefined && seq > nextSeq) nextSeq = seq;
       } else if (rawRow.role === "agent") {
         let seq = rawRow.seq;

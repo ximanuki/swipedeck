@@ -1,5 +1,5 @@
-// E2E verification for #447 Bot rail pinning (Option C pin shelf + 500ms long-press menu + Settings pin button):
-//   P1 500ms long-press opens menu (suppressing click & native contextmenu); slow tap < 500ms opens chat; >10px move cancels; right-click opens menu
+// E2E verification for #447 Bot rail pinning (Option C pin shelf + 420ms long-press menu + Settings pin button):
+//   P1 420ms long-press opens menu (suppressing click & native contextmenu); slow tap < 420ms opens chat; >8px move cancels; right-click opens menu
 //   P2 rail reorder stays frozen while the pin menu is open (#441 compatibility) and settles after close
 //   P3 pin/unpin from long-press menu updates shelf, keeps pin order over newest messages, and persists across reload
 //   P4 pin/unpin from Settings pin button persists across reload; failed PUT rolls back with visible error banner
@@ -8,7 +8,7 @@
 //   P7 390px @2x screenshots in .jade/pin-impl/ across standard-dark, standard-light, terminal, onair
 //   P8 [P1-1] keyboard shortcuts (ArrowRight/Left, digits, '/', Cmd+K) do not leak to deck/navigator while pin menu is open
 //   P9 [P1-2] long-press inside mobile #queueDialog (Top Layer) renders interactive foreground menu and cleans up on dialog close
-//   P10 [P1-3] Android 400ms touch contextmenu does not bypass 500ms threshold or cause dual chat launch after 500ms long-press
+//   P10 [P1-3] Android 400ms touch contextmenu does not bypass 420ms threshold or cause dual chat launch after 420ms long-press
 //   P11 [R2 P1-1/P1-2] real touch scrim dismissal prevents ghost-click tap-through (main & #queueDialog) and __swipedeckAndroidCanClose tracks pin menu state
 import "../isolate-data-dir";
 import { strict as assert } from "node:assert";
@@ -228,8 +228,8 @@ async function arriveUnread(page: Page, bot: Bot, text: string): Promise<void> {
   await app.chatUnread.syncPendingOrca({ force: true });
 }
 
-async function setPinsViaApi(pinned: string[]): Promise<void> {
-  app.railPrefs.set({ v: 1, order: [], hidden: [], pinned });
+async function setPinsViaApi(pinned: string[], iconOnly = false): Promise<void> {
+  app.railPrefs.set({ v: 1, order: [], hidden: [], pinned, iconOnly });
 }
 
 async function shoot(page: Page, name: string, zoomTop = false): Promise<void> {
@@ -250,7 +250,7 @@ let browser: Browser | null = null;
 try {
   browser = await chromium.launch({ executablePath: chrome, headless: true, args: ["--disable-gpu"] });
 
-  // P1: 500ms long-press vs slow tap (<500ms) vs >10px move cancel vs right-click
+  // P1: 420ms long-press vs slow tap (<420ms) vs >8px move cancel vs right-click
   {
     await setPinsViaApi([]);
     const errors: string[] = [];
@@ -261,7 +261,7 @@ try {
     const cdp = await ctx.newCDPSession(page);
     await load(page);
 
-    // Slow tap (300ms < 500ms) must open the chat, NOT the pin menu.
+    // Slow tap (300ms < 420ms) must open the chat, NOT the pin menu.
     const namiPos = await centerOf(page, '#ledbar button.led[data-bot="Nami"]');
     await touch(cdp, "touchStart", namiPos.x, namiPos.y);
     await sleep(300);
@@ -270,7 +270,7 @@ try {
     assert.equal(await page.locator('[data-testid="rail-pin-menu"]').count(), 0, "300ms tap does not open pin menu");
     await closeChat(page);
 
-    // Holding >= 500ms while moving > 10px cancels long-press.
+    // Holding >= 420ms while moving > 8px cancels long-press.
     const soraPos = await centerOf(page, '#ledbar button.led[data-bot="Sora"]');
     await touch(cdp, "touchStart", soraPos.x, soraPos.y);
     await sleep(120);
@@ -278,7 +278,7 @@ try {
     await sleep(480);
     await touch(cdp, "touchEnd");
     await sleep(80);
-    assert.equal(await page.locator('[data-testid="rail-pin-menu"]').count(), 0, ">10px move cancels long-press");
+    assert.equal(await page.locator('[data-testid="rail-pin-menu"]').count(), 0, ">8px move cancels long-press");
 
     // 580ms stationary long-press opens the pin menu and suppresses click + native contextmenu.
     const ctxDefaultPrevented = await page.evaluate(() => {
@@ -293,7 +293,7 @@ try {
 
     await longPress(page, cdp, "Kumo", 580);
     await page.waitForSelector('[data-testid="rail-pin-menu"]');
-    assert.equal(await chatOpen(page), false, "500ms long-press suppresses chat open");
+    assert.equal(await chatOpen(page), false, "420ms long-press suppresses chat open");
     const touchStyles = await page.evaluate(() => {
       const btn = document.querySelector<HTMLElement>('#ledbar button.led[data-bot="Kumo"]')!;
       const cs = getComputedStyle(btn);
@@ -313,7 +313,7 @@ try {
     assert.equal(await page.locator(".rail-pin-menu-head").textContent(), "Sora");
     await page.keyboard.press("Escape");
     assert.deepEqual(errors, [], "no page errors in P1");
-    pass("P1", "500ms long-press, <500ms tap opens chat, >10px move cancels, right-click opens menu");
+    pass("P1", "420ms long-press, <420ms tap opens chat, >8px move cancels, right-click opens menu");
     await ctx.close();
   }
 
@@ -593,23 +593,69 @@ try {
     const ctx = await newContext(browser);
     const page = await ctx.newPage();
     page.setDefaultTimeout(10_000);
+    const cdp = await ctx.newCDPSession(page);
+    await cdp.send("DOM.enable");
+    await cdp.send("CSS.enable");
     const errors: string[] = [];
     watch(page, errors);
 
+    const contrastRows: Array<{ label: string; headRest: number; btnRest: number; btnPress: number; minReq: number }> = [];
     for (const { id, mode } of allThemes) {
       const label = id === "standard" ? `standard-${mode}` : id;
       const query = `?theme=${id}${id === "standard" ? `&mode=${mode}` : ""}`;
       await load(page, query);
-      // Open menu via right-click to check menu corner radius & tap highlight too
+      // Open menu via right-click to check menu corner radius, tap highlight & WCAG contrast (rest + pressed).
       await page.locator('#ledbar button.led[data-bot="Sora"]').click({ button: "right" });
       await page.waitForSelector('[data-testid="rail-pin-menu"]');
+      const { root } = await cdp.send("DOM.getDocument");
+      const { nodeId } = await cdp.send("DOM.querySelector", {
+        nodeId: root.nodeId,
+        selector: '[data-testid="rail-pin-menu"] button',
+      });
+      await page.evaluate(() => {
+        const b = document.querySelector<HTMLElement>('[data-testid="rail-pin-menu"] button');
+        if (b) b.style.transition = "none";
+      });
+      await cdp.send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: ["active"] });
       const audit = await page.evaluate(() => {
+        const parseRgba = (raw: string): [number, number, number, number] => {
+          const c = document.createElement("canvas");
+          c.width = 1; c.height = 1;
+          const x = c.getContext("2d")!;
+          x.clearRect(0, 0, 1, 1);
+          x.fillStyle = raw;
+          x.fillRect(0, 0, 1, 1);
+          const d = x.getImageData(0, 0, 1, 1).data;
+          return [d[0]!, d[1]!, d[2]!, d[3]! / 255];
+        };
+        const composite = (fg: [number, number, number, number], bg: [number, number, number]): [number, number, number] => {
+          const a = fg[3];
+          return [fg[0] * a + bg[0] * (1 - a), fg[1] * a + bg[1] * (1 - a), fg[2] * a + bg[2] * (1 - a)];
+        };
+        const lum = ([r, g, b]: [number, number, number]) => {
+          const f = (v: number) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
+          return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+        };
+        const ratio = (a: [number, number, number], b: [number, number, number]) => {
+          const l1 = lum(a), l2 = lum(b);
+          return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+        };
         const shelf = document.querySelector<HTMLElement>('[data-testid="rail-pin-shelf"]')!;
         const menu = document.querySelector<HTMLElement>('[data-testid="rail-pin-menu"]')!;
+        const head = menu.querySelector<HTMLElement>(".rail-pin-menu-head")!;
         const spot = document.querySelector<HTMLElement>(".rail-pin-spot")!;
         const menuBtn = menu.querySelector<HTMLElement>("button")!;
         const taps = [...document.querySelectorAll<HTMLElement>("#ledbar .led, #ledbar .pin-shelf, .rail-pin-menu, .rail-pin-menu button")]
           .map((el) => getComputedStyle(el).getPropertyValue("-webkit-tap-highlight-color"));
+        const menuBgRgba = parseRgba(getComputedStyle(menu).backgroundColor);
+        const menuBg: [number, number, number] = [menuBgRgba[0], menuBgRgba[1], menuBgRgba[2]];
+        const pressRaw = getComputedStyle(menuBtn).backgroundColor;
+        const pressOverlay = parseRgba(pressRaw);
+        const pressBg = composite(pressOverlay, menuBg);
+        const headFg = composite(parseRgba(getComputedStyle(head).color), menuBg);
+        const btnFgRest = composite(parseRgba(getComputedStyle(menuBtn).color), menuBg);
+        const btnFgPress = composite(parseRgba(getComputedStyle(menuBtn).color), pressBg);
+        menuBtn.style.transition = "";
         return {
           overflow: document.documentElement.scrollWidth - innerWidth,
           shelfRadius: getComputedStyle(shelf).borderTopLeftRadius,
@@ -617,8 +663,20 @@ try {
           spotRadius: getComputedStyle(spot).borderTopLeftRadius,
           menuBtnRadius: getComputedStyle(menuBtn).borderTopLeftRadius,
           taps: [...new Set(taps)],
+          headRest: ratio(headFg, menuBg),
+          btnRest: ratio(btnFgRest, menuBg),
+          btnPress: ratio(btnFgPress, pressBg),
+          pressAlpha: pressOverlay[3],
+          pressRaw,
         };
       });
+      await cdp.send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: [] });
+      const minReq = id === "carbon" ? 7.0 : 4.5;
+      contrastRows.push({ label, headRest: audit.headRest, btnRest: audit.btnRest, btnPress: audit.btnPress, minReq });
+      assert.ok(audit.pressAlpha > 0, `${label}: pressed :active background overlay was active (raw=${audit.pressRaw})`);
+      assert.ok(audit.headRest >= minReq, `${label}: menu head rest contrast ${audit.headRest.toFixed(2)} < ${minReq}`);
+      assert.ok(audit.btnRest >= minReq, `${label}: menu button rest contrast ${audit.btnRest.toFixed(2)} < ${minReq}`);
+      assert.ok(audit.btnPress >= minReq, `${label}: menu button pressed contrast ${audit.btnPress.toFixed(2)} < ${minReq}`);
       assert.equal(audit.overflow, 0, `${label}: 0px horizontal overflow`);
       assert.deepEqual(audit.taps, ["rgba(0, 0, 0, 0)"], `${label}: transparent tap highlight`);
       if (id === "eight" || id === "terminal") {
@@ -686,7 +744,10 @@ try {
       await page.waitForFunction(() => document.getElementById("settingsBackdrop")!.hidden);
     }
     assert.deepEqual(errors, [], "no page errors across all 16 theme variants");
-    pass("P6", `all ${allThemes.length} theme variants passed overflow, tap-highlight, frameless pin button, and corner-radius checks`);
+    for (const r of contrastRows) {
+      console.log(`  CONTRAST ${r.label}: head=${r.headRest.toFixed(2)}:1 btn=${r.btnRest.toFixed(2)}:1 press=${r.btnPress.toFixed(2)}:1 (req>=${r.minReq})`);
+    }
+    pass("P6", `all ${allThemes.length} theme variants passed overflow, tap-highlight, rest+pressed WCAG contrast, frameless pin button, and corner-radius checks`);
     await ctx.close();
   }
 
@@ -853,7 +914,7 @@ try {
     await ctx.close();
   }
 
-  // P10 [P1-3]: Android 400ms touch contextmenu must not bypass 500ms threshold or allow dual chat launch after 500ms.
+  // P10 [P1-3]: Android 400ms touch contextmenu must not bypass 420ms threshold or allow dual chat launch after 420ms.
   {
     await setPinsViaApi([]);
     const errors: string[] = [];
@@ -863,7 +924,7 @@ try {
     watch(page, errors);
     await load(page);
 
-    // Case A: touch pointerdown -> 400ms OS contextmenu(touch) -> lift at 430ms + click => no menu, chat opens normally.
+    // Case A: touch pointerdown -> 400ms OS contextmenu(touch) -> lift at 400ms + click => no menu, chat opens normally.
     const caseA = await page.evaluate(async () => {
       const btn = document.querySelector<HTMLElement>('#ledbar button.led[data-bot="Nami"]')!;
       const r = btn.getBoundingClientRect();
@@ -875,20 +936,19 @@ try {
       const ctxEv = new PointerEvent("contextmenu", { bubbles: true, cancelable: true, pointerType: "touch", button: 0, clientX: cx, clientY: cy });
       btn.dispatchEvent(ctxEv);
       const menuAt400ms = document.querySelector('[data-testid="rail-pin-menu"]') !== null;
-      await wait(30);
       btn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true, pointerType: "touch", isPrimary: true, pointerId: 11, clientX: cx, clientY: cy }));
       const clickEv = new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1, clientX: cx, clientY: cy });
       btn.dispatchEvent(clickEv);
       return { ctxPrevented: ctxEv.defaultPrevented, menuAt400ms, clickPrevented: clickEv.defaultPrevented };
     });
     assert.equal(caseA.ctxPrevented, true, "native touch contextmenu is prevented");
-    assert.equal(caseA.menuAt400ms, false, "400ms touch contextmenu does NOT bypass 500ms threshold");
-    assert.equal(caseA.clickPrevented, false, "<500ms tap click is not suppressed");
-    assert.equal(await openedAgent(page), "Nami", "<500ms tap after 400ms OS contextmenu still opens chat");
-    assert.equal(await page.locator('[data-testid="rail-pin-menu"]').count(), 0, "pin menu stays closed after <500ms tap");
+    assert.equal(caseA.menuAt400ms, false, "400ms touch contextmenu does NOT bypass 420ms threshold");
+    assert.equal(caseA.clickPrevented, false, "<420ms tap click is not suppressed");
+    assert.equal(await openedAgent(page), "Nami", "<420ms tap after 400ms OS contextmenu still opens chat");
+    assert.equal(await page.locator('[data-testid="rail-pin-menu"]').count(), 0, "pin menu stays closed after <420ms tap");
     await closeChat(page);
 
-    // Case B: touch pointerdown -> 400ms OS contextmenu(touch) -> hold past 500ms -> pointerup + click => menu opens, chat does NOT open.
+    // Case B: touch pointerdown -> 400ms OS contextmenu(touch) -> hold past 420ms -> pointerup + click => menu opens, chat does NOT open.
     const caseB = await page.evaluate(async () => {
       const btn = document.querySelector<HTMLElement>('#ledbar button.led[data-bot="Sora"]')!;
       const r = btn.getBoundingClientRect();
@@ -901,23 +961,28 @@ try {
       btn.dispatchEvent(ctxEv);
       const menuAt400ms = document.querySelector('[data-testid="rail-pin-menu"]') !== null;
       await wait(160);
+      const ready = btn.dataset.railDrag === "ready";
       const menuAt560ms = document.querySelector('[data-testid="rail-pin-menu"]') !== null;
       btn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true, pointerType: "touch", isPrimary: true, pointerId: 12, clientX: cx, clientY: cy }));
       const clickEv = new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1, clientX: cx, clientY: cy });
       btn.dispatchEvent(clickEv);
       return {
         menuAt400ms,
+        ready,
         menuAt560ms,
+        openOnRelease: !!document.querySelector('[data-testid="rail-pin-menu"]'),
         clickPrevented: clickEv.defaultPrevented,
         chatOpen: (document.getElementById("agentDialog") as HTMLDialogElement).open,
       };
     });
     assert.equal(caseB.menuAt400ms, false, "menu still closed at 400ms");
-    assert.equal(caseB.menuAt560ms, true, "500ms timer opens menu even after 400ms OS contextmenu");
-    assert.equal(caseB.clickPrevented, true, "post-500ms click is suppressed by eatClick");
-    assert.equal(caseB.chatOpen, false, "chat dialog does NOT dual-open after 500ms long-press");
+    assert.equal(caseB.ready, true, "420ms timer arms the gesture despite OS contextmenu");
+    assert.equal(caseB.menuAt560ms, false, "no menu until release");
+    assert.equal(caseB.openOnRelease, true, "stationary release opens the menu");
+    assert.equal(caseB.clickPrevented, true, "post-420ms click is suppressed by eatClick");
+    assert.equal(caseB.chatOpen, false, "chat dialog does NOT dual-open after 420ms long-press");
     assert.deepEqual(errors, [], "no page errors in P10");
-    pass("P10", "[P1-3] Android 400ms touch contextmenu does not bypass 500ms threshold and 500ms long-press suppresses post-release click");
+    pass("P10", "[P1-3] Android 400ms touch contextmenu does not bypass 420ms threshold and 420ms long-press suppresses post-release click");
     await ctx.close();
   }
 
@@ -1006,6 +1071,856 @@ try {
     assert.deepEqual(errors, [], "no page errors in P11");
     pass("P11", "[R2 P1-1/P1-2] real-touch scrim dismissal blocks ghost-click tap-through (main & #queueDialog) and __swipedeckAndroidCanClose tracks pin menu");
     await ctx.close();
+  }
+
+  // Direct rail gestures use the same live server and history as the pin tests.
+  for (const mobile of [false, true]) {
+    const order = ["Hoshi", "Kumo", "Nami", "Sora", "Tsuki"];
+    app.railPrefs.set({ v: 1, order, hidden: [], pinned: [] });
+    const ctx = await browser.newContext({
+      viewport: mobile ? { width: 412, height: 915 } : { width: 1280, height: 900 },
+      isMobile: mobile, hasTouch: mobile, locale: mobile ? "ja-JP" : "en-US",
+      reducedMotion: mobile ? "no-preference" : "reduce", serviceWorkers: "block",
+    });
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(8000);
+    const errors: string[] = [];
+    watch(page, errors);
+    page.on("console", m => { if (/blocked.*vibrat|vibrat.*blocked/i.test(m.text())) errors.push(m.text()); });
+    const cdp = await ctx.newCDPSession(page);
+    const chip = (bot: string) => page.getByTestId("bot-led-" + bot);
+    const saved = () => page.waitForResponse(r => r.url().endsWith("/api/rail-prefs") && r.request().method() === "PUT");
+    const menu = page.getByTestId("rail-pin-toggle");
+    const toggle = async (bot: string, label: string) => {
+      if (mobile) await longPress(page, cdp, bot);
+      else await chip(bot).click({ button: "right" });
+      assert.equal(await menu.innerText(), label);
+      const save = saved();
+      if (mobile) await menu.tap();
+      else await page.keyboard.press("Enter");
+      assert.equal((await save).status(), 200);
+      await menu.waitFor({ state: "detached" });
+      await page.waitForFunction(({ bot, pin }) =>
+        (document.querySelector<HTMLElement>(`#ledbar button.led[data-bot="${bot}"]`)?.dataset.pinned === "true") === pin,
+        { bot, pin: label === "Pin" || label === "ピン留め" });
+    };
+    await load(page, mobile ? "?theme=carbon" : "?theme=standard&mode=light");
+    assert.deepEqual(await railOrder(page), order);
+    const a = await centerOf(page, '[data-bot="Hoshi"].led');
+    const b = await centerOf(page, '[data-bot="Kumo"].led');
+    if (mobile) {
+      await touch(cdp, "touchStart", a.x, a.y);
+      await page.waitForSelector('[data-rail-drag="ready"]');
+      assert.equal(await menu.count(), 0);
+      await touch(cdp, "touchMove", b.x, b.y);
+    } else {
+      await page.mouse.move(a.x, a.y);
+      await page.mouse.down();
+      await page.mouse.move(a.x + 5, a.y);
+      assert.equal(await page.locator("[data-rail-drag]").count(), 0);
+      await page.mouse.move(a.x + 6, a.y);
+      assert.equal(await chip("Hoshi").getAttribute("data-rail-drag"), "moving");
+      await page.mouse.move(b.x, b.y);
+    }
+    const moved = ["Kumo", "Hoshi", "Nami", "Sora", "Tsuki"];
+    await page.waitForSelector('[data-rail-drag="moving"]');
+    assert.deepEqual(await railOrder(page), moved, "preview before release");
+    const save = saved();
+    if (mobile) await touch(cdp, "touchEnd");
+    else await page.mouse.up();
+    assert.equal((await save).status(), 200);
+    assert.equal(await chatOpen(page), false);
+    assert.equal(await chip("all").getAttribute("aria-pressed"), "true");
+    await arriveUnread(page, "Tsuki", "並び順の確認");
+    await sleep(RAIL_SETTLE_MS + 100);
+    assert.deepEqual(await railOrder(page), moved, "new messages respect manual order");
+    await page.reload();
+    await chip("Kumo").waitFor();
+    assert.deepEqual(await railOrder(page), moved, "manual order survives reload");
+    await toggle("Hoshi", mobile ? "ピン留め" : "Pin");
+    await toggle("Hoshi", mobile ? "ピン留めを外す" : "Unpin");
+    assert.deepEqual(await railOrder(page), moved);
+    if (mobile) {
+      await page.setViewportSize({ width: 320, height: 800 });
+      await load(page, "?theme=eight");
+      const p = await centerOf(page, '[data-bot="Hoshi"].led');
+      await touch(cdp, "touchStart", p.x, p.y);
+      for (const dx of [16, 36, 60, 82]) await touch(cdp, "touchMove", p.x - dx, p.y);
+      await touch(cdp, "touchEnd");
+      await page.waitForFunction(() => document.getElementById("ledbar")!.scrollLeft > 0);
+      await sleep(480);
+      assert.equal(await page.locator("[data-rail-drag], .rail-pin-menu").count(), 0);
+      assert.deepEqual(await railOrder(page), moved);
+      await chip("Hoshi").tap();
+      assert.equal(await openedAgent(page), "Hoshi", "tap opens chat");
+      await closeChat(page);
+      // Pre-arm vertical scroll & pointercancel reset cleanly without opening menu or reordering.
+      const v = await centerOf(page, '[data-bot="Hoshi"].led');
+      await touch(cdp, "touchStart", v.x, v.y);
+      await sleep(120);
+      await touch(cdp, "touchMove", v.x, v.y + 18);
+      await sleep(420);
+      await touch(cdp, "touchEnd");
+      assert.equal(await page.locator("[data-rail-drag], .rail-pin-menu").count(), 0);
+      await page.evaluate(() => {
+        const el = document.querySelector<HTMLElement>('#ledbar button.led[data-bot="Kumo"]')!;
+        const r = el.getBoundingClientRect();
+        el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch", isPrimary: true, pointerId: 91, clientX: r.left + 8, clientY: r.top + 8 }));
+        window.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true, pointerType: "touch", isPrimary: true, pointerId: 91 }));
+      });
+      await sleep(480);
+      assert.equal(await page.locator("[data-rail-drag], .rail-pin-menu").count(), 0);
+      // Check 0px horizontal overflow across required mobile widths (320, 360, 390, 412) in JA & EN.
+      for (const lang of ["ja", "en"] as const) {
+        await page.evaluate((l) => localStorage.setItem("swipedeck.lang", l), lang);
+        await load(page, "?theme=carbon");
+        for (const width of [320, 360, 390, 412]) {
+          await page.setViewportSize({ width, height: 844 });
+          await sleep(60);
+          const ov = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+          assert.equal(ov, 0, `mobile ${width}px ${lang}: 0px horizontal overflow`);
+        }
+      }
+      // Check Carbon AAA (>= 7.0:1) contrast and menu button >= 44px height & transparent tap highlight.
+      await longPress(page, cdp, "Hoshi", 580);
+      await page.waitForSelector('[data-testid="rail-pin-menu"]');
+      const carbonAudit = await page.evaluate(() => {
+        const parse = (raw: string): [number, number, number] => {
+          const c = document.createElement("canvas");
+          c.width = 1; c.height = 1;
+          const x = c.getContext("2d")!;
+          x.fillStyle = raw; x.fillRect(0, 0, 1, 1);
+          const d = x.getImageData(0, 0, 1, 1).data;
+          return [d[0]!, d[1]!, d[2]!];
+        };
+        const lum = ([r, g, b]: [number, number, number]) => {
+          const f = (v: number) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
+          return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+        };
+        const ratio = (a: [number, number, number], b: [number, number, number]) => {
+          const l1 = lum(a), l2 = lum(b);
+          return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+        };
+        const menuEl = document.querySelector<HTMLElement>('[data-testid="rail-pin-menu"]')!;
+        const btnEl = menuEl.querySelector<HTMLElement>("button")!;
+        const headEl = menuEl.querySelector<HTMLElement>(".rail-pin-menu-head")!;
+        const bg = parse(getComputedStyle(menuEl).backgroundColor);
+        const btnFg = parse(getComputedStyle(btnEl).color);
+        const headFg = parse(getComputedStyle(headEl).color);
+        return {
+          btnHeight: btnEl.getBoundingClientRect().height,
+          btnTap: getComputedStyle(btnEl).getPropertyValue("-webkit-tap-highlight-color"),
+          btnRatio: ratio(btnFg, bg),
+          headRatio: ratio(headFg, bg),
+        };
+      });
+      assert.ok(carbonAudit.btnHeight >= 44, `menu button height >= 44px (got ${carbonAudit.btnHeight})`);
+      assert.equal(carbonAudit.btnTap, "rgba(0, 0, 0, 0)", "menu button tap highlight transparent");
+      assert.ok(carbonAudit.btnRatio >= 7.0, `Carbon menu button AAA contrast >= 7.0 (got ${carbonAudit.btnRatio.toFixed(2)})`);
+      assert.ok(carbonAudit.headRatio >= 7.0, `Carbon menu head AAA contrast >= 7.0 (got ${carbonAudit.headRatio.toFixed(2)})`);
+      await page.locator('[data-testid="rail-pin-scrim"]').dispatchEvent("pointerdown");
+      await menu.waitFor({ state: "detached" });
+
+      // L2 P2: Carbon .pin-shelf .led .cnt AAA contrast (>= 7.0:1)
+      await toggle("Hoshi", "Pin");
+      const cntContrast = await page.evaluate(() => {
+        const parse = (raw: string): [number, number, number] => {
+          const c = document.createElement("canvas");
+          c.width = 1; c.height = 1;
+          const x = c.getContext("2d")!;
+          x.fillStyle = raw; x.fillRect(0, 0, 1, 1);
+          const d = x.getImageData(0, 0, 1, 1).data;
+          return [d[0]!, d[1]!, d[2]!];
+        };
+        const lum = ([r, g, b]: [number, number, number]) => {
+          const f = (v: number) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
+          return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+        };
+        const shelf = document.querySelector<HTMLElement>('[data-testid="rail-pin-shelf"]')!;
+        const cnt = shelf.querySelector<HTMLElement>('.led .cnt')!;
+        const l1 = lum(parse(getComputedStyle(cnt).color));
+        const l2 = lum(parse(getComputedStyle(shelf).backgroundColor));
+        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      });
+      assert.ok(cntContrast >= 7.0, `Carbon .pin-shelf .led .cnt AAA contrast >= 7.0 (got ${cntContrast.toFixed(3)})`);
+      console.log(`  CARBON_SHELF_CNT_CONTRAST=${cntContrast.toFixed(3)}:1`);
+      await toggle("Hoshi", "Unpin");
+    } else {
+      await chip("all").click({ button: "right" });
+      assert.equal(await menu.count(), 0);
+      await toggle("Sora", "Pin");
+      await toggle("Nami", "Pin");
+      const pinSave = saved();
+      await chip("Sora").dragTo(chip("Nami"));
+      assert.equal((await pinSave).status(), 200);
+      await chip("Nami").dragTo(chip("Kumo"));
+      assert.deepEqual(await shelfBots(page), ["Nami", "Sora"]);
+      assert.equal(await chatOpen(page), false);
+
+      // L4 P2: Settings bot list order matches top rail 1-to-1 after pinning 2 bots & swapping pinned pair.
+      const expectedDesktopOrder = await railOrder(page);
+      await page.locator("#openSettings").click();
+      await page.waitForSelector("#settingsBackdrop:not([hidden])");
+      const settingsOrder = await page.evaluate(() =>
+        [...document.querySelectorAll<HTMLElement>("#railPrefsList .rp-row")].map((r) => r.dataset.agent!),
+      );
+      assert.deepEqual(settingsOrder, expectedDesktopOrder, "Settings bot order matches top rail 1-to-1 after pinned swap");
+      await page.locator("#settingsClose").click();
+      await page.waitForFunction(() => document.getElementById("settingsBackdrop")!.hidden);
+
+      await page.evaluate(() => localStorage.setItem("swipedeck.lang", "ja"));
+      await load(page, "?theme=terminal");
+      assert.deepEqual(await railOrder(page), ["Nami", "Sora", "Kumo", "Hoshi", "Tsuki"]);
+      await chip("Nami").focus();
+      await page.keyboard.press("Shift+F10");
+      assert.equal(await menu.innerText(), "ピン留めを外す");
+      await page.keyboard.press("Escape");
+      assert.equal(await menu.count(), 0);
+      for (const lang of ["ja", "en"] as const) {
+        await page.evaluate((l) => localStorage.setItem("swipedeck.lang", l), lang);
+        await load(page, "?theme=standard&mode=light");
+        for (const width of [1280, 1440]) {
+          await page.setViewportSize({ width, height: 900 });
+          await sleep(60);
+          const ov = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+          assert.equal(ov, 0, `desktop ${width}px ${lang}: 0px horizontal overflow`);
+        }
+      }
+    }
+    assert.deepEqual(errors, []);
+    pass(mobile ? "D2" : "D1", "live drag, click protection, save, new message, reload, pin/unpin, theme");
+    await ctx.close();
+  }
+
+  // R2-1 [L3 P2-1 & P2-2 & P3-3]: Mac Ctrl+click, Escape during PC & #queueDialog drag, dialog close during armed hold, vertical cancel.
+  {
+    const order = ["Hoshi", "Kumo", "Nami", "Sora", "Tsuki"];
+    app.railPrefs.set({ v: 1, order, hidden: [], pinned: [] });
+
+    // Desktop 1440x900: Mac Ctrl+click & PC drag Escape cancel
+    const dCtx = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      locale: "ja-JP",
+      serviceWorkers: "block",
+      reducedMotion: "reduce",
+    });
+    const dPage = await dCtx.newPage();
+    dPage.setDefaultTimeout(10_000);
+    const dErrors: string[] = [];
+    watch(dPage, dErrors);
+    await load(dPage, "?theme=carbon");
+
+    // Mac Ctrl+click event sequence: pointerdown(button=0, ctrlKey=true) -> contextmenu(button=0, ctrlKey=true) -> pointerup
+    const ctrlMenuOpened = await dPage.evaluate(() => {
+      const btn = document.querySelector<HTMLElement>('#ledbar button.led[data-bot="Kumo"]')!;
+      const r = btn.getBoundingClientRect();
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, pointerType: "mouse", isPrimary: true, pointerId: 31, button: 0, ctrlKey: true, clientX: cx, clientY: cy }));
+      btn.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 0, ctrlKey: true, clientX: cx, clientY: cy }));
+      btn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true, pointerType: "mouse", isPrimary: true, pointerId: 31, button: 0, ctrlKey: true, clientX: cx, clientY: cy }));
+      return {
+        open: !!document.querySelector('[data-testid="rail-pin-menu"]'),
+        head: document.querySelector(".rail-pin-menu-head")?.textContent?.trim() ?? "",
+        chatOpen: (document.getElementById("agentDialog") as HTMLDialogElement).open,
+      };
+    });
+    assert.equal(ctrlMenuOpened.open, true, "Mac Ctrl+click opens pin menu");
+    assert.equal(ctrlMenuOpened.head, "Kumo", "Mac Ctrl+click targets Kumo");
+    assert.equal(ctrlMenuOpened.chatOpen, false, "Mac Ctrl+click does not open chat");
+    await dPage.keyboard.press("Escape");
+    await dPage.waitForFunction(() => !document.querySelector('[data-testid="rail-pin-menu"]'));
+
+    // Also verify contextmenu cancels an armed non-dragging mouse press (fallback path without ctrlKey on pointerdown).
+    const fallbackCtrl = await dPage.evaluate(() => {
+      const btn = document.querySelector<HTMLElement>('#ledbar button.led[data-bot="Sora"]')!;
+      const r = btn.getBoundingClientRect();
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, pointerType: "mouse", isPrimary: true, pointerId: 32, button: 0, clientX: cx, clientY: cy }));
+      btn.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 0, clientX: cx, clientY: cy }));
+      btn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true, pointerType: "mouse", isPrimary: true, pointerId: 32, button: 0, clientX: cx, clientY: cy }));
+      return {
+        open: !!document.querySelector('[data-testid="rail-pin-menu"]'),
+        head: document.querySelector(".rail-pin-menu-head")?.textContent?.trim() ?? "",
+      };
+    });
+    assert.equal(fallbackCtrl.open, true, "mouse contextmenu cancels non-dragging press and opens pin menu");
+    assert.equal(fallbackCtrl.head, "Sora");
+    await dPage.keyboard.press("Escape");
+    await dPage.waitForFunction(() => !document.querySelector('[data-testid="rail-pin-menu"]'));
+
+    // Path 1: PC drag in progress -> Escape -> zero residual, order restored, release causes 0 PUTs & 0 chat opens.
+    let pcPutCount = 0;
+    dPage.on("request", (req) => {
+      if (req.method() === "PUT" && req.url().endsWith("/api/rail-prefs")) pcPutCount++;
+    });
+    const a = await centerOf(dPage, '#ledbar button.led[data-bot="Hoshi"]');
+    const b = await centerOf(dPage, '#ledbar button.led[data-bot="Nami"]');
+    await dPage.mouse.move(a.x, a.y);
+    await dPage.mouse.down();
+    await dPage.mouse.move(b.x, b.y, { steps: 6 });
+    await dPage.waitForSelector('[data-rail-drag="moving"]');
+    await dPage.keyboard.press("Escape");
+    await dPage.waitForFunction(() => !document.querySelector("[data-rail-drag]"));
+    assert.deepEqual(await railOrder(dPage), order, "PC drag Escape restores original order");
+    await dPage.mouse.up();
+    await sleep(250);
+    assert.equal(pcPutCount, 0, "PC drag Escape emits 0 PUTs on release");
+    assert.equal(await chatOpen(dPage), false, "PC drag Escape does not open chat on release");
+    assert.equal(await dPage.locator("[data-rail-drag], .rail-pin-menu").count(), 0, "PC drag Escape leaves zero residual UI");
+    assert.deepEqual(dErrors, [], "no page errors on desktop R2-1");
+    await dCtx.close();
+
+    // Mobile 412x915: Path 2 (#queueDialog drag + Esc), Path 3 (#queueDialog armed hold + dialog close), P3-3 (vertical slide >48px cancel)
+    const mCtx = await newContext(browser);
+    const mPage = await mCtx.newPage();
+    mPage.setDefaultTimeout(10_000);
+    const mErrors: string[] = [];
+    watch(mPage, mErrors);
+    const mCdp = await mCtx.newCDPSession(mPage);
+    await load(mPage, "?theme=carbon");
+
+    let mobPutCount = 0;
+    mPage.on("request", (req) => {
+      if (req.method() === "PUT" && req.url().endsWith("/api/rail-prefs")) mobPutCount++;
+    });
+
+    // P3-3: Armed long-press followed by vertical slide > 48px cancels without opening menu or chat.
+    const kumoStart = await centerOf(mPage, '#ledbar button.led[data-bot="Kumo"]');
+    await touch(mCdp, "touchStart", kumoStart.x, kumoStart.y);
+    await mPage.waitForSelector('[data-rail-drag="ready"]');
+    await touch(mCdp, "touchMove", kumoStart.x, kumoStart.y + 80);
+    await mPage.waitForFunction(() => !document.querySelector("[data-rail-drag]"));
+    await touch(mCdp, "touchEnd");
+    await sleep(200);
+    assert.equal(await mPage.locator("[data-rail-drag], .rail-pin-menu").count(), 0, "vertical slide >48px after arming cancels cleanly");
+    assert.equal(await chatOpen(mPage), false, "vertical cancel does not open chat");
+    assert.equal(mobPutCount, 0, "vertical cancel emits 0 PUTs");
+
+    // Path 2: Inside mobile #queueDialog, drag in progress -> Escape -> zero residual, 0 PUTs, 0 chat opens.
+    await mPage.locator("#openQueue").click();
+    await mPage.waitForFunction(() => (document.getElementById("queueDialog") as HTMLDialogElement).open);
+    await mPage.waitForSelector('#queueDialog #ledbar button.led[data-bot="Hoshi"]');
+    await sleep(150);
+    const qA = await centerOf(mPage, '#queueDialog #ledbar button.led[data-bot="Hoshi"]');
+    const qB = await centerOf(mPage, '#queueDialog #ledbar button.led[data-bot="Nami"]');
+    await touch(mCdp, "touchStart", qA.x, qA.y);
+    await mPage.waitForSelector('#queueDialog [data-rail-drag="ready"]');
+    await touch(mCdp, "touchMove", qB.x, qB.y);
+    await mPage.waitForSelector('#queueDialog [data-rail-drag="moving"]');
+    await mPage.keyboard.press("Escape");
+    await mPage.waitForFunction(() => !document.querySelector("[data-rail-drag]"));
+    await touch(mCdp, "touchEnd");
+    await sleep(200);
+    assert.deepEqual(await railOrder(mPage), order, "queueDialog drag Escape restores original order");
+    assert.equal(mobPutCount, 0, "queueDialog drag Escape emits 0 PUTs");
+    assert.equal(await chatOpen(mPage), false, "queueDialog drag Escape does not open chat");
+    assert.equal(await mPage.locator("[data-rail-drag], .rail-pin-menu").count(), 0, "queueDialog drag Escape leaves zero residual");
+
+    // Path 3: Inside mobile #queueDialog, armed long-press -> dialog close -> zero residual, 0 PUTs, 0 chat opens on finger lift.
+    if (!(await mPage.evaluate(() => (document.getElementById("queueDialog") as HTMLDialogElement).open))) {
+      await mPage.locator("#openQueue").click();
+      await mPage.waitForFunction(() => (document.getElementById("queueDialog") as HTMLDialogElement).open);
+      await sleep(150);
+    }
+    const qKumo = await centerOf(mPage, '#queueDialog #ledbar button.led[data-bot="Kumo"]');
+    await touch(mCdp, "touchStart", qKumo.x, qKumo.y);
+    await mPage.waitForSelector('#queueDialog [data-rail-drag="ready"]');
+    await mPage.evaluate(() => (document.getElementById("queueDialog") as HTMLDialogElement).close());
+    await mPage.waitForFunction(() => !(document.getElementById("queueDialog") as HTMLDialogElement).open);
+    await mPage.waitForFunction(() => !document.querySelector("[data-rail-drag]"));
+    await touch(mCdp, "touchEnd");
+    await sleep(250);
+    assert.equal(mobPutCount, 0, "queueDialog close during armed hold emits 0 PUTs");
+    assert.equal(await chatOpen(mPage), false, "queueDialog close during armed hold does not open chat on release");
+    assert.equal(await mPage.locator("[data-rail-drag], .rail-pin-menu").count(), 0, "queueDialog close leaves zero residual");
+    assert.deepEqual(mErrors, [], "no page errors on mobile R2-1");
+    await mCtx.close();
+
+    pass("R2-1", "Mac Ctrl+click, PC/queueDialog drag Escape, queueDialog armed close, and vertical >48px cancel verified");
+  }
+
+  // R2-2 [L2 P1 & L2 P2 & L4 P1 & L4 P2]: Real demoMode: true server — idle pinned avatar on 1440x900,
+  // Carbon shelf .cnt AAA contrast, PUT /api/rail-prefs + reload persistence (in-memory only), Settings order 1:1.
+  {
+    const demo = startServer({
+      host: "127.0.0.1",
+      port: 0,
+      liveEnabled: false,
+      demoMode: true,
+      demoShareEnabled: false,
+      allowedHosts: buildAllowedHosts("127.0.0.1"),
+      publicUrl: null,
+      lexiconPath: null,
+      log: () => {},
+    });
+    assert.equal(demo.app.railPrefs.path, null, "demoMode railPrefs stays strictly in memory");
+    const dCtx = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      locale: "ja-JP",
+      serviceWorkers: "block",
+      reducedMotion: "reduce",
+    });
+    const dPage = await dCtx.newPage();
+    dPage.setDefaultTimeout(10_000);
+    const dErrors: string[] = [];
+    watch(dPage, dErrors);
+    try {
+      await dPage.goto(demo.server.url.origin + "/?theme=carbon", { waitUntil: "domcontentloaded" });
+      await dPage.waitForSelector("body[data-ready] #ledbar button.led[data-bot]");
+      await dPage.evaluate(() => document.fonts.ready);
+      await sleep(300);
+
+      const waitPut = () => dPage.waitForResponse((r) => r.url().endsWith("/api/rail-prefs") && r.request().method() === "PUT");
+      const pinBot = async (bot: string) => {
+        await dPage.locator(`#ledbar button.led[data-bot="${bot}"]`).click({ button: "right" });
+        await dPage.waitForSelector('[data-testid="rail-pin-toggle"]');
+        const p = waitPut();
+        await dPage.locator('[data-testid="rail-pin-toggle"]').click();
+        assert.equal((await p).status(), 200, `demoMode PUT /api/rail-prefs succeeded for pinning ${bot}`);
+        await dPage.waitForFunction(
+          (b) => document.querySelector(`[data-testid="rail-pin-shelf"] button.led[data-bot="${b}"]`) !== null,
+          bot,
+        );
+      };
+
+      // Pin 3 bots including idle bots (EditorialBot & PlannerBot have data-working="false" & fallback avatars in demoMode).
+      await pinBot("DesignBot");
+      await pinBot("EditorialBot");
+      await pinBot("PlannerBot");
+
+      // L2 P1: Idle pinned bots MUST show avatars (>= 18px) on desktop 1440x900 compact shelf.
+      // L2 P2: Carbon .pin-shelf .led .cnt MUST have WCAG AAA contrast >= 7.0:1.
+      const demoDesktopAudit = await dPage.evaluate(() => {
+        const parse = (raw: string): [number, number, number] => {
+          const c = document.createElement("canvas");
+          c.width = 1; c.height = 1;
+          const x = c.getContext("2d")!;
+          x.fillStyle = raw; x.fillRect(0, 0, 1, 1);
+          const d = x.getImageData(0, 0, 1, 1).data;
+          return [d[0]!, d[1]!, d[2]!];
+        };
+        const lum = ([r, g, b]: [number, number, number]) => {
+          const f = (v: number) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
+          return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+        };
+        const shelf = document.querySelector<HTMLElement>('[data-testid="rail-pin-shelf"]')!;
+        const shelfBg = parse(getComputedStyle(shelf).backgroundColor);
+        const chips = [...shelf.querySelectorAll<HTMLElement>("button.led[data-bot]")].map((b) => {
+          const face = b.querySelector<HTMLElement>(".led-face")!;
+          const fr = face.getBoundingClientRect();
+          const cnt = b.querySelector<HTMLElement>(".cnt");
+          let cntContrast: number | null = null;
+          if (cnt) {
+            const l1 = lum(parse(getComputedStyle(cnt).color));
+            const l2 = lum(shelfBg);
+            cntContrast = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+          }
+          return {
+            bot: b.dataset.bot!,
+            working: b.dataset.working,
+            faceDisplay: getComputedStyle(face).display,
+            faceWidth: fr.width,
+            faceHeight: fr.height,
+            cntContrast,
+          };
+        });
+        return {
+          hasDemoAttr: document.getElementById("ledbar")!.hasAttribute("data-demo"),
+          compact: shelf.dataset.compact === "true",
+          chips,
+        };
+      });
+      assert.equal(demoDesktopAudit.hasDemoAttr, true, "demoMode sets data-demo on #ledbar");
+      assert.equal(demoDesktopAudit.compact, true, "3 pinned bots enable compact shelf");
+      for (const c of demoDesktopAudit.chips) {
+        assert.notEqual(c.faceDisplay, "none", `desktop 1440x900 pinned ${c.bot} (working=${c.working}) .led-face must be visible`);
+        assert.ok(c.faceWidth >= 18 && c.faceHeight >= 18, `desktop 1440x900 pinned ${c.bot} avatar >= 18px (got ${c.faceWidth}x${c.faceHeight})`);
+        if (c.cntContrast !== null) {
+          assert.ok(c.cntContrast >= 7.0, `Carbon demo .pin-shelf .led .cnt contrast >= 7.0 (got ${c.cntContrast.toFixed(3)})`);
+        }
+      }
+      assert.ok(demoDesktopAudit.chips.some((c) => c.working === "false"), "verified at least one idle (data-working=false) pinned bot");
+
+      // Swap pinned bots via drag in demoMode & reorder normal group too.
+      const swapPinPut = waitPut();
+      await dPage.locator('#ledbar button.led[data-bot="PlannerBot"]').dragTo(dPage.locator('#ledbar button.led[data-bot="DesignBot"]'));
+      assert.equal((await swapPinPut).status(), 200);
+      assert.deepEqual(await shelfBots(dPage), ["PlannerBot", "DesignBot", "EditorialBot"], "demoMode pinned drag updates shelf");
+
+      const railBeforeReload = await railOrder(dPage);
+      // L4 P2: Settings list matches top rail 1-to-1 in demoMode too.
+      await dPage.locator("#openSettings").click();
+      await dPage.waitForSelector("#settingsBackdrop:not([hidden])");
+      const settingsInDemo = await dPage.evaluate(() =>
+        [...document.querySelectorAll<HTMLElement>("#railPrefsList .rp-row")].map((r) => r.dataset.agent!),
+      );
+      assert.deepEqual(settingsInDemo, railBeforeReload, "demoMode Settings bot order matches top rail 1-to-1");
+      await dPage.locator("#settingsClose").click();
+      await dPage.waitForFunction(() => document.getElementById("settingsBackdrop")!.hidden);
+
+      // L4 P1: Reload in demoMode preserves pins & order from server in-memory store!
+      await dPage.reload({ waitUntil: "domcontentloaded" });
+      await dPage.waitForSelector("body[data-ready] #ledbar button.led[data-bot]");
+      await sleep(300);
+      assert.deepEqual(await shelfBots(dPage), ["PlannerBot", "DesignBot", "EditorialBot"], "demoMode pins survive reload");
+      assert.deepEqual(await railOrder(dPage), railBeforeReload, "demoMode rail order survives reload");
+      assert.deepEqual(dErrors, [], "no page errors in demoMode R2-2");
+      pass("R2-2", "demoMode: desktop 1440x900 idle pinned avatars visible, Carbon .cnt AAA >= 7.0, PUT/reload persistence & Settings 1:1 order");
+    } finally {
+      await dCtx.close();
+      demo.server.stop(true);
+    }
+  }
+
+  // I1 (#735): Icon-only mode — Settings toggle ON/OFF, reload persistence, zero blank chips (working + idle,
+  // pinned + normal, mobile + desktop demoMode), direct drag & pin menu compatibility, 16-theme contrast & 0px corners.
+  {
+    const order = ["Hoshi", "Kumo", "Nami", "Sora", "Tsuki"];
+    app.railPrefs.set({ v: 1, order, hidden: [], pinned: ["Hoshi", "Kumo"], iconOnly: false });
+
+    // 1. Mobile (412x915 @2x JA Carbon): toggle ON in Settings -> immediate icon-only, zero blank chips,
+    //    reload persistence, long-press drag reorder & stationary pin menu, horizontal scroll, toggle OFF restores names.
+    const mCtx = await browser.newContext({
+      viewport: { width: 412, height: 915 },
+      screen: { width: 412, height: 915 },
+      deviceScaleFactor: 2,
+      isMobile: true,
+      hasTouch: true,
+      locale: "ja-JP",
+      serviceWorkers: "block",
+      reducedMotion: "reduce",
+    });
+    const mPage = await mCtx.newPage();
+    mPage.setDefaultTimeout(10_000);
+    const mErrors: string[] = [];
+    watch(mPage, mErrors);
+    const mCdp = await mCtx.newCDPSession(mPage);
+    await load(mPage, "?theme=carbon");
+
+    // OFF state: names visible, data-rail-icon-only absent.
+    const offCheck = await mPage.evaluate(() => {
+      const bar = document.getElementById("ledbar")!;
+      const botNames = [...bar.querySelectorAll<HTMLElement>("button.led[data-bot] .name")].map(
+        (el) => getComputedStyle(el).display,
+      );
+      return { attr: bar.getAttribute("data-rail-icon-only"), botNames };
+    });
+    assert.equal(offCheck.attr, null, "OFF: data-rail-icon-only absent");
+    assert.ok(offCheck.botNames.every((d) => d !== "none"), "OFF: bot names visible");
+
+    // Open Settings -> check switch label/state -> toggle ON -> immediate rail update.
+    await mPage.locator("#openSettings").click();
+    const toggleBtn = mPage.getByTestId("rail-icon-only-toggle");
+    await toggleBtn.waitFor({ state: "visible" });
+    assert.equal(await toggleBtn.getAttribute("aria-checked"), "false", "switch defaults to OFF");
+    assert.ok((await toggleBtn.innerText()).includes("名前を隠してアイコンだけで表示"), "JA switch title shown");
+
+    const saveOn = mPage.waitForResponse((r) => r.url().endsWith("/api/rail-prefs") && r.request().method() === "PUT");
+    await toggleBtn.click();
+    assert.equal((await saveOn).status(), 200);
+    assert.equal(await toggleBtn.getAttribute("aria-checked"), "true", "switch updates to ON");
+    await mPage.locator("#settingsClose").click();
+    await mPage.waitForFunction(() => document.getElementById("settingsBackdrop")!.hidden);
+
+    // Verify immediate icon-only rendering on mobile: ALL keeps name & count; all bot chips hide .name,
+    // keep aria-label & title, keep .led-face visible (>=18px) with zero blank chips, >=44px tap width & height.
+    const verifyIconOnlyChips = async (page: Page, label: string) => {
+      const audit = await page.evaluate(() => {
+        const bar = document.getElementById("ledbar")!;
+        const allBtn = bar.querySelector<HTMLElement>("button.led-all")!;
+        const allName = allBtn.querySelector<HTMLElement>(".name")!;
+        const allCnt = allBtn.querySelector<HTMLElement>(".cnt")!;
+        const chips = [...bar.querySelectorAll<HTMLElement>("button.led[data-bot]")].map((b) => {
+          const r = b.getBoundingClientRect();
+          const afterCs = getComputedStyle(b, "::after");
+          const afterH = parseFloat(afterCs.height) || r.height;
+          const name = b.querySelector<HTMLElement>(".name")!;
+          const face = b.querySelector<HTMLElement>(".led-face")!;
+          const fr = face.getBoundingClientRect();
+          const img = face.querySelector<HTMLImageElement>("img.bot-av");
+          return {
+            bot: b.dataset.bot!,
+            working: b.dataset.working,
+            pinned: b.dataset.pinned === "true",
+            width: r.width,
+            height: r.height,
+            tapH: Math.max(r.height, afterH),
+            nameDisplay: getComputedStyle(name).display,
+            faceDisplay: getComputedStyle(face).display,
+            faceW: fr.width,
+            faceH: fr.height,
+            hasImg: !!img && getComputedStyle(img).display !== "none",
+            ariaLabel: b.getAttribute("aria-label") ?? "",
+            title: b.title,
+            tapHighlight: getComputedStyle(b).getPropertyValue("-webkit-tap-highlight-color"),
+          };
+        });
+        return {
+          attr: bar.getAttribute("data-rail-icon-only"),
+          overflow: document.documentElement.scrollWidth - innerWidth,
+          allNameText: allName.textContent?.trim(),
+          allNameDisplay: getComputedStyle(allName).display,
+          allCntDisplay: getComputedStyle(allCnt).display,
+          chips,
+        };
+      });
+      assert.equal(audit.attr, "true", `${label}: data-rail-icon-only="true"`);
+      assert.equal(audit.overflow, 0, `${label}: 0px horizontal overflow`);
+      assert.equal(audit.allNameText, "ALL", `${label}: ALL text preserved`);
+      assert.notEqual(audit.allNameDisplay, "none", `${label}: ALL label stays visible`);
+      assert.notEqual(audit.allCntDisplay, "none", `${label}: ALL count stays visible`);
+      assert.ok(audit.chips.length >= 3, `${label}: has bot chips`);
+      for (const c of audit.chips) {
+        assert.equal(c.nameDisplay, "none", `${label} ${c.bot}: .name hidden`);
+        assert.notEqual(c.faceDisplay, "none", `${label} ${c.bot} (working=${c.working}): .led-face visible (zero blank chips)`);
+        assert.ok(c.faceW >= 18 && c.faceH >= 18, `${label} ${c.bot}: avatar >= 18px (got ${c.faceW}x${c.faceH})`);
+        assert.equal(c.hasImg, true, `${label} ${c.bot}: img.bot-av visible`);
+        assert.ok(c.ariaLabel.includes(c.bot), `${label} ${c.bot}: aria-label retains bot name`);
+        assert.ok(c.title.includes(c.bot), `${label} ${c.bot}: title tooltip retains bot name`);
+        assert.ok(c.width >= 44, `${label} ${c.bot}: tap width >= 44px (got ${c.width})`);
+        assert.ok(c.tapH >= 44, `${label} ${c.bot}: tap height >= 44px (got ${c.tapH})`);
+        assert.equal(c.tapHighlight, "rgba(0, 0, 0, 0)", `${label} ${c.bot}: tap highlight transparent`);
+      }
+    };
+    await verifyIconOnlyChips(mPage, "mobile-live-on");
+
+    // Reload -> icon-only persists.
+    await load(mPage, "?theme=carbon");
+    await verifyIconOnlyChips(mPage, "mobile-live-reload");
+
+    // Mobile long-press drag reorder while icon-only is ON (swap Nami & Sora in normal group).
+    const namiPos = await centerOf(mPage, '#ledbar button.led[data-bot="Nami"]');
+    const soraPos = await centerOf(mPage, '#ledbar button.led[data-bot="Sora"]');
+    await touch(mCdp, "touchStart", namiPos.x, namiPos.y);
+    await mPage.waitForSelector('[data-rail-drag="ready"]');
+    await touch(mCdp, "touchMove", soraPos.x, soraPos.y);
+    await mPage.waitForSelector('[data-rail-drag="moving"]');
+    const dragSave = mPage.waitForResponse((r) => r.url().endsWith("/api/rail-prefs") && r.request().method() === "PUT");
+    await touch(mCdp, "touchEnd");
+    assert.equal((await dragSave).status(), 200);
+    assert.deepEqual(await railOrder(mPage), ["Hoshi", "Kumo", "Sora", "Nami", "Tsuki"], "mobile icon-only long-press drag reorders");
+
+    // Mobile stationary long-press release opens pin menu and pins Tsuki while icon-only is ON.
+    await longPress(mPage, mCdp, "Tsuki", 580);
+    await mPage.waitForSelector('[data-testid="rail-pin-toggle"]');
+    const pinSave = mPage.waitForResponse((r) => r.url().endsWith("/api/rail-prefs") && r.request().method() === "PUT");
+    await mPage.locator('[data-testid="rail-pin-toggle"]').tap();
+    assert.equal((await pinSave).status(), 200);
+    await mPage.waitForFunction(() => !document.querySelector('[data-testid="rail-pin-menu"]'));
+    await mPage.waitForFunction(() => document.querySelector('[data-testid="rail-pin-shelf"] button.led[data-bot="Tsuki"]') !== null);
+    assert.deepEqual(await shelfBots(mPage), ["Hoshi", "Kumo", "Tsuki"], "mobile icon-only long-press pin works");
+    assert.deepEqual(mErrors, [], "no errors on mobile icon-only flow");
+    await mCtx.close();
+
+    // 2. Desktop (1440x900 @2x JA Carbon) on demoMode server (working + idle fallback bots):
+    //    verify zero blank chips, PC drag reorder, right-click pin menu, reload persistence, and toggle OFF / Reset.
+    const demo = startServer({
+      host: "127.0.0.1",
+      port: 0,
+      liveEnabled: false,
+      demoMode: true,
+      demoShareEnabled: false,
+      allowedHosts: buildAllowedHosts("127.0.0.1"),
+      publicUrl: null,
+      lexiconPath: null,
+      log: () => {},
+    });
+    const dCtx = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      deviceScaleFactor: 2,
+      locale: "ja-JP",
+      serviceWorkers: "block",
+      reducedMotion: "reduce",
+    });
+    const dPage = await dCtx.newPage();
+    dPage.setDefaultTimeout(10_000);
+    const dErrors: string[] = [];
+    watch(dPage, dErrors);
+    try {
+      await dPage.goto(demo.server.url.origin + "/?theme=carbon", { waitUntil: "domcontentloaded" });
+      await dPage.waitForSelector("body[data-ready] #ledbar button.led[data-bot]");
+      await dPage.evaluate(() => document.fonts.ready);
+      await sleep(300);
+
+      // Enable icon-only via Settings switch in demoMode.
+      await dPage.locator("#openSettings").click();
+      const dToggle = dPage.getByTestId("rail-icon-only-toggle");
+      await dToggle.waitFor({ state: "visible" });
+      const dSaveOn = dPage.waitForResponse((r) => r.url().endsWith("/api/rail-prefs") && r.request().method() === "PUT");
+      await dToggle.click();
+      assert.equal((await dSaveOn).status(), 200);
+      await dPage.locator("#settingsClose").click();
+      await dPage.waitForFunction(() => document.getElementById("settingsBackdrop")!.hidden);
+
+      // Verify BOTH working and idle bots show visible .led-face on desktop 1440x900 (zero blank chips!).
+      await verifyIconOnlyChips(dPage, "desktop-demo-on");
+      const hasBothWorkingAndIdle = await dPage.evaluate(() => {
+        const bots = [...document.querySelectorAll<HTMLElement>("#ledbar button.led[data-bot]")];
+        return {
+          working: bots.some((b) => b.dataset.working === "true"),
+          idle: bots.some((b) => b.dataset.working === "false"),
+        };
+      });
+      assert.equal(hasBothWorkingAndIdle.working, true, "desktop demo has working bot");
+      assert.equal(hasBothWorkingAndIdle.idle, true, "desktop demo has idle bot");
+
+      // PC right-click pin menu & PC drag reorder while icon-only is ON.
+      await dPage.locator('#ledbar button.led[data-bot="DesignBot"]').click({ button: "right" });
+      await dPage.waitForSelector('[data-testid="rail-pin-toggle"]');
+      const dPinPut = dPage.waitForResponse((r) => r.url().endsWith("/api/rail-prefs") && r.request().method() === "PUT");
+      await dPage.locator('[data-testid="rail-pin-toggle"]').click();
+      assert.equal((await dPinPut).status(), 200);
+      await dPage.waitForFunction(() => document.querySelector('[data-testid="rail-pin-shelf"] button.led[data-bot="DesignBot"]') !== null);
+
+      const beforeDesktopOrder = await railOrder(dPage);
+      const normalFirst = beforeDesktopOrder[1]!;
+      const normalSecond = beforeDesktopOrder[2]!;
+      const dDragPut = dPage.waitForResponse((r) => r.url().endsWith("/api/rail-prefs") && r.request().method() === "PUT");
+      await dPage.locator(`#ledbar button.led[data-bot="${normalFirst}"]`).dragTo(dPage.locator(`#ledbar button.led[data-bot="${normalSecond}"]`));
+      assert.equal((await dDragPut).status(), 200);
+      const afterDesktopOrder = await railOrder(dPage);
+      assert.equal(afterDesktopOrder[1], normalSecond, "PC icon-only drag reordered normal bots");
+      assert.equal(afterDesktopOrder[2], normalFirst, "PC icon-only drag placed dragged bot cleanly");
+
+      // Reload verifies in-memory persistence in demoMode.
+      await dPage.reload({ waitUntil: "domcontentloaded" });
+      await dPage.waitForSelector("body[data-ready] #ledbar button.led[data-bot]");
+      await sleep(250);
+      await verifyIconOnlyChips(dPage, "desktop-demo-reload");
+
+      // Toggle OFF -> names completely restored!
+      await dPage.locator("#openSettings").click();
+      const dSaveOff = dPage.waitForResponse((r) => r.url().endsWith("/api/rail-prefs") && r.request().method() === "PUT");
+      await dPage.getByTestId("rail-icon-only-toggle").click();
+      assert.equal((await dSaveOff).status(), 200);
+      assert.equal(await dPage.getByTestId("rail-icon-only-toggle").getAttribute("aria-checked"), "false");
+      await dPage.locator("#settingsClose").click();
+      await dPage.waitForFunction(() => document.getElementById("settingsBackdrop")!.hidden);
+      const restoredNames = await dPage.evaluate(() => ({
+        attr: document.getElementById("ledbar")!.getAttribute("data-rail-icon-only"),
+        visible: [...document.querySelectorAll<HTMLElement>("#ledbar button.led[data-bot] .name")].every(
+          (n) => getComputedStyle(n).display !== "none",
+        ),
+      }));
+      assert.equal(restoredNames.attr, null, "toggle OFF removes data-rail-icon-only");
+      assert.equal(restoredNames.visible, true, "toggle OFF restores all bot names");
+
+      // Turn ON again, then hit Reset in Settings -> iconOnly resets back to false!
+      await dPage.locator("#openSettings").click();
+      const dReOn = dPage.waitForResponse((r) => r.url().endsWith("/api/rail-prefs") && r.request().method() === "PUT");
+      await dPage.getByTestId("rail-icon-only-toggle").click();
+      assert.equal((await dReOn).status(), 200);
+      const dResetPut = dPage.waitForResponse((r) => r.url().endsWith("/api/rail-prefs") && r.request().method() === "PUT");
+      await dPage.getByTestId("rail-prefs-reset").click();
+      assert.equal((await dResetPut).status(), 200);
+      assert.equal(await dPage.getByTestId("rail-icon-only-toggle").getAttribute("aria-checked"), "false", "Reset restores iconOnly=false");
+      assert.equal(await dPage.evaluate(() => document.getElementById("ledbar")!.getAttribute("data-rail-icon-only")), null, "Reset removes data-rail-icon-only");
+      assert.deepEqual(dErrors, [], "no errors on desktop demo icon-only flow");
+    } finally {
+      await dCtx.close();
+      demo.server.stop(true);
+    }
+
+    // 3. All 16 theme variants with iconOnly=true: WCAG AA (Carbon AAA >= 7.0:1) for rail .cnt & Settings switch,
+    //    0px sharp corners on 8-Bit & Terminal, zero blank chips, 0px overflow.
+    app.railPrefs.set({ v: 1, order, hidden: [], pinned: ["Kumo"], iconOnly: true });
+    const allThemes = [
+      { id: "standard", mode: "dark" },
+      { id: "standard", mode: "light" },
+      ...surfaces.map((s) => ({ id: s.id, mode: s.mode })),
+    ];
+    const tCtx = await newContext(browser);
+    const tPage = await tCtx.newPage();
+    tPage.setDefaultTimeout(10_000);
+    const tErrors: string[] = [];
+    watch(tPage, tErrors);
+    for (const { id, mode } of allThemes) {
+      const label = id === "standard" ? `standard-${mode}` : id;
+      const query = `?theme=${id}${id === "standard" ? `&mode=${mode}` : ""}`;
+      await load(tPage, query);
+      await tPage.locator("#openSettings").click();
+      await tPage.getByTestId("rail-icon-only-toggle").waitFor({ state: "visible" });
+      const themeAudit = await tPage.evaluate(() => {
+        const parse = (raw: string): [number, number, number, number] => {
+          const c = document.createElement("canvas");
+          c.width = 1; c.height = 1;
+          const x = c.getContext("2d")!;
+          x.clearRect(0, 0, 1, 1);
+          x.fillStyle = raw; x.fillRect(0, 0, 1, 1);
+          const d = x.getImageData(0, 0, 1, 1).data;
+          return [d[0]!, d[1]!, d[2]!, d[3]! / 255];
+        };
+        const composite = (fg: [number, number, number, number], bg: [number, number, number]): [number, number, number] => {
+          const a = fg[3];
+          return [fg[0] * a + bg[0] * (1 - a), fg[1] * a + bg[1] * (1 - a), fg[2] * a + bg[2] * (1 - a)];
+        };
+        const effectiveBg = (el: Element | null): [number, number, number] => {
+          const layers: Array<[number, number, number, number]> = [];
+          let cur: Element | null = el;
+          while (cur) {
+            const bg = parse(getComputedStyle(cur).backgroundColor);
+            if (bg[3] > 0) layers.push(bg);
+            cur = cur.parentElement;
+          }
+          let acc: [number, number, number] = document.documentElement.dataset.mode === "light" ? [255, 255, 255] : [14, 15, 16];
+          for (let i = layers.length - 1; i >= 0; i--) acc = composite(layers[i]!, acc);
+          return acc;
+        };
+        const lum = ([r, g, b]: [number, number, number]) => {
+          const f = (v: number) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
+          return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+        };
+        const contrast = (el: Element): number => {
+          const bg = effectiveBg(el);
+          const fg = composite(parse(getComputedStyle(el).color), bg);
+          const l1 = lum(fg), l2 = lum(bg);
+          return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+        };
+        const bar = document.getElementById("ledbar")!;
+        const chip = bar.querySelector<HTMLElement>('button.led[data-bot="Hoshi"]')!;
+        const cnt = chip.querySelector<HTMLElement>(".cnt")!;
+        const facesOk = [...bar.querySelectorAll<HTMLElement>("button.led[data-bot] .led-face")].every((f) => {
+          const r = f.getBoundingClientRect();
+          return getComputedStyle(f).display !== "none" && r.width >= 18 && r.height >= 18;
+        });
+        const tog = document.getElementById("railIconOnlyToggle")!;
+        const togTitle = document.getElementById("railIconOnlyTitle")!;
+        const togHint = document.getElementById("railIconOnlyHint")!;
+        const togRect = tog.getBoundingClientRect();
+        return {
+          overflow: document.documentElement.scrollWidth - innerWidth,
+          facesOk,
+          chipRadius: getComputedStyle(chip).borderTopLeftRadius,
+          cntRadius: getComputedStyle(cnt).borderTopLeftRadius,
+          togRadius: getComputedStyle(tog).borderTopLeftRadius,
+          togH: togRect.height,
+          togTap: getComputedStyle(tog).getPropertyValue("-webkit-tap-highlight-color"),
+          cntContrast: contrast(cnt),
+          titleContrast: contrast(togTitle),
+          hintContrast: contrast(togHint),
+        };
+      });
+      const minReq = id === "carbon" ? 7.0 : 4.5;
+      assert.equal(themeAudit.overflow, 0, `${label}: icon-only 0px overflow`);
+      assert.equal(themeAudit.facesOk, true, `${label}: icon-only all .led-face visible >=18px`);
+      assert.ok(themeAudit.togH >= 44, `${label}: switch row height >= 44px (${themeAudit.togH})`);
+      assert.equal(themeAudit.togTap, "rgba(0, 0, 0, 0)", `${label}: switch transparent tap highlight`);
+      assert.ok(themeAudit.cntContrast >= minReq, `${label}: icon-only .cnt contrast ${themeAudit.cntContrast.toFixed(2)} < ${minReq}`);
+      assert.ok(themeAudit.titleContrast >= minReq, `${label}: switch title contrast ${themeAudit.titleContrast.toFixed(2)} < ${minReq}`);
+      assert.ok(themeAudit.hintContrast >= minReq, `${label}: switch hint contrast ${themeAudit.hintContrast.toFixed(2)} < ${minReq}`);
+      if (id === "eight" || id === "terminal") {
+        assert.equal(themeAudit.chipRadius, "0px", `${label}: sharp 0px chip radius`);
+        assert.equal(themeAudit.cntRadius, "0px", `${label}: sharp 0px cnt radius`);
+        assert.equal(themeAudit.togRadius, "0px", `${label}: sharp 0px switch radius`);
+      }
+      await tPage.locator("#settingsClose").click();
+      await tPage.waitForFunction(() => document.getElementById("settingsBackdrop")!.hidden);
+    }
+    assert.deepEqual(tErrors, [], "no page errors across all 16 themes in icon-only mode");
+    await tCtx.close();
+    pass("I1", `icon-only mode verified across mobile, desktop demoMode (working+idle), drag/pin, reload/reset, and all ${allThemes.length} themes`);
   }
 
   console.log(`\n${results.length} checks passed`);

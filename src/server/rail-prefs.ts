@@ -232,11 +232,13 @@ export class RailPrefsStore {
     }
 
     const nextPinned = validated.value.pinned !== undefined ? validated.value.pinned : this.prefs.pinned.slice();
+    const nextIconOnly = validated.value.iconOnly !== undefined ? validated.value.iconOnly : this.prefs.iconOnly === true;
     const next: RailPrefs = {
       v: RAIL_PREFS_VERSION,
       order: validated.value.order,
       hidden: validated.value.hidden,
       pinned: nextPinned,
+      iconOnly: nextIconOnly,
       ...(nextOverrides ? { overrides: nextOverrides } : {}),
       updatedAt: this.nextTimestamp(),
     };
@@ -304,6 +306,7 @@ export class RailPrefsStore {
       order: this.prefs.order.slice(),
       hidden: this.prefs.hidden.slice(),
       pinned: this.prefs.pinned.slice(),
+      iconOnly: this.prefs.iconOnly === true,
       overrides: nextOverrides,
       updatedAt: this.nextTimestamp(),
     };
@@ -345,6 +348,7 @@ export class RailPrefsStore {
       order: this.prefs.order.slice(),
       hidden: this.prefs.hidden.slice(),
       pinned: this.prefs.pinned.slice(),
+      iconOnly: this.prefs.iconOnly === true,
       ...(cleanedOverrides ? { overrides: cleanedOverrides } : {}),
       updatedAt: this.nextTimestamp(),
     };
@@ -375,9 +379,9 @@ export class RailPrefsStore {
     }
   }
 
-  /** Resets order, hidden & pinned (preserving user's custom display names and avatar images). */
+  /** Resets order, hidden, pinned & iconOnly (preserving user's custom display names and avatar images). */
   reset(): RailPrefs {
-    return this.set({ v: RAIL_PREFS_VERSION, order: [], hidden: [], pinned: [] });
+    return this.set({ v: RAIL_PREFS_VERSION, order: [], hidden: [], pinned: [], iconOnly: false });
   }
 
   private persist(serialized: string): void {

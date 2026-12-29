@@ -50,12 +50,14 @@ describe("pure helpers", () => {
     expect(resolveDrag(79, 0, ALL).locked).toBe(false);
     expect(resolveDrag(80, 0, ALL).locked).toBe(true);
   });
-  test("fullscreen rotation rule", () => {
-    expect(shouldRotate(16 / 9, 412, 915)).toBe(true);
+  test("fullscreen rotation rule (Item #658: auto-rotation disabled by default)", () => {
+    expect(shouldRotate(16 / 9, 412, 915)).toBe(false);
+    expect(shouldRotate(16 / 9, 412, 780)).toBe(false);
+    expect(shouldRotate(16 / 9, 390, 844)).toBe(false);
     expect(shouldRotate(1.2, 412, 915)).toBe(false);
     expect(shouldRotate(9 / 16, 412, 915)).toBe(false);
     expect(shouldRotate(16 / 9, 915, 412)).toBe(false);
-    // Rotated fill bounding box vs the compact card (74% x 72% of a ~715px arena).
+    // Manual rotated fill bounding box vs the compact card (74% x 72% of a ~715px arena).
     expect(rotatedFillArea(412, 915) / (412 * 0.74 * 715 * 0.72)).toBeGreaterThan(2.2);
   });
 });

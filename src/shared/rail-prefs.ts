@@ -31,6 +31,8 @@ export interface RailPrefs {
   hidden: string[];
   /** Bots/agents pinned to the left shelf of the rail (next to ALL), in pin order. */
   pinned: string[];
+  /** When true, hides bot names on the top rail so avatars/initials and counts fit compactly. */
+  iconOnly?: boolean;
   /** Optional display-only per-agent overrides keyed by `normalizeAgentKey(agent)`. */
   overrides?: Record<string, RailAgentOverride>;
   /** Epoch ms of the last server save (0 for default/unsaved). */
@@ -119,7 +121,7 @@ export function resolveCustomAvatarUrl(
 }
 
 export function defaultRailPrefs(): RailPrefs {
-  return { v: RAIL_PREFS_VERSION, order: [], hidden: [], pinned: [], updatedAt: 0 };
+  return { v: RAIL_PREFS_VERSION, order: [], hidden: [], pinned: [], iconOnly: false, updatedAt: 0 };
 }
 
 export function cloneOverrides(
@@ -151,6 +153,7 @@ export function cloneRailPrefs(prefs: RailPrefs): RailPrefs {
     order: prefs.order.slice(),
     hidden: prefs.hidden.slice(),
     pinned: (prefs.pinned ?? []).slice(),
+    iconOnly: prefs.iconOnly === true,
     ...(overrides ? { overrides } : {}),
     updatedAt: prefs.updatedAt,
   };
@@ -172,6 +175,7 @@ function dedupeNames(items: readonly string[]): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const raw of items) {
+    if (typeof raw !== "string") continue;
     const trimmed = raw.trim();
     if (!trimmed) continue;
     const key = normalizeAgentKey(trimmed);
@@ -193,6 +197,8 @@ export interface ValidatedRailPrefsInput {
   hidden: string[];
   /** Undefined means keep existing pinned list (backward-compatible with clients omitting `pinned`). */
   pinned?: string[];
+  /** Undefined means keep existing iconOnly flag (backward-compatible with clients omitting `iconOnly`). */
+  iconOnly?: boolean;
   /** Undefined means keep existing overrides; Record means replace/patch normalized keys. */
   overrides?: Record<string, ValidatedOverridePatch | null>;
 }
@@ -201,13 +207,14 @@ export interface ValidatedRailPrefsInput {
  * Strict validation for PUT /api/rail-prefs payloads.
  * - Requires a plain JSON object with array fields `order` and `hidden`.
  * - Optional `pinned` array strips blank entries, deduplicates case-insensitively, and enforces max count.
+ * - Optional `iconOnly` boolean hides bot names on the top rail when true.
  * - Optional `overrides` map validates per-agent `displayName` (<= 40 chars, control chars stripped)
  *   and `avatarId` (strict hex+ext allowlist or null to clear).
  * - Safely ignores/strips unknown keys (never spreads raw input).
  */
 export function validateRailPrefsInput(
   raw: unknown,
-): { ok: true; value: ValidatedRailPrefsInput; order: string[]; hidden: string[]; pinned?: string[] } | { ok: false; error: string } {
+): { ok: true; value: ValidatedRailPrefsInput; order: string[]; hidden: string[]; pinned?: string[]; iconOnly?: boolean } | { ok: false; error: string } {
   if (!isPlainObject(raw)) return { ok: false, error: "rail prefs must be a JSON object" };
   if ("v" in raw && raw.v !== undefined && raw.v !== RAIL_PREFS_VERSION) {
     return { ok: false, error: `unsupported rail prefs version (expected ${RAIL_PREFS_VERSION})` };
@@ -246,6 +253,12 @@ export function validateRailPrefsInput(
     const cleanPinned = cleanList(raw.pinned, "pinned", true);
     if (!cleanPinned.ok) return cleanPinned;
     pinned = cleanPinned.list;
+  }
+
+  let iconOnly: boolean | undefined;
+  if ("iconOnly" in raw && raw.iconOnly !== undefined) {
+    if (typeof raw.iconOnly !== "boolean") return { ok: false, error: "iconOnly must be a boolean" };
+    iconOnly = raw.iconOnly;
   }
 
   let overrides: Record<string, ValidatedOverridePatch | null> | undefined;
@@ -315,14 +328,22 @@ export function validateRailPrefsInput(
     order: order.list,
     hidden: hidden.list,
     ...(pinned !== undefined ? { pinned } : {}),
+    ...(iconOnly !== undefined ? { iconOnly } : {}),
     ...(overrides !== undefined ? { overrides } : {}),
   };
-  return { ok: true, value, order: order.list, hidden: hidden.list, ...(pinned !== undefined ? { pinned } : {}) };
+  return {
+    ok: true,
+    value,
+    order: order.list,
+    hidden: hidden.list,
+    ...(pinned !== undefined ? { pinned } : {}),
+    ...(iconOnly !== undefined ? { iconOnly } : {}),
+  };
 }
 
 /**
  * Defensive sanitizer for reading rail-prefs.json from disk or server responses.
- * Backward-compatible with v1 files lacking `pinned` or `overrides`. Unknown keys are stripped.
+ * Backward-compatible with v1 files lacking `pinned`, `iconOnly`, or `overrides`. Unknown keys are stripped.
  */
 export function sanitizeRailPrefs(raw: unknown): { ok: true; prefs: RailPrefs } | { ok: false; reason: string } {
   if (!isPlainObject(raw)) return { ok: false, reason: "not a JSON object" };
@@ -337,6 +358,9 @@ export function sanitizeRailPrefs(raw: unknown): { ok: true; prefs: RailPrefs } 
   }
   if ("pinned" in raw && raw.pinned !== undefined && !Array.isArray(raw.pinned)) {
     return { ok: false, reason: "pinned is not an array" };
+  }
+  if ("iconOnly" in raw && raw.iconOnly !== undefined && typeof raw.iconOnly !== "boolean") {
+    return { ok: false, reason: "iconOnly is not a boolean" };
   }
   if ("overrides" in raw && raw.overrides !== undefined && !isPlainObject(raw.overrides)) {
     return { ok: false, reason: "overrides is not an object" };
@@ -396,6 +420,7 @@ export function sanitizeRailPrefs(raw: unknown): { ok: true; prefs: RailPrefs } 
       order: cleanSafe(raw.order),
       hidden: cleanSafe(raw.hidden),
       pinned: cleanSafe(raw.pinned),
+      iconOnly: raw.iconOnly === true,
       ...(overrides ? { overrides } : {}),
       updatedAt,
     },
@@ -632,6 +657,80 @@ export function reorderRailAgent(currentNames: readonly string[], fromIndex: num
   const [moved] = copy.splice(fromIndex, 1);
   copy.splice(toIndex, 0, moved!);
   return copy;
+}
+
+/**
+ * Move within one displayed group. ALL is represented by null, never a bot name.
+ * Replace only visible slots, keeping hidden/absent bots and the other group intact.
+ * A normal move captures the order actually shown (initially newest message first).
+ */
+export function reorderRailGroup(
+  prefs: Pick<RailPrefs, "order" | "pinned">,
+  shown: readonly string[],
+  from: string | null,
+  to: string | null,
+): Pick<RailPrefs, "order" | "pinned"> | null {
+  if (typeof from !== "string" || typeof to !== "string") return null;
+  const fromKey = normalizeAgentKey(from);
+  const toKey = normalizeAgentKey(to);
+  if (!fromKey || !toKey) return null;
+  const cleanPinned = dedupeNames(prefs.pinned);
+  const cleanShown = dedupeNames(shown);
+  const pins = new Set(cleanPinned.map(normalizeAgentKey));
+  const pinned = pins.has(fromKey);
+  const visible = cleanShown.filter(name => pins.has(normalizeAgentKey(name)) === pinned);
+  const keys = visible.map(normalizeAgentKey);
+  const start = keys.indexOf(fromKey);
+  const end = keys.indexOf(toKey);
+  if (start < 0 || end < 0 || start === end) return null;
+  const moved = reorderRailAgent(visible, start, end);
+  const slots = new Set(keys);
+  const base = pinned ? cleanPinned : dedupeNames([...prefs.order, ...cleanShown]);
+  let index = 0;
+  const next = base.map(name => slots.has(normalizeAgentKey(name)) ? moved[index++]! : name);
+  return pinned ? { order: prefs.order, pinned: next } : { order: next, pinned: prefs.pinned };
+}
+
+/**
+ * Reorders one item inside the Settings bot list (where pinned bots appear first in pin order,
+ * followed by normal bots). Updates `pinned` when pinned relative order changes and `order`
+ * when normal relative order changes; returns null if neither group's effective order changed.
+ */
+export function reorderRailSettingsList(
+  prefs: Pick<RailPrefs, "order" | "pinned">,
+  displayed: readonly string[],
+  fromIndex: number,
+  toIndex: number,
+): Pick<RailPrefs, "order" | "pinned"> | null {
+  const list = dedupeNames(displayed);
+  const moved = reorderRailAgent(list, fromIndex, toIndex);
+  if (moved.length === list.length && moved.every((n, i) => normalizeAgentKey(n) === normalizeAgentKey(list[i]!))) {
+    return null;
+  }
+  const cleanPinned = dedupeNames(prefs.pinned);
+  const pinKeys = new Set(cleanPinned.map(normalizeAgentKey));
+  const prevPinned = list.filter((n) => pinKeys.has(normalizeAgentKey(n)));
+  const nextPinnedShown = moved.filter((n) => pinKeys.has(normalizeAgentKey(n)));
+  const prevNormal = list.filter((n) => !pinKeys.has(normalizeAgentKey(n)));
+  const nextNormal = moved.filter((n) => !pinKeys.has(normalizeAgentKey(n)));
+
+  const pinnedChanged =
+    prevPinned.length === nextPinnedShown.length &&
+    prevPinned.some((n, i) => normalizeAgentKey(n) !== normalizeAgentKey(nextPinnedShown[i]!));
+  const normalChanged =
+    prevNormal.length === nextNormal.length &&
+    prevNormal.some((n, i) => normalizeAgentKey(n) !== normalizeAgentKey(nextNormal[i]!));
+
+  if (!pinnedChanged && !normalChanged) return null;
+
+  let nextPinned = prefs.pinned;
+  if (pinnedChanged) {
+    const slots = new Set(nextPinnedShown.map(normalizeAgentKey));
+    let idx = 0;
+    nextPinned = cleanPinned.map((name) => (slots.has(normalizeAgentKey(name)) ? nextPinnedShown[idx++]! : name));
+  }
+  const nextOrder = normalChanged ? moved : prefs.order;
+  return { order: nextOrder, pinned: nextPinned };
 }
 
 /** Toggles `targetName` in/out of the `hidden` list, returning a new array. */

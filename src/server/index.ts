@@ -108,6 +108,7 @@ import {
 import { arrivedAt, EMPTY_CHAT_UNREAD, isReplyUnread } from "../shared/chat-unread";
 import type { AgentTokenScope } from "../shared/agent-tokens";
 import { inboxRouteAccess } from "./inbox-access";
+import { REQUEST_ID_RE } from "../shared/types";
 import { isValidBotName } from "../shared/bot-name";
 import { latestActivityAt, type InboxHealthResponse } from "../shared/agent-liveness";
 import { defaultQuickReplies, QUICK_REPLIES_MAX_BYTES } from "../shared/quick-replies";
@@ -116,7 +117,7 @@ import { clipNotifyText, isAgentMuted, isNotifyTargetId, NOTIFY_SETTINGS_MAX_BYT
 import { AgentActivityTracker } from "./agent-activity";
 import { AgentTokenError, AgentTokenStore, type RotateAgentTokenInput } from "./agent-tokens";
 import { AgentChat } from "./agent-chat";
-import { InboxChats, OrcaChats } from "./agent-channels";
+import { InboxChats, OrcaChats, demoReactionRows } from "./agent-channels";
 import { BotReplyAttachmentRegistry } from "./bot-reply-attachments";
 import {
   CHAT_ATTACH_DIR_NAME,
@@ -1580,6 +1581,14 @@ export function createApp(opts: AppOptions = {}): App {
     if (path === "/api/inbox/chat") {
       if (method !== "POST") return fail(405, "method", "method not allowed");
       const raw = await readJson<Record<string, unknown>>(req);
+      if (raw.action === "react" && raw.resolveTarget === true) {
+        const agent = agentChat.inbox!.resolveChatAgent(raw.agent, {
+          authenticatedAgent: isAgentToken ? principal.agent : null, strictAgentBinding: agentTokens.isStrictAgentBinding(),
+        });
+        const result = await agentChat.reactFromTool(agent, raw);
+        chatUnreadChanged("inbox_reply");
+        return json(result);
+      }
       const result = await agentChat.inbox!.handleAsync(raw, {
         signal: req.signal,
         onWait: (ms) => server?.timeout?.(req, Math.ceil(ms / 1000) + 5),
@@ -1590,7 +1599,7 @@ export function createApp(opts: AppOptions = {}): App {
         const touchAgent = isAgentToken ? principal.agent : typeof raw.agent === "string" ? raw.agent : null;
         if (touchAgent) agentActivity.touch(touchAgent);
       }
-      if (raw.action === "reply") chatUnreadChanged("inbox_reply");
+      if (raw.action === "reply" || raw.action === "react") chatUnreadChanged("inbox_reply");
       return json(result);
     }
     if (path === "/api/inbox/attachment") {
@@ -2293,6 +2302,19 @@ export function createApp(opts: AppOptions = {}): App {
         const result = agentChat.deleteChannel(await readJson(req));
         if (chatUnread.signature() !== beforeSig) chatUnreadChanged("channel_deleted");
         return json(result);
+      }
+      if (path === "/api/agent/reaction") {
+        if (method !== "POST") return fail(405, "method", "method not allowed");
+        if (!demoMode && !liveEnabled) return fail(403, "live_disabled", "agent messaging is disabled");
+        return json(await agentChat.react(await readJson(req), demoMode));
+      }
+      if (path === "/api/agent/thread" && demoMode && method === "POST") {
+        const { agent, demoSession } = await readJson<Record<string, unknown>>(req);
+        if (typeof agent !== "string" || !SANDBOX_BOTS.some(bot => bot.name === agent) ||
+            typeof demoSession !== "string" || !REQUEST_ID_RE.test(demoSession)) {
+          return fail(403, "live_disabled", "agent messaging is disabled");
+        }
+        return json(demoReactionRows(messageLog, agent, demoSession));
       }
       if (path === "/api/agent/thread" || path === "/api/agent/message") {
         if (method !== "POST") return fail(405, "method", "method not allowed");

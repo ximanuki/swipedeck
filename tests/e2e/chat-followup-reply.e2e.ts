@@ -37,8 +37,8 @@ const ANSWER = [
   "## 実装依頼書の感想",
   "**全体として、よくできた依頼書です。** 3 人分の要望の重なりをまとめています。",
   "",
-  // Long enough that the first reply alone fills the kept 2000 characters (audit P1-1).
-  "補足です。表の行ごとに、気づいた点と直し方を順に書いていきます。".repeat(65) + "この段落の終わりは保存の上限を越えます。",
+  // Long enough that the first reply alone fills the entire text limit (audit P1-1).
+  "補足です。表の行ごとに、気づいた点と直し方を順に書いていきます。".repeat(Math.ceil(CHAT_TEXT_MAX / 30)) + "この段落の終わりは保存の上限を越えます。",
 ].join("\n");
 assert(FIRST.length + 2 + ANSWER.length > CHAT_TEXT_MAX);
 const AGAIN = [
@@ -227,7 +227,7 @@ try {
     assert.deepEqual(v.bubbles.map(b => b[0]), ["owner", "agent", "agent", "owner", "agent"], detail);
     const texts = v.bubbles.map(b => b[1] ?? "");
     assert(texts[1]!.startsWith(FIRST) && texts[1]!.includes("全体として、よくできた依頼書です。"), detail);
-    // The first reply over 2000 characters is kept to 2000; the reply after the mail is still a bubble.
+    // The first reply is truncated at the text limit; the reply after the mail is still a bubble.
     assert(texts[1]!.includes("補足です。") && !texts[1]!.includes("保存の上限を越えます"), detail);
     assert(texts[2]!.startsWith("途中で英語の一言が混ざってしまいました。") && texts[2]!.endsWith("判断カードでまとめて届きます。"), detail);
     assert(texts[4]!.startsWith("表の 5 行目まで直しました。"), detail);
