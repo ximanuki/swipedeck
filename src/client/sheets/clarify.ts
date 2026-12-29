@@ -62,6 +62,11 @@ let clarifyPicked = new Set<string>();
 let clarifySpeech: SpeechController | null = null;
 let chipsFade: HorizontalEdgeFadeHandle | null = null;
 
+/** The note taken back through 取り消す, by card id: the next open of that card's sheet starts with it (reasons start clean). */
+const undoneNote = new Map<string, string>();
+export const keepUndoneClarifyNote = (cardId: string, note: string): void => void (note ? undoneNote.set(cardId, note) : undoneNote.delete(cardId));
+export const dropUndoneClarifyNote = (cardId: string): void => void undoneNote.delete(cardId);
+
 const picked = (): ClarifyReasonId[] => CLARIFY_REASON_IDS.filter((id) => clarifyReasons.has(id));
 const noteField = () => $("clarifyNote") as HTMLTextAreaElement;
 
@@ -300,7 +305,7 @@ export function openClarify(): void {
   clarifyStyle = "auto";
   clarifyPicked = new Set();
   clarifyWords = termCandidates(card, d.knownWords(), undefined, clarifySnap.question?.index);
-  noteField().value = "";
+  noteField().value = undoneNote.get(card.id) ?? "";
   ($("termInput") as HTMLInputElement).value = "";
   setSheetAvatar(document.querySelector("#clarifySheet > .dr-head"), card.botName);
   presentClarify(d, clarifyBackdrop);

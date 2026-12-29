@@ -12,6 +12,7 @@
 //   S12 the bar that waits to send shows the whole reason, on every width, without growing
 //   S9  taken back before it is sent; names for a screen reader; no motion when the owner asked for none
 //   S13 first heading, rotation, language changes and phone widths
+//   S14 taken back with a note: the note comes back on that card, the reasons start clean, and it never reaches the next card
 // Real Chrome + real server + fake Orca CLI. Synthetic fixtures only.
 
 import "../isolate-data-dir";
@@ -630,6 +631,49 @@ steps.S13 = async ({ open }) => {
     }
     expect(await checkHeading(page, "switch between opens") === CLARIFY_HEADINGS[0][other], "next cycle follows the locale");
     console.log(`${width}px ${lang} one line, 0px overflow: ${[...seen].join(" / ")}`);
+    await page.context().close();
+  }
+};
+
+/** S14 is a step of its own: it sends for real (the bot gets the edited note) and then looks at the next card. */
+steps.S14 = async ({ open, sends }) => {
+  // Two cards wait: the phone takes the first, the PC the second (nothing is left after it, so only the phone looks at the next card).
+  for (const [width, height] of [[412, 915], [1440, 900]] as const) {
+    const page = await open(width, height);
+    const before = sends.length;
+    const card = await page.innerText("#card .card-title");
+    await page.click(reason("discuss"));
+    await page.fill("#clarifyNote", "他社の例も添えて");
+    await page.click(SEND);
+    await page.waitForSelector("#undoToast:not([hidden])");
+    await page.click("#undoBtn");
+    await page.waitForSelector("#undoToast", { state: "hidden" });
+    expect((await page.innerText("#card .card-title")) === card && sends.length === before, "S14: the same card is back and nothing was sent");
+    await openSheet(page);
+    expect((await page.inputValue("#clarifyNote")) === "他社の例も添えて", `S14: the note is back (${width}px)`);
+    expect((await checked(page)).length === 0 && (await page.isDisabled(SEND)), "S14: the reasons start clean");
+    // Edited and taken back again: the latest words; sent for real: the bot reads only those.
+    await page.click(reason("discuss"));
+    await page.fill("#clarifyNote", "他社の例を直して");
+    await page.click(SEND);
+    await page.waitForSelector("#undoToast:not([hidden])");
+    await page.click("#undoBtn");
+    await page.waitForSelector("#undoToast", { state: "hidden" });
+    await openSheet(page);
+    expect((await page.inputValue("#clarifyNote")) === "他社の例を直して", "S14: taken back twice, the latest words");
+    await page.click(reason("discuss"));
+    await page.click(SEND);
+    await page.waitForSelector("#undoToast:not([hidden])");
+    await page.click("#sendNowBtn");
+    for (let i = 0; i < 60 && sends.length === before; i++) await page.waitForTimeout(100);
+    expect(sends[before]?.body.includes("他社の例を直して") && !sends[before]!.body.includes("他社の例も添えて"), `S14: the bot gets the edited note ${sends[before]?.body}`);
+    await page.waitForSelector("#undoToast", { state: "hidden" });
+    if (width < 900) {
+      // Sent for good: the next card starts clean.
+      await page.waitForFunction((was) => document.querySelector("#card .card-title")?.textContent !== was, card, { timeout: 15000 });
+      await openSheet(page);
+      expect((await page.inputValue("#clarifyNote")) === "", "S14: nothing leaks to the next card");
+    }
     await page.context().close();
   }
 };

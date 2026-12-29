@@ -11,6 +11,8 @@
 //   Q10 every theme (each design, and the standard one in each color light and dark) x 390 / 412 / 1440 x ja and en:
 //       nothing overflows sideways, everything has 44px to press, words and marks can be seen.
 //   Q11 no motion when the owner asked for none.
+//   Q12 taken back (取り消す) after sending a comment: the words and the selected instructions come back on that card, on a phone
+//       and on a PC; an edit is what gets sent; a memo kept with メモとして添える survives; nothing reaches the next card.
 // Captures into .jade/preview/ (untracked).
 
 import "../isolate-data-dir";
@@ -79,6 +81,8 @@ const demo = start("demo", { demoMode: true });
 /** The measuring pages and the captures: the owner's own, long and short, and one built-in hidden so that every button is there. */
 const looksServer = start("looks");
 const shotsServer = start("shots");
+const undoServer = start("undo");
+const undoMemoServer = start("undo-memo");
 
 /** Every look on offer: a design has a fixed mode; the standard one takes a color scheme and a mode. */
 const LOOKS: { design: string | null; scheme: string; mode: string }[] = [
@@ -202,6 +206,9 @@ const measure = (page: Page) => page.evaluate(() => {
 
 try {
   await Promise.all([main, sync, legacy, looksServer, shotsServer].map(seed));
+  // Each look comments on three cards, and each stays waiting on the server: ten is plenty.
+  for (let i = 0; i < 10; i++) await seed(undoServer);
+  await seed(undoMemoServer);
   browser = await chromium.launch({ executablePath: chromePath(), headless: true });
 
   const journey = async () => {
@@ -407,8 +414,116 @@ try {
     console.log("  ✓ Q11 no motion when none is wanted");
   };
 
+  const undoRestore = async () => {
+    undoServer.put({ custom: [LONG] });
+    const toastGone = (page: Page) => page.locator("#undoToast").waitFor({ state: "hidden" });
+    const sendOnce = async (page: Page) => {
+      await Bun.sleep(700); // a second press at the same spot within 0.55 s is ignored on purpose (double-press.ts)
+      await page.locator(id("comment-send-btn")).click();
+      await page.locator("#undoToast:not([hidden])").waitFor();
+    };
+    const takeBack = async (page: Page) => {
+      await page.locator("#undoBtn").click();
+      await toastGone(page);
+      await openSheet(page);
+    };
+    const state = (page: Page) => page.evaluate(() => ({
+      text: (document.getElementById("commentInput") as HTMLTextAreaElement).value,
+      pressed: [...document.querySelectorAll('#drawerChips .chip[aria-pressed="true"]')].map((c) => c.getAttribute("data-testid")),
+      toggle: document.querySelector('[data-testid="prompt-toggle"]')!.textContent,
+      summary: document.querySelector('[data-testid="prompt-summary-text"]')?.textContent ?? "",
+    }));
+    const sendNow = async (page: Page) => {
+      const sent = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/comment"));
+      await page.locator("#sendNowBtn").click();
+      return (await sent).postDataJSON() as { text: string; chips: string[] };
+    };
+    const clean = async (page: Page, what: string) => {
+      await openSheet(page);
+      const now = await state(page);
+      expect(now.text === "" && now.pressed.length === 0 && now.toggle === "定型文", `Q12: ${what}: the next card starts clean (${JSON.stringify(now)})`);
+      await page.locator(id("comment-close-btn")).click();
+    };
+
+    for (const [name, ctx] of [["phone", phone], ["PC", desktop]] as const) {
+      const page = await open(undoServer, ctx);
+      await openSheet(page);
+      const card = await page.locator(id("card-title")).first().textContent();
+
+      // Words only.
+      await page.locator("#commentInput").fill("本文だけを送る");
+      await sendOnce(page);
+      await takeBack(page);
+      let now = await state(page);
+      expect(now.text === "本文だけを送る" && now.pressed.length === 0 && now.toggle === "定型文", `Q12: ${name}: the words are back (${JSON.stringify(now)})`);
+      expect((await page.locator(id("card-title")).first().textContent()) === card, `Q12: ${name}: the same card`);
+      // Edited and sent again; taken back a second time it still comes back; then sent for real.
+      await page.locator("#commentInput").fill("本文を直して送る");
+      await sendOnce(page);
+      await takeBack(page);
+      expect((await state(page)).text === "本文を直して送る", `Q12: ${name}: taken back twice, the latest words`);
+      await sendOnce(page);
+      let body = await sendNow(page);
+      expect(body.text === "本文を直して送る" && body.chips.length === 0, `Q12: ${name}: the edit is what is sent (${JSON.stringify(body)})`);
+      await toastGone(page);
+      await clean(page, `${name} words`);
+
+      // Instructions only: pressed, the count and the one-line summary come back as they were.
+      await openSheet(page);
+      await page.locator(id("custom-chip-0")).click();
+      await page.locator(id("quick-chip-0")).click();
+      const before = await state(page);
+      expect(before.toggle === "定型文 (2)" && before.summary.length > 0, `Q12: ${name}: two selected (${JSON.stringify(before)})`);
+      await sendOnce(page);
+      await takeBack(page);
+      now = await state(page);
+      expect(JSON.stringify(now) === JSON.stringify(before) && now.text === "", `Q12: ${name}: the selection is back as it was (${JSON.stringify(now)} vs ${JSON.stringify(before)})`);
+      expect(now.pressed.join() === "custom-chip-0,quick-chip-0", `Q12: ${name}: both pressed (${JSON.stringify(now)})`);
+      await sendOnce(page);
+      body = await sendNow(page);
+      expect(body.text === "" && JSON.stringify(body.chips) === JSON.stringify([LONG.prompt, JA[0]!.prompt]), `Q12: ${name}: the chips are sent in full (${JSON.stringify(body)})`);
+      await toastGone(page);
+      await clean(page, `${name} chips`);
+
+      // Words with a long instruction; another is added and the words edited before the second send.
+      await openSheet(page);
+      await page.locator(id("custom-chip-0")).click();
+      await page.locator("#commentInput").fill("長い指示と本文");
+      await sendOnce(page);
+      await takeBack(page);
+      now = await state(page);
+      expect(now.text === "長い指示と本文" && now.pressed.join() === "custom-chip-0" && now.toggle === "定型文 (1)", `Q12: ${name}: both are back (${JSON.stringify(now)})`);
+      await page.locator(id("quick-chip-1")).click();
+      await page.locator("#commentInput").fill("長い指示と本文を足す");
+      await sendOnce(page);
+      body = await sendNow(page);
+      expect(body.text === "長い指示と本文を足す" && JSON.stringify(body.chips) === JSON.stringify([LONG.prompt, JA[1]!.prompt]), `Q12: ${name}: the update is sent (${JSON.stringify(body)})`);
+      await toastGone(page);
+      await clean(page, `${name} words and instruction`);
+
+
+      // メモとして添える → decide → 取り消す: the memo stays, as before. A server of its own with one card: in a longer deck
+      // the card in front can change when the list is read again after the undo, so "the card that returns" would be ambiguous.
+      const memoPage = await open(undoMemoServer, ctx);
+      await openSheet(memoPage);
+      await memoPage.locator("#commentInput").fill("決定に添えるメモ");
+      await memoPage.locator(id("note-save-btn")).click();
+      await memoPage.locator(id("comment-drawer")).waitFor({ state: "hidden" });
+      await memoPage.locator("[data-testid=card-confirm-btn]").click();
+      await memoPage.locator("#undoToast:not([hidden])").waitFor();
+      await memoPage.locator("#undoBtn").click();
+      await toastGone(memoPage);
+      await openSheet(memoPage);
+      now = await state(memoPage);
+      expect(now.text === "決定に添えるメモ" && now.pressed.length === 0, `Q12: ${name}: the memo is kept (${JSON.stringify(now)})`);
+      await memoPage.context().close();
+      await page.context().close();
+      console.log(`  ✓ Q12 ${name}: words, instructions, both and the memo come back after 取り消す`);
+    }
+  };
+
   const mainAsk = ((await (await fetch(`http://127.0.0.1:${main.port}/api/inbox/asks?status=pending`, { headers: { authorization: `Bearer ${TOKEN}` } })).json()) as { asks: { id: string }[] }).asks[0]!.id;
-  await Promise.all([journey(), twoBrowsers(), migration(), demoOnly(), stillness()]);
+  await Promise.all([journey(), twoBrowsers(), migration(), demoOnly(), stillness(), undoRestore()]);
 
   // Q10: every look side by side, each in a page of its own.
   const widths = [
@@ -527,6 +642,6 @@ try {
   console.log("quick-replies-selector e2e: all passed");
 } finally {
   await browser?.close();
-  for (const s of [main, sync, legacy, demo, looksServer, shotsServer]) s.stop();
+  for (const s of [main, sync, legacy, demo, looksServer, shotsServer, undoServer, undoMemoServer]) s.stop();
   rmSync(tmp, { recursive: true, force: true });
 }
