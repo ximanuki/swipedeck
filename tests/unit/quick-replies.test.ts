@@ -289,7 +289,14 @@ describe("in the browser", () => {
     }) as unknown as typeof fetch;
     mod = await import("../../src/client/quick-replies");
   });
-  afterAll(() => {
+  afterAll(async () => {
+    // The client module keeps `current` / `browserOnly` for the whole process: hand the next test file the defaults.
+    server.readOnly = false;
+    server.down = false;
+    server.value = defaultQuickReplies();
+    localStorage.removeItem(mod.LEGACY_CHIPS_KEY);
+    localStorage.removeItem(mod.QUICK_REPLIES_CACHE_KEY);
+    await mod.syncQuickReplies();
     globalThis.fetch = realFetch;
     dom.restore();
   });
