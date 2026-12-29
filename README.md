@@ -55,6 +55,7 @@ All questions and replies are samples. The demo never sends answers or notes to 
 Use **Undo** during the eight-second countdown to take back an ordinary answer. **Send now** skips the countdown. Once sent, an answer cannot be recalled.
 
 - **Comment** answers the current question. For example, “Leave the dependency update for later and just fix the type errors.” You can attach images, PDFs, and text files.
+- **Prompts** in the comment sheet add a whole instruction in one tap: “Why did this happen?”, “Question & subtract”, “Check blindspots”, and four more. Hide the ones you don’t need and add up to 24 of your own, each up to 600 characters. Your phone and computer share the same list.
 - **Chat** leaves the question pending. Tap **Chat** in the dock or an agent’s avatar or name to ask, “Can I see the diff first?” The icon flashes when a reply arrives. You can start conversations with Orca bots and HTTP Inbox agents that have registered a receiving channel. See [how messaging, attachments, and caching work for each connection](docs/AGENT-MESSAGES.md).
 - **Original** shows the full request and any code diff. Open attachments directly from the card to inspect them in fullscreen, rotate video, or compare images.
 

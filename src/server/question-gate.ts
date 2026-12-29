@@ -14,7 +14,7 @@ import { orcaSubjectBrand } from "./brand-env";
 import { envValue } from "./brand-env";
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { GATE_RULES, evaluateQuestionGate, type GateFinding, type GateInput, type GateRule } from "../shared/question-gate";
+import { GATE_RULES, evaluateQuestionGate, type GateAttachment, type GateFinding, type GateInput, type GateRule } from "../shared/question-gate";
 import type { Card } from "../shared/types";
 import { optionFieldUse, parseLayers, type RawAskOption, type RawAskQuestion } from "./ask";
 import { DispatchError, machineLine, reaskDirective, SUBJECT_MAX } from "./card-core";
@@ -102,7 +102,7 @@ export interface QuestionGateOptions {
 }
 
 function emptyStats(): GateStats {
-  return { bounced: 0, shownWithNotice: 0, byRule: { visual_without_media: 0, options_without_outcomes: 0 } };
+  return { bounced: 0, shownWithNotice: 0, byRule: { visual_without_media: 0, options_without_outcomes: 0, unreachable_url: 0, markdown_attachment: 0 } };
 }
 
 function rulesOf(value: unknown): GateRule[] {
@@ -392,7 +392,7 @@ export function inboxGateInput(ask: {
   title: string;
   context: string;
   questions: readonly RawAskQuestion[];
-  media: readonly unknown[];
+  media: readonly GateAttachment[];
   links: ReadonlyArray<{ url?: string; title: string }>;
   code?: ReadonlyArray<{ label?: string; content: string }>;
   doneMeans?: string;
@@ -401,20 +401,23 @@ export function inboxGateInput(ask: {
   return {
     title: ask.title,
     context: [ask.context, ask.doneMeans ?? "", ...(ask.code ?? []).map((c) => `${c.label ?? ""}\n${c.content}`), ask.erabo ? JSON.stringify(ask.erabo) : ""].join("\n"),
+    prose: [ask.context, ask.doneMeans ?? ""].join("\n"),
     questions: gateQuestions(ask.questions),
     hasMedia: ask.media.length > 0,
+    attachments: ask.media,
     links: ask.links.flatMap((l) => (l.url ? [l.url] : [])),
     beforeAfter: hasBeforeAfter(ask.context),
   };
 }
 
-/** Gate input for an Orca card. `turnHasAttachment` also counts files that could not be served. */
-export function orcaGateInput(card: Card, questions: readonly RawAskQuestion[], texts: readonly string[], turnHasAttachment: boolean): GateInput {
+/** Gate input for an Orca card. `turnHasAttachment` and `attachments` also count files that could not be served. */
+export function orcaGateInput(card: Card, questions: readonly RawAskQuestion[], texts: readonly string[], turnHasAttachment: boolean, attachments: readonly GateAttachment[] = []): GateInput {
   return {
     title: card.title,
     context: [...texts, card.layers.original ?? ""].join("\n"),
     questions: gateQuestions(questions),
     hasMedia: card.media.length > 0 || turnHasAttachment,
+    attachments,
     links: card.links.flatMap((l) => (l.url ? [l.url] : [])),
     beforeAfter: hasBeforeAfter([...texts, card.layers.original ?? ""].join("\n")),
   };
@@ -440,6 +443,18 @@ const RULE_TEXT: Record<GateRule, { short: string; rule: string; fix: string; fi
     rule: "B. 選択肢に、選ぶと何が変わるかが書かれていない",
     fix: `選択肢ごとに、選ぶと何が変わるかを主語から書いて出し直して（誰の・何が・どう変わるか）。detail に書く例: 「変わること: 読者のトップ画面の記事が 5 件から 10 件になる ／ よい点: 探さずに見つかる ／ 悪い点: 開くのが 1 秒遅くなる ／ 手間: 30 分」。MCP / HTTP は各選択肢の change / pros / cons / effort の欄です。書いた欄は、カードで比較表になります。${COMPARE_TOOLS}`,
     fixEn: `For every option, fill in change (whose what becomes what if this is chosen), and pros / cons / effort where they differ, e.g. change: "Readers see 10 articles on the home screen instead of 5". They are shown to the owner as a comparison table. ${COMPARE_TOOLS_EN}`,
+  },
+  unreachable_url: {
+    short: "スマホで開ける URL を添えて",
+    rule: "C. コード記法の外に、スマホから開けないローカル URL・ポート省略表記があり、開ける https:// の URL が無い",
+    fix: "スマホ実機から開けないローカル URL（127.0.0.1 / localhost）またはポート省略表記（例: :7443）が含まれ、到達可能な https:// URL がありません。スマホから直接開ける完全な https:// URL（Tailscale HTTPS 等）と新版の見分け方・再読み込み手順を添えるか、設定例ならバッククォート（`...`）で囲んで出し直してください。",
+    fixEn: "The card has a local URL (127.0.0.1 / localhost) or a bare port (e.g. :7443) that a phone cannot open, and no reachable https:// URL. Add a full https:// URL the phone can open (e.g. Tailscale HTTPS), how to tell the new version apart and how to reload, then ask again. If it is only a configuration example, wrap it in backticks (`...`).",
+  },
+  markdown_attachment: {
+    short: ".md を画像か本文にして",
+    rule: "D. スマホで開けない .md ファイルが添付されている",
+    fix: "スマホの SwipeDuck では .md ファイルを直接開けません。図解はモバイル表示できる PNG 画像に変換するか、要点をカード本文へ記載して出し直してください。",
+    fixEn: "SwipeDuck on a phone cannot open .md files. Convert diagrams to a PNG image, or write the key points in the card body, then ask again.",
   },
 };
 

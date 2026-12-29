@@ -10,6 +10,7 @@ import { attachmentView, formatAttachmentBytes, type ChatAttachment } from "../s
 import { chatFirst, clarifyLead, clarifyReasons, clarifySteps, cleanWord, legacyReason, reasonTitles, sameWord, shortTitle, type ClarifyDetail } from "../shared/clarify";
 import type { AnswerPick, Card, ChoiceMap, ChoiceOption, ClarifyLang, ClarifyPayload, ClarifyReason, ClarifyReasonId, ClarifyVisualStyle, CommentPayload, DecisionPayload, Direction, MediaAsset, MultiBy, QuestionContext, ResolutionHandling } from "../shared/types";
 import { CLARIFY_KNOWN_IDS, CLARIFY_REASON_IDS } from "../shared/clarify-reasons";
+import { QUICK_REPLY_PROMPT_MAX, QUICK_REPLY_SELECT_MAX } from "../shared/quick-replies";
 import { CLARIFY_REASONS, CLARIFY_VISUAL_STYLES, DIRECTIONS, NOTE_MAX, UNKNOWN_TERMS_MAX } from "../shared/types";
 import type { ResolvedChatAttachment } from "./chat-attachments";
 
@@ -114,9 +115,9 @@ export class DispatchError extends Error {
 
 /** Max length of a comment body; Orca messages are meant to be read on a phone. */
 export const COMMENT_MAX = 4000;
-/** Quick-instruction chips per comment and chars per chip (the client offers a short fixed palette). */
-export const COMMENT_CHIPS_MAX = 12;
-export const COMMENT_CHIP_LEN = 60;
+/** Quick replies per comment and chars per one: all that can be selected, each in full. */
+export const COMMENT_CHIPS_MAX = QUICK_REPLY_SELECT_MAX;
+export const COMMENT_CHIP_LEN = QUICK_REPLY_PROMPT_MAX;
 
 /** Max length of a client-sent question prompt (it is only checked; the card's own prompt is what is sent). */
 export const QUESTION_CONTEXT_PROMPT_MAX = 2000;

@@ -115,7 +115,6 @@ body[data-variant] #clarifySheet :is(.cl-panel, .cl-count) { color: var(--person
 #clarifySheet .cl-chips-frame[data-overflow="both"] > .clarify-chips {
   mask-image: linear-gradient(to right, rgb(0 0 0 / .2), #000 36px calc(100% - 36px), rgb(0 0 0 / .2));
 }
-#clarifySheet .cl-chip-form:empty { display: none; }
 
 /* Note and dictation */
 #clarifySheet .cl-note-row { display: flex; align-items: flex-end; gap: 7px; }

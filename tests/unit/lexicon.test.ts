@@ -20,7 +20,7 @@ import { checkClarify, DispatchError, formatClarifyMessage, OrcaAdapter, type Ra
 import { buildSandboxDeck } from "../../src/server/sandbox-deck";
 import { buildAllowedHosts, buildMediaPolicy } from "../../src/server/security";
 import { annotateTerms, cleanWord, containsWord, termCandidates } from "../../src/shared/clarify";
-import type { Card, ClarifyPayload, LexiconEntry, LexiconResponse } from "../../src/shared/types";
+import { NOTE_MAX, type Card, type ClarifyPayload, type LexiconEntry, type LexiconResponse } from "../../src/shared/types";
 
 let dir: string;
 beforeAll(() => {
@@ -677,7 +677,7 @@ describe("分からん (clarify) message and validation", () => {
     expect(err({ unknownTerms: [], note: "全部分からない" })).toBe("ok");
     expect(err({ reason: "visual", unknownTerms: [] })).toBe("ok");
     expect(err({ note: 5 as never })).toBe("bad_note");
-    expect(err({ note: "x".repeat(2001) })).toBe("too_long");
+    expect(err({ note: "x".repeat(NOTE_MAX + 1) })).toBe("too_long");
     expect(checkClarify({ ...base, unknownTerms: ["npm", "NPM", "a\nb", ""] }).unknownTerms).toEqual(["npm", "a b"]);
   });
   test("the hand-off is readable text plus one machine line", () => {

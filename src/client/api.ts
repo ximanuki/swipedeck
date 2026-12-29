@@ -18,6 +18,7 @@ import type {
   ResolutionHandling,
   SummaryResponse,
 } from "../shared/types";
+import type { QuickReplies, QuickRepliesResponse } from "../shared/quick-replies";
 import type { RailAvatarUploadResponse, RailPrefs, RailPrefsResponse } from "../shared/rail-prefs";
 import type { NotifySettingsPatch, NotifySettingsResponse } from "../shared/notify";
 import type {
@@ -307,6 +308,9 @@ export async function deleteAgentToken(
 
 export const putAgentTokensPolicy = (patch: Partial<AgentTokenPolicy>): Promise<AgentTokenPolicyResponse> =>
   apiPut<AgentTokenPolicyResponse>("/api/agent-tokens/policy", patch, agentTokenWrite());
+export const fetchQuickReplies = (): Promise<QuickRepliesResponse> => apiGet<QuickRepliesResponse>("/api/quick-replies", { signal: AbortSignal.timeout?.(8_000) });
+export const putQuickReplies = (q: QuickReplies): Promise<QuickRepliesResponse> =>
+  apiPut<QuickRepliesResponse>("/api/quick-replies", q, { keepalive: false, signal: AbortSignal.timeout?.(8_000) });
 export const putRailPrefs = (p: Pick<RailPrefs, "order" | "hidden" | "overrides"> & { pinned?: string[]; iconOnly?: boolean }): Promise<RailPrefsResponse> =>
   apiPut<RailPrefsResponse>(
     "/api/rail-prefs",

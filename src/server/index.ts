@@ -111,6 +111,7 @@ import { inboxRouteAccess } from "./inbox-access";
 import { REQUEST_ID_RE } from "../shared/types";
 import { isValidBotName } from "../shared/bot-name";
 import { latestActivityAt, type InboxHealthResponse } from "../shared/agent-liveness";
+import { defaultQuickReplies, QUICK_REPLIES_MAX_BYTES } from "../shared/quick-replies";
 import { isExternalBot, normalizeAgentKey as normalizeRailAgentKey } from "../shared/rail-prefs";
 import { clipNotifyText, isAgentMuted, isNotifyTargetId, NOTIFY_SETTINGS_MAX_BYTES, NOTIFY_TITLE_MAX } from "../shared/notify";
 import { AgentActivityTracker } from "./agent-activity";
@@ -131,6 +132,7 @@ import { ChatLog } from "./chat-log";
 import { repairReplyTimes } from "./chat-reply-repair";
 import { type AnswerWatchOptions, ChatReadStore, ChatUnreadService, WatchLookStore } from "./chat-unread";
 import { PdfRenderer } from "./pdf-render";
+import { QuickRepliesStore } from "./quick-replies";
 import { enrichRailBots, RAIL_AVATAR_ID_RE, RAIL_AVATAR_MAX_BYTES, RAIL_PREFS_MAX_BYTES, RailPrefsStore } from "./rail-prefs";
 
 export const VERSION = "0.1.0";
@@ -349,6 +351,8 @@ export interface AppOptions {
   historyStorePath?: string | null;
   /** Rail order/visibility prefs file (default <data dir>/rail-prefs.json). null = memory only. */
   railPrefsPath?: string | null;
+  /** Quick replies file (default <data dir>/quick-replies.json). null = memory only. */
+  quickRepliesPath?: string | null;
   /**
    * Question-gate state file (default <data dir>/question-gate.json). null = memory only. Memory only as
    * well in demo mode and when the inbox store is memory only, unless set explicitly.
@@ -506,6 +510,8 @@ export interface App {
   history: HistoryStore;
   /** Persisted bot rail order & visibility preferences (<data dir>/rail-prefs.json). */
   railPrefs: RailPrefsStore;
+  /** The owner's quick replies (<data dir>/quick-replies.json). */
+  quickReplies: QuickRepliesStore;
   /** Holds incomplete questions back from the owner once (<data dir>/question-gate.json). */
   questionGate: QuestionGate;
   /** Isolated 30-minute LAN guest demo share manager (null when disabled or in demoMode). */
@@ -759,6 +765,16 @@ export function createApp(opts: AppOptions = {}): App {
   } catch (e) {
     log(`[rail-prefs] ${(e as Error).message.slice(0, 200)}; keeping rail prefs in memory`);
     railPrefs = new RailPrefsStore({ path: null, log });
+  }
+  // The demo and a server with LIVE off neither read nor write the owner's file; the browser keeps its own copy.
+  const quickRepliesReadOnly = demoMode || !liveEnabled;
+  const quickRepliesPath = quickRepliesReadOnly ? null : opts.quickRepliesPath !== undefined ? opts.quickRepliesPath : opts.inboxStorePath === null ? null : undefined;
+  let quickReplies: QuickRepliesStore;
+  try {
+    quickReplies = new QuickRepliesStore({ path: quickRepliesPath, log });
+  } catch (e) {
+    log(`[quick-replies] ${(e as Error).message.slice(0, 200)}; keeping quick replies in memory`);
+    quickReplies = new QuickRepliesStore({ path: null });
   }
   const inboxDisabledReason = inboxError ? "the inbox is unavailable on this server" : "the inbox provider is off (SWIPEDUCK_PROVIDERS)";
   let chatAttachments: ChatAttachmentStore | null = null;
@@ -2162,6 +2178,17 @@ export function createApp(opts: AppOptions = {}): App {
         }
         return fail(405, "method", "method not allowed", { Allow: "GET, PUT" });
       }
+      if (path === "/api/quick-replies") {
+        const reply = (value = quickRepliesReadOnly ? defaultQuickReplies() : quickReplies.get()) => json({ ok: true, quickReplies: value, readOnly: quickRepliesReadOnly });
+        if (method === "GET") return reply();
+        if (method === "PUT") {
+          if (quickRepliesReadOnly) return fail(403, "read_only", "quick replies are not saved on this server");
+          const saved = quickReplies.set(await readJson<unknown>(req, false, QUICK_REPLIES_MAX_BYTES));
+          events.publish({ type: "quick_replies_changed", at: Date.now() });
+          return reply(saved);
+        }
+        return fail(405, "method", "method not allowed", { Allow: "GET, PUT" });
+      }
       if (path === "/api/rail-avatar") {
         if (!liveEnabled && !demoMode) return fail(403, "live_disabled", "LIVE mode is disabled");
         if (method !== "POST") return fail(405, "method", "method not allowed", { Allow: "POST" });
@@ -2774,7 +2801,7 @@ export function createApp(opts: AppOptions = {}): App {
     return authenticateInboxRequest(req, allowed, { inboxToken, agentTokens });
   }
 
-  return { fetch, token, adapter, questionGate, registry, selfTest, demoMode, sandboxLog, lexicon, lexiconSync, sandboxLexicon, avatars, providers, inbox, providerRegistry, events, webPush, history, railPrefs, demoShare, chatUnread, inboxChats, agentActivity, agentTokens, notifyHub, notifySettings, metrics, invalidateChatCache };
+  return { fetch, token, adapter, questionGate, registry, selfTest, demoMode, sandboxLog, lexicon, lexiconSync, sandboxLexicon, avatars, providers, inbox, providerRegistry, events, webPush, history, railPrefs, quickReplies, demoShare, chatUnread, inboxChats, agentActivity, agentTokens, notifyHub, notifySettings, metrics, invalidateChatCache };
 }
 
 export function startServer(opts: AppOptions & { host?: string; port?: number } = {}) {

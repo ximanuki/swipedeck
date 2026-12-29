@@ -1,6 +1,7 @@
 // Wave 2: i18n core, the comment drawer (chip + text merge, per-card drafts), the unified media card
 // and fitCard's lexicon handling — exercised against the dependency-free mini DOM.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { BUILT_IN_QUICK_REPLIES } from "../../src/shared/quick-replies";
 import type { Card, MediaAsset } from "../../src/shared/types";
 import { installMiniDom, MiniElement, type InstalledDom } from "./helpers/mini-dom";
 
@@ -159,7 +160,7 @@ describe("VoiceDrawer", () => {
     chip(4).click();
     type("あとで確認");
     els.noteSave.click();
-    expect(notes).toEqual([`${drawerMod.QUICK_CHIPS[4]} / あとで確認`]);
+    expect(notes).toEqual([`${BUILT_IN_QUICK_REPLIES[4]!.ja.prompt} / あとで確認`]);
     expect(els.backdrop.hidden).toBe(true);
   });
   test("closing keeps a per-card draft; reopening restores it; submit clears it", () => {
@@ -171,14 +172,14 @@ describe("VoiceDrawer", () => {
     type("saved + more");
     els.close.click();
     expect(ui.draftNote).toBe("saved + more");
-    expect(ui.draftChips).toEqual([drawerMod.QUICK_CHIPS[1]]);
+    expect(ui.draftChips).toEqual([BUILT_IN_QUICK_REPLIES[1]!.ja.prompt]);
     expect(ui.note).toBe("saved");
 
     d.open(someCard, ui);
     expect(els.input.value).toBe("saved + more");
     expect(chip(1).getAttribute("aria-pressed")).toBe("true");
     els.send.click();
-    expect(submits).toEqual([{ text: "saved + more", chips: [drawerMod.QUICK_CHIPS[1]] }]);
+    expect(submits).toEqual([{ text: "saved + more", chips: [BUILT_IN_QUICK_REPLIES[1]!.ja.prompt] }]);
     expect(ui.draftNote).toBeUndefined();
     expect(ui.draftChips).toBeUndefined();
   });

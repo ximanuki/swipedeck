@@ -487,8 +487,14 @@ try {
     await vs.locator("#settingsClose").tap();
     await vs.locator("#openNoteDock").tap();
     await vs.locator("#commentInput").waitFor();
-    const drawer = await tapTrack(vs, ["#drawerChips .chip", "#drawerClose", "#voiceBtn"]);
-    assert(drawer.length >= 8 && drawer.every((r) => r.ok), JSON.stringify(vp) + " comment tap tracks " + JSON.stringify(drawer));
+    // The chips are one row that scrolls sideways: each is pressed where it is after the row brought it into view.
+    const drawer = await tapTrack(vs, ["#drawerClose", "#voiceBtn", "[data-testid=prompt-toggle]"]);
+    for (let i = 0; i < 7; i++) {
+      const chip = `[data-testid=quick-chip-${i}]`;
+      await vs.locator(chip).evaluate((e) => e.scrollIntoView({ inline: "center", block: "nearest", behavior: "instant" }));
+      drawer.push(...(await tapTrack(vs, [chip])));
+    }
+    assert(drawer.length === 10 && drawer.every((r) => r.ok), JSON.stringify(vp) + " comment tap tracks " + JSON.stringify(drawer));
     await vs.close();
   }
   const land = await phone(true, { width: 844, height: 390 });

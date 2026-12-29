@@ -48,7 +48,7 @@ import { stopInlineAudio as stopInlineAudioIn, toggleInlineAudio } from "./media
 import { bindDownloadLinks, mediaWorkPending } from "./media-jobs";
 import { attachDragScroll, bindPointer, SCROLL_EDGE_EPS, type PointerInfo } from "./pointer";
 import { initSheets, onSheetHidden, sheetOpen } from "./sheets/base";
-import { clarifyTarget, hasUnsavedClarify, initClarifySheet, openClarifyRecovered, refreshClarifyTarget, type ClarifyDraft } from "./sheets/clarify";
+import { clarifyTarget, dropUndoneClarifyNote, hasUnsavedClarify, initClarifySheet, keepUndoneClarifyNote, openClarifyRecovered, refreshClarifyTarget, type ClarifyDraft } from "./sheets/clarify";
 import { closeHold, holdTarget, initHoldSheet, openHold } from "./sheets/hold";
 import { initLexiconSheet, lexiconEntries, lexOp, loadLexicon, openLexicon } from "./sheets/lexicon";
 import { closeOriginal, initOriginalSheet, openOriginal, originalTarget } from "./sheets/original";
@@ -82,6 +82,7 @@ import { createChatUnreadController } from "./chat-unread";
 import { getDisplayedRailAgents, renderLedBar, updateRailFade } from "./rail";
 import { closeRailPinMenu, railPinMenuOpen } from "./rail-pins";
 import { initRailPrefsUi } from "./rail-prefs-ui";
+import { syncQuickReplies } from "./quick-replies";
 import { initQuestionGateUi } from "./question-gate-ui";
 import { initNotifyPrefsUi } from "./notify-prefs-ui";
 import { initAgentTokensUi } from "./agent-tokens-ui";
@@ -788,13 +789,7 @@ function handleTargetRejection(p: Pending, e?: unknown): void {
     uiByCard.set(snap.cardId, ui);
     enqueueRejection({ kind: "comment", target: snap });
   } else if (p.kind === "clarify") {
-    const body = p.body as ClarifyPayload;
-    enqueueRejection({ kind: "clarify", target: snap, draft: {
-      note: p.clarifyDraft ?? body.note ?? "",
-      reasons: body.reasons ?? [body.reason],
-      visualStyle: body.visualStyle ?? "auto",
-      words: (body.unknownTerms ?? []).slice(),
-    } });
+    enqueueRejection({ kind: "clarify", target: snap, draft: clarifyDraftOf(p) });
   }
   const deferred = (p.kind === "comment" && !!p.draft) || p.kind === "clarify" || !!answerWords;
   if (isDeadlineRejection(e)) {
@@ -811,6 +806,17 @@ function handleTargetRejection(p: Pending, e?: unknown): void {
   // The rejection may have raced a second change while this id was still
   // in the pending set. Read a fresh snapshot after that set has settled.
   liveSync.schedule(350);
+}
+
+/** What the owner had filled in on a 分からん that is waiting or was refused. */
+function clarifyDraftOf(p: Pending): ClarifyDraft {
+  const body = p.body as ClarifyPayload;
+  return {
+    note: p.clarifyDraft ?? body.note ?? "",
+    reasons: body.reasons ?? [body.reason],
+    visualStyle: body.visualStyle ?? "auto",
+    words: (body.unknownTerms ?? []).slice(),
+  };
 }
 
 /**
@@ -1747,6 +1753,7 @@ function sendClarify(target: TargetSnapshot, body: ClarifyPayload, reasonTitle: 
   if (statusOf(target) !== "live") return false;
   const entry = state.take("comment", null, target.cardId);
   if (!entry) return false;
+  dropUndoneClarifyNote(target.cardId);
   fx.say("ask");
   fx.stamp(t("main.clarify"), "var(--ink-primary)", reasonTitle);
   fx.tone("slam");
@@ -1789,6 +1796,12 @@ function undoEntry(id?: number): void {
   if (!p) return;
   if (p.body.requestId) unsentJournal.remove(p.body.requestId);
   state.restore(p.entry);
+  // 取り消す gives the owner their words back: the comment drawer and the 分からん sheet open on them.
+  if (p.kind === "comment" && p.draft) {
+    const ui = uiOf(p.entry.card);
+    ui.draftNote = p.draft.text;
+    ui.draftChips = p.draft.chips.slice();
+  } else if (p.kind === "clarify") keepUndoneClarifyNote(p.entry.card.id, clarifyDraftOf(p).note);
   state.focusAsk(p.entry.card.id, p.entry.card.eventId);
   returningFrom(p.entry.dir);
   fx.tone("undo");
@@ -2205,6 +2218,7 @@ const liveSync = createLiveSync({
     if (reason === "inbox_reply" && !document.hidden) conversations.refreshChat();
     if (!hiddenRest.putOff("chats")) void chatUnread.refresh({ sync: false });
   },
+  onQuickRepliesEvent: () => void syncQuickReplies(),
   onRenotifyEvent: (raw) => {
     if (summaryMode === "demo" || !raw || typeof raw !== "object") return;
     const ev = raw as { cardId?: unknown; agent?: unknown; title?: unknown; priority?: unknown };
@@ -2624,4 +2638,5 @@ document.addEventListener("swipedeck:locale", () => {
 });
 
 void railPrefsUi.syncFromServer();
+void syncQuickReplies();
 void load();

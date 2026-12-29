@@ -1189,7 +1189,7 @@
     </header>
     <p class="dr-target" id="drawerTarget" data-testid="comment-target" role="note" aria-label="コメント・メモの宛先"></p>
     <div class="target-stale" id="drawerStale" data-testid="comment-stale" role="status" hidden></div>
-    <div class="dr-chips" id="drawerChips" role="group" aria-label="クイック指示" data-i18n-aria="drawer.quickActions"></div>
+    <div class="prompts" id="drawerChips" role="group" aria-label="クイック指示" data-i18n-aria="drawer.quickActions"></div>
     <label class="dr-label" for="commentInput" data-i18n="drawer.label">コメント・メモ（決定に添えるか、そのまま返信できます）</label>
     <p class="dr-attach-status" id="commentAttachStatus" data-testid="comment-attach-status" role="status" aria-live="polite" hidden></p>
     <div class="dr-staging" id="commentStaging" data-testid="comment-staging" role="list" data-i18n-aria="chat.attachList" aria-label="添付ファイル" hidden></div>
@@ -1282,7 +1282,6 @@
       <div class="cl-chips-frame" id="clarifyChipsFrame">
         <div class="dr-chips clarify-chips" id="clarifyQuickChips" data-testid="clarify-quick-chips" role="group" aria-label="ひとこと定型文" data-i18n-aria="clarify.quickChipsAria"></div>
       </div>
-      <div class="cl-chip-form" id="clarifyChipForm"></div>
       <div class="cl-note-row">
         <textarea id="clarifyNote" data-testid="clarify-note" rows="1" placeholder="ひとこと補足（例：他社比較も）" aria-label="補足" data-i18n-placeholder="clarify.notePlaceholder" data-i18n-aria="clarify.noteAria"></textarea>
         <button type="button" class="voice-btn" id="clarifyVoiceBtn" data-testid="clarify-voice-btn" aria-label="音声入力を開始" data-i18n-aria="voice.ariaStart" aria-pressed="false"><span data-icon="mic"></span><span class="cl-sr" id="clarifyVoiceBtnText" data-i18n="voice.label">音声入力</span></button>

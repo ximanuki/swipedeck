@@ -314,7 +314,7 @@ export interface Card {
   /** What happens when `expiresAt` passes unanswered (inbox asks that set `onTimeout`; absent = the card keeps waiting). */
   onTimeout?: CardTimeout;
   /** Question-gate rules this question still trips: it is shown anyway, with a quiet notice. */
-  gateNotice?: Array<"visual_without_media" | "options_without_outcomes">;
+  gateNotice?: Array<"visual_without_media" | "options_without_outcomes" | "unreachable_url" | "markdown_attachment">;
 }
 
 /** `GET` / `PUT /api/question-gate`: the switch and how often it has acted. */
@@ -324,7 +324,7 @@ export interface QuestionGateResponse {
   stats: {
     bounced: number;
     shownWithNotice: number;
-    byRule: Record<"visual_without_media" | "options_without_outcomes", number>;
+    byRule: Record<"visual_without_media" | "options_without_outcomes" | "unreachable_url" | "markdown_attachment", number>;
   };
 }
 
@@ -465,8 +465,8 @@ export interface DecisionPayload extends TargetExpectation {
   requestId?: string;
 }
 
-/** Max length of the "ひとこと" note sent with a decision. */
-export const NOTE_MAX = 1000;
+/** Max length of the "ひとこと" note sent with a decision: as long as a comment, so that a memo made of quick replies is not cut. */
+export const NOTE_MAX = 4000;
 
 export interface CommentPayload extends TargetExpectation {
   cardId: string;
@@ -725,7 +725,7 @@ export interface HistoryDetailResponse {
 }
 
 /** Server-Sent Event names on `GET /api/events`. */
-export type LiveEventType = "connected" | "queue_changed" | "ask_created" | "ask_resolved" | "ask_renotify" | "chat_unread_changed" | "ping";
+export type LiveEventType = "connected" | "queue_changed" | "ask_created" | "ask_resolved" | "ask_renotify" | "chat_unread_changed" | "quick_replies_changed" | "ping";
 
 export type LexiconOp = "add" | "known" | "unknown" | "note" | "remove";
 

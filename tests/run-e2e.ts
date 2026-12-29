@@ -65,6 +65,7 @@ const suites = [
   ["font-cache"],
   ["hidden-rest"],
   ["poll-reuse"],
+  ["quick-replies-selector"],
 ] as const;
 
 async function run(...args: string[]) {
