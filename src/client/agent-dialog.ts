@@ -32,7 +32,7 @@ import { avatarImg, resolveAgentDisplayName } from "./avatars";
 import { bindBackdropDismiss, markBackdropOpened } from "./backdrop";
 import { ChatAttachmentsController, renderBubbleAttachments, retryFailedImages, type BubbleAttachmentHandlers } from "./chat-attachments";
 import { holdReadingPlace, patchFeed, type FeedRow } from "./chat-feed";
-import { createReactionBar, paintReactions } from "./chat-reactions";
+import { createReactionBar, paintReactions, visibleReaction } from "./chat-reactions";
 import { createMessageMenu, type MenuAction } from "./chat-message-menu";
 import { createQuoteJumper, paintReplyBar, renderQuoteFrame, type QuoteLabels } from "./chat-quote-view";
 import { bindFeedBotSwipe } from "./chat-swipe";
@@ -435,7 +435,7 @@ export function initAgentDialog(d: DialogOptions) {
     }, 2400);
   };
   const reactions = createReactionBar($("agentInput"), () => paintFeed(), () => showQuoteToast(t("chat.react.canceled")));
-  const reactionWrites = new Map<string, Promise<void>>();
+  const reactionWrites = new Map<string, { done: Promise<void>; emoji?: string }>();
   let readBadges = new Map<string, ChatMessage["reactions"]>();
   const sampleIds = new Set<string>();
   // Adding or removing one, not showing it. A disconnected Inbox chat stays open: the event waits in
@@ -445,6 +445,16 @@ export function initAgentDialog(d: DialogOptions) {
       !channel()?.closed && !isOfflineExternal() &&
       (m.status !== "demo" || sampleIds.has(m.id));
   }
+  // Keep the new badge visible between the deadline and the receipt, even across a poll.
+  function pendingEmoji(id: string) {
+    const pending = reactions.current();
+    if (pending?.id === id) return pending.emoji;
+    if (reactionWrites.size) return reactionWrites.get(JSON.stringify([data?.selected, id]))?.emoji;
+  }
+  function selectedReaction(m: RenderChatMessage) {
+    const current = visibleReaction(m.reactions, pendingEmoji(m.id));
+    return current?.by === "owner" ? current.emoji : undefined;
+  }
   function react(id: string, emoji: string) {
     const m = paintedMessages.get(id);
     const key = draftKey();
@@ -452,10 +462,11 @@ export function initAgentDialog(d: DialogOptions) {
     const { agent, selected } = data;
     const mode = viewing;
     const address = JSON.stringify([selected, id]);
-    const remove = m.reactions?.some(r => r.emoji === emoji && r.by === "owner");
+    const remove = selectedReaction(m) === emoji;
+    if (remove && reactions.current()?.id === id) return reactions.cancel();
     // Freeze the channel before the timer starts. Order writes to one bubble, even across a switch.
     const dispatch = () => {
-      const update = (reactionWrites.get(address) ?? Promise.resolve()).then(async () => {
+      const update = (reactionWrites.get(address)?.done ?? Promise.resolve()).then(async () => {
         const { message } = await apiPost<{ message: ChatMessage }>("/api/agent/reaction", {
           agent, channel: selected, messageId: id, emoji, action: remove ? "remove" : "add",
         });
@@ -467,16 +478,17 @@ export function initAgentDialog(d: DialogOptions) {
           cached.reactions = message.reactions;
           threadCache.upsertMessage(mode, agent, selected, cached, ++responseSeq);
         }
-        if (current && dialog.open) paintFeed();
       }).catch(e => {
         if (dialog.open && draftKey() === key) {
           showQuoteToast(t(e instanceof AmbiguousSendError ? "chat.react.unknown" : "chat.react.error"));
           if (e instanceof AmbiguousSendError) void read(selected, true);
         }
       }).finally(() => {
-        if (reactionWrites.get(address) === update) reactionWrites.delete(address);
+        if (reactionWrites.get(address)?.done !== update) return;
+        reactionWrites.delete(address);
+        if (dialog.open && draftKey() === key) paintFeed();
       });
-      reactionWrites.set(address, update);
+      reactionWrites.set(address, { done: update, emoji: remove ? undefined : emoji });
     };
     if (remove) dispatch();
     else {
@@ -827,7 +839,7 @@ export function initAgentDialog(d: DialogOptions) {
       history,
       dividerCount,
       history ? data.history : [
-        mergedMessages, data.recent, Boolean(data.working), pending?.id, pending?.emoji, channel()?.closed,
+        mergedMessages, data.recent, Boolean(data.working), pending?.id, pending?.emoji, reactionWrites.size, channel()?.closed,
         hasFailed ? draft.value.trim() : "", hasFailed && curKey ? quotes.get(curKey)?.messageId ?? "" : "",
         channel()?.state ?? "",
         channel()?.source ?? "",
@@ -921,12 +933,13 @@ export function initAgentDialog(d: DialogOptions) {
           sep.appendChild(sepLabel);
           content.push(sep);
         }
+        const waiting = pendingEmoji(m.id);
         content.push({
           id: m.id,
           key: rowKey(m),
           badges: {
-            key: JSON.stringify([canReact(m), m.reactions, pending?.id === m.id ? pending.emoji : null]),
-            paint: row => paintReactions(row, m.reactions, pending?.id === m.id ? pending.emoji : undefined,
+            key: JSON.stringify([canReact(m), m.reactions, waiting]),
+            paint: row => paintReactions(row, m.reactions, waiting,
               canReact(m) ? emoji => react(m.id, emoji) : null),
           },
           build: () => {
@@ -1631,9 +1644,9 @@ export function initAgentDialog(d: DialogOptions) {
     selectDone: $("agentSelectDone") as HTMLButtonElement,
     label: (action) => t("chat.quote." + action),
     menuLabel: () => t("chat.quote.menu"),
-    reactionsFor: id => {
+    reactionFor: id => {
       const m = paintedMessages.get(id);
-      return m && canReact(m) ? m.reactions ?? [] : null;
+      return m && canReact(m) ? { selected: selectedReaction(m) } : null;
     },
     onReaction: react,
     actionsFor: (id) => {

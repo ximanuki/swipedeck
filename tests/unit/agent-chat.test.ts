@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { visibleReaction } from "../../src/client/chat-reactions";
 import { createApp } from "../../src/server";
 import { BotAvatars } from "../../src/server/bot-avatars";
 import { ChatLog, messageView, type ChatRow } from "../../src/server/chat-log";
@@ -86,13 +87,22 @@ describe("chat reactions", () => {
   const url = "/api/agent/reaction";
   test("single emoji, not arbitrary text, identifiers, controls, unpaired or concatenated sequences", () => {
     const palette = Object.values(CHAT_EMOJI_PALETTE).flat();
-    expect(new Set(palette).size).toBeGreaterThanOrEqual(48);
+    expect(new Set(palette).size).toBe(72);
     for (const emoji of [...STARTER_CHAT_REACTIONS, ...palette, "👨‍👩‍👧‍👦", "🇯🇵", "👍🏽", "👩🏾‍🚀"]) {
       expect(isValidReactionEmoji(emoji), emoji).toBe(true);
     }
     for (const bad of ["", " ", "a", "1", "1️⃣", "<b>", "👍👍", "👍a", "👍\n", "👀\0", "🚀‍", "🏽", "🇯", "👍".repeat(20), null, 1, []]) {
       expect(isValidReactionEmoji(bad), String(bad)).toBe(false);
     }
+  });
+
+  test("Undo reveals the original reaction or empty state without editing the confirmed data", () => {
+    const original = { emoji: "👀", by: "agent", at: 20 } as const;
+    for (const attached of [undefined, [], [original], [{ ...original, by: "owner" }]] as const) {
+      expect(visibleReaction(attached, "👍")).toEqual({ emoji: "👍", by: "owner" });
+      expect(visibleReaction(attached, undefined)).toBe(attached?.[0]);
+    }
+    expect(visibleReaction([{ ...original, by: "owner", at: 100 }, original])).toBe(original);
   });
 
   test("legacy ledgers load, views are detached, invalid badges or hidden markers fail closed", () => {
@@ -108,13 +118,19 @@ describe("chat reactions", () => {
       expect(messageView(load({}).find(row.id)!)).not.toHaveProperty("reactions");
       expect(() => messageView(load({ hidden: true }).find(row.id)!)).toThrow();
       for (const hidden of [0, false, null, "yes"]) expect(load({ hidden }).isCorrupt()).toBe(true);
-      const all = Object.values(CHAT_EMOJI_PALETTE).flat().slice(0, 25).map((emoji, at) => ({ emoji, at, by: "owner" }));
+      const all = Object.values(CHAT_EMOJI_PALETTE).flat().slice(0, 25).map((emoji, at) => ({ emoji, at, by: "owner" as const }));
       const log = load({ reactions: all.slice(0, 24) });
       const view = messageView(log.find(row.id)!);
-      expect(view.reactions).toHaveLength(24);
+      expect(view.reactions).toEqual([all[23]!]);
       view.reactions![0]!.at = 99;
-      expect(log.find(row.id)!.reactions![0]!.at).toBe(0);
-      expect(() => log.react(row, { emoji: "💙", at: 3, by: "agent" }, false)).toThrow();
+      expect(log.find(row.id)!.reactions).toEqual([all[23]!]);
+      const disk = () => JSON.parse(readFileSync(path, "utf8")).rows[0].reactions;
+      expect(disk()).toHaveLength(24);
+      log.save({ ...row, text: "Revised" });
+      expect(disk()).toEqual([all[23]!]);
+      const replacement = { emoji: "💙", at: 3, by: "agent" } as const;
+      expect(log.react(row, replacement, false)).toBe(true);
+      expect(disk()).toEqual([replacement]);
       for (const bad of [null, {}, [null], [all[0], all[0]], all, [{ ...all[0], by: "user" }],
         [{ ...all[0], emoji: "hi" }], [{ ...all[0], at: -1 }], [{ ...all[0], at: 1.5 }], [{ ...all[0], extra: true }]]) {
         expect(load({ reactions: bad }).isCorrupt()).toBe(true);

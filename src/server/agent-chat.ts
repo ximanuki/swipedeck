@@ -402,15 +402,17 @@ export class AgentChat {
     const event: ChatRow = { ...base, at: Date.now(), text: wireText, wireText, source: "orca", status: "sending",
       transport: "agent", priorMatches: prior === undefined ? undefined : this.computePriorMatches(channel, wireText, prior) };
     // Re-check atomically after both async lookups. A racing add can have won the reservation.
-    if (!this.log.react(target, reaction, false, event)) return result();
+    const previous = this.log.reactionTarget(agent, channel, id);
+    if (!this.log.react(previous, reaction, false, event)) return result();
     try {
       const mailId = await orca.adapter.message(agent, route.chatId, wireText);
       this.log.save({ ...event, status: "accepted", mailId });
     } catch (err) {
       if (err instanceof DispatchError && err.code === "chat_rejected") {
-        this.log.reject(event.id);
+        // Roll back the reservation and badge together, without undoing a newer write.
         const latest = this.log.find(id);
-        if (latest?.reactions?.includes(reaction)) this.log.react(latest, reaction, true);
+        const restore = latest?.reactions?.includes(reaction) ? [{ ...latest, reactions: previous.reactions ?? [] }] : [];
+        this.log.replace(restore, [event.id], id);
         throw err;
       }
       this.log.save({ ...event, status: "unknown" });

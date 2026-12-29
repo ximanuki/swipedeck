@@ -451,7 +451,7 @@ export function buildTools(capS: number = MAX_RPC_WAIT_SECONDS) {
   {
     name: "react_chat",
     title: "React to a chat message",
-    description: "Add or remove your emoji on a SwipeDuck message. Omit messageId for the latest owner message in a single active channel. Supply channel when several are open.",
+    description: "Replace the single emoji on a SwipeDuck message or remove your own matching reaction. Omit messageId for the latest owner message in a single active channel. Supply channel when several are open.",
     inputSchema: {
       type: "object", additionalProperties: false,
       properties: {
