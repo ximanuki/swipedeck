@@ -11280,6 +11280,11 @@ html[data-design="terminal"] .fs-pdf-page-img {
     padding: 0 2px;
   }
 
+  /* The 2px grid border pushes the last hit row off screen. Keep the visible buttons in place. */
+  html[data-design="eight"] body #app > .dock .dock-btn::after {
+    top: calc(50% - 1px);
+  }
+
   html body #app > .dock .dock-btn .note-dot,
   html[data-design] body #app > .dock .dock-btn .note-dot {
     position: static;

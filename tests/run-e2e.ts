@@ -6,6 +6,7 @@ const suites = [
   ["option-compare"],
   ["on-timeout"],
   ["mobile"],
+  ["dock-hit-area"],
   ["android-deck"],
   ["clarify-sheet"],
   ["vertical-swipe"],

@@ -104,6 +104,6 @@ The optional Android app (`com.ximanuki.swipedeck`) enforces strict transport, W
 
 If you discover a security vulnerability in SwipeDuck, please do **not** open a public issue with exploit details. Instead:
 
-1. Use GitHub Security Advisories (**Security → Advisories → Report a vulnerability**) on `https://github.com/ximanuki/swipedeck`, or contact the maintainer privately through GitHub.
+1. Use GitHub Security Advisories (**Security → Advisories → Report a vulnerability**) on `https://github.com/ximanuki/swipeduck`, or contact the maintainer privately through GitHub.
 2. Include a clear description of the boundary bypassed, reproduction steps, and affected version/commit.
 3. We aim to acknowledge reports promptly and coordinate a fix before public disclosure.

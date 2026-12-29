@@ -51,7 +51,7 @@ class OriginGuardTest {
         )
         assertEquals(
             NavigationDecision.OPEN_EXTERNAL,
-            OriginGuard.decideNavigation("https://github.com/ximanuki/swipedeck/pull/1", configured),
+            OriginGuard.decideNavigation("https://github.com/ximanuki/swipeduck/pull/1", configured),
         )
         assertEquals(
             NavigationDecision.OPEN_EXTERNAL,

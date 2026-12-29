@@ -2,7 +2,7 @@
 
 ## 公開デモのリンクを確認する
 
-[公開デモを開く](https://swipedeck-demo.ximanuki-qota.workers.dev/?theme=onair&tour=1)と、On Airで見出しの2案が表示されます。READMEの日本語版と英語版のデモリンクが、ローカルサーバーを起動していない端末でも開けることを確認します。
+[公開デモを開く](https://swipeduck-demo.ximanuki-qota.workers.dev/?theme=onair&tour=1)と、On Airで見出しの2案が表示されます。READMEの日本語版と英語版のデモリンクが、ローカルサーバーを起動していない端末でも開けることを確認します。
 
 ## 新しいチェックアウトで試す
 
