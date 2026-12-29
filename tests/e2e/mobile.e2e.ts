@@ -780,23 +780,17 @@ async function main(): Promise<number> {
       await waitIdle(page);
     });
 
-    await step("R4 comment drawer from compact view: chips, text, voice", async () => {
+    await step("R4 comment drawer from compact view: chips and text", async () => {
       await page.click("[data-testid=dock-comment-btn]");
       await waitFor(() => visible(page, "#drawerBackdrop"), Boolean, "drawer opens");
       assert(await page.$eval("[data-testid=comment-send-btn]", (b) => (b as HTMLButtonElement).disabled), "send disabled when empty");
       await page.click("[data-testid=quick-chip-1]");
       assert((await page.getAttribute("[data-testid=quick-chip-1]", "aria-pressed")) === "true", "chip toggles");
       await page.fill("[data-testid=comment-input]", "ReleaseBot 側で。ただし窓口は 1 つに");
-      await page.click("[data-testid=voice-btn]");
-      await sleep(900);
-      const status = await page.textContent("[data-testid=voice-status]");
-      report.voiceStatusHeadless = status;
-      assert(!!status && status.length > 0, "voice status shown (SpeechRecognition started or failed gracefully)");
-      if ((await page.getAttribute("[data-testid=voice-btn]", "aria-pressed")) === "true") await page.click("[data-testid=voice-btn]");
-      await sleep(150);
+      assert(await page.locator("#drawer :is(.dr-voice, .voice-btn, .voice-status)").count() === 0, "no dictation UI");
       await page.click("#drawerTitle");
-      await shot("04-comment-voice-drawer");
-      assert(shots["04-comment-voice-drawer"]!.overlaps.length === 0, `overlaps: ${shots["04-comment-voice-drawer"]!.overlaps.join(", ")}`);
+      await shot("04-comment-drawer");
+      assert(shots["04-comment-drawer"]!.overlaps.length === 0, `overlaps: ${shots["04-comment-drawer"]!.overlaps.join(", ")}`);
       await page.click("[data-testid=comment-close-btn]");
       await waitFor(() => visible(page, "#drawerBackdrop"), (v) => !v, "drawer closes");
       assert((await cardId(page)) === "sandbox:ops-14", "closing the drawer keeps the card");
@@ -1172,7 +1166,7 @@ async function main(): Promise<number> {
       assert(orcaCalls().filter((c) => c.argv[0] === "orchestration").length === 1, "nothing more was sent");
     });
 
-    await step("R4 voice unsupported fallback (no SpeechRecognition)", async () => {
+    await step("R4 typing works without SpeechRecognition", async () => {
       const p2 = await ctx.newPage();
       await p2.addInitScript(() => {
         // @ts-expect-error test override
@@ -1183,9 +1177,9 @@ async function main(): Promise<number> {
       await p2.goto(base);
       await p2.waitForFunction(() => document.body.dataset.ready === "1");
       await p2.click("[data-testid=dock-comment-btn]");
-      assert(await p2.$eval("[data-testid=voice-btn]", (b) => b.classList.contains("unsupported")), "unsupported style");
-      await p2.click("[data-testid=voice-btn]");
-      assert((await p2.textContent("[data-testid=voice-status]"))!.includes("非対応"), "fallback message");
+      assert(await p2.locator("#drawer :is(.voice-btn, .voice-status)").count() === 0, "no unsupported controls");
+      await p2.fill("#commentInput", "コメントを入力");
+      assert(await p2.isEnabled("#commentSend"), "typing enables send");
       await p2.close();
     });
 

@@ -20,6 +20,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { deflateSync, inflateSync } from "node:zlib";
+import { sheetEntry } from "../src/client/sheet-entry";
 
 const root = resolve(import.meta.dir, "..");
 
@@ -384,6 +385,8 @@ export function buildMetaSource(version: string): string {
 }
 
 export function renderTemplate(template: string, version: string): string {
+  if (template.includes("__COMMENT_ENTRY__")) template = template.replace("__COMMENT_ENTRY__", sheetEntry("comment"));
+  if (template.includes("__CLARIFY_ENTRY__")) template = template.replace("__CLARIFY_ENTRY__", sheetEntry("clarify"));
   if (template.includes("__FOLEY_ASSETS__")) {
     const assets = ["foley", "voice"].flatMap((folder) => readdirSync(resolve(root, "public", folder)).sort()
       .filter((name) => /^[a-z-]+\.wav$/.test(name))

@@ -1,6 +1,6 @@
 /* =========================================================================
    CARD COMMENT ATTACHMENTS & HISTORY DETAIL MEDIA (#384)
-   Unified "+" native file-input composer inside #drawer (matching #agentDialog),
+   Shared "+" native file-input composer (matching #agentDialog),
    pre-send staging strip, drag-over ring, inline status, and path-free
    attachment rendering + plain-text preview inside #historySheet.
    Honors all 15 themes (16 variants), WCAG AA >= 4.5:1, 0px horizontal
@@ -190,8 +190,14 @@
   stroke-width: 2.5;
 }
 
+.dr-entry :is(button, input, textarea) { -webkit-tap-highlight-color: transparent; }
+.dr-entry button:focus:not(:focus-visible) { outline: none; }
+.dr-entry button:focus-visible { outline: 2px solid var(--focus-ring, var(--selected-accent-bar)); outline-offset: 1px; }
+.dr-entry .staged-remove:focus-visible { outline-offset: -2px; }
+.dr-entry .staged-remove:active { opacity: .75; }
+
 /* Composer bar: sleek 1-line capsule (~50px) that smoothly auto-grows up to 4 lines */
-#drawer .dr-composer {
+:is(#drawer, #clarifySheet) .dr-composer {
   display: flex;
   align-items: center;
   gap: 4px;
@@ -207,12 +213,12 @@
   transition: border-radius 0.14s ease, border-color 0.14s ease;
 }
 
-#drawer .dr-composer[data-multiline="true"] {
+:is(#drawer, #clarifySheet) .dr-composer[data-multiline="true"] {
   align-items: flex-end;
   border-radius: calc(18px * var(--corner-k, 1));
 }
 
-#drawer .dr-composer:has(> textarea:focus) {
+:is(#drawer, #clarifySheet) .dr-composer:has(> textarea:focus) {
   outline: 1.5px solid var(--selected-accent-bar, var(--ink-primary));
   outline-offset: 0;
 }
@@ -291,7 +297,7 @@
   pointer-events: none;
 }
 
-#drawer .dr-composer textarea {
+:is(#drawer, #clarifySheet) .dr-composer textarea {
   flex: 1 1 auto;
   min-width: 0;
   min-height: 44px;
@@ -312,20 +318,20 @@
   overflow-wrap: anywhere;
 }
 
-#drawer .dr-composer textarea:placeholder-shown {
+:is(#drawer, #clarifySheet) .dr-composer textarea:placeholder-shown {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-#drawer .dr-composer textarea::placeholder {
+:is(#drawer, #clarifySheet) .dr-composer textarea::placeholder {
   font-size: 13px;
   line-height: 24px;
   color: var(--ink-muted);
   opacity: 1;
 }
 
-#drawer .dr-composer textarea:focus {
+:is(#drawer, #clarifySheet) .dr-composer textarea:focus {
   outline: none;
 }
 

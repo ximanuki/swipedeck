@@ -15,14 +15,15 @@ import { hideSheet, registerSheet, showSheet } from "./base";
 import type { ChatAttachment } from "../../shared/agent-chat";
 import { PromptPicker } from "../prompt-picker";
 import { SheetAttachments } from "../sheet-attachments";
-import { SpeechController } from "../speech";
-import { getLocale, speechLang, t } from "../i18n";
+import { fitSheetInput } from "../voice-drawer";
+import { getLocale, t } from "../i18n";
 import { payloadTarget, snapshotOf, targetStatus, withQuestion, type TargetSnapshot, type TargetStatus } from "../target";
 import { renderStaleNotice, renderTargetPill } from "../target-pill";
 
 /** What the owner had filled in, as handed back after a refusal. */
 export interface ClarifyDraft {
   note: string;
+  chips?: string[];
   reasons: ClarifyReasonId[];
   visualStyle: ClarifyVisualStyle;
   words: string[];
@@ -58,7 +59,6 @@ let clarifyReasons = new Set<ClarifyReasonId>();
 let clarifyStyle: ClarifyVisualStyle = "auto";
 let clarifyWords: string[] = [];
 let clarifyPicked = new Set<string>();
-let clarifySpeech: SpeechController | null = null;
 let picker: PromptPicker;
 let files: SheetAttachments;
 let checking = false;
@@ -71,16 +71,15 @@ export function keepUndoneClarify(target: TargetSnapshot, draft: ClarifyDraft): 
 const picked = (): ClarifyReasonId[] => CLARIFY_REASON_IDS.filter((id) => clarifyReasons.has(id));
 const noteField = () => $("clarifyNote") as HTMLTextAreaElement;
 
-function insertClarifyQuickPhrase(prompt: string): void {
+/** The note includes the full selection, so submission and undo never need to append it twice. */
+function writeQuickReplies(before: string[], next: string[]): boolean {
   const inp = noteField();
-  const cur = inp.value.trim();
-  const next = cur ? `${cur} / ${prompt}` : prompt;
-  if (next.length > NOTE_MAX) return; // All of it or none: half an instruction could say something else.
-  clarifySpeech?.stop();
-  inp.value = next;
-  renderClarify();
-  inp.scrollTop = inp.scrollHeight;
-  revealInBody(inp);
+  const suffix = before.join(" / ");
+  const base = suffix && inp.value.endsWith(suffix) ? inp.value.slice(0, -suffix.length).replace(/ \/ $/, "") : inp.value;
+  const value = [base.trim(), ...next].filter(Boolean).join(" / ");
+  if (value.length > NOTE_MAX) return false;
+  inp.value = value;
+  return true;
 }
 
 export function hasUnsavedClarify(): boolean {
@@ -92,8 +91,6 @@ export function hasUnsavedClarify(): boolean {
 }
 
 export function closeClarifySheet(): void {
-  clarifySpeech?.stop();
-  clarifySpeech?.refreshIdle();
   checking = false;
   files.close(clarifySnap, "clarify");
   trackKeyboard(false);
@@ -111,6 +108,7 @@ function fitKeyboard(): void {
   const room = window.innerHeight - covered;
   clarifyBackdrop.style.setProperty("--clarify-kb", `${covered}px`);
   clarifyBackdrop.dataset.room = room <= 260 ? "tiny" : room <= 420 ? "tight" : "full";
+  fitSheetInput(noteField());
   const field = document.activeElement;
   if (room <= 420 && field && ["clarifyNote", "termInput"].includes(field.id)) field.scrollIntoView({ block: "nearest" });
 }
@@ -123,15 +121,6 @@ function trackKeyboard(on: boolean): void {
   for (const target of [vp, window]) target?.addEventListener("resize", fitKeyboard);
   vp?.addEventListener("scroll", fitKeyboard);
   fitKeyboard();
-}
-
-/** One line at rest, three at most; longer notes scroll inside. */
-function fitNote(): void {
-  const inp = noteField();
-  const before = inp.offsetHeight;
-  inp.style.height = "auto";
-  inp.style.height = `${inp.scrollHeight + inp.offsetHeight - inp.clientHeight}px`;
-  if (inp.offsetHeight > before && document.activeElement === inp) inp.scrollIntoView({ block: "nearest" });
 }
 
 const isShow = () => document.documentElement.dataset.design === "onair";
@@ -265,7 +254,7 @@ function renderClarify(): void {
   send.textContent = action || t("clarify.send");
   send.setAttribute("aria-label", action || t("clarify.sendAria"));
   send.disabled = !ok || clarifyStatus !== "live" || checking || files.isUploadingAttachments();
-  fitNote();
+  fitSheetInput(noteField());
 }
 
 function renderClarifyTarget(): void {
@@ -320,7 +309,7 @@ export function openClarify(): void {
   presentClarify(d, clarifyBackdrop);
 }
 
-function presentClarify(d: ClarifyDeps, backdrop: HTMLElement): void {
+function presentClarify(d: ClarifyDeps, backdrop: HTMLElement, chips: string[] = []): void {
   renderClarifyTarget();
   d.closeViewer();
   if (backdrop.hidden || !heading) heading = headings.next().value;
@@ -328,10 +317,13 @@ function presentClarify(d: ClarifyDeps, backdrop: HTMLElement): void {
   showSheet(backdrop);
   // The note's height and the row's fade can only be measured once the sheet is on screen.
   renderClarify();
-  picker.opened([]);
+  picker.opened(chips);
+  if (!noteField().value.endsWith(picker.prompts().join(" / "))) picker.detach();
   files.checkRestored();
   trackKeyboard(true);
   $("clarifyBody").scrollTop = 0;
+  const context = $("clarifyPrompts").closest<HTMLElement>(".dr-context");
+  if (context) context.scrollTop = 0;
 }
 
 /**
@@ -354,7 +346,7 @@ export function openClarifyRecovered(snap: TargetSnapshot, card: Card | null, dr
   noteField().value = draft.note;
   ($("termInput") as HTMLInputElement).value = "";
   setSheetAvatar(document.querySelector("#clarifySheet > .dr-head"), snap.bot);
-  presentClarify(d, clarifyBackdrop);
+  presentClarify(d, clarifyBackdrop, draft.chips);
 }
 
 function addTypedTerm(): void {
@@ -368,53 +360,43 @@ function addTypedTerm(): void {
   renderClarify();
 }
 
-/** Scrolls the sheet just enough to show `section`, and never past its first line. */
+/** Use the nearest scroller, including the separate column on a landscape phone. */
 function revealInBody(section: Element): void {
-  const area = $("clarifyBody").getBoundingClientRect();
-  const { top, bottom } = section.getBoundingClientRect();
-  if (bottom <= area.bottom - 10) return;
-  $("clarifyBody").scrollBy({
-    top: Math.min(bottom - area.bottom + 22, top - area.top - 10),
-    behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
-  });
+  section.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
 export function initClarifySheet(d: ClarifyDeps): HTMLElement {
   deps = d;
   buildReasons();
-  picker = new PromptPicker($("clarifyPrompts"), () => {}, insertClarifyQuickPhrase);
+  picker = new PromptPicker($("clarifyPrompts"), () => {
+    if (!clarifyTarget()) return;
+    renderClarify();
+    noteField().scrollTop = noteField().scrollHeight;
+  }, writeQuickReplies);
+  // Let the fold reach its final height before revealing it. Reduced motion has no transition.
+  const prompts = $("clarifyPrompts");
+  prompts.addEventListener("click", async (event) => {
+    if (!(event.target as Element).closest(".prompt-toggle")) return;
+    const fold = prompts.querySelector<HTMLElement>(".prompt-fold")!;
+    await Promise.allSettled(fold.getAnimations().map(a => a.finished));
+    if (clarifyTarget() && fold.dataset.open === "true") revealInBody(prompts);
+  });
   files = new SheetAttachments({
     backdrop: $("clarifyBackdrop"), drawer: $("clarifySheet"), input: noteField(),
     attachBtn: $("clarifyAttach"), attachInput: $("clarifyAttachInput") as HTMLInputElement,
     staging: $("clarifyStaging"), attachStatus: $("clarifyAttachStatus"),
   }, () => clarifyStatus === "live" && !checking, () => {
+    const firstFile = $("clarifyStaging").hidden && files.staged.length > 0;
     files.renderAttachments();
     renderClarify();
+    if (firstFile) {
+      // Attaching switches a landscape phone to two columns, reflowing the open choices.
+      if (!$("visualPick").hidden && getComputedStyle($("clarifyBody")).display === "grid") revealInBody($("clarifyPanel"));
+      revealInBody(noteField().closest(".dr-entry")!);
+    }
   }, true);
   clarifyBackdrop = registerSheet($("clarifyBackdrop"), "modal", closeClarifySheet);
   $("openClarify").addEventListener("click", () => openClarify());
-  const hideMic = (hidden: boolean) => {
-    if (hidden) clarifySpeech?.stop();
-    $("clarifyVoiceBtn").hidden = $("clarifyVoiceStatus").hidden = hidden;
-  };
-  clarifySpeech = new SpeechController({
-    btn: $("clarifyVoiceBtn") as HTMLButtonElement,
-    statusEl: $("clarifyVoiceStatus"),
-    textEl: $("clarifyVoiceBtnText"),
-    inputEl: $("clarifyNote") as HTMLTextAreaElement,
-    getLang: speechLang,
-    onTranscript: () => renderClarify(),
-    onUnavailable: () => hideMic(true),
-  });
-  hideMic(!clarifySpeech.supported);
-  // WebView dictation uses the native app's grant, independent of the site's microphone permission.
-  if (clarifySpeech.supported && ("SpeechRecognition" in window || "webkitSpeechRecognition" in window)) {
-    void navigator.permissions?.query({ name: "microphone" as PermissionName }).then(permission => {
-      if (permission.state === "denied") hideMic(true);
-      permission.addEventListener("change", () => hideMic(permission.state === "denied"));
-    }).catch(() => { /* Some browsers only report denial when recognition starts. */ });
-  }
-  document.addEventListener("swipedeck:layer-open", () => clarifySpeech?.stop());
   $("clarifyClose").addEventListener("click", closeClarifySheet);
   bindBackdropDismiss(clarifyBackdrop, closeClarifySheet);
   $("clarifyReasons").addEventListener("click", (e) => {
@@ -456,7 +438,11 @@ export function initClarifySheet(d: ClarifyDeps): HTMLElement {
       addTypedTerm();
     }
   });
-  $("clarifyNote").addEventListener("input", () => renderClarify());
+  noteField().addEventListener("input", () => {
+    if (picker.size) picker.detach();
+    renderClarify();
+    if (document.activeElement === noteField()) noteField().scrollIntoView({ block: "nearest" });
+  });
   $("clarifyNote").addEventListener("keydown", (e) => {
     const ke = e as KeyboardEvent;
     if (ke.key === "Enter" && (ke.metaKey || ke.ctrlKey) && !ke.isComposing && ke.keyCode !== 229 && !ke.repeat) {
@@ -481,7 +467,7 @@ export function initClarifySheet(d: ClarifyDeps): HTMLElement {
     const words = clarifyReasons.has("term") ? [...clarifyPicked] : [];
     const note = noteField().value.trim().slice(0, NOTE_MAX);
     const attachments = files.readyAttachments();
-    const draft: ClarifyDraft = { reasons, note: noteField().value, words, visualStyle: clarifyStyle, attachments };
+    const draft: ClarifyDraft = { reasons, chips: picker.prompts(), note: noteField().value, words, visualStyle: clarifyStyle, attachments };
     if (attachments.length) {
       const generation = files.generation;
       checking = true;
@@ -518,7 +504,6 @@ export function initClarifySheet(d: ClarifyDeps): HTMLElement {
     closeClarifySheet();
   });
   document.addEventListener("swipedeck:locale", () => {
-    clarifySpeech?.refreshIdle();
     picker.render();
     if (!clarifySnap || !heading) return;
     $("clarifyTitle").textContent = heading[getLocale()];

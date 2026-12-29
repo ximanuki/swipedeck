@@ -116,9 +116,6 @@ function makeDrawer() {
     target: mk("div"),
     chips: mk("div"),
     input: mk("textarea"),
-    voiceBtn: mk("button"),
-    voiceText: mk("span"),
-    voiceStatus: mk("span"),
     noteSave: mk("button"),
     noteClear: mk("button"),
     send: mk("button"),
@@ -134,8 +131,6 @@ function makeDrawer() {
     },
     () => {},
     (n) => notes.push(n),
-    undefined,
-    null,
   );
   const chip = (i: number) => els.chips.querySelector(`[data-testid=quick-chip-${i}]`)!;
   const type = (v: string) => {

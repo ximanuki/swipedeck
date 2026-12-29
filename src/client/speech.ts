@@ -1,4 +1,4 @@
-// Reusable Web Speech API dictation controller (comment drawer now, clarify sheet in Wave 3).
+// Reusable Web Speech API dictation controller.
 // Language comes from getLang() (the UI locale via speechLang()), never a hard-coded tag.
 // Status / button copy is plain text (textContent) from the i18n dictionary.
 
@@ -153,7 +153,6 @@ export interface SpeechControllerOptions {
   getLang: () => string;
   /** Called after every interim / final result with the full field value. */
   onTranscript?: (value: string) => void;
-  onUnavailable?: () => void;
   /** Injectable recognizer constructor (tests); defaults to the browser's. */
   ctor?: SpeechCtor | null;
 }
@@ -233,11 +232,6 @@ export class SpeechController {
       };
       rec.onerror = (e) => {
         if (this.rec !== rec) return;
-        if (["not-allowed", "service-not-allowed", "audio-capture", "language-not-supported"].includes(e.error) && this.o.onUnavailable) {
-          this.stop();
-          this.o.onUnavailable();
-          return;
-        }
         this.o.statusEl.textContent = speechErrorText(e.error);
         this.setListening(false);
         this.o.statusEl.dataset.state = "error";
@@ -254,7 +248,6 @@ export class SpeechController {
       this.o.statusEl.textContent = t("voice.speak");
     } catch (e) {
       this.rec = null;
-      this.o.onUnavailable?.();
       this.o.statusEl.textContent = t("voice.cannotStart", { msg: (e as Error).message });
       this.setListening(false);
       this.o.statusEl.dataset.state = "error";

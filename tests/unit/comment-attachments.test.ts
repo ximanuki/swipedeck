@@ -734,9 +734,6 @@ describe("Item #384: card comment attachments (Orca, Inbox, Security, History De
           stale: mk("div"),
           chips: mk("div"),
           input: mk("textarea"),
-          voiceBtn: mk("button"),
-          voiceText: mk("span"),
-          voiceStatus: mk("div"),
           noteSave: mk("button"),
           noteClear: mk("button"),
           send: mk("button"),
@@ -747,8 +744,6 @@ describe("Item #384: card comment attachments (Orca, Inbox, Security, History De
         () => {},
         () => {},
         () => {},
-        undefined,
-        null,
       );
 
       attachInput.dispatchEvent({ type: "change" });
@@ -793,9 +788,6 @@ describe("Item #384: card comment attachments (Orca, Inbox, Security, History De
           chips: mk("div"),
           composer,
           input,
-          voiceBtn: mk("button"),
-          voiceText: mk("span"),
-          voiceStatus: mk("div"),
           noteSave: mk("button"),
           noteClear: mk("button"),
           send: mk("button"),
@@ -804,8 +796,6 @@ describe("Item #384: card comment attachments (Orca, Inbox, Security, History De
         () => {},
         () => {},
         () => {},
-        undefined,
-        null,
       );
 
       // 1) Empty initial open -> 1-line 44px, multiline=false

@@ -91,9 +91,9 @@ body[data-user-motion="off"] .fs-hud-btn[aria-busy="true"]::after {
 
 /* 3. 8-Bit and Terminal: no rounded corner anywhere, whatever is added to these surfaces later. */
 html:is([data-design="eight"], [data-design="terminal"]) :is(#settingsSheet, #fs, #drawer, .cv-sheet, .orig-sheet, .hold-sheet),
-html:is([data-design="eight"], [data-design="terminal"]) :is(#settingsSheet, #fs, #drawer) *,
-html:is([data-design="eight"], [data-design="terminal"]) :is(#settingsSheet, #fs, #drawer) *::before,
-html:is([data-design="eight"], [data-design="terminal"]) :is(#settingsSheet, #fs, #drawer) *::after {
+html:is([data-design="eight"], [data-design="terminal"]) :is(#settingsSheet, #fs, #drawer, #clarifySheet) *,
+html:is([data-design="eight"], [data-design="terminal"]) :is(#settingsSheet, #fs, #drawer, #clarifySheet) *::before,
+html:is([data-design="eight"], [data-design="terminal"]) :is(#settingsSheet, #fs, #drawer, #clarifySheet) *::after {
   border-radius: 0 !important;
   corner-shape: round !important;
 }
@@ -138,11 +138,11 @@ html:is([data-design="eight"], [data-design="terminal"]) :is(#settingsSheet, #fs
 @media (pointer: coarse) {
   /* Drawn as before, with an unseen track around it. */
   #settingsSheet :is(.st-inline-seg button, #languageSeg button, .qr-tab-btn, .mcp-copy-btn, .cs-switch),
-  #drawer :is(#noteClear, #drawerClose, .dr-chips .chip, .voice-btn),
+  #drawer :is(#noteClear, #drawerClose, .dr-chips .chip),
   #fs .au-pill { position: relative; }
   #settingsSheet :is(.st-inline-seg button, #languageSeg button, .qr-tab-btn, .mcp-copy-btn)::after,
   #settingsSheet .cs-switch::before,
-  #drawer :is(#noteClear, #drawerClose, .dr-chips .chip, .voice-btn)::after,
+  #drawer :is(#noteClear, #drawerClose, .dr-chips .chip)::after,
   #fs .au-pill::after {
     content: "";
     position: absolute;

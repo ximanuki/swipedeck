@@ -91,7 +91,7 @@ describe("Apple continuous curvature corners (public/styles.css build integrity)
       ".opts-multi-pill",
       ".opt-rec",
       ".chip",
-      ".voice-btn",
+      ".prompt-toggle",
       ".copy-toast",
       ".snooze-pill",
     ];
@@ -102,7 +102,7 @@ describe("Apple continuous curvature corners (public/styles.css build integrity)
     }
   });
 
-  test("true circles (avatars, Signal-Red dots, status dots, circular icon buttons, switches) strictly preserve corner-shape: round", () => {
+  test("true circles (avatars, status dots, circular icon buttons, switches) strictly preserve corner-shape: round", () => {
     const roundSelectors = [
       ".bot-av",
       ".icon-btn",
@@ -142,7 +142,7 @@ describe("Apple continuous curvature corners (public/styles.css build integrity)
     }
     // Inline single-line rules for true circles
     expect(css).toContain(".seq-dots i { width: 6px; height: 6px; border-radius: 50%; corner-shape: round;");
-    expect(css).toContain(".vb-dot { width: 7px; height: 7px; border-radius: 50%; corner-shape: round;");
+    expect(css).not.toContain(".vb-dot");
     expect(css).toContain(".bot-av-pill { width: 30px; height: 30px; border-radius: 50%; corner-shape: round;");
     expect(css).toContain(".particle.ink { border-radius: 50%; corner-shape: round;");
   });

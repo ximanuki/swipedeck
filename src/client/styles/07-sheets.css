@@ -91,29 +91,6 @@
   outline-offset: 0;
 }
 
-.dr-voice { display: flex; align-items: center; gap: 10px; }
-.voice-btn {
-  flex: none;
-  height: 36px;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 0 12px;
-  border-radius: var(--r-pill);
-  corner-shape: var(--corner-curve-pill, round);
-  border: 1px solid var(--border);
-  background: var(--sheet-well-bg);
-  color: var(--ink-primary);
-  font-size: 12px;
-  font-weight: 700;
-}
-.vb-dot { width: 7px; height: 7px; border-radius: 50%; corner-shape: round; background: var(--signal-red); }
-.voice-btn[aria-pressed="true"] { background: var(--cta-bg); color: var(--cta-ink); border-color: var(--cta-bg); }
-.voice-btn[aria-pressed="true"] .vb-dot { background: var(--cta-signal-red); }
-.voice-btn.unsupported { border-style: dashed; background: transparent; color: var(--ink-muted); }
-.voice-btn.unsupported .vb-dot { background: var(--border-strong); }
-.voice-status { font-size: 11px; color: var(--ink-secondary); line-height: 1.4; min-width: 0; }
-
 .hold-lead { margin: 0; font-size: calc(12.5px * var(--font-scale)); line-height: 1.6; color: var(--ink-secondary); }
 
 /* Buttons */
@@ -241,7 +218,6 @@ body[data-own-cta] .hold-sheet .hold-btn { background: var(--personal-cta); colo
 
 /* Clarify + Lexicon Sheets */
 .cv-sheet-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 8px; padding-bottom: 4px; }
-.cv-sheet-body .dr-voice { flex: none; }
 .history-sheet { min-height: min(60dvh, 360px); }
 .history-sheet .cv-sheet-body { flex: 1 1 auto; }
 .cv-sheet h3 { margin: 4px 0 0; font-size: 12px; font-weight: 750; }

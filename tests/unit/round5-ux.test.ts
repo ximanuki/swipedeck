@@ -73,21 +73,17 @@ describe("Round 5 Part B: Cmd+Enter / Ctrl+Enter submit shortcuts", () => {
     const chips = makeEl(doc, "div", "drawerChips");
     const label = makeEl(doc, "label", undefined, "dr-label");
     const input = makeEl(doc, "textarea", "commentInput") as HTMLTextAreaElement;
-    const voiceBtn = makeEl(doc, "button", "voiceBtn") as HTMLButtonElement;
-    const voiceText = makeEl(doc, "span", "voiceBtnText");
-    voiceBtn.appendChild(voiceText);
-    const voiceStatus = makeEl(doc, "span", "voiceStatus");
     const noteSave = makeEl(doc, "button", "noteSave") as HTMLButtonElement;
     const noteClear = makeEl(doc, "button", "noteClear") as HTMLButtonElement;
     const send = makeEl(doc, "button", "commentSend") as HTMLButtonElement;
     const close = makeEl(doc, "button", "drawerClose") as HTMLButtonElement;
-    drawerEl.append(title, target, stale, chips, label, input, voiceBtn, voiceStatus, noteSave, noteClear, send, close);
+    drawerEl.append(title, target, stale, chips, label, input, noteSave, noteClear, send, close);
     backdrop.appendChild(drawerEl);
     doc.body.appendChild(backdrop);
 
-    const els: DrawerEls = { backdrop, drawer: drawerEl, target, chips, input, voiceBtn, voiceText, voiceStatus, noteSave, noteClear, send, close, stale, title, label };
+    const els: DrawerEls = { backdrop, drawer: drawerEl, target, chips, input, noteSave, noteClear, send, close, stale, title, label };
     const submitted: DrawerSubmit[] = [];
-    const drawer = new drawerMod.VoiceDrawer(els, (s) => { submitted.push(s); }, () => {}, undefined, undefined, null);
+    const drawer = new drawerMod.VoiceDrawer(els, (s) => { submitted.push(s); }, () => {});
 
     // 1. Empty guard
     drawer.open(SAMPLE_CARD);
@@ -181,14 +177,10 @@ describe("Round 5 Part B: Cmd+Enter / Ctrl+Enter submit shortcuts", () => {
     body.append(makeEl(doc, "div", "clarifyStaging"), makeEl(doc, "p", "clarifyAttachStatus"),
       makeEl(doc, "label", "clarifyAttach"), makeEl(doc, "input", "clarifyAttachInput"));
     const note = makeEl(doc, "textarea", "clarifyNote") as HTMLTextAreaElement;
-    const voiceBtn = makeEl(doc, "button", "clarifyVoiceBtn") as HTMLButtonElement;
-    const voiceText = makeEl(doc, "span", "clarifyVoiceBtnText");
-    voiceBtn.appendChild(voiceText);
-    const voiceStatus = makeEl(doc, "span", "clarifyVoiceStatus");
     const panel = makeEl(doc, "div", "clarifyPanel");
     panel.append(termPick, visualPick);
     reasons.append(panel);
-    body.append(target, count, stale, reasons, chipsFrame, note, voiceBtn, voiceStatus);
+    body.append(target, count, stale, reasons, chipsFrame, note);
     const sendBtn = makeEl(doc, "button", "clarifySend") as HTMLButtonElement;
     sendBtn.disabled = true;
     const preview = makeEl(doc, "p", "clarifyPreview");

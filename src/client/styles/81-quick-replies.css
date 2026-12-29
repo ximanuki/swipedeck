@@ -1,4 +1,4 @@
-/* Quick replies in the comment sheet (prompt-picker.ts): one sideways row of chips, a summary of what is selected, and
+/* Quick replies in the comment and clarification sheets (prompt-picker.ts): one sideways row of chips, a summary of what is selected, and
    the list that unfolds under them. Everything is drawn small and pressed at 44px, by finger or by mouse. */
 .prompts { display: flex; flex-direction: column; min-width: 0; }
 .prompts [hidden] { display: none !important; }
@@ -8,20 +8,19 @@
 .prompt-bar { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .prompt-row-frame { flex: 1 1 auto; min-width: 0; }
 /* The padding is room for the 44px press tracks and the focus ring inside the scroller. */
-#drawer .prompt-row {
+:is(#drawer, #clarifySheet) .prompt-row {
   flex-wrap: nowrap; padding: 4px 3px; margin: -4px -3px;
   overflow: auto hidden; overscroll-behavior-x: contain; touch-action: pan-x pan-y; scrollbar-width: none;
 }
-#drawer .prompt-row::-webkit-scrollbar { display: none; }
-#drawer .prompt-row .chip { flex: none; height: 36px; min-width: 44px; padding: 0 12px; white-space: nowrap; }
-#clarifySheet .clarify-chips .chip { min-width: 44px; }
+:is(#drawer, #clarifySheet) .prompt-row::-webkit-scrollbar { display: none; }
+:is(#drawer, #clarifySheet) .prompt-row .chip { flex: none; height: 36px; min-width: 44px; padding: 0 12px; white-space: nowrap; }
 .prompt-row-frame[data-overflow="end"] > .prompt-row { mask-image: linear-gradient(to left, rgb(0 0 0 / .2), #000 28px); }
 .prompt-row-frame[data-overflow="start"] > .prompt-row { mask-image: linear-gradient(to right, rgb(0 0 0 / .2), #000 28px); }
 .prompt-row-frame[data-overflow="both"] > .prompt-row {
   mask-image: linear-gradient(to right, rgb(0 0 0 / .2), #000 28px calc(100% - 28px), rgb(0 0 0 / .2));
 }
-#drawer .prompt-row .chip, .prompt-toggle, .prompt-summary .prompt-icon-btn { position: relative; }
-#drawer .prompt-row .chip::after, .prompt-toggle::after, .prompt-summary .prompt-icon-btn::after {
+:is(#drawer, #clarifySheet) .prompt-row .chip, .prompt-toggle, .prompt-summary .prompt-icon-btn { position: relative; }
+:is(#drawer, #clarifySheet) .prompt-row .chip::after, .prompt-toggle::after, .prompt-summary .prompt-icon-btn::after {
   content: ""; position: absolute; inset: 50% 0 auto; height: max(100%, 44px); transform: translateY(-50%);
 }
 
@@ -104,11 +103,11 @@
 /* Inside the panel a ring drawn outside would be cut off. */
 .prompt-panel button:focus-visible { outline-offset: -3px; }
 
-.prompt-toggle, #drawer .prompt-row .chip, .prompt-icon-btn, .prompt-text-btn { transition: scale 140ms cubic-bezier(.22, 1, .36, 1); }
-:is(.prompt-toggle, .prompt-icon-btn, .prompt-text-btn, #drawer .prompt-row .chip):active:not(:disabled) { scale: .97; transition-duration: 80ms; }
+.prompt-toggle, :is(#drawer, #clarifySheet) .prompt-row .chip, .prompt-icon-btn, .prompt-text-btn { transition: scale 140ms cubic-bezier(.22, 1, .36, 1); }
+:is(.prompt-toggle, .prompt-icon-btn, .prompt-text-btn, :is(#drawer, #clarifySheet) .prompt-row .chip):active:not(:disabled) { scale: .97; transition-duration: 80ms; }
 .prompt-pick:active { background: var(--well); }
 @media (hover: hover) and (pointer: fine) {
-  .prompt-toggle:hover, #drawer .prompt-row .chip:hover { border-color: var(--ink-muted); }
+  .prompt-toggle:hover, :is(#drawer, #clarifySheet) .prompt-row .chip:hover { border-color: var(--ink-muted); }
   .prompt-pick:hover, .prompt-panel :is(.prompt-icon-btn, .prompt-text-btn):hover { background: var(--well); }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -123,7 +122,7 @@ body[data-user-motion="off"] .prompts button:active { scale: none !important; }
 #drawer:has(.prompt-fold[data-open="true"]) > * { flex-shrink: 0; }
 
 @media (forced-colors: active) {
-  :is(.prompt-pick, #drawer .prompt-row .chip)[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  :is(.prompt-pick, :is(#drawer, #clarifySheet) .prompt-row .chip)[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
 }
 
 /* The wide terminal face on the narrowest phones: the two buttons under the comment take a second line instead of the edge. */
