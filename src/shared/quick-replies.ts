@@ -36,11 +36,6 @@ type Words = Pick<QuickReply, "label" | "prompt">;
 
 export const BUILT_IN_QUICK_REPLIES: readonly { id: string; ja: Words; en: Words }[] = [
   {
-    id: "builtin:think-process",
-    ja: { label: "なんでそうなったん？", prompt: "なぜこの結論・選択肢に至ったのか、経緯・原因・判断の前提と思考プロセスを掘り下げて説明して" },
-    en: { label: "Why did this happen?", prompt: "Explain how we arrived here — trace the background, root cause, key assumptions, and reasoning process" },
-  },
-  {
     id: "builtin:drop-or-subtract",
     ja: { label: "やらない案・引き算", prompt: "本当に必要か「やらない案・引き算」も含めて考え直して" },
     en: { label: "Question & subtract", prompt: "Re-evaluate whether this is truly needed, including doing less or dropping it" },
@@ -56,11 +51,6 @@ export const BUILT_IN_QUICK_REPLIES: readonly { id: string; ja: Words; en: Words
     en: { label: "Polish UI/UX", prompt: "Refine the UI/UX to production craft — polish interaction feel, information hierarchy, spacing, contrast, and mobile usability" },
   },
   {
-    id: "builtin:deeper-research",
-    ja: { label: "リサーチ足りてない？", prompt: "リサーチ不足がないか、一次情報・実測・最新や競合の事例まで調べ直して出典つきで出し直して" },
-    en: { label: "Need deeper research?", prompt: "Check for research gaps — re-investigate with primary sources, real measurements, and up-to-date or competitor examples, citing sources" },
-  },
-  {
     id: "builtin:minimal-first",
     ja: { label: "方向性OK・最小骨格で", prompt: "方向性OK・まず最小の動く形で早く見せて" },
     en: { label: "OK · minimal first", prompt: "Direction looks good — build and show the minimal working version first" },
@@ -72,8 +62,11 @@ export const BUILT_IN_QUICK_REPLIES: readonly { id: string; ja: Words; en: Words
   },
 ];
 
-/** The most that can be selected at once, so that a comment never loses one of them. */
-export const QUICK_REPLY_SELECT_MAX = QUICK_REPLY_CUSTOM_MAX + BUILT_IN_QUICK_REPLIES.length;
+/** Built-in ones an earlier version had. Saved documents and pages that are still open may name them; they are dropped without a word. */
+const RETIRED_BUILT_IN_IDS = new Set(["builtin:think-process", "builtin:deeper-research"]);
+
+/** The most that can be selected at once (on an older page too), so that a comment never loses one of them. */
+export const QUICK_REPLY_SELECT_MAX = QUICK_REPLY_CUSTOM_MAX + BUILT_IN_QUICK_REPLIES.length + RETIRED_BUILT_IN_IDS.size;
 
 const BUILT_IN_IDS = new Set(BUILT_IN_QUICK_REPLIES.map((b) => b.id));
 const ID_RE = /^[A-Za-z0-9._:-]{1,64}$/;
@@ -109,8 +102,9 @@ export function validateQuickReplies(raw: unknown): { ok: true; value: QuickRepl
   const { version, hiddenBuiltIns, custom } = raw as Record<string, unknown>;
   if (version !== QUICK_REPLIES_VERSION) return bad(`version must be ${QUICK_REPLIES_VERSION}`);
   if (!Array.isArray(hiddenBuiltIns)) return bad("hiddenBuiltIns must be an array");
-  if (!hiddenBuiltIns.every((id): id is string => typeof id === "string" && BUILT_IN_IDS.has(id))) return bad("hiddenBuiltIns may only hold built-in ids");
-  if (new Set(hiddenBuiltIns).size !== hiddenBuiltIns.length) return bad("hiddenBuiltIns must not repeat an id");
+  const hidden: unknown[] = hiddenBuiltIns.filter((id) => !RETIRED_BUILT_IN_IDS.has(id));
+  if (!hidden.every((id): id is string => typeof id === "string" && BUILT_IN_IDS.has(id))) return bad("hiddenBuiltIns may only hold built-in ids");
+  if (new Set(hidden).size !== hidden.length) return bad("hiddenBuiltIns must not repeat an id");
   if (!Array.isArray(custom)) return bad("custom must be an array");
   if (custom.length > QUICK_REPLY_CUSTOM_MAX) return bad(`custom exceeds ${QUICK_REPLY_CUSTOM_MAX} items`);
   const seen = new Set<string>();
@@ -131,7 +125,7 @@ export function validateQuickReplies(raw: unknown): { ok: true; value: QuickRepl
     if (cleanPrompt.length > QUICK_REPLY_PROMPT_MAX) return bad(`custom[${i}].prompt exceeds ${QUICK_REPLY_PROMPT_MAX} chars`);
     out.push({ id, label: cleanLabel || autoLabel(cleanPrompt), prompt: cleanPrompt });
   }
-  return { ok: true, value: { version: QUICK_REPLIES_VERSION, hiddenBuiltIns: [...hiddenBuiltIns], custom: out } };
+  return { ok: true, value: { version: QUICK_REPLIES_VERSION, hiddenBuiltIns: hidden, custom: out } };
 }
 
 /** What the owner sees, in order: their own first, then the built-in ones that are not hidden. */

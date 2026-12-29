@@ -273,7 +273,11 @@ export async function runTargetLockE2E(): Promise<void> {
     };
     /** Forces the server to re-read the fake Orca queue (its answer-target cache). */
     const refreshServer = () => p2.evaluate(async () => void (await fetch("/api/queue?mode=live", { cache: "no-store" })).json());
-    const sendNow = () => p2.locator("#sendNowBtn").evaluate((el) => (el as HTMLButtonElement).click());
+    const sendNow = async () => {
+      // The bar ignores a press that comes too soon after the one that opened it (double-press.ts).
+      await p2.locator("#undoToast:not([hidden]):not([data-guard])").waitFor({ state: "attached" }); // an open sheet covers the bar
+      await p2.locator("#sendNowBtn").evaluate((el) => (el as HTMLButtonElement).click());
+    };
     const baseSends = sends.length;
     const DRAFT2 = "A への合成コメント（送信は 409 で止まる想定）";
 

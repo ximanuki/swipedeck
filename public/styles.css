@@ -23925,3 +23925,8 @@ body[data-user-motion="off"] .prompts button:active { scale: none !important; }
 @media (forced-colors: active) {
   :is(.prompt-pick, #drawer .prompt-row .chip)[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
 }
+
+/* The wide terminal face on the narrowest phones: the two buttons under the comment take a second line instead of the edge. */
+@media (max-width: 350px) {
+  html[data-design="terminal"] #drawer .dr-actions .btn { min-width: 0; white-space: normal; line-height: 1.2; }
+}

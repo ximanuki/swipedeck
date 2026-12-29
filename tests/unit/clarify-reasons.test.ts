@@ -9,7 +9,7 @@ import { createApp } from "../../src/server/index";
 import { buildSandboxDeck } from "../../src/server/sandbox-deck";
 import { EN, JA } from "../../src/client/i18n";
 import { icons } from "../../src/client/icons";
-import { CLARIFY_GROUPS, CLARIFY_KNOWN_IDS, CLARIFY_REASON_IDS, CLARIFY_ROWS, clarifyRow, type ClarifyReasonId, type ClarifyRow } from "../../src/shared/clarify-reasons";
+import { CLARIFY_ACCEPTED_IDS, CLARIFY_GROUPS, CLARIFY_KNOWN_IDS, CLARIFY_REASON_IDS, CLARIFY_ROWS, clarifyRow, type ClarifyReasonId, type ClarifyRow } from "../../src/shared/clarify-reasons";
 import { clarifySteps, CLARIFY_VISUAL_TEXT, clarifyRequestText, legacyReason, reasonTitles, shortTitle } from "../../src/shared/clarify";
 import { CLARIFY_REASONS, CLARIFY_VISUAL_STYLES, type ClarifyLang, type ClarifyPayload } from "../../src/shared/types";
 
@@ -52,8 +52,17 @@ describe("the table of reasons", () => {
     }
   });
 
-  test("the two reasons that open a panel come first", () => {
-    expect(CLARIFY_REASON_IDS.slice(0, 2)).toEqual(["term", "visual"]);
+  test("nine tiles in a fixed order; the two that open a panel come first", () => {
+    expect(CLARIFY_REASON_IDS).toEqual(["term", "visual", "why", "access", "consequence", "verify", "discuss", "remix", "reframe"]);
+    expect([clarifyRow("why").ja.title, clarifyRow("why").en.lines.join(" ")]).toEqual(["なんでそうなったん？", "Why did this happen?"]);
+  });
+
+  test("every picture is drawn on the same grid with the inherited line: no width, color or fill of its own", () => {
+    for (const row of CLARIFY_ROWS) {
+      const marks = icons[`clarify_${row.id}` as keyof typeof icons] as ReadonlyArray<readonly [string, Record<string, unknown>]>;
+      expect(marks.length).toBeWithin(1, 8);
+      for (const [, attrs] of marks) for (const own of ["stroke", "stroke-width", "fill", "transform", "style"]) expect(Object.keys(attrs), row.id).not.toContain(own);
+    }
   });
 
   test("groups are used, in order, and never split up", () => {
@@ -102,11 +111,12 @@ describe("what the server accepts", () => {
   test("reasons: screen order, no repeats, at least one, known ids only", () => {
     expect(check({ reasons: ["reframe", "visual", "reframe", "term"], note: "x" }).reasons).toEqual(["term", "visual", "reframe"]);
     expect(check({ reasons: [...CLARIFY_REASON_IDS].reverse() }).reasons).toEqual([...CLARIFY_REASON_IDS]);
-    const bad = [[], [...CLARIFY_REASON_IDS, "term"], ["why"], ["context"], ["split"], ["visual", "why"], [["visual"]], [null], "visual", { 0: "visual", length: 1 }, null, 3, true];
+    const bad = [[], [...CLARIFY_REASON_IDS, "term"], ["nope"], ["context"], ["dense", "context"], ["split"], ["visual", "nope"], [["visual"]], [null], "visual", { 0: "visual", length: 1 }, null, 3, true];
     for (const reasons of bad) expect(code({ reasons })).toBe("bad_reason");
     expect(() => check({ reasons: [] })).toThrow(`reasons must be 1 to ${CLARIFY_ROWS.length} of ${CLARIFY_REASON_IDS.join(", ")}`);
     expect(code({ reason: "verify" })).toBe("bad_reason");
-    expect(code({ reason: "why", reasons: ["visual"] })).toBe("bad_reason");
+    expect(code({ reason: "dense" })).toBe("bad_reason");
+    expect(code({ reason: "nope", reasons: ["visual"] })).toBe("bad_reason");
   });
 
   test("visualStyle: default, dropped without visual, unknown refused", () => {
@@ -262,6 +272,48 @@ describe("the message the agent receives", () => {
   });
 });
 
+describe("`why`, the stronger `verify`, and the retired `dense`", () => {
+  test("`why` asks for the background, the cause, the assumptions, what was dropped and the reasoning", () => {
+    const step = (lang: ClarifyLang) => clarifySteps({ reason: "context", reasons: ["why"], lang })[0]!;
+    for (const part of ["経緯", "原因", "判断の前提", "捨てた案", "思考プロセス", "説明し直す"]) expect(step("ja")).toContain(part);
+    for (const part of ["background", "root cause", "assumptions", "options you dropped", "reasoning process"]) expect(step("en")).toContain(part);
+  });
+
+  test("`why` goes together with `visual`, and with every other reason", () => {
+    const m = message({ reasons: ["why", "visual"], visualStyle: "illustration" });
+    expect(m.subject).toBe("SWIPEDUCK 分からん #93: 画面・図で見たい ほか1件");
+    expect(m.body).toContain("分からない理由: 画面・図で見たい（漫画・図解）、なんでそうなったん？\n");
+    expect(m.body).toContain(`\n1. ${clarifyRow("visual").ja.step}${CLARIFY_VISUAL_TEXT.ja.illustration.step}\n2. ${clarifyRow("why").ja.step}\n`);
+    expect(machine(m.body)).toMatchObject({ reason: "visual", reasons: ["visual", "why"], visualStyle: "illustration" });
+    for (const other of CLARIFY_REASON_IDS) if (other !== "why") expect(check({ reasons: ["why", other] }).reasons).toHaveLength(2);
+  });
+
+  test("`verify` also asks to fill research gaps with current and competitor examples and primary sources, cited", () => {
+    const step = (lang: ClarifyLang) => clarifySteps({ reason: "consequence", reasons: ["verify"], lang })[0]!;
+    for (const part of ["最新・競合事例", "一次情報", "リサーチ不足を補い", "出典を付ける"]) expect(step("ja")).toContain(part);
+    for (const part of ["research gaps", "current information", "competitor examples", "primary sources", "cite them"]) expect(step("en")).toContain(part);
+  });
+
+  test("`dense` is off the screen, but a page that is still open can send it, alone or with others, and is understood", () => {
+    expect(CLARIFY_REASON_IDS).not.toContain("dense");
+    expect(CLARIFY_ACCEPTED_IDS).toEqual(CLARIFY_KNOWN_IDS.filter((id) => id !== "context"));
+    expect(check({ reasons: ["dense"] })).toMatchObject({ reason: "context", reasons: ["dense"] });
+    expect(check({ reasons: ["reframe", "dense", "term"] }).reasons).toEqual(["term", "dense", "reframe"]);
+    // All nine tiles of the older screen at once.
+    expect(check({ reasons: CLARIFY_REASON_IDS.map((id) => (id === "why" ? "dense" : id)) }).reasons).toHaveLength(9);
+    for (const [lang, title] of [["ja", "文字だらけで重い"], ["en", "Too much text"]] as const) {
+      const { subject, body } = message({ reasons: ["dense"], lang });
+      expect(subject).toEndWith(`: ${title}`);
+      expect(body).toContain(`1. ${clarifyRow("dense")[lang].step}`);
+      // The id itself stays in the machine line; what people read has the name.
+      expect(body.split("\n").filter((l) => l.includes("dense") && !l.startsWith("swipedeck: "))).toEqual([]);
+      const line = clarifySummary({ reason: "context", reasons: ["dense", "verify"], unknownTerms: [], lang });
+      expect(line).toContain(title);
+      expect(line).not.toContain("dense");
+    }
+  });
+});
+
 describe("summaries", () => {
   test("history line, short title", () => {
     expect(clarifySummary(check({ reasons: ["term", "visual"], visualStyle: "compare", unknownTerms: ["npm", "OIDC"] }))).toBe("分からん: 言葉が難しい、画面・図で見たい（比較画像）（npm、OIDC）");
@@ -301,9 +353,12 @@ describe("summaries", () => {
 
     const one = await send({ reasons: ["dense"] });
     expect((await call(`/api/inbox/asks/${one.id}`)).json.ask.resolution.clarify.request).toBe(clarifyRequestText(check({ reasons: ["dense"] })));
+    // From a page opened before the update: accepted, and the history shows its name.
+    expect(one.status).toBe(200);
+    expect((await call("/api/history")).json.items.map((i: Json) => i.summary)).toContain("分からん: 文字だらけで重い");
     const talk = await send({ reasons: ["discuss"] });
     expect((await call(`/api/inbox/asks/${talk.id}?view=minimal`)).json.ask.clarify.request).toContain("返事を待たずに必ず選択肢付きのカードを出し直してください。");
-    for (const [bad, want] of [[{ reasons: ["why"] }, "bad_reason"], [{ visualStyle: "hologram" }, "bad_visual"]] as const) {
+    for (const [bad, want] of [[{ reasons: ["nope"] }, "bad_reason"], [{ visualStyle: "hologram" }, "bad_visual"]] as const) {
       const r = await send(bad);
       expect([r.status, r.json.code, app.inbox!.get(r.id)!.status]).toEqual([400, want, "pending"]);
     }

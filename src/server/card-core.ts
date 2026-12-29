@@ -9,7 +9,7 @@ import { attachmentOnlyCommentText, checkPickShape, needsAnswerHold, resolvePick
 import { attachmentView, formatAttachmentBytes, type ChatAttachment } from "../shared/agent-chat";
 import { chatFirst, clarifyLead, clarifyReasons, clarifySteps, cleanWord, legacyReason, reasonTitles, sameWord, shortTitle, type ClarifyDetail } from "../shared/clarify";
 import type { AnswerPick, Card, ChoiceMap, ChoiceOption, ClarifyLang, ClarifyPayload, ClarifyReason, ClarifyReasonId, ClarifyVisualStyle, CommentPayload, DecisionPayload, Direction, MediaAsset, MultiBy, QuestionContext, ResolutionHandling } from "../shared/types";
-import { CLARIFY_KNOWN_IDS, CLARIFY_REASON_IDS } from "../shared/clarify-reasons";
+import { CLARIFY_ACCEPTED_IDS, CLARIFY_KNOWN_IDS, CLARIFY_REASON_IDS } from "../shared/clarify-reasons";
 import { QUICK_REPLY_PROMPT_MAX, QUICK_REPLY_SELECT_MAX } from "../shared/quick-replies";
 import { CLARIFY_REASONS, CLARIFY_VISUAL_STYLES, DIRECTIONS, NOTE_MAX, UNKNOWN_TERMS_MAX } from "../shared/types";
 import type { ResolvedChatAttachment } from "./chat-attachments";
@@ -535,8 +535,8 @@ export function checkClarify(p: ClarifyPayload): ClarifyRequest {
   if (!CLARIFY_REASONS.includes(p.reason)) throw new DispatchError("bad_reason", `reason must be one of ${CLARIFY_REASONS.join(", ")}`);
   const picked: unknown = p.reasons === undefined ? [p.reason] : p.reasons;
   // `reason` alone may be a value that only older screens send.
-  const allowed = p.reasons === undefined ? CLARIFY_KNOWN_IDS : CLARIFY_REASON_IDS;
-  if (!Array.isArray(picked) || !picked.length || picked.length > allowed.length || !picked.every((r) => allowed.includes(r))) {
+  const allowed = p.reasons === undefined ? CLARIFY_KNOWN_IDS : CLARIFY_ACCEPTED_IDS;
+  if (!Array.isArray(picked) || !picked.length || picked.length > CLARIFY_REASON_IDS.length || !picked.every((r) => allowed.includes(r))) {
     throw new DispatchError("bad_reason", `reasons must be 1 to ${CLARIFY_REASON_IDS.length} of ${CLARIFY_REASON_IDS.join(", ")}`);
   }
   const reasons = allowed.filter((r) => picked.includes(r));

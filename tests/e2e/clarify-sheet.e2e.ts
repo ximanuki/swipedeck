@@ -12,6 +12,9 @@
 //   S12 the bar that waits to send shows the whole reason, on every width, without growing
 //   S9  taken back before it is sent; names for a screen reader; no motion when the owner asked for none
 //   S13 first heading, rotation, language changes and phone widths
+//   S15 every theme (each design, and the standard one in each color light and dark) x 320x568 / 390x844 / 1280x800 x ja and en:
+//       nothing wider than the screen, every tile 44px or more, one kind of picture, no phone highlight, corners as the theme has them
+//   S16 "why" together with "visual": both stay picked, only the second opens the panel, and the bot gets both steps
 //   S14 taken back with a note: the note comes back on that card, the reasons start clean, and it never reaches the next card
 // Real Chrome + real server + fake Orca CLI. Synthetic fixtures only.
 
@@ -27,6 +30,8 @@ import type { Runner } from "../../src/server/orca-adapter";
 import { buildAllowedHosts, buildMediaPolicy } from "../../src/server/security";
 import { CLARIFY_GROUPS, CLARIFY_REASON_IDS, CLARIFY_ROWS, clarifyRow } from "../../src/shared/clarify-reasons";
 import { BUILT_IN_QUICK_REPLIES } from "../../src/shared/quick-replies";
+import { surfaces } from "../../src/client/surfaces";
+import { PRESET_SCHEME_IDS, THEME_MODES } from "../../src/shared/themes";
 
 function chromePath(): string {
   const found = [
@@ -175,9 +180,9 @@ async function talk({ open, sends }: Rig, cases: Array<{ locale: string; design?
       await page.screenshot({ path: join(process.env.SWIPEDECK_SHOTS_DIR, `discuss-${locale}-${design ?? "default"}.png`) });
     }
     expect((await page.innerText(SEND)) === send && (await page.getAttribute(SEND, "aria-label")) === send, `talk ${await page.innerText(SEND)}`);
-    await page.click(reason("dense"));
+    await page.click(reason("why"));
     expect((await page.innerText(SEND)) === two, `with another reason ${await page.innerText(SEND)}`);
-    await page.click(reason("dense"));
+    await page.click(reason("why"));
     await page.click(SEND);
     await page.click("#sendNowBtn");
     await page.waitForFunction((text) => new RegExp(text).test(document.body.innerText), sent.source, { timeout: 8000 });
@@ -281,12 +286,12 @@ const steps: Record<string, (rig: Rig) => Promise<void>> = {
     expect(await page.locator("#clarifyCount").isHidden(), "no count at 0");
     await page.click(reason("term"));
     expect((await page.isDisabled(SEND)) && (await preview(page)) === "知らない言葉を選ぶか、ひとことを書くと送れます", `term alone ${await preview(page)}`);
-    await page.click(reason("dense"));
+    await page.click(reason("why"));
     expect(await page.isEnabled(SEND), "term with another reason needs no word");
     await page.click(reason("remix"));
-    expect((await checked(page)).join() === "term,dense,remix" && (await page.innerText("#clarifyCount")) === "3 つ選択中", "three at once");
-    expect((await preview(page)) === `Bot への指示：${(["term", "dense", "remix"] as const).map((id) => ja(id).hint).join("、")}`, `told ${await preview(page)}`);
-    await page.click(reason("dense"));
+    expect((await checked(page)).join() === "term,why,remix" && (await page.innerText("#clarifyCount")) === "3 つ選択中", "three at once");
+    expect((await preview(page)) === `Bot への指示：${(["term", "why", "remix"] as const).map((id) => ja(id).hint).join("、")}`, `told ${await preview(page)}`);
+    await page.click(reason("why"));
     expect((await checked(page)).join() === "term,remix", "only the pressed one goes off");
     for (const id of CLARIFY_REASON_IDS) if (!(await checked(page)).includes(id)) await page.click(reason(id));
     expect((await preview(page)).endsWith(`ほか${ALL - 3}件`), `four or more are counted ${await preview(page)}`);
@@ -316,7 +321,7 @@ const steps: Record<string, (rig: Rig) => Promise<void>> = {
     for (const id of await checked(page)) await page.click(reason(id));
     expect((await page.isDisabled(SEND)) && (await preview(page)) === "当てはまる理由を選んでください（いくつでも）", `all off ${await preview(page)}`);
     expect((await page.locator("#clarifyCount").isHidden()) && (await page.locator("#clarifyPanel").isHidden()), "nothing left open");
-    await page.click(reason("dense"));
+    await page.click(reason("why"));
 
     // Opening again starts clean.
     await page.click("#clarifyClose");
@@ -362,7 +367,7 @@ const steps: Record<string, (rig: Rig) => Promise<void>> = {
         return { tops: new Set([...box.querySelectorAll(".chip")].map((c) => Math.round(c.getBoundingClientRect().top))).size, n: box.querySelectorAll(".chip").length, more: box.scrollWidth > box.clientWidth, fade: document.getElementById("clarifyChipsFrame")!.dataset.overflow };
       });
     const first = await row();
-    expect(first.tops === 1 && first.n === 7 && first.more && first.fade === "end", `one row, seven phrases ${JSON.stringify(first)}`);
+    expect(first.tops === 1 && first.n === BUILT_IN_QUICK_REPLIES.length && first.n === 5 && first.more && first.fade === "end", `one row, five phrases ${JSON.stringify(first)}`);
     await page.fill("#clarifyNote", "他社の例も添えて");
     await page.click("[data-testid=clarify-quick-chip-0]");
     const note = await page.inputValue("#clarifyNote");
@@ -423,11 +428,11 @@ const steps: Record<string, (rig: Rig) => Promise<void>> = {
     // Changing the language while the sheet is open also changes the reasons and the note's example.
     await en.click(reason("remix"));
     await en.evaluate(() => document.querySelector<HTMLElement>('[data-lang-opt="ja"]')!.click());
-    expect((await tile(en, "dense")) === ja("dense").lines.join("|"), "reasons follow the language");
+    expect((await tile(en, "why")) === ja("why").lines.join("|"), "reasons follow the language");
     expect((await en.getAttribute("#clarifyNote", "placeholder")) === ja("remix").noteExample, "and so does the example");
     await en.click(reason("remix"));
     await en.evaluate(() => document.querySelector<HTMLElement>('[data-lang-opt="en"]')!.click());
-    expect((await tile(en, "dense")) === clarifyRow("dense").en.lines.join("|"), "and back");
+    expect((await tile(en, "why")) === clarifyRow("why").en.lines.join("|"), "and back");
     await en.click(SEND);
     await en.waitForSelector("#undoToast:not([hidden])");
     await en.click("#sendNowBtn");
@@ -676,6 +681,92 @@ steps.S14 = async ({ open, sends }) => {
     }
     await page.context().close();
   }
+};
+
+/** Every look on offer: a design has a fixed mode; the standard one takes a color scheme and a mode. */
+const LOOKS: { design: string | null; scheme: string; mode: string }[] = [
+  ...surfaces.map(({ id: design, mode }) => ({ design, scheme: "ink", mode })),
+  ...PRESET_SCHEME_IDS.flatMap((scheme) => THEME_MODES.map((mode) => ({ design: null, scheme, mode }))),
+];
+
+steps.S15 = async ({ open }) => {
+  const sizes = [[320, 568], [390, 844], [1280, 800]] as const;
+  const problems: string[] = [];
+  const worst = { checks: 0, sideways: 0, tile: Infinity, at: "" };
+  await Promise.all(sizes.flatMap(([w, h]) => ["ja-JP", "en-US"].map(async (locale) => {
+    const page = await open(w, h, { context: { locale } });
+    await page.addStyleTag({ content: "#clarifySheet, #clarifySheet * { transition: none !important; }" });
+    for (const picks of [[], ["visual", "why"]]) {
+      for (const id of picks) await page.click(reason(id));
+      if (w >= 900) await page.mouse.move(0, 0);
+      for (const look of LOOKS) {
+        const on = await page.evaluate(async (l) => {
+          const root = document.documentElement;
+          if (l.design) root.dataset.design = l.design;
+          else delete root.dataset.design;
+          (window as any).swipedeckPrefs.set({ scheme: l.scheme, mode: l.mode }, { animate: false });
+          await document.fonts.ready;
+          await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+          // Another design plays the sheet's own entrance again, which scales it: measured once it has landed.
+          const sheet = document.getElementById("clarifySheet")!;
+          await Promise.all(document.getAnimations().filter((a) => {
+            const target = (a.effect as KeyframeEffect | null)?.target;
+            return target && (target.contains(sheet) || sheet.contains(target)) && Number.isFinite(a.effect!.getComputedTiming().endTime as number);
+          }).map((a) => a.finished.catch(() => {})));
+          return { design: root.dataset.design ?? null, scheme: root.dataset.scheme, mode: root.dataset.mode };
+        }, look);
+        const where = `${w}x${h} ${locale} ${picks.join("+") || "none"} ${look.design ?? `standard/${look.scheme}`} ${look.mode}`;
+        expect(on.design === look.design && on.mode === look.mode && (look.design || on.scheme === look.scheme), `${where} is on screen ${JSON.stringify(on)}`);
+        const at = await page.evaluate(() => {
+          const tiles = [...document.querySelectorAll<HTMLElement>("#clarifyReasons [data-reason]")];
+          const wide = [document.documentElement, document.body, ...["clarifySheet", "clarifyBody", "clarifyReasons", "clarifyPanel"].map((id) => document.getElementById(id)!), ...tiles, ...tiles.map((t) => t.querySelector("b")!)];
+          const frame = document.getElementById("clarifyBody")!.getBoundingClientRect();
+          const boxes = tiles.map((t) => t.getBoundingClientRect());
+          const look = getComputedStyle(tiles[2]!);
+          return {
+            order: tiles.map((t) => t.dataset.reason).join(),
+            sideways: Math.max(...wide.map((e) => e.scrollWidth - e.clientWidth), ...boxes.map((b) => Math.ceil(Math.max(b.right - frame.right, frame.left - b.left)))),
+            tile: Math.min(...boxes.flatMap((b) => [b.width, b.height])),
+            // Two lines each: the name is never broken a second time.
+            broken: tiles.filter((t) => [...t.querySelectorAll("b > span")].some((l) => l.getClientRects().length !== 1 || l.getBoundingClientRect().height > parseFloat(getComputedStyle(l).lineHeight) * 1.5)).map((t) => t.dataset.reason).join(),
+            pictures: new Set(tiles.map((t) => { const v = t.querySelector(":scope > svg")!; const c = getComputedStyle(v); return [v.getAttribute("viewBox"), c.width, c.height, c.strokeWidth, c.strokeLinecap, c.fill].join(); })).size,
+            flash: tiles.filter((t) => getComputedStyle(t).getPropertyValue("-webkit-tap-highlight-color") !== "rgba(0, 0, 0, 0)").length,
+            radius: look.borderRadius, corner: look.getPropertyValue("corner-shape"),
+          };
+        });
+        if (at.order !== CLARIFY_REASON_IDS.join()) problems.push(`${where}: order ${at.order}`);
+        if (at.sideways > 0) problems.push(`${where}: ${at.sideways}px too wide`);
+        if (at.tile < 44) problems.push(`${where}: a tile of ${at.tile}px`);
+        if (at.broken || at.pictures !== 1 || at.flash) problems.push(`${where}: ${JSON.stringify(at)}`);
+        const square = look.design === "eight" || look.design === "terminal";
+        if (square ? at.radius !== "0px" : parseFloat(at.radius) <= 0 || !at.corner.includes("superellipse")) problems.push(`${where}: corners ${at.radius} ${at.corner}`);
+        worst.checks++;
+        worst.sideways = Math.max(worst.sideways, at.sideways);
+        if (at.tile < worst.tile) [worst.tile, worst.at] = [at.tile, where];
+      }
+    }
+    await page.context().close();
+  })));
+  expect(!problems.length, `${problems.length} problems\n${problems.slice(0, 40).join("\n")}`);
+  expect(LOOKS.length === 26 && worst.checks === 26 * 3 * 2 * 2, `${worst.checks} conditions (${LOOKS.length} looks)`);
+  console.log(`  S15 ${LOOKS.length} looks × 320x568 / 390x844 / 1280x800 × ja / en × none / visual+why = ${worst.checks} conditions; widest overflow ${worst.sideways}px, smallest tile side ${worst.tile}px (${worst.at})`);
+};
+
+steps.S16 = async ({ open, sends }) => {
+  const page = await open(390, 844);
+  expect((await tile(page, "why")) === "なんで|そうなったん？", await tile(page, "why"));
+  await page.click(reason("why"));
+  expect((await page.isEnabled(SEND)) && (await page.locator("#clarifyPanel").isHidden()), "why alone can be sent and opens nothing");
+  await page.click(reason("visual"));
+  expect((await checked(page)).join() === "visual,why" && (await page.locator("#visualPick").isVisible()) && (await page.locator("#termPick").isHidden()), "both picked, one panel");
+  await page.click(style("illustration"));
+  await page.click(SEND);
+  await page.waitForSelector("#undoToast:not([hidden])");
+  await page.click("#sendNowBtn");
+  for (let i = 0; i < 60 && !sends.length; i++) await page.waitForTimeout(100);
+  const body = sends[0]?.body ?? "";
+  expect(body.includes("分からない理由: 画面・図で見たい（漫画・図解）、なんでそうなったん？") && body.includes(`\n2. ${ja("why").step}`) && body.includes('"reasons":["visual","why"],"visualStyle":"illustration"'), body);
+  await page.context().close();
 };
 
 export async function runClarifySheetE2E(): Promise<void> {
