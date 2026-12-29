@@ -111,6 +111,27 @@ function makeHarness(opts: { dir?: string; clock?: () => number; secret?: string
   return { dir, secret, app, logs, call, poll, reply, thread, send, dispose };
 }
 
+test("owner replaces the one badge, then toggles it off without another event", async () => {
+  const h = makeHarness();
+  try {
+    await h.poll();
+    const channel = (await h.thread()).selected!;
+    const messageId = (await h.send({ channel })).data.message.id;
+    const react = async (emoji: string, action = "add") => {
+      const res = await h.call("/api/agent/reaction", { agent: "Muse", channel, messageId, emoji, action });
+      expect(res.status).toBe(200);
+      return res.data.message.reactions;
+    };
+    expect(await react("👀")).toEqual([{ by: "owner", emoji: "👀", at: expect.any(Number) }]);
+    const next = await react("👍");
+    expect(next).toEqual([{ by: "owner", emoji: "👍", at: expect.any(Number) }]);
+    expect(await react("👀", "remove")).toEqual(next);
+    expect(await react("👍", "remove")).toEqual([]);
+    expect((await h.thread()).messages[0]?.reactions).toEqual([]);
+    expect((await h.poll()).data.events.map((e: { emoji: string }) => e.emoji)).toEqual(["👀", "👍"]);
+  } finally { h.dispose(); }
+});
+
 test("reaction events wake pending polls once per add, support cursor/ack and reverse HTTP + MCP", async () => {
   const h = makeHarness();
   try {
@@ -134,7 +155,7 @@ test("reaction events wake pending polls once per add, support cursor/ack and re
     expect((await h.reply({ ...reverse, remove: "yes" })).status).toBe(400);
     expect((await h.reply({ ...reverse, channelId: "wrong-channel" })).status).toBe(404);
     expect((await h.reply(reverse)).status).toBe(200);
-    expect((await h.thread()).messages[0]?.reactions?.map(r => r.by)).toEqual(["owner", "agent"]);
+    expect((await h.thread()).messages[0]?.reactions?.map(r => r.by)).toEqual(["agent"]);
     expect((await h.reply({ ...reverse, remove: true })).status).toBe(200);
     await h.call("/api/agent/reaction", { ...body, action: "remove" });
     expect((await h.poll()).data.events).toBeUndefined();
@@ -142,7 +163,10 @@ test("reaction events wake pending polls once per add, support cursor/ack and re
       params: { name: "react_chat", arguments: { agent: "Muse", emoji: "👍", ...args } } }, "agent",
       { accept: "application/json, text/event-stream" })).data;
     expect((await tool({ emoji: "bad" })).error.code).toBe(-32602);
+    expect((await tool({ messageId, emoji: "👀" })).result.isError).toBe(false);
+    expect((await h.thread()).messages[0]?.reactions?.map(r => r.emoji)).toEqual(["👀"]);
     expect((await tool({})).result.isError).toBe(false);
+    expect((await tool({ messageId, action: "remove", emoji: "👀" })).result.isError).toBe(false);
     expect((await h.thread()).messages[0]?.reactions).toEqual([{ by: "agent", emoji: "👍", at: expect.any(Number) }]);
     await h.poll({ channelId: "another-session" });
     expect((await tool({})).result.isError).toBe(true);
@@ -409,6 +433,14 @@ describe("#421 U4: Persistent Agent Chat Inbox", () => {
     const overflow = await h.send({ channel: chA, text: "msg-51", requestId: "req-capa-0051" });
     expect(overflow.status).toBe(409);
     expect(overflow.data.code).toBe("channel_queue_full");
+
+    // A rejected replacement must not lose the existing badge or reserve a partial event.
+    const messageId = "req-capa-0001";
+    expect((await h.reply({ channelId: "chan-cap-a001", action: "react", messageId, emoji: "👀" })).status).toBe(200);
+    const full = await h.call("/api/agent/reaction", { agent: "Muse", channel: chA, messageId, emoji: "👍", action: "add" });
+    expect(full.status).toBe(409);
+    expect(full.data.code).toBe("channel_queue_full");
+    expect((await h.thread({ channel: chA })).messages.find(m => m.id === messageId)?.reactions?.map(r => r.emoji)).toEqual(["👀"]);
 
     // Channel B is completely unaffected!
     const otherOk = await h.send({ channel: chB, text: "still works", requestId: "req-capb-0001" });

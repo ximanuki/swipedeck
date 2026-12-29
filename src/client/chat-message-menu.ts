@@ -2,7 +2,7 @@
 // and a keyboard trigger per row. Also owns the "select text" mode that hands selection back to
 // the platform. DOM is built with createElement / textContent only; message ids never enter a
 // CSS selector string.
-import { STARTER_CHAT_REACTIONS, CHAT_EMOJI_PALETTE, type ChatReaction } from "../shared/agent-chat";
+import { STARTER_CHAT_REACTIONS, CHAT_EMOJI_PALETTE } from "../shared/agent-chat";
 import { t } from "./i18n";
 import { overlays } from "./overlay-stack";
 import { icon } from "./icons";
@@ -216,7 +216,7 @@ export interface MessageMenuOptions {
   label: (action: MenuAction) => string;
   menuLabel: () => string;
   actionsFor: (id: string) => MenuAction[];
-  reactionsFor: (id: string) => readonly ChatReaction[] | null;
+  reactionFor: (id: string) => { selected?: string } | null;
   onReaction: (id: string, emoji: string) => void;
   triggerLabel: (id: string) => string;
   onAction: (action: MenuAction, id: string) => void;
@@ -815,13 +815,13 @@ export function createMessageMenu(o: MessageMenuOptions) {
     roomed = [];
   }
 
-  function emojiButton(id: string, emoji: string, attached: readonly ChatReaction[]) {
+  function emojiButton(id: string, emoji: string, selected?: string) {
     const button = document.createElement("button");
     button.type = "button";
     button.tabIndex = -1;
     button.dataset.emoji = emoji;
     button.textContent = emoji;
-    const mine = attached.some(r => r.emoji === emoji && r.by === "owner");
+    const mine = selected === emoji;
     button.setAttribute("aria-pressed", String(mine));
     button.setAttribute("aria-label", t(mine ? "chat.react.remove" : "chat.react.add", { emoji, who: t("chat.react.owner") }));
     button.onclick = event => {
@@ -833,12 +833,12 @@ export function createMessageMenu(o: MessageMenuOptions) {
   }
 
   function paintPill(id: string) {
-    const attached = o.reactionsFor(id);
+    const attached = o.reactionFor(id);
     pill.hidden = !attached;
     if (!attached) return;
     pill.setAttribute("aria-label", t("chat.react.title"));
     const track = document.createElement("div");
-    track.append(...STARTER_CHAT_REACTIONS.map(emoji => emojiButton(id, emoji, attached)));
+    track.append(...STARTER_CHAT_REACTIONS.map(emoji => emojiButton(id, emoji, attached.selected)));
     const more = document.createElement("button");
     more.type = "button";
     more.tabIndex = -1;
@@ -854,7 +854,7 @@ export function createMessageMenu(o: MessageMenuOptions) {
       for (const [key, emojis] of Object.entries(CHAT_EMOJI_PALETTE)) {
         const title = document.createElement("div");
         title.textContent = t("chat.react." + key);
-        menu.append(title, ...emojis.map(emoji => emojiButton(id, emoji, attached)));
+        menu.append(title, ...emojis.map(emoji => emojiButton(id, emoji, attached.selected)));
       }
       position();
       menu.scrollTop = 0;
@@ -1257,7 +1257,7 @@ export function createMessageMenu(o: MessageMenuOptions) {
       setRoving(rovingId);
       if (openId !== null) {
         const row = findRow(openId);
-        if (!row || !o.actionsFor(openId).length || ((!pill.hidden || menu.dataset.picker) && !o.reactionsFor(openId))) close(false);
+        if (!row || !o.actionsFor(openId).length || ((!pill.hidden || menu.dataset.picker) && !o.reactionFor(openId))) close(false);
         else {
           row.classList.add("is-menu-target");
           triggerOf(row)?.setAttribute("aria-expanded", "true");

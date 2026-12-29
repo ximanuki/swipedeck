@@ -1,43 +1,48 @@
-import type { ChatMessage } from "../shared/agent-chat";
+import { latestReaction, type ChatMessage } from "../shared/agent-chat";
 import { t } from "./i18n";
 
-/**
- * Recorded reactions always show. `remove` is null where the chat cannot be written to: the owner's
- * own chip is then a plain badge like the others, never a dead button.
- */
+// A pending choice masks the committed badge without mutating it. Undo just removes the mask.
+export function visibleReaction(attached: ChatMessage["reactions"], pending?: string) {
+  return pending ? { emoji: pending, by: "owner" as const } : latestReaction(attached);
+}
+
 export function paintReactions(row: HTMLElement, attached: ChatMessage["reactions"], pending: string | undefined,
   remove: ((emoji: string) => void) | null) {
   const old = row.querySelector(".thread-reactions");
-  if (!old && !attached?.length && !pending) return;
+  const current = visibleReaction(attached, pending);
+  if (!old && !current) return;
   const focused = old?.contains(document.activeElement) && (document.activeElement as HTMLElement).dataset.emoji;
-  const list = document.createElement("div");
-  list.className = "thread-reactions";
-  const emojis = new Set(attached?.map(r => r.emoji));
-  if (pending) emojis.add(pending);
-  for (const emoji of emojis) {
-    const mine = attached?.some(r => r.emoji === emoji && r.by === "owner");
-    const agent = attached?.some(r => r.emoji === emoji && r.by === "agent");
-    const waiting = emoji === pending;
-    const removable = remove && mine && !waiting;
-    const chip = document.createElement(removable ? "button" : "span");
+  old?.remove();
+  let button: HTMLButtonElement | undefined;
+  if (current) {
+    const { emoji, by } = current;
+    const list = document.createElement("div");
+    list.className = "thread-reactions";
+    if (remove && by === "owner" && !pending) {
+      button = document.createElement("button");
+      button.type = "button";
+      button.addEventListener("click", () => remove(emoji));
+    }
+    const chip = button ?? document.createElement("span");
+    if (!button) chip.setAttribute("role", "img");
     chip.className = "thread-reaction";
     chip.dataset.emoji = emoji;
-    chip.toggleAttribute("data-owner", mine || waiting);
-    chip.toggleAttribute("data-pending", waiting);
-    chip.textContent = emoji + (agent && (mine || waiting) ? " 2" : "") + (waiting ? " …" : "");
-    const who = t(agent ? (mine || waiting ? "chat.react.both" : "chat.react.agent") : "chat.react.owner");
-    if (removable) {
-      (chip as HTMLButtonElement).type = "button";
-      chip.addEventListener("click", () => remove(emoji));
-    } else chip.setAttribute("role", "img");
-    chip.setAttribute("aria-label", t(waiting ? "chat.react.pending" : removable ? "chat.react.remove" : "chat.react.badge", { who, emoji }));
+    chip.toggleAttribute("data-owner", by === "owner");
+    chip.toggleAttribute("data-pending", !!pending);
+    const badge = document.createElement("span");
+    badge.className = "thread-reaction-badge";
+    badge.textContent = emoji;
+    chip.append(badge);
+    const who = t(by === "agent" ? "chat.react.agent" : "chat.react.owner");
+    chip.setAttribute("aria-label", t(pending ? "chat.react.pending" : button ? "chat.react.remove" : "chat.react.badge", { who, emoji }));
     list.append(chip);
+    const bubble = row.querySelector(".thread-copy");
+    if (bubble) bubble.after(list);
+    else row.querySelector(".thread-meta")?.before(list);
   }
-  old?.remove();
-  if (list.childElementCount) row.querySelector(".thread-meta")?.before(list);
   if (focused) {
-    const match = Array.from(list.querySelectorAll("button")).find(b => b.dataset.emoji === focused);
-    (match ?? row.querySelector<HTMLButtonElement>(".thread-actions-trigger"))?.focus({ preventScroll: true });
+    const match = button?.dataset.emoji === focused ? button : row.querySelector<HTMLButtonElement>(".thread-actions-trigger");
+    match?.focus({ preventScroll: true });
   }
 }
 

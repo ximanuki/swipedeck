@@ -133,8 +133,8 @@ async function checkMenu(page: Page, row = target, label = "") {
   assert(state.opacity === "1" && !state.clipped && !state.empty && state.overflow === 0 && state.touch);
   if ([390, 1440].includes(page.viewportSize()!.width)) assert(state.above);
 }
-async function contrast(page: Page, selector: string) {
-  return page.locator(selector).evaluateAll(elements => {
+async function contrast(page: Page, selector: string, property: "color" | "borderTopColor" = "color") {
+  return page.locator(selector).evaluateAll((elements, property) => {
     const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
     const paint = (css: string) => { ctx.fillStyle = css; ctx.fillRect(0, 0, 1, 1); };
     const lum = () => {
@@ -148,12 +148,109 @@ async function contrast(page: Page, selector: string) {
       paint("white");
       for (const layer of chain.reverse()) paint(getComputedStyle(layer).backgroundColor);
       const bg = lum();
-      paint(getComputedStyle(el).color);
+      paint(getComputedStyle(el)[property]);
       const fg = lum();
       return (Math.max(bg, fg) + .05) / (Math.min(bg, fg) + .05);
     });
-  });
+  }, property);
 }
+/** Mix old-format thread responses with current ones. The last entry wins even with clock skew. */
+async function checkCorners() {
+  const thread = () => post("/api/agent/thread", { agent });
+  const { selected: channel, messages } = await thread();
+  const bot = messages.at(-1);
+  const requestId = crypto.randomUUID();
+  await post("/api/agent/message", { agent, channel, requestId, confirmSend: true, text: "この案でお願いします。" });
+  await chat({ action: "reply", replyTo: requestId, requestId: crypto.randomUUID(), text: "了解！" });
+  const [owner, short] = (await thread()).messages.slice(-2);
+  await chat({ action: "react", messageId: owner.id, emoji: "❤️" });
+  for (const messageId of [bot.id, short.id]) {
+    await post("/api/agent/reaction", { agent, channel, messageId, emoji: "👍", action: "add" });
+  }
+  const dir = process.env.SWIPEDUCK_CORNER_SHOTS_DIR;
+  if (dir) mkdirSync(dir, { recursive: true });
+  const themes = { carbon: "carbon", "standard-light": "standard&mode=light" };
+  const sizes = [[390, 844], [320, 568], [844, 390], [412, 915]] as const;
+  const cases = sizes.flatMap(([width, height]) => Object.entries(themes).flatMap(([name, theme]) =>
+    ["ja-JP", "en-US"].map(locale => ({ width, height, name, theme, locale }))));
+  await batches(cases, async ({ width, height, name, theme, locale }) => {
+    const p = await pageFor(width, height, locale);
+    const label = `${name}-${locale}-${width}x${height}`;
+    const capture = async (suffix: string) => {
+      if (dir && width !== 412) await p.screenshot({ path: join(dir, label + "-" + suffix + ".png"), scale: "css", animations: "disabled" });
+    };
+    await p.route("**/api/agent/thread", async route => {
+      const response = await route.fetch();
+      const json = await response.json();
+      const row = json.messages.find((m: { id: string }) => m.id === bot.id);
+      const [last] = row.reactions;
+      row.reactions = [{ emoji: "👀", by: "owner", at: last.at + 1 }, { ...last, by: "agent" }, last];
+      await route.fulfill({ response, json });
+    });
+    await open(p, theme);
+    const rows = p.locator("#agentFeed .thread-line");
+    const badges = rows.locator(".thread-reaction-badge");
+    await rows.nth(1).locator("button.thread-reaction").waitFor();
+    assert.deepEqual(await badges.allTextContents(), ["👍", "👍", "❤️", "👍"]);
+    for (const phase of ["saved", "pending"]) {
+      if (phase === "pending") {
+        await choose(p, "🔥");
+        await p.locator(target + " .thread-reaction[data-pending]").waitFor();
+        assert.deepEqual(await badges.allTextContents(), ["👍", "👍", "❤️", "🔥"]);
+        await rows.last().evaluate(el => el.scrollIntoView({ block: "end" }));
+        await capture("pending");
+      }
+      const metrics = await rows.evaluateAll(lines => lines.map(line => {
+        const body = line.querySelector(".thread-copy")!;
+        const b = body.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(body);
+        const last = Math.max(...Array.from(range.getClientRects(), r => r.bottom));
+        const hit = line.querySelector(".thread-reaction")!.getBoundingClientRect();
+        const badge = line.querySelector(".thread-reaction-badge")!.getBoundingClientRect();
+        const next = line.nextElementSibling?.querySelector(".thread-copy")?.getBoundingClientRect();
+        return {
+          overlap: b.bottom - badge.top, inset: b.right - badge.right,
+          textGap: badge.top - last, metaGap: line.querySelector(".thread-meta")!.getBoundingClientRect().top - badge.bottom,
+          nextGap: next ? next.top - badge.bottom : null, height: badge.height, width: badge.width,
+          hitW: hit.width, hitH: hit.height,
+          overflow: Math.max(...[document.documentElement, document.getElementById("agentDialog")!, line.parentElement!, line,
+            line.querySelector(".thread-reactions")!].map(el => el.scrollWidth - el.clientWidth),
+            -hit.left, hit.right - innerWidth, b.left - hit.left, hit.right - b.right),
+        };
+      }));
+      console.log("corners", label, phase, JSON.stringify(metrics));
+      for (const m of metrics) {
+        assert(m.overlap >= 8 && m.overlap <= 10 && m.inset >= 0 && m.inset <= 12 && m.height < 32);
+        assert(m.textGap > 0 && m.metaGap > 0 && (m.nextGap === null || m.nextGap > 0));
+        assert(m.hitW >= 44 && m.hitH >= 44 && m.overflow === 0);
+      }
+      if (phase === "pending") {
+        await p.locator(bar + " [data-action=undo]").tap();
+        assert.deepEqual(await badges.allTextContents(), ["👍", "👍", "❤️", "👍"]);
+        continue;
+      }
+      for (const i of [1, 2, 3]) {
+        const chip = rows.nth(i).locator(".thread-reaction");
+        await chip.evaluate(el => el.scrollIntoView({ block: "center" }));
+        assert(await chip.evaluate(el => {
+          const r = el.getBoundingClientRect();
+          return ([[0, -21], [0, 21], [-21, 0], [21, 0]] as const).every(([x, y]) =>
+            el.contains(document.elementFromPoint(r.left + r.width / 2 + x, r.top + r.height / 2 + y)));
+        }), "the transparent edges of each 44px target receive taps");
+        if (i === 1) {
+          if (width > height) await rows.nth(i).evaluate(el => el.scrollIntoView({ block: "start" }));
+          await capture("legacy");
+        }
+        if (i === 2 && width > height) await capture("owner");
+        if (i === 3 && width !== 390) await capture("short");
+      }
+    }
+    await p.close();
+  });
+  console.log("PASS single corner badges, legacy responses, Undo, hit testing, final lines, timestamps and following bubbles");
+}
+
 /** The agent is away: the chat stays open, and reactions wait in the ledger like messages do. */
 async function disconnected() {
   const thread = async () => post("/api/agent/thread", { agent });
@@ -179,8 +276,8 @@ async function disconnected() {
     await open(p, theme);
     await p.locator(banner).waitFor();
     await p.locator(ownerRow + ' .thread-reaction[data-emoji="👍"]').waitFor();
-    await p.locator(chip("👀")).waitFor();
     await p.locator(chip("👍")).waitFor();
+    assert.deepEqual(await p.locator(target + " .thread-reaction").allTextContents(), ["👍"]);
     for (const row of [ownerRow, target]) {
       const label = [theme, locale, row === target ? "bot" : "owner"].join(" ");
       await hold(p, row);
@@ -210,6 +307,7 @@ async function disconnected() {
       document.getElementById("agentFeed")!, document.querySelector(".chat-reaction-undo")!].map(el => el.scrollWidth - el.clientWidth))), 0);
     if (theme === "carbon" && locale === "ja-JP" && width === 320) await shot(p, "10-320-disconnected-undo");
     await p.locator(bar + " [data-action=undo]").click();
+    assert.deepEqual(await p.locator(target + " span.thread-reaction:not([data-owner])").allTextContents(), ["👍"]);
     await p.close();
   });
   const p = await pageFor(390, 844);
@@ -217,7 +315,7 @@ async function disconnected() {
   const before = updates.length;
   await hold(p);
   await p.locator(pill + " > button").tap();
-  assert(await p.locator(menu + "[data-picker] button").count() >= 48);
+  assert.equal(await p.locator(menu + "[data-picker] button").count(), 72);
   await p.locator(menu + ' [data-emoji="🎉"]').tap();
   assert.equal(await ring(p), 0, "no focus ring on the Undo bar after a tap");
   await p.locator(bar + " [data-action=undo]").tap();
@@ -227,22 +325,21 @@ async function disconnected() {
   await p.locator(option("👀")).tap();
   await p.locator('.thread-reaction[data-pending][data-emoji="👀"]').waitFor();
   assert.match(await p.locator(bar).innerText(), /3秒後に送信/);
-  await shot(p, "11-disconnected-undo-merged");
+  await shot(p, "11-disconnected-undo-replacement");
   await p.locator(bar + " [data-action=send]").tap();
-  await p.locator("button" + chip("👀").split(" ").at(-1)!).filter({ hasText: "2" }).waitFor();
-  await p.locator(chip("👍")).waitFor();
-  await shot(p, "12-disconnected-merged");
+  await p.locator(chip("👀")).waitFor();
+  assert.deepEqual(await p.locator(target + " .thread-reaction").allTextContents(), ["👀"]);
+  await shot(p, "12-disconnected-replaced");
   await open(p);
-  await p.locator(chip("👀")).filter({ hasText: "2" }).tap();
-  await p.locator(target + ' span.thread-reaction[data-emoji="👀"]').waitFor();
-  assert.equal(await p.locator(chip("👀")).textContent(), "👀");
+  await p.locator(chip("👀")).tap();
+  await p.locator(target + " .thread-reaction").waitFor({ state: "detached" });
   assert.deepEqual(updates.slice(before), ["add", "remove"]);
   assert.equal((await thread()).channels[0].connected, false);
   const events = (await chat()).events;
   assert.deepEqual(events.map((e: any) => [e.messageId, e.emoji]), [[bot, "👀"]]);
   assert.equal((await thread()).channels[0].connected, true);
   await p.close();
-  console.log("PASS disconnected Inbox: badges, bar, picker, undo, send now, merge, toggle off, delivery on the next poll");
+  console.log("PASS disconnected Inbox: badges, bar, picker, undo, send now, replace, toggle off, delivery on the next poll");
 }
 try {
   const { ask } = app.inbox!.create({ agent, session: "デザイン相談", title: "公開前の確認",
@@ -281,7 +378,7 @@ try {
   assert.equal(await ring(p), 0);
   await shot(p, "01-carbon-menu");
   await p.locator(pill + " > button").tap();
-  assert(await p.locator(menu + "[data-picker] button").count() >= 48);
+  assert.equal(await p.locator(menu + "[data-picker] button").count(), 72);
   assert.equal(await ring(p), 0, "no focus ring on a tapped picker");
   await shot(p, "02-carbon-picker");
   await p.locator(menu + ' [data-emoji="😂"]').tap();
@@ -306,26 +403,45 @@ try {
   const bodyNode = await p.locator(target + " .thread-copy").elementHandle();
   await p.locator("#agentDraft").focus();
   await chat({ action: "react", messageId, emoji: "👀" });
-  await p.locator(chip("👀")).filter({ hasText: "2" }).waitFor({ timeout: 2200 });
+  await p.locator(target + ' span.thread-reaction[data-emoji="👀"]').waitFor({ timeout: 2200 });
+  assert.deepEqual(await p.locator(target + " .thread-reaction").allTextContents(), ["👀"]);
   await chat({ action: "react", messageId, emoji: "👍" });
   await p.locator(chip("👍")).waitFor();
   assert(await bodyNode!.evaluate(el => el.isConnected));
   assert(await p.locator("#agentDraft").evaluate(el => el === document.activeElement));
   await p.locator("#agentDraft").blur();
-  await shot(p, "04-carbon-merged");
+  await shot(p, "04-carbon-replaced");
   assert.equal(await p.locator("#agentFeed .thread-line").count(), 2);
-  await p.locator(chip("👀")).tap();
-  await p.locator(target + ' span[data-emoji="👀"]').waitFor();
+  const shown = p.locator(target + " .thread-reaction");
+  assert.deepEqual(await shown.allTextContents(), ["👍"]);
   assert.equal((await chat()).events, undefined);
   const start = Date.now();
   await choose(p, "🔥");
+  assert.deepEqual(await shown.allTextContents(), ["🔥"]);
   await p.locator(chip("🔥")).waitFor();
   assert(Date.now() - start >= 2900);
-  await choose(p, "🔥");
-  await p.locator(chip("🔥")).waitFor({ state: "detached" });
-  assert.deepEqual(updates, ["add", "remove", "add", "remove"]);
-  assert.equal((await chat()).events.length, 1);
-  console.log("PASS send now, reload, live reverse, count merge, silent removal, expiry");
+  await choose(p, "👀");
+  assert.deepEqual(await shown.allTextContents(), ["👀"]);
+  await p.locator(bar + " [data-action=undo]").tap();
+  assert.deepEqual(await shown.allTextContents(), ["🔥"]);
+  await choose(p, "👍");
+  let releaseWrite!: () => void;
+  const delayWrite = new Promise<void>(resolve => { releaseWrite = resolve; });
+  await p.route("**/api/agent/reaction", async route => {
+    await delayWrite;
+    await route.continue();
+  }, { times: 1 });
+  await p.locator(bar + " [data-action=send]").tap();
+  assert.deepEqual(await shown.allTextContents(), ["👍"], "no flash of the previous emoji before the receipt");
+  releaseWrite();
+  await p.locator(chip("👍")).waitFor();
+  assert.deepEqual(await shown.allTextContents(), ["👍"]);
+  await choose(p, "👍");
+  await shown.waitFor({ state: "detached" });
+  assert.deepEqual(updates, ["add", "add", "add", "remove"]);
+  assert.deepEqual((await chat()).events.map((e: any) => e.emoji), ["🔥", "👍"]);
+  console.log("PASS send now, reload, live reverse, replacement, Undo, silent removal, expiry");
+  await post("/api/agent/reaction", { agent, channel, messageId, emoji: "👍", action: "add" });
   for (const { id, mode } of [{ id: "standard", mode: "light" }, { id: "standard", mode: "dark" }, ...surfaces]) {
     await open(p, id + "&mode=" + mode);
     await trigger(p);
@@ -333,29 +449,35 @@ try {
       const cs = getComputedStyle(el);
       return [cs.borderTopLeftRadius, cs.getPropertyValue("corner-shape")];
     });
-    const ratios = await contrast(p, ".chat-reaction-pill > button, .chat-msg-menu-item");
+    const ratios = await contrast(p, ".chat-reaction-pill button, .chat-msg-menu-item, .thread-reaction-badge");
+    const borders = await contrast(p, ".thread-reaction-badge", "borderTopColor");
     await p.locator(option("👀")).click();
-    ratios.push(...await contrast(p, ".thread-reaction, .chat-reaction-undo > *"));
-    const styles = await p.locator(".thread-reaction, .chat-reaction-undo, .chat-reaction-undo button").evaluateAll(els =>
+    ratios.push(...await contrast(p, ".thread-reaction-badge, .chat-reaction-undo > *"));
+    const styles = await p.locator(".thread-reaction-badge, .chat-reaction-undo, .chat-reaction-undo button").evaluateAll(els =>
       els.map(el => {
         const cs = getComputedStyle(el);
         return [cs.borderTopLeftRadius, cs.getPropertyValue("corner-shape"), cs.getPropertyValue("-webkit-tap-highlight-color")];
       }));
     const min = Math.min(...ratios);
-    console.log(id, mode, "minimum contrast", min.toFixed(2), shape);
-    assert(ratios.length >= 9 && min >= 4.5);
+    assert.deepEqual(await shown.allTextContents(), ["👀"]);
+    const edge = Math.min(...borders, ...await contrast(p, ".thread-reaction-badge", "borderTopColor"));
+    console.log(id, mode, "minimum contrast", min.toFixed(2), "badge border", edge.toFixed(2), shape);
+    assert(ratios.length >= 13 && min >= 4.5 && edge >= 3);
     if (id === "eight" || id === "terminal") assert(shape[0] === "0px" && styles.every(([radius]) => radius === "0px"));
-    if (id === "carbon") assert(shape[1] === "superellipse(1.25)" && styles.every(([, curve]) => curve === "superellipse(1.4)" || curve === "superellipse(1.25)"));
+    else assert(shape[1] === "superellipse(1.25)" && styles.every(([, curve]) => curve === "superellipse(1.4)" || curve === "superellipse(1.25)"));
     assert(styles.every(([, , tap]) => tap === "rgba(0, 0, 0, 0)"));
     await p.locator(bar + " [data-action=undo]").click();
   }
+  await post("/api/agent/reaction", { agent, channel, messageId, emoji: "👍", action: "remove" });
   await choose(p, "❤️");
   await choose(p, "✋");
-  await p.locator(chip("❤️")).waitFor();
+  assert.deepEqual(await shown.allTextContents(), ["✋"]);
   await p.locator("#agentClose").click();
   await p.waitForTimeout(350);
   await open(p);
   await p.locator(chip("✋")).waitFor();
+  assert.deepEqual(await shown.allTextContents(), ["✋"]);
+  assert.deepEqual((await chat()).events.slice(-2).map((e: any) => e.emoji), ["❤️", "✋"]);
   assert.equal(sends.length + calls, 0);
   console.log("PASS 16 themes, supersession and close flush");
   let release!: () => void;
@@ -397,7 +519,7 @@ try {
     await open(p);
     await p.locator(target + ' span.thread-reaction[data-owner][data-emoji="✋"]').waitFor();
     assert.equal(await p.locator("#agentDialog[data-offline-external]").count(), patch.state === "offline" ? 1 : 0, name);
-    await p.locator(target + ' span.thread-reaction[data-emoji="👍"]').waitFor();
+    assert.deepEqual(await shown.allTextContents(), ["✋"]);
     assert.equal(await p.locator("button.thread-reaction").count(), 0, name);
     assert.doesNotMatch((await p.locator(target + ' [data-emoji="✋"]').getAttribute("aria-label"))!, /外す/);
     await trigger(p);
@@ -424,6 +546,7 @@ try {
   assert.equal(await en.locator(chip("❓")).count(), 0);
   await en.close();
   await disconnected();
+  await checkCorners();
   const demo = startServer({
     host: "127.0.0.1", port: 0, liveEnabled: false, demoMode: true, demoShareEnabled: false,
     allowedHosts: ["127.0.0.1"], publicUrl: null, inboxStorePath: null, historyStorePath: null, lexiconPath: null,

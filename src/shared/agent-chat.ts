@@ -326,10 +326,14 @@ export const CHAT_EMOJI_PALETTE = {
   hearts: ["❤️","🧡","💛","💚","💙","💜","🖤","🤍","💖","💯","✨","🔥","⭐","🎉","🥳","🎊","🏆","🌈"],
   objects: ["🚀","💡","📌","📝","✅","❓","❗","⚠️","⏳","🔍","🛠️","🎯","☕","🍀","🌸","🐶","🐱","🦆"],
 } as const;
-export const CHAT_REACTION_LIMIT = 24;
 /** Opens every reaction event sent to an Orca chat. A preview that starts with it is never shown. */
 export const REACTION_EVENT_PREFIX = "[リアクション: ";
 export interface ChatReaction { emoji: string; by: "owner" | "agent"; at: number }
+
+/** Older ledgers and thread responses appended reactions in commit order, even across clock skew. */
+export function latestReaction(items: readonly ChatReaction[] | undefined) {
+  return items?.at(-1);
+}
 
 // Validate whole emoji sequences, including joined families, skin tones and flag pairs.
 // A grapheme alone could also be plain text or contain invisible combining characters.

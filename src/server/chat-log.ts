@@ -6,7 +6,7 @@ import {
   CHAT_ATTACH_MAX_COUNT,
   CHAT_ATTACH_MIME_MAX_LEN,
   CHAT_TEXT_MAX,
-  CHAT_REACTION_LIMIT,
+  latestReaction,
   isValidReactionEmoji,
   type ChatReaction,
   isChatAttachmentKind,
@@ -85,8 +85,10 @@ const LIMIT = 500;
  * conversations with `chat_full`.
  */
 export const CHAT_CHANNEL_QUEUED_MAX = 50;
+// Keep the old validation boundary when reading a v1 ledger, before dropping superseded entries.
+const LEGACY_REACTION_LIMIT = 24;
 function validReactions(items: unknown): boolean {
-  if (!Array.isArray(items) || items.length > CHAT_REACTION_LIMIT) return false;
+  if (!Array.isArray(items) || items.length > LEGACY_REACTION_LIMIT) return false;
   const seen = new Set<string>();
   for (const r of items) {
     if (!r || typeof r !== "object" || Object.keys(r).length !== 3 || !isValidReactionEmoji(r.emoji) ||
@@ -120,7 +122,7 @@ const isRow = (r: ChatRow) =>
 export function messageView(row: ChatRow): ChatMessage {
   if (row.hidden) throw new DispatchError("unknown_message", "no such message", 404);
   const view = baseView(row);
-  if (row.reactions) view.reactions = row.reactions.map(({ emoji, by, at }) => ({ emoji, by, at }));
+  if (row.reactions) view.reactions = row.reactions.slice(-1).map(({ emoji, by, at }) => ({ emoji, by, at }));
   // A reply dated back to where it belongs says when it really reached the chat.
   return row.role === "agent" && row.placedAt !== undefined && row.placedAt > row.at ? { ...view, arrivedAt: row.placedAt } : view;
 }
@@ -147,6 +149,10 @@ function baseView({id, text, at, role, status, attachments, quote}: ChatRow): Ch
     : {id, text, at, role, status, ...quoted};
 }
 
+function normalizeReactions(row: ChatRow): ChatRow {
+  return row.reactions && row.reactions.length > 1 ? { ...row, reactions: row.reactions.slice(-1) } : row;
+}
+
 export class ChatLog {
   private rows: ChatRow[] = [];
   private lastSeq = 0;
@@ -170,7 +176,8 @@ export class ChatLog {
       for (const r of data.rows as ChatRow[]) {
         if (r.seq !== undefined && r.seq > maxRowSeq) maxRowSeq = r.seq;
       }
-      this.rows = data.rows.slice(-LIMIT).map((r: ChatRow) =>
+      // Normalize in memory only. The next atomic write upgrades the ledger.
+      this.rows = data.rows.slice(-LIMIT).map(normalizeReactions).map((r: ChatRow) =>
         r.status === "sending" ? { ...r, status: "unknown" } : r);
       this.lastSeq = Math.max(diskLastSeq, maxRowSeq);
     } catch { this.blocked = true; }
@@ -199,12 +206,11 @@ export class ChatLog {
   /** Commit the badge and any delivery reservation together, before external I/O. */
   react(target: ChatRow, reaction: ChatReaction, remove: boolean, event?: ChatRow): boolean {
     const row = this.reactionTarget(target.agent, target.channel, target.id);
-    const current = row.reactions ?? [];
-    const kept = current.filter(r => r.by !== reaction.by || r.emoji !== reaction.emoji);
-    if ((kept.length < current.length) !== remove) return false;
-    if (!remove) kept.push(reaction);
-    if (!validReactions(kept)) throw new DispatchError("reaction_limit", "too many reactions", 409);
-    this.replace([{ ...row, reactions: kept }, ...(event ? [event] : [])], [], row.id);
+    const current = latestReaction(row.reactions);
+    const matches = current?.by === reaction.by && current.emoji === reaction.emoji;
+    if (matches !== remove) return false; // Duplicate add or stale remove.
+    if (!validReactions([reaction])) throw new DispatchError("bad_reaction", "invalid reaction", 400);
+    this.replace([{ ...row, reactions: remove ? [] : [reaction] }, ...(event ? [event] : [])], [], row.id);
     return true;
   }
 
@@ -243,6 +249,7 @@ export class ChatLog {
       } else {
         row = rawRow;
       }
+      row = normalizeReactions(row);
       if (i >= 0) next[i] = row;
       else next.push(row);
     }

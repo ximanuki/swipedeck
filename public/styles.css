@@ -17620,13 +17620,22 @@ html[data-mode="light"] #agentDialog[data-menu-open]::backdrop { --menu-veil: rg
   padding: 9px 8px 4px;
 }
 #agentDialog .thread-reactions {
+  position: relative;
   display: flex;
-  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-self: stretch;
   max-width: 100%;
-  gap: 4px;
-  margin-top: 4px;
+  padding-right: 4px;
+  box-sizing: border-box;
 }
-#agentDialog .out .thread-reactions { justify-content: flex-end }
+/* A 26px badge sits inside a transparent 44px target. Its first 9px cover the
+   bubble's padding. Keep the rest in flow, clear of the time and files. */
+#agentDialog .thread-copy:has(+ .thread-reactions) {
+  align-self: stretch;
+  padding-bottom: 18px;
+}
+#agentDialog .thread-copy + .thread-reactions { margin-top: -18px }
+#agentDialog .thread-reactions + .thread-meta { margin-top: 0 }
 #agentDialog .thread-reaction,
 #agentDialog .chat-reaction-undo button {
   display: inline-flex;
@@ -17635,21 +17644,39 @@ html[data-mode="light"] #agentDialog[data-menu-open]::backdrop { --menu-veil: rg
   min-height: 44px;
   min-width: 44px;
   box-sizing: border-box;
-  background: var(--menu-bg);
   color: var(--ink-primary);
-  padding: 0 10px;
   font: 600 16px/1.2 var(--font-ui);
   border-radius: 100px;
   corner-shape: var(--corner-curve-pill, round);
+}
+#agentDialog .thread-reaction-badge {
+  box-sizing: border-box;
+  min-width: 32px;
+  padding: 0 5px;
+  white-space: nowrap;
+  text-align: center;
+  line-height: 24px;
+  background: var(--menu-bg);
+  border: 1px solid color-mix(in srgb, currentColor 65%, var(--menu-bg));
+  box-shadow: 0 0 0 2px var(--chat-bg);
+  border-radius: inherit;
+  corner-shape: inherit;
+}
+#agentDialog .thread-reaction[data-owner] .thread-reaction-badge {
+  background: color-mix(in srgb, var(--menu-bg) 88%, var(--chat-accent));
+  border-color: var(--chat-accent);
+}
+#agentDialog .thread-reaction[data-pending] .thread-reaction-badge { border: 1px dashed currentColor }
+#agentDialog .chat-reaction-undo button {
+  background: var(--menu-bg);
+  padding: 0 10px;
   border: 1px solid var(--menu-edge);
 }
-#agentDialog .thread-reaction[data-owner],
 #agentDialog .chat-reaction-undo [data-action="send"],
 #agentDialog :is(.chat-reaction-pill,.chat-msg-menu[data-picker]) button[aria-pressed="true"] {
   background: color-mix(in srgb, var(--menu-bg) 88%, var(--chat-accent));
   box-shadow: inset 0 0 0 1px var(--chat-accent);
 }
-#agentDialog .thread-reaction[data-pending] { border: 1px dashed currentColor; box-shadow: none }
 #agentDialog .chat-reaction-undo:not([hidden]) {
   display: flex;
   align-items: center;
