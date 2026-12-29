@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { visibleReaction } from "../../src/client/chat-reactions";
+import { inkCenterOffsetX, visibleReaction } from "../../src/client/chat-reactions";
 import { createApp } from "../../src/server";
 import { BotAvatars } from "../../src/server/bot-avatars";
 import { ChatLog, messageView, type ChatRow } from "../../src/server/chat-log";
@@ -82,6 +82,47 @@ function local(opts: {path?:string;demo?:boolean;off?:boolean;inboxOnly?:boolean
   const sent = () => fixture.calls.filter(a=>a[0]==="agent"&&a[1]==="send");
   return {fixture,app,call,read,post,pull,sent};
 }
+
+describe("reaction emoji ink centering", () => {
+  for (const stride of [1, 4]) {
+    const format = stride === 1 ? "alpha" : "RGBA";
+    function offset(left: number, right: number) {
+      const ink = new Uint8ClampedArray(40 * 40 * stride);
+      for (let x = left; x <= right; x++) ink[(20 * 40 + x + 1) * stride - 1] = 9;
+      return inkCenterOffsetX(ink, 40, 40);
+    }
+    test(format + " centers symmetric, left-biased and right-biased ink", () => {
+      expect(offset(12, 27)).toBe(0);
+      expect(offset(10, 25)).toBe(2);
+      expect(offset(14, 29)).toBe(-2);
+    });
+    test(format + " preserves half pixels and limits corrections to three pixels", () => {
+      expect(offset(12, 26)).toBe(0.5);
+      expect(offset(13, 27)).toBe(-0.5);
+      expect(offset(6, 21)).toBe(3);
+      expect(offset(22, 37)).toBe(-3);
+    });
+    test(format + " ignores faint pixels and transparent colors", () => {
+      const ink = new Uint8ClampedArray(40 * 40 * stride).fill(8);
+      if (stride === 4) ink[0] = 255;
+      expect(inkCenterOffsetX(ink, 40, 40)).toBe(0);
+      ink[(20 * 40 + 18) * stride - 1] = 255;
+      expect(inkCenterOffsetX(ink, 40, 40)).toBe(2.5);
+    });
+  }
+  test("sub-half-pixel bias is zero on the integer pixel grid", () => {
+    // Inclusive bounds put the center on a half-pixel grid, so only zero is below 0.5.
+    expect(inkCenterOffsetX(new Uint8ClampedArray([0, 255, 0]), 3, 1)).toBe(0);
+  });
+  test("empty or malformed buffers have no correction", () => {
+    expect(inkCenterOffsetX(new Uint8ClampedArray(), 40, 40)).toBe(0);
+    expect(inkCenterOffsetX(new Uint8ClampedArray(1600), 40, 40)).toBe(0);
+    const bad = new Uint8ClampedArray([255, 0, 0, 255]);
+    expect(inkCenterOffsetX(bad, 40, 40)).toBe(0);
+    expect(inkCenterOffsetX(bad, 0, 4)).toBe(0);
+    expect(inkCenterOffsetX(bad, 4, -1)).toBe(0);
+  });
+});
 
 describe("chat reactions", () => {
   const url = "/api/agent/reaction";

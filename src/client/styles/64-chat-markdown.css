@@ -9,8 +9,11 @@
   overflow-wrap: anywhere;
 }
 
-/* Sky's translucent chat fill loses contrast under nested table and code tints. */
-html[data-design="sky"] #agentDialog .thread-copy.is-md { background: var(--sheet-well-bg) }
+/* Sky needs an opaque fill for queued messages and nested Markdown tints. */
+html[data-design="sky"] #agentDialog .thread-copy.is-md,
+html[data-design="sky"] #agentDialog .thread-line.out[data-state="queued"] .thread-copy {
+  background: var(--sheet-well-bg);
+}
 html[data-design="sky"] #agentDialog .thread-line.out:is([data-state="received"], [data-state="accepted"], [data-state="demo"]) .thread-copy {
   background: var(--sheet-bg);
 }

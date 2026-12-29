@@ -543,7 +543,7 @@ html[data-mode="light"] #agentDialog[data-menu-open]::backdrop { --menu-veil: rg
   padding-right: 4px;
   box-sizing: border-box;
 }
-/* A 26px badge sits inside a transparent 44px target. Its first 9px cover the
+/* A 29×26px badge sits inside a transparent 44px target. Its first 9px cover the
    bubble's padding. Keep the rest in flow, clear of the time and files. */
 #agentDialog .thread-copy:has(+ .thread-reactions) {
   align-self: stretch;
@@ -565,23 +565,27 @@ html[data-mode="light"] #agentDialog[data-menu-open]::backdrop { --menu-veil: rg
   corner-shape: var(--corner-curve-pill, round);
 }
 #agentDialog .thread-reaction-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   box-sizing: border-box;
-  min-width: 32px;
-  padding: 0 5px;
+  width: 29px;
+  height: 26px;
+  padding: 0;
   white-space: nowrap;
   text-align: center;
-  line-height: 24px;
-  background: var(--menu-bg);
-  border: 1px solid color-mix(in srgb, currentColor 65%, var(--menu-bg));
+  /* Centering the indented text moves the ink by half the indent. */
+  text-indent: calc(var(--reaction-emoji-x, 0px) * 2);
+  line-height: 1;
+  background: color-mix(in srgb, var(--chat-bg) 89%, var(--ink-primary));
+  border: 0;
   box-shadow: 0 0 0 2px var(--chat-bg);
-  border-radius: inherit;
-  corner-shape: inherit;
+  border-radius: 999px;
+  corner-shape: round;
 }
-#agentDialog .thread-reaction[data-owner] .thread-reaction-badge {
-  background: color-mix(in srgb, var(--menu-bg) 88%, var(--chat-accent));
-  border-color: var(--chat-accent);
+#agentDialog .thread-reaction[data-pending] .thread-reaction-badge {
+  border: 1px dashed color-mix(in srgb, currentColor 55%, transparent);
 }
-#agentDialog .thread-reaction[data-pending] .thread-reaction-badge { border: 1px dashed currentColor }
 #agentDialog .chat-reaction-undo button {
   background: var(--menu-bg);
   padding: 0 10px;
@@ -640,7 +644,7 @@ html[data-mode="light"] #agentDialog[data-menu-open]::backdrop { --menu-veil: rg
 html:is([data-design="eight"], [data-design="terminal"]) #agentDialog :is(
   .chat-msg-menu,
   .chat-reaction-pill, .chat-reaction-pill button, .chat-msg-menu[data-picker] button,
-  .thread-reaction, .chat-reaction-undo, .chat-reaction-undo button,
+  .thread-reaction, .thread-reaction-badge, .chat-reaction-undo, .chat-reaction-undo button,
   .chat-msg-menu-item,
   .thread-actions-trigger,
   .thread-quote,
