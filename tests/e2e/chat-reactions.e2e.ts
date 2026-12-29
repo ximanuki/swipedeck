@@ -4,10 +4,12 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, type Page } from "playwright-core";
+import { decodePngRgba } from "../../scripts/build";
 import { surfaces } from "../../src/client/surfaces";
 import { startServer } from "../../src/server";
 import { BotAvatars } from "../../src/server/bot-avatars";
 import { STARTER_CHAT_REACTIONS } from "../../src/shared/agent-chat";
+import { relativeLuminance } from "../../src/shared/color-engine";
 
 const executablePath = [process.env.SWIPEDUCK_CHROME, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   Bun.which("chromium"), Bun.which("google-chrome")].find((p): p is string => !!p && existsSync(p));
@@ -37,6 +39,7 @@ const post = async (path: string, body: object, inbox = false) => {
 };
 const chat = (data: object = {}) => post("/api/inbox/chat", { agent, channelId: "studio-review", session: "デザイン相談", action: "poll", ...data }, true);
 const target = "#agentFeed .thread-line[data-role=agent]:last-child";
+const chatThemes = [{ id: "standard", mode: "light" }, { id: "standard", mode: "dark" }, ...surfaces];
 const ownerRow = "#agentFeed .thread-line[data-role=owner]";
 const pill = ".chat-reaction-pill";
 const menu = "#agentMsgMenu";
@@ -59,10 +62,10 @@ async function pageFor(width: number, height: number, locale = "ja-JP", reducedM
   page.on("pageerror", e => errors.push(e.message));
   return page;
 }
-async function open(p: Page, theme = "carbon") {
+async function open(p: Page, theme = "carbon", ready = target) {
   await p.goto(root + "/?theme=" + theme);
   await p.locator("body[data-ready] #card .bot-chip").click();
-  await p.locator(target).waitFor();
+  await p.locator(ready).waitFor();
   await p.evaluate(() => document.fonts.ready);
 }
 async function trigger(p: Page, row = target) {
@@ -133,8 +136,8 @@ async function checkMenu(page: Page, row = target, label = "") {
   assert(state.opacity === "1" && !state.clipped && !state.empty && state.overflow === 0 && state.touch);
   if ([390, 1440].includes(page.viewportSize()!.width)) assert(state.above);
 }
-async function contrast(page: Page, selector: string, property: "color" | "borderTopColor" = "color") {
-  return page.locator(selector).evaluateAll((elements, property) => {
+async function contrast(page: Page, selector: string) {
+  return page.locator(selector).evaluateAll(elements => {
     const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
     const paint = (css: string) => { ctx.fillStyle = css; ctx.fillRect(0, 0, 1, 1); };
     const lum = () => {
@@ -148,11 +151,113 @@ async function contrast(page: Page, selector: string, property: "color" | "borde
       paint("white");
       for (const layer of chain.reverse()) paint(getComputedStyle(layer).backgroundColor);
       const bg = lum();
-      paint(getComputedStyle(el)[property]);
+      paint(getComputedStyle(el).color);
       const fg = lum();
       return (Math.max(bg, fg) + .05) / (Math.min(bg, fg) + .05);
     });
-  }, property);
+  });
+}
+async function checkQueuedContrast(channel: string) {
+  const queued = '#agentFeed .thread-line.out[data-state="queued"] .thread-copy';
+  await post("/api/agent/message", { agent, channel, requestId: crypto.randomUUID(), confirmSend: true, text: "了解！" });
+  await batches(chatThemes, async ({ id, mode }) => {
+    const p = await pageFor(390, 844);
+    await open(p, id + "&mode=" + mode, queued);
+    const bubble = p.locator(queued);
+    assert.equal(await bubble.textContent(), "了解！");
+    const [ratio] = await contrast(p, queued);
+    console.log("queued contrast", id, mode, ratio);
+    assert(ratio !== undefined && ratio >= 4.5, id + " queued message");
+    if (id === "sky") {
+      assert.equal(await p.locator('html[data-design="sky"][data-mode="dark"]').count(), 1);
+      assert.equal(await p.evaluate(() => devicePixelRatio), 2);
+      const { width, rgba } = decodePngRgba(await bubble.screenshot());
+      const luminance = (x: number, y: number) => {
+        const i = 4 * (y * width + x);
+        return relativeLuminance([rgba[i]! / 255, rgba[i + 1]! / 255, rgba[i + 2]! / 255]);
+      };
+      // Sample the flat top padding and the brightest ink inside the first line at 2x.
+      const fill = luminance(Math.floor(width / 2), 10);
+      let ink = 0;
+      for (let y = 20; y < 60; y++) for (let x = 28; x < width - 28; x++) {
+        ink = Math.max(ink, luminance(x, y));
+      }
+      const rendered = (ink + .05) / (fill + .05);
+      console.log("Sky queued PNG contrast", rendered);
+      assert(rendered >= 4.5, "Sky queued message at 2x");
+    }
+    await p.close();
+  });
+}
+function receivesTaps(el: Element) {
+  const r = el.getBoundingClientRect();
+  return ([[0, 0], [0, -21], [0, 21], [-21, 0], [21, 0]] as const).every(([x, y]) =>
+    el.contains(document.elementFromPoint(r.left + r.width / 2 + x, r.top + r.height / 2 + y)));
+}
+/** The font's advance can be centered even when the painted emoji is off-center. */
+async function checkEmojiCenter(page: Page) {
+  const badge = page.locator(".thread-reaction-badge");
+  const calibration = await badge.evaluate(el => {
+    const { style } = document.getElementById("agentDialog")!;
+    const x = style.getPropertyValue("--reaction-emoji-x");
+    const indent = getComputedStyle(el).textIndent;
+    try {
+      style.setProperty("--reaction-emoji-x", "0px");
+      return { x, indent, symmetric: getComputedStyle(el).textIndent };
+    } finally {
+      style.setProperty("--reaction-emoji-x", x);
+    }
+  });
+  console.log("reaction calibration", calibration);
+  assert.match(calibration.x, /^-?[0-3](?:\.5)?px$/);
+  assert.equal(calibration.indent, `${2 * parseFloat(calibration.x)}px`);
+  assert.equal(calibration.symmetric, "0px");
+  const box = (await badge.boundingBox())!;
+  const clip = { x: Math.floor(box.x), y: Math.floor(box.y), width: box.width + 1, height: box.height + 1 };
+  const ink = decodePngRgba(await page.screenshot({ clip }));
+  const blank = decodePngRgba(await page.screenshot({ clip, style: ".thread-reaction-badge { font-size: 0 !important }" }));
+  const scale = ink.width / clip.width;
+  let left = ink.width, top = ink.height, right = 0, bottom = 0;
+  for (let y = 0; y < ink.height; y++) for (let x = 0; x < ink.width; x++) {
+    const i = 4 * (y * ink.width + x);
+    // Repainting the curved edge can round a color channel up or down by one.
+    if ([0, 1, 2].every(c => Math.abs(ink.rgba[i + c]! - blank.rgba[i + c]!) <= 1)) continue;
+    left = Math.min(left, x);
+    right = Math.max(right, x + 1);
+    top = Math.min(top, y);
+    bottom = Math.max(bottom, y + 1);
+  }
+  assert(right > left && bottom > top, "emoji is visible");
+  const dx = clip.x + (left + right) / (2 * scale) - (box.x + box.width / 2);
+  const dy = clip.y + (top + bottom) / (2 * scale) - (box.y + box.height / 2);
+  console.log("emoji offset", dx, dy);
+  assert(Math.abs(dx) <= 1 && Math.abs(dy) <= 1, `emoji offset (${dx}, ${dy}) CSS px`);
+}
+async function checkBadge(page: Page, retro: boolean, pending: boolean) {
+  const badge = page.locator(".thread-reaction-badge");
+  const style = await badge.evaluate(el => {
+    const cs = getComputedStyle(el);
+    const box = el.getBoundingClientRect();
+    const hit = el.parentElement!.getBoundingClientRect();
+    return {
+      size: [box.width, box.height], target: [hit.width, hit.height],
+      dx: box.left + box.width / 2 - hit.left - hit.width / 2,
+      dy: box.top + box.height / 2 - hit.top - hit.height / 2,
+      align: [cs.alignItems, cs.justifyContent], border: cs.borderTopWidth, line: cs.borderTopStyle,
+      radius: cs.borderTopLeftRadius, curve: cs.getPropertyValue("corner-shape"),
+      tap: cs.getPropertyValue("-webkit-tap-highlight-color"),
+    };
+  });
+  assert.deepEqual(style.size, [29, 26]);
+  assert.deepEqual(style.target, [44, 44]);
+  assert.equal(style.dx, 0);
+  assert.equal(style.dy, 0);
+  assert.deepEqual(style.align, ["center", "center"]);
+  assert.equal(style.border, pending ? "1px" : "0px");
+  assert.equal(style.line, pending ? "dashed" : "none");
+  assert.equal(style.radius, retro ? "0px" : "999px");
+  if (!retro) assert(style.curve === "round" || style.curve === "superellipse(1)");
+  assert.equal(style.tap, "rgba(0, 0, 0, 0)");
 }
 /** Mix old-format thread responses with current ones. The last entry wins even with clock skew. */
 async function checkCorners() {
@@ -221,7 +326,8 @@ async function checkCorners() {
       }));
       console.log("corners", label, phase, JSON.stringify(metrics));
       for (const m of metrics) {
-        assert(m.overlap >= 8 && m.overlap <= 10 && m.inset >= 0 && m.inset <= 12 && m.height < 32);
+        assert(m.overlap === 9 && m.inset >= 0 && m.inset <= 12);
+        assert(m.width === 29 && m.height === 26);
         assert(m.textGap > 0 && m.metaGap > 0 && (m.nextGap === null || m.nextGap > 0));
         assert(m.hitW >= 44 && m.hitH >= 44 && m.overflow === 0);
       }
@@ -233,11 +339,7 @@ async function checkCorners() {
       for (const i of [1, 2, 3]) {
         const chip = rows.nth(i).locator(".thread-reaction");
         await chip.evaluate(el => el.scrollIntoView({ block: "center" }));
-        assert(await chip.evaluate(el => {
-          const r = el.getBoundingClientRect();
-          return ([[0, -21], [0, 21], [-21, 0], [21, 0]] as const).every(([x, y]) =>
-            el.contains(document.elementFromPoint(r.left + r.width / 2 + x, r.top + r.height / 2 + y)));
-        }), "the transparent edges of each 44px target receive taps");
+        assert(await chip.evaluate(receivesTaps), "the center and transparent edges of each 44px target receive taps");
         if (i === 1) {
           if (width > height) await rows.nth(i).evaluate(el => el.scrollIntoView({ block: "start" }));
           await capture("legacy");
@@ -442,28 +544,31 @@ try {
   assert.deepEqual((await chat()).events.map((e: any) => e.emoji), ["🔥", "👍"]);
   console.log("PASS send now, reload, live reverse, replacement, Undo, silent removal, expiry");
   await post("/api/agent/reaction", { agent, channel, messageId, emoji: "👍", action: "add" });
-  for (const { id, mode } of [{ id: "standard", mode: "light" }, { id: "standard", mode: "dark" }, ...surfaces]) {
+  for (const { id, mode } of chatThemes) {
     await open(p, id + "&mode=" + mode);
+    const retro = id === "eight" || id === "terminal";
+    await checkBadge(p, retro, false);
+    assert(await shown.evaluate(receivesTaps), id + " reaction target");
+    if (id === "carbon" || (id === "standard" && mode === "light")) await checkEmojiCenter(p);
     await trigger(p);
     const shape = await p.locator(pill).evaluate(el => {
       const cs = getComputedStyle(el);
       return [cs.borderTopLeftRadius, cs.getPropertyValue("corner-shape")];
     });
     const ratios = await contrast(p, ".chat-reaction-pill button, .chat-msg-menu-item, .thread-reaction-badge");
-    const borders = await contrast(p, ".thread-reaction-badge", "borderTopColor");
     await p.locator(option("👀")).click();
+    await checkBadge(p, retro, true);
     ratios.push(...await contrast(p, ".thread-reaction-badge, .chat-reaction-undo > *"));
-    const styles = await p.locator(".thread-reaction-badge, .chat-reaction-undo, .chat-reaction-undo button").evaluateAll(els =>
+    const styles = await p.locator(".chat-reaction-undo, .chat-reaction-undo button").evaluateAll(els =>
       els.map(el => {
         const cs = getComputedStyle(el);
         return [cs.borderTopLeftRadius, cs.getPropertyValue("corner-shape"), cs.getPropertyValue("-webkit-tap-highlight-color")];
       }));
     const min = Math.min(...ratios);
     assert.deepEqual(await shown.allTextContents(), ["👀"]);
-    const edge = Math.min(...borders, ...await contrast(p, ".thread-reaction-badge", "borderTopColor"));
-    console.log(id, mode, "minimum contrast", min.toFixed(2), "badge border", edge.toFixed(2), shape);
-    assert(ratios.length >= 13 && min >= 4.5 && edge >= 3);
-    if (id === "eight" || id === "terminal") assert(shape[0] === "0px" && styles.every(([radius]) => radius === "0px"));
+    console.log(id, mode, "minimum contrast", min.toFixed(2), shape);
+    assert(ratios.length >= 13 && min >= 4.5);
+    if (retro) assert(shape[0] === "0px" && styles.every(([radius]) => radius === "0px"));
     else assert(shape[1] === "superellipse(1.25)" && styles.every(([, curve]) => curve === "superellipse(1.4)" || curve === "superellipse(1.25)"));
     assert(styles.every(([, , tap]) => tap === "rgba(0, 0, 0, 0)"));
     await p.locator(bar + " [data-action=undo]").click();
@@ -547,6 +652,7 @@ try {
   await en.close();
   await disconnected();
   await checkCorners();
+  await checkQueuedContrast(channel);
   const demo = startServer({
     host: "127.0.0.1", port: 0, liveEnabled: false, demoMode: true, demoShareEnabled: false,
     allowedHosts: ["127.0.0.1"], publicUrl: null, inboxStorePath: null, historyStorePath: null, lexiconPath: null,
