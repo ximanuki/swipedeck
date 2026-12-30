@@ -32,7 +32,7 @@ export interface SettingsDeps {
   /** Glossary size for the 用語辞書 row. */
   lexCount: () => number;
   openLexicon: () => void;
-  isDemo?: () => boolean;
+  isDemo?: () => boolean | null;
   onSettingsOpen?: () => void;
   onSettingsSync?: () => void;
   onSettingsClose?: () => void;
@@ -43,6 +43,7 @@ let settingsBackdrop: HTMLElement = null as unknown as HTMLElement;
 let pushAlerts: WebPushClient | undefined;
 let androidNotify: AndroidNotifySwitch | null = null;
 let lastProviders: { orca: boolean; inbox: boolean; demo: boolean } | null = null;
+let confirmedDemoMode: boolean | null = null;
 let connectionCheck = 0;
 let lastQrUrl: string | null = null;
 let lastQrReachability: ConnectQrReachability = "tailscale";
@@ -204,24 +205,48 @@ function renderDemoShareState(): void {
   errEl.textContent = msg ?? "";
 }
 
-function isDemoMode(): boolean {
+function resolvedDemoMode(): boolean | null {
   if (lastProviders) return lastProviders.demo;
-  return deps.isDemo?.() === true;
+  if (confirmedDemoMode !== null) return confirmedDemoMode;
+  const fromDeps = deps.isDemo?.();
+  return typeof fromDeps === "boolean" ? fromDeps : null;
+}
+
+function isDemoMode(): boolean {
+  return resolvedDemoMode() === true;
+}
+
+/** Fail-closed: block guest demo share UI and requests while mode is unconfirmed or demo. */
+function isDemoShareBlocked(): boolean {
+  return resolvedDemoMode() !== false;
+}
+
+/** Test hook: configure demo-mode provider and reset cached health/demo-share state. */
+export function setDemoModeForTests(isDemo?: () => boolean | null): void {
+  deps = { ...deps, isDemo };
+  lastProviders = null;
+  confirmedDemoMode = null;
+  activeQrTab = "live";
+  demoShareBusy = false;
+  demoShareState = null;
+  demoShareDisabled = false;
+  demoShareErrorText = null;
+  stopDemoCountdownTimer();
 }
 
 /**
- * #542 / #658: In demo mode (SWIPEDUCK_DEMO=1), guest demo share is unavailable, so hide the
+ * #542 / #658: In demo mode (SWIPEDUCK_DEMO=1) or before /api/health confirms live mode, hide the
  * Guest demo tab and the redundant 1-tab switcher and keep only the Live ("My phone") QR panel.
  */
-export function syncQrDemoVisibility(demo: boolean = isDemoMode()): void {
+export function syncQrDemoVisibility(blocked: boolean = isDemoShareBlocked()): void {
   const tabs = document.getElementById("qrTabs");
   const liveTab = document.getElementById("qrTabLive");
   const demoTab = document.getElementById("qrTabDemo");
   const livePanel = document.getElementById("qrPanelLive");
   const demoPanel = document.getElementById("qrPanelDemo");
-  if (tabs) tabs.hidden = demo;
-  if (demoTab) demoTab.hidden = demo;
-  if (demo) {
+  if (tabs) tabs.hidden = blocked;
+  if (demoTab) demoTab.hidden = blocked;
+  if (blocked) {
     stopDemoCountdownTimer();
     demoShareState = null;
     demoShareDisabled = false;
@@ -244,8 +269,8 @@ export function syncQrDemoVisibility(demo: boolean = isDemoMode()): void {
   }
 }
 
-async function loadDemoShareStatus(demo: boolean = isDemoMode()): Promise<void> {
-  if (demoShareBusy || demo) return;
+export async function loadDemoShareStatus(blocked: boolean = isDemoShareBlocked()): Promise<void> {
+  if (demoShareBusy || blocked) return;
   demoShareErrorText = null;
   try {
     const res = await fetchDemoShareStatus();
@@ -263,7 +288,7 @@ async function loadDemoShareStatus(demo: boolean = isDemoMode()): Promise<void> 
 }
 
 async function handleDemoShareStart(): Promise<void> {
-  if (demoShareBusy || isDemoMode()) return;
+  if (demoShareBusy || isDemoShareBlocked()) return;
   demoShareBusy = true;
   demoShareErrorText = null;
   renderDemoShareState();
@@ -288,7 +313,7 @@ async function handleDemoShareStart(): Promise<void> {
 }
 
 async function handleDemoShareStop(): Promise<void> {
-  if (demoShareBusy || isDemoMode()) return;
+  if (demoShareBusy || isDemoShareBlocked()) return;
   demoShareBusy = true;
   demoShareErrorText = null;
   renderDemoShareState();
@@ -305,10 +330,10 @@ async function handleDemoShareStop(): Promise<void> {
 }
 
 export function selectQrTab(tab: "live" | "demo", opts: { fetchData?: boolean; demoMode?: boolean } = {}): void {
-  const demo = opts.demoMode ?? isDemoMode();
-  const effectiveTab: "live" | "demo" = demo ? "live" : tab;
+  const blocked = opts.demoMode ?? isDemoShareBlocked();
+  const effectiveTab: "live" | "demo" = blocked ? "live" : tab;
   activeQrTab = effectiveTab;
-  syncQrDemoVisibility(demo);
+  syncQrDemoVisibility(blocked);
   const liveTab = document.getElementById("qrTabLive");
   const demoTab = document.getElementById("qrTabDemo");
   const livePanel = document.getElementById("qrPanelLive");
@@ -324,7 +349,7 @@ export function selectQrTab(tab: "live" | "demo", opts: { fetchData?: boolean; d
   }
   if (opts.fetchData !== false) {
     if (effectiveTab === "live") void loadConnectQr();
-    else void loadDemoShareStatus(demo);
+    else void loadDemoShareStatus(blocked);
   }
 }
 
@@ -602,7 +627,7 @@ function renderProviderStatus(): void {
   $("settingsDemo").hidden = !demo;
   $("settingsOrcaStatus").parentElement!.hidden = demo;
   $("settingsInboxStatus").parentElement!.hidden = demo;
-  syncQrDemoVisibility(demo);
+  syncQrDemoVisibility();
   if (!lastProviders) {
     $("settingsInboxStatus").textContent = $("settingsOrcaStatus").textContent = t("settings.unknown");
     return;
@@ -623,7 +648,8 @@ async function refreshSettingsStatus(): Promise<void> {
     if (!health.ok) throw new Error("Missing health status");
     void pushAlerts?.refresh(health);
     const providers = health.providers as { orca?: boolean; inbox?: boolean } | undefined;
-    lastProviders = { orca: !!providers?.orca, inbox: !!providers?.inbox, demo: health.demoMode === true };
+    confirmedDemoMode = health.demoMode === true;
+    lastProviders = { orca: !!providers?.orca, inbox: !!providers?.inbox, demo: confirmedDemoMode };
     $("settingsTestCard").hidden = !lastProviders.inbox || lastProviders.demo;
     retry.hidden = true;
   } catch {
@@ -665,7 +691,9 @@ export function webPushDelivering(): boolean | undefined {
  * interrupted removal is retried (SPEC §5.2).
  */
 export function reconcileWebPush(health: HealthResponse): void {
-  syncQrDemoVisibility(health.demoMode === true);
+  confirmedDemoMode = health.demoMode === true;
+  if (lastProviders) lastProviders.demo = confirmedDemoMode;
+  syncQrDemoVisibility();
   void pushAlerts?.refresh(health, { background: true });
 }
 
@@ -868,7 +896,7 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
     }
   });
   document.getElementById("qrTabs")?.addEventListener("click", (e) => {
-    if (isDemoMode()) return;
+    if (isDemoShareBlocked()) return;
     const btn = (e.target as HTMLElement).closest<HTMLElement>("[data-qr-tab]");
     const tab = btn?.dataset.qrTab;
     if (tab !== "live" && tab !== "demo") return;
@@ -876,7 +904,7 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
     fx.lockTick();
   });
   document.getElementById("qrTabs")?.addEventListener("keydown", (e) => {
-    if (isDemoMode()) return;
+    if (isDemoShareBlocked()) return;
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
     e.preventDefault();
     const nextTab = activeQrTab === "live" ? "demo" : "live";
@@ -1100,7 +1128,7 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
       syncSettingsUi();
       renderProviderStatus();
       renderLiveQrMeta(lastQrReachability);
-      if (!isDemoMode()) renderDemoShareState();
+      if (!isDemoShareBlocked()) renderDemoShareState();
       updateLiveConnectionStatus((document.getElementById("settingsSseStatus")?.dataset.status as "connected" | "connecting" | "offline") ?? "offline");
     }
   });

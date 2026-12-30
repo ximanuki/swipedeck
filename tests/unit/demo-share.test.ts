@@ -3,7 +3,8 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import type { NetworkInterfaceInfo } from "node:os";
 import { runDemoShare } from "../../src/cli";
-import { selectQrTab, syncQrDemoVisibility } from "../../src/client/sheets/settings";
+import type { HealthResponse } from "../../src/client/api";
+import { loadDemoShareStatus, reconcileWebPush, selectQrTab, setDemoModeForTests, syncQrDemoVisibility } from "../../src/client/sheets/settings";
 import {
   clampDemoShareMinutes,
   DemoShareManager,
@@ -472,6 +473,10 @@ describe("Live server /api/demo-share/* endpoints & swipedeck demo-share CLI", (
 });
 
 describe("Settings QR guest demo tab visibility & request guard (#542 / #658)", () => {
+  afterEach(() => {
+    setDemoModeForTests(undefined);
+  });
+
   function mountQrDom() {
     const dom = installMiniDom();
     const doc = dom.document;
@@ -582,6 +587,117 @@ describe("Settings QR guest demo tab visibility & request guard (#542 / #658)", 
       expect(responses.some((r) => r.url === "/api/demo-share/status" && r.status === 200)).toBe(true);
     } finally {
       liveApp.demoShare?.stop();
+      globalThis.fetch = origFetch;
+      dom.restore();
+    }
+  });
+
+  test("unconfirmed startup mode hides guest demo tab and switcher until live health confirms demoMode=false", async () => {
+    const { dom, tabs, tabDemo, panelLive, panelDemo } = mountQrDom();
+    const calls: string[] = [];
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      calls.push(url);
+      return new Response(JSON.stringify({ ok: true, url: "http://127.0.0.1:4177", svg: "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>", reachability: "local_only" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    try {
+      setDemoModeForTests(() => null);
+      syncQrDemoVisibility();
+      expect(tabs.hidden).toBe(true);
+      expect(tabDemo.hidden).toBe(true);
+      expect(panelDemo.hidden).toBe(true);
+      expect(panelLive.hidden).toBe(false);
+
+      // Before /api/health confirms live mode, requesting the demo tab stays fail-closed
+      selectQrTab("demo", { fetchData: true });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(tabs.hidden).toBe(true);
+      expect(tabDemo.hidden).toBe(true);
+      expect(panelDemo.hidden).toBe(true);
+      expect(panelLive.hidden).toBe(false);
+      expect(calls.filter((u) => u.includes("/api/demo-share"))).toEqual([]);
+
+      // Once /api/health confirms demoMode=false, the 2-tab switcher becomes visible
+      reconcileWebPush({ ok: true, demoMode: false } as HealthResponse);
+      expect(tabs.hidden).toBe(false);
+      expect(tabDemo.hidden).toBe(false);
+    } finally {
+      globalThis.fetch = origFetch;
+      dom.restore();
+    }
+  });
+
+  test("loadDemoShareStatus skips fetch when isDemo returns true", async () => {
+    const { dom } = mountQrDom();
+    const calls: string[] = [];
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      calls.push(url);
+      return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+
+    try {
+      setDemoModeForTests(() => true);
+      await loadDemoShareStatus();
+      expect(calls).toEqual([]);
+    } finally {
+      globalThis.fetch = origFetch;
+      dom.restore();
+    }
+  });
+
+  test("loadDemoShareStatus skips fetch before initial health confirms server mode", async () => {
+    const { dom } = mountQrDom();
+    const calls: string[] = [];
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      calls.push(url);
+      return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+
+    try {
+      setDemoModeForTests(() => null);
+      await loadDemoShareStatus();
+      expect(calls).toEqual([]);
+    } finally {
+      globalThis.fetch = origFetch;
+      dom.restore();
+    }
+  });
+
+  test("loadDemoShareStatus fetches /api/demo-share/status when live mode (demoMode=false) is confirmed", async () => {
+    const { dom } = mountQrDom();
+    const calls: string[] = [];
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      calls.push(url);
+      const body: DemoShareStatusResponse = {
+        ok: true,
+        active: false,
+        url: null,
+        svg: null,
+        expiresAt: null,
+        remainingSec: 0,
+        lanAvailable: true,
+        note: "",
+      };
+      return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+
+    try {
+      setDemoModeForTests(() => null);
+      reconcileWebPush({ ok: true, demoMode: false } as HealthResponse);
+      await loadDemoShareStatus();
+      expect(calls).toEqual(["/api/demo-share/status"]);
+    } finally {
       globalThis.fetch = origFetch;
       dom.restore();
     }

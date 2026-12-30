@@ -241,7 +241,168 @@ try {
     await liveCtx.close();
   }
 
-  console.log("PASS demo-share-tab-hide: demoMode=true hides tab+switcher with 0 /api/demo-share requests (JA/EN x 390/1440, 0px overflow); demoMode=false keeps 2-tab Guest demo share HTTP 200 intact; server 403 preserved.");
+  // 3. Delayed startup (2s delay on /api/health & /api/queue), opening Settings -> Connection -> QR
+  //    immediately after DOMContentLoaded without waiting for ready:
+  //    3a. Demo server: #qrTabs / #qrTabDemo stay hidden throughout, 0 /api/demo-share/* requests (0 HTTP 403)
+  const delayDemoCtx = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    locale: "ja-JP",
+    reducedMotion: "reduce",
+    serviceWorkers: "block",
+    isMobile: true,
+    hasTouch: true,
+  });
+  await delayDemoCtx.addInitScript(() => localStorage.setItem("swipedeck.lang", "ja"));
+  const delayDemoPage = await delayDemoCtx.newPage();
+  delayDemoPage.setDefaultTimeout(12_000);
+
+  const delayDemoShareReqs: string[] = [];
+  const delayDemoShareBadRes: string[] = [];
+  const delayDemoPageErrs: string[] = [];
+  let demoHealthSettled = false;
+
+  await delayDemoPage.route("**/api/health*", async (route) => {
+    await new Promise((r) => setTimeout(r, 2000));
+    await route.continue().catch(() => {});
+  });
+  await delayDemoPage.route("**/api/queue*", async (route) => {
+    await new Promise((r) => setTimeout(r, 2000));
+    await route.continue().catch(() => {});
+  });
+  delayDemoPage.on("request", (req) => {
+    if (req.url().includes("/api/demo-share")) delayDemoShareReqs.push(`${req.method()} ${req.url()}`);
+  });
+  delayDemoPage.on("response", (res) => {
+    if (res.url().includes("/api/health")) demoHealthSettled = true;
+    if (res.url().includes("/api/demo-share") && res.status() >= 400) delayDemoShareBadRes.push(`${res.status()} ${res.url()}`);
+  });
+  delayDemoPage.on("pageerror", (err) => delayDemoPageErrs.push(err.message));
+
+  try {
+    await delayDemoPage.goto(demoBase, { waitUntil: "domcontentloaded" });
+    await delayDemoPage.locator("[data-testid=open-settings-btn]").click();
+    await delayDemoPage.waitForSelector("#settingsBackdrop:not([hidden])");
+    const qrSummary = delayDemoPage.locator("[data-testid=settings-qr-guide-summary]");
+    await qrSummary.scrollIntoViewIfNeeded();
+    await qrSummary.click();
+    await delayDemoPage.waitForSelector("#settingsQrGuide[open]");
+
+    // Confirm we actually inspected before delayed /api/health and /api/queue settled
+    assert.equal(demoHealthSettled, false, "delayed-demo: must inspect before /api/health settles");
+    assert.notEqual(
+      await delayDemoPage.evaluate(() => document.body.dataset.ready ?? null),
+      "1",
+      "delayed-demo: must inspect before document.body.dataset.ready=1",
+    );
+    assert.equal(await delayDemoPage.locator("[data-testid=qr-tabs]").isVisible(), false, "delayed-demo (before health): #qrTabs hidden");
+    assert.equal(await delayDemoPage.locator("[data-testid=qr-tab-demo]").isVisible(), false, "delayed-demo (before health): #qrTabDemo hidden");
+    assert.equal(await delayDemoPage.locator("[data-testid=qr-panel-demo]").isVisible(), false, "delayed-demo (before health): #qrPanelDemo hidden");
+    assert.equal(await delayDemoPage.locator("[data-testid=qr-panel-live]").isVisible(), true, "delayed-demo (before health): #qrPanelLive visible");
+
+    // Even programmatic click/keydown on hidden tab controls during startup delay must emit 0 requests
+    await delayDemoPage.evaluate(() => {
+      document.getElementById("qrTabDemo")?.click();
+      document.getElementById("qrTabs")?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    });
+    await delayDemoPage.waitForTimeout(100);
+    assert.deepEqual(delayDemoShareReqs, [], "delayed-demo (during delay): zero /api/demo-share/* requests");
+
+    // Wait for delayed /api/health and /api/queue to settle, verify hidden state holds
+    await delayDemoPage.waitForFunction(() => document.body.dataset.ready === "1");
+    await delayDemoPage.waitForSelector("[data-testid=settings-qr-svg] svg.qr-svg");
+    assert.equal(demoHealthSettled, true, "delayed-demo: /api/health settled");
+    assert.equal(await delayDemoPage.locator("[data-testid=qr-tabs]").isVisible(), false, "delayed-demo (after health): #qrTabs stays hidden");
+    assert.equal(await delayDemoPage.locator("[data-testid=qr-tab-demo]").isVisible(), false, "delayed-demo (after health): #qrTabDemo stays hidden");
+    assert.equal(await delayDemoPage.locator("[data-testid=qr-panel-demo]").isVisible(), false, "delayed-demo (after health): #qrPanelDemo stays hidden");
+    assert.deepEqual(delayDemoShareReqs, [], "delayed-demo: zero /api/demo-share/* requests total");
+    assert.deepEqual(delayDemoShareBadRes, [], "delayed-demo: zero /api/demo-share/* HTTP 4xx/5xx responses (0 HTTP 403)");
+    assert.deepEqual(delayDemoPageErrs, [], "delayed-demo: zero page errors");
+  } finally {
+    await delayDemoPage.unrouteAll({ behavior: "ignoreErrors" });
+    await delayDemoCtx.close();
+  }
+
+  //    3b. Live server with 2s delay on /api/health & /api/queue:
+  //        hidden while unconfirmed -> 2 tabs appear after delay resolves -> Guest demo tab HTTP 200
+  const delayLiveCtx = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    locale: "ja-JP",
+    reducedMotion: "reduce",
+    serviceWorkers: "block",
+    isMobile: true,
+    hasTouch: true,
+  });
+  await delayLiveCtx.addInitScript(() => localStorage.setItem("swipedeck.lang", "ja"));
+  const delayLivePage = await delayLiveCtx.newPage();
+  delayLivePage.setDefaultTimeout(12_000);
+
+  const delayLiveShareReqsBeforeHealth: string[] = [];
+  const delayLiveBadRes: string[] = [];
+  const delayLiveConsoleErrs: string[] = [];
+  const delayLivePageErrs: string[] = [];
+  let liveHealthSettled = false;
+
+  await delayLivePage.route("**/api/health*", async (route) => {
+    await new Promise((r) => setTimeout(r, 2000));
+    await route.continue().catch(() => {});
+  });
+  await delayLivePage.route("**/api/queue*", async (route) => {
+    await new Promise((r) => setTimeout(r, 2000));
+    await route.continue().catch(() => {});
+  });
+  delayLivePage.on("request", (req) => {
+    if (!liveHealthSettled && req.url().includes("/api/demo-share")) {
+      delayLiveShareReqsBeforeHealth.push(`${req.method()} ${req.url()}`);
+    }
+  });
+  delayLivePage.on("response", (res) => {
+    if (res.url().includes("/api/health")) liveHealthSettled = true;
+    if (res.status() >= 400) delayLiveBadRes.push(`${res.status()} ${res.url()}`);
+  });
+  delayLivePage.on("console", (msg) => {
+    if (msg.type() === "error") delayLiveConsoleErrs.push(msg.text());
+  });
+  delayLivePage.on("pageerror", (err) => delayLivePageErrs.push(err.message));
+
+  try {
+    await delayLivePage.goto(liveBase, { waitUntil: "domcontentloaded" });
+    await delayLivePage.locator("[data-testid=open-settings-btn]").click();
+    await delayLivePage.waitForSelector("#settingsBackdrop:not([hidden])");
+    const qrSummary = delayLivePage.locator("[data-testid=settings-qr-guide-summary]");
+    await qrSummary.scrollIntoViewIfNeeded();
+    await qrSummary.click();
+    await delayLivePage.waitForSelector("#settingsQrGuide[open]");
+
+    // Fail-closed while /api/health is still delayed
+    assert.equal(liveHealthSettled, false, "delayed-live: must inspect before /api/health settles");
+    assert.equal(await delayLivePage.locator("[data-testid=qr-tabs]").isVisible(), false, "delayed-live (before health): #qrTabs fail-closed hidden");
+    assert.equal(await delayLivePage.locator("[data-testid=qr-tab-demo]").isVisible(), false, "delayed-live (before health): #qrTabDemo fail-closed hidden");
+    assert.deepEqual(delayLiveShareReqsBeforeHealth, [], "delayed-live (before health): zero /api/demo-share/* requests");
+
+    // Once delayed /api/health resolves with demoMode=false, 2 tabs appear and Guest demo returns HTTP 200
+    await delayLivePage.waitForSelector("[data-testid=qr-tabs]:not([hidden])");
+    await delayLivePage.waitForFunction(() => document.body.dataset.ready === "1");
+    assert.equal(liveHealthSettled, true, "delayed-live: /api/health settled");
+    assert.equal(await delayLivePage.locator("[data-testid=qr-tabs]").isVisible(), true, "delayed-live (after health): #qrTabs visible");
+    assert.equal(await delayLivePage.locator("[data-testid=qr-tab-live]").isVisible(), true, "delayed-live (after health): #qrTabLive visible");
+    assert.equal(await delayLivePage.locator("[data-testid=qr-tab-demo]").isVisible(), true, "delayed-live (after health): #qrTabDemo visible");
+
+    const [delayedStatusRes] = await Promise.all([
+      delayLivePage.waitForResponse((r) => r.url().endsWith("/api/demo-share/status")),
+      delayLivePage.locator("[data-testid=qr-tab-demo]").click(),
+    ]);
+    assert.equal(delayedStatusRes.status(), 200, `delayed-live: /api/demo-share/status expected HTTP 200 (got ${delayedStatusRes.status()})`);
+    await delayLivePage.waitForSelector("[data-testid=qr-panel-demo]:not([hidden])");
+    await delayLivePage.waitForSelector("[data-testid=qr-demo-start]:not([disabled])");
+    assert.deepEqual(delayLiveBadRes, [], "delayed-live: zero HTTP 4xx/5xx responses");
+    assert.deepEqual(delayLiveConsoleErrs, [], "delayed-live: zero console errors");
+    assert.deepEqual(delayLivePageErrs, [], "delayed-live: zero page errors");
+  } finally {
+    await delayLivePage.unrouteAll({ behavior: "ignoreErrors" });
+    await delayLiveCtx.close();
+  }
+
+  console.log("PASS demo-share-tab-hide: demoMode=true hides tab+switcher with 0 /api/demo-share requests (JA/EN x 390/1440, 0px overflow); delayed-startup fail-closed verified for demo (0 req/0 403) and live (2 tabs + HTTP 200 after health); server 403 preserved.");
 } finally {
   liveSrv.app.demoShare?.stop();
   liveSrv.app.events.closeAll();

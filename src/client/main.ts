@@ -53,7 +53,7 @@ import { closeHold, holdTarget, initHoldSheet, openHold } from "./sheets/hold";
 import { initLexiconSheet, lexiconEntries, lexOp, loadLexicon, openLexicon } from "./sheets/lexicon";
 import { closeOriginal, initOriginalSheet, openOriginal, originalTarget } from "./sheets/original";
 import { cardsVisible, updateSettingsOpened } from "./android-update";
-import { closeSettings, initSettingsSheet, reconcileWebPush, syncSettingsUi, updateLiveConnectionStatus, webPushDelivering } from "./sheets/settings";
+import { closeSettings, initSettingsSheet, reconcileWebPush, syncQrDemoVisibility, syncSettingsUi, updateLiveConnectionStatus, webPushDelivering } from "./sheets/settings";
 import { reduced, reveal } from "./motion";
 import { commitMotion, enterCard, returningFrom, selectMotion, showProgress, touchOrigin } from "./choreography";
 import { bindModalFocus } from "./modal-focus";
@@ -139,6 +139,7 @@ let refreshAfterLoad = false;
 /** The list now on its way may be the poll's, read a few seconds ago (`reuse=1`). */
 let loadingPolled = false;
 let summaryMode: "live" | "demo" = "live";
+let serverDemoMode: boolean | null = null;
 let hasInbox = false;
 let activeWork: SummaryActiveWork[] = [];
 let summaryInFlight = false;
@@ -1013,7 +1014,7 @@ const settingsBackdrop = initSettingsSheet({
   fx,
   lexCount: () => lexiconEntries().length || (state.current()?.layers.terms.length ?? 0),
   openLexicon,
-  isDemo: () => summaryMode === "demo",
+  isDemo: () => serverDemoMode,
   onSettingsOpen: () => {
     updateSettingsOpened();
     railPrefsUi.render();
@@ -2205,7 +2206,8 @@ const liveSync = createLiveSync({
   isLoaded: () => loaded,
   onHealth: (health) => {
     webPushKey = typeof health.webPushKey === "string" && health.webPushKey ? health.webPushKey : null;
-    summaryMode = health.demoMode === true ? "demo" : "live";
+    serverDemoMode = health.demoMode === true;
+    summaryMode = serverDemoMode ? "demo" : "live";
     reconcileWebPush(health);
     hasInbox = (health.providers as { inbox?: boolean } | undefined)?.inbox === true;
     $("settingsTestCard").hidden = !hasInbox;
@@ -2493,7 +2495,11 @@ async function load(opts: { background?: boolean; polled?: boolean } = {}): Prom
     const previous = state.current();
     const priorView = previous ? JSON.stringify([previous, state.filteredPosition()]) : "";
     for (const incoming of data.cards) annotateTerms(incoming, lexiconEntries());
-    if (data.demoMode !== undefined) summaryMode = data.demoMode ? "demo" : "live";
+    if (data.demoMode !== undefined) {
+      serverDemoMode = data.demoMode;
+      summaryMode = data.demoMode ? "demo" : "live";
+      syncQrDemoVisibility();
+    }
     awaitingBot = data.awaitingBot ?? 0;
     if (data.railPrefs) railPrefsUi.applyQueuePrefs(data.railPrefs);
     setAvatars(data.bots, data.botAvatars);
