@@ -68,6 +68,7 @@ const suites = [
   ["hidden-rest"],
   ["poll-reuse"],
   ["quick-replies-selector"],
+  ["voice-role-fit"],
 ] as const;
 
 async function run(...args: string[]) {
