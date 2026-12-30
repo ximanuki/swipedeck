@@ -3,6 +3,8 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import type { NetworkInterfaceInfo } from "node:os";
 import { runDemoShare } from "../../src/cli";
+import { fetchAgentTokens, type HealthResponse } from "../../src/client/api";
+import { loadDemoShareStatus, reconcileWebPush, selectQrTab, setDemoModeForTests, syncLiveSettings, syncQrDemoVisibility } from "../../src/client/sheets/settings";
 import {
   clampDemoShareMinutes,
   DemoShareManager,
@@ -12,6 +14,7 @@ import {
 import { createApp } from "../../src/server/index";
 import { buildAllowedHosts } from "../../src/server/security";
 import type { DemoShareStatusResponse } from "../../src/shared/types";
+import { installMiniDom } from "./helpers/mini-dom";
 
 function v4(address: string, internal = false): NetworkInterfaceInfo {
   return {
@@ -466,5 +469,302 @@ describe("Live server /api/demo-share/* endpoints & swipedeck demo-share CLI", (
     const badErrs: string[] = [];
     expect(await runDemoShare({ port: "99999" }, () => {}, (l) => badErrs.push(l))).toBe(2);
     expect(badErrs.join("\n")).toContain("--port");
+  });
+});
+
+describe("Settings QR guest demo tab visibility & request guard (#542 / #658)", () => {
+  afterEach(() => {
+    setDemoModeForTests(undefined);
+  });
+
+  function mountQrDom() {
+    const dom = installMiniDom();
+    const doc = dom.document;
+    const mk = (tag: string, id: string, attrs: Record<string, string> = {}) => {
+      const el = doc.createElement(tag);
+      el.id = id;
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+      return el;
+    };
+    const root = mk("div", "qrGuideBody");
+    const tabs = mk("div", "qrTabs", { role: "tablist" });
+    const tabLive = mk("button", "qrTabLive", { role: "tab", "aria-selected": "true", "data-qr-tab": "live" });
+    const tabDemo = mk("button", "qrTabDemo", { role: "tab", "aria-selected": "false", "data-qr-tab": "demo" });
+    tabs.appendChild(tabLive);
+    tabs.appendChild(tabDemo);
+
+    const panelLive = mk("div", "qrPanelLive", { role: "tabpanel" });
+    panelLive.appendChild(mk("div", "settingsQrSvg"));
+    panelLive.appendChild(mk("code", "settingsQrUrl"));
+
+    const panelDemo = mk("div", "qrPanelDemo", { role: "tabpanel" });
+    panelDemo.hidden = true;
+    const demoIdle = mk("div", "qrDemoIdle");
+    demoIdle.appendChild(mk("button", "qrDemoStartBtn"));
+    demoIdle.appendChild(mk("p", "qrDemoError"));
+    const demoActive = mk("div", "qrDemoActive");
+    demoActive.hidden = true;
+    demoActive.appendChild(mk("div", "qrDemoSvg"));
+    demoActive.appendChild(mk("code", "qrDemoUrl"));
+    demoActive.appendChild(mk("span", "qrDemoRemaining"));
+    demoActive.appendChild(mk("button", "qrDemoStopBtn"));
+    panelDemo.appendChild(demoIdle);
+    panelDemo.appendChild(demoActive);
+
+    root.appendChild(tabs);
+    root.appendChild(panelLive);
+    root.appendChild(panelDemo);
+    doc.body.appendChild(root);
+    return { dom, tabs, tabLive, tabDemo, panelLive, panelDemo };
+  }
+
+  test("demoMode=true hides guest demo tab and switcher and never calls /api/demo-share/status", async () => {
+    const { dom, tabs, tabDemo, panelLive, panelDemo } = mountQrDom();
+    const demoApp = createApp({ demoMode: true, allowedHosts: buildAllowedHosts("") });
+    const calls: string[] = [];
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      calls.push(url);
+      return demoApp.fetch(new Request(`http://127.0.0.1:4177${url}`, { ...init, headers: { host: "127.0.0.1:4177" } }));
+    }) as typeof fetch;
+
+    try {
+      syncQrDemoVisibility(true);
+      expect(tabs.hidden).toBe(true);
+      expect(tabDemo.hidden).toBe(true);
+      expect(panelDemo.hidden).toBe(true);
+      expect(panelLive.hidden).toBe(false);
+
+      // Even if a caller asks for the "demo" tab, demoMode forces "live" and skips /api/demo-share/*
+      selectQrTab("demo", { fetchData: true, demoMode: true });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(tabs.hidden).toBe(true);
+      expect(tabDemo.hidden).toBe(true);
+      expect(panelDemo.hidden).toBe(true);
+      expect(panelLive.hidden).toBe(false);
+      expect(calls.filter((u) => u.includes("/api/demo-share"))).toEqual([]);
+      expect(calls.some((u) => u.includes("/api/connect-qr"))).toBe(true);
+    } finally {
+      globalThis.fetch = origFetch;
+      dom.restore();
+    }
+  });
+
+  test("demoMode=false keeps both tabs visible and fetches /api/demo-share/status with HTTP 200", async () => {
+    const { dom, tabs, tabDemo, panelLive, panelDemo } = mountQrDom();
+    const lanIfaces: NetworkInterfaceMap = { en0: [v4("192.168.50.12")] };
+    const liveApp = createApp({
+      providers: "inbox",
+      inboxStorePath: null,
+      historyStorePath: null,
+      lexiconPath: null,
+      allowedHosts: buildAllowedHosts(""),
+      demoShareOptions: { loopbackOnly: true, getInterfaces: () => lanIfaces, registerSignals: false },
+    });
+    const responses: Array<{ url: string; status: number }> = [];
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const res = await liveApp.fetch(new Request(`http://127.0.0.1:4177${url}`, { ...init, headers: { host: "127.0.0.1:4177" } }));
+      responses.push({ url, status: res.status });
+      return res;
+    }) as typeof fetch;
+
+    try {
+      syncQrDemoVisibility(false);
+      expect(tabs.hidden).toBe(false);
+      expect(tabDemo.hidden).toBe(false);
+      expect(panelLive.hidden).toBe(false);
+      expect(panelDemo.hidden).toBe(true);
+
+      selectQrTab("demo", { fetchData: true, demoMode: false });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(tabs.hidden).toBe(false);
+      expect(tabDemo.hidden).toBe(false);
+      expect(panelLive.hidden).toBe(true);
+      expect(panelDemo.hidden).toBe(false);
+      expect(responses.some((r) => r.url === "/api/demo-share/status" && r.status === 200)).toBe(true);
+    } finally {
+      liveApp.demoShare?.stop();
+      globalThis.fetch = origFetch;
+      dom.restore();
+    }
+  });
+
+  test("unconfirmed startup mode hides guest demo tab and switcher until live health confirms demoMode=false", async () => {
+    const { dom, tabs, tabDemo, panelLive, panelDemo } = mountQrDom();
+    const calls: string[] = [];
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      calls.push(url);
+      return new Response(JSON.stringify({ ok: true, url: "http://127.0.0.1:4177", svg: "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>", reachability: "local_only" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    try {
+      setDemoModeForTests(() => null);
+      syncQrDemoVisibility();
+      expect(tabs.hidden).toBe(true);
+      expect(tabDemo.hidden).toBe(true);
+      expect(panelDemo.hidden).toBe(true);
+      expect(panelLive.hidden).toBe(false);
+
+      // Before /api/health confirms live mode, requesting the demo tab stays fail-closed
+      selectQrTab("demo", { fetchData: true });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(tabs.hidden).toBe(true);
+      expect(tabDemo.hidden).toBe(true);
+      expect(panelDemo.hidden).toBe(true);
+      expect(panelLive.hidden).toBe(false);
+      expect(calls.filter((u) => u.includes("/api/demo-share"))).toEqual([]);
+
+      // Once /api/health confirms demoMode=false, the 2-tab switcher becomes visible
+      reconcileWebPush({ ok: true, demoMode: false } as HealthResponse);
+      expect(tabs.hidden).toBe(false);
+      expect(tabDemo.hidden).toBe(false);
+    } finally {
+      globalThis.fetch = origFetch;
+      dom.restore();
+    }
+  });
+
+  for (const health of [{ ok: true }, { ok: true, demoMode: null }, { ok: true, demoMode: "false" }]) {
+    test(`invalid health ${JSON.stringify(health)} blocks QR sharing even after live mode`, async () => {
+      const { dom, tabs, tabDemo } = mountQrDom();
+      const fetch = spyOn(globalThis, "fetch").mockResolvedValue(Response.json({}));
+      try {
+        reconcileWebPush({ ok: true, demoMode: false });
+        expect(tabs.hidden).toBe(false);
+        reconcileWebPush(health);
+        await loadDemoShareStatus();
+        expect(tabs.hidden).toBe(true);
+        expect(tabDemo.hidden).toBe(true);
+        expect(fetch).not.toHaveBeenCalled();
+      } finally {
+        fetch.mockRestore();
+        dom.restore();
+      }
+    });
+  }
+
+  for (const [scenario, mode, openBeforeHealth, expected] of [
+    ["unconfirmed", null, true, 0],
+    ["demo confirmed while open", true, true, 0],
+    ["opened in demo", true, false, 0],
+    ["live confirmed while open", false, true, 1],
+    ["opened after live confirmation", false, false, 1],
+  ] as const) {
+    test(`settings token list: ${scenario}`, async () => {
+      const { dom } = mountQrDom();
+      const sheet = dom.document.createElement("div");
+      sheet.id = "settingsBackdrop";
+      sheet.hidden = !openBeforeHealth;
+      dom.document.body.appendChild(sheet);
+      const fetch = spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ ok: true, tokens: [] }));
+      const opened: Promise<unknown>[] = [];
+      try {
+        setDemoModeForTests(() => null, () => opened.push(fetchAgentTokens()));
+        if (openBeforeHealth) syncLiveSettings();
+        expect(opened).toHaveLength(0);
+        reconcileWebPush({ ok: true, demoMode: mode });
+        if (!openBeforeHealth) {
+          expect(opened).toHaveLength(0);
+          sheet.hidden = false;
+          syncLiveSettings();
+        }
+        reconcileWebPush({ ok: true, demoMode: mode });
+        await Promise.all(opened);
+        expect(opened).toHaveLength(expected);
+        expect(fetch).toHaveBeenCalledTimes(expected);
+        if (expected) expect(fetch).toHaveBeenCalledWith("/api/agent-tokens", expect.objectContaining({ method: "GET" }));
+      } finally {
+        fetch.mockRestore();
+        dom.restore();
+      }
+    });
+  }
+
+  test("loadDemoShareStatus skips fetch when isDemo returns true", async () => {
+    const { dom } = mountQrDom();
+    const calls: string[] = [];
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      calls.push(url);
+      return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+
+    try {
+      setDemoModeForTests(() => true);
+      await loadDemoShareStatus();
+      expect(calls).toEqual([]);
+    } finally {
+      globalThis.fetch = origFetch;
+      dom.restore();
+    }
+  });
+
+  test("loadDemoShareStatus skips fetch before initial health confirms server mode", async () => {
+    const { dom } = mountQrDom();
+    const calls: string[] = [];
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      calls.push(url);
+      return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+
+    try {
+      setDemoModeForTests(() => null);
+      await loadDemoShareStatus();
+      expect(calls).toEqual([]);
+    } finally {
+      globalThis.fetch = origFetch;
+      dom.restore();
+    }
+  });
+
+  test("loadDemoShareStatus fetches /api/demo-share/status when live mode (demoMode=false) is confirmed", async () => {
+    const { dom } = mountQrDom();
+    const calls: string[] = [];
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      calls.push(url);
+      const body: DemoShareStatusResponse = {
+        ok: true,
+        active: false,
+        url: null,
+        svg: null,
+        expiresAt: null,
+        remainingSec: 0,
+        lanAvailable: true,
+        note: "",
+      };
+      return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+
+    try {
+      setDemoModeForTests(() => null);
+      reconcileWebPush({ ok: true, demoMode: false } as HealthResponse);
+      await loadDemoShareStatus();
+      expect(calls).toEqual(["/api/demo-share/status"]);
+    } finally {
+      globalThis.fetch = origFetch;
+      dom.restore();
+    }
+  });
+
+  test("server-side GET /api/demo-share/status in demoMode=true still returns HTTP 403 demo_share_disabled", async () => {
+    const demoApp = createApp({ demoMode: true, allowedHosts: buildAllowedHosts("") });
+    const res = await demoApp.fetch(
+      new Request("http://127.0.0.1:4177/api/demo-share/status", { headers: { host: "127.0.0.1:4177" } }),
+    );
+    expect(res.status).toBe(403);
+    expect((await res.json()) as { code: string }).toMatchObject({ code: "demo_share_disabled" });
   });
 });

@@ -5222,6 +5222,9 @@ html[data-scheme="custom"] { --status-ink: var(--ink-primary); }
   background: var(--well);
   border: 1px solid var(--border);
 }
+.qr-tabs[hidden] {
+  display: none;
+}
 .qr-tab-btn {
   min-width: 0;
   height: 31px;

@@ -102,7 +102,7 @@ export interface AgentTokensUiDeps {
   state: DeckState;
   fx: Fx;
   displayName: (agent: string) => string;
-  isDemo: () => boolean;
+  isDemo: () => boolean | null;
 }
 
 export interface AgentTokensUiController {
@@ -249,7 +249,7 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
 
   const unavailable = (): boolean => deps.isDemo() || view === "liveOff";
   /** Nothing may be changed: not known, not allowed, or a change is under way. */
-  const locked = (): boolean => readOnly || running !== null || view !== "ready" || deps.isDemo();
+  const locked = (): boolean => readOnly || running !== null || view !== "ready" || deps.isDemo() !== false;
 
   const clearSecret = (): void => {
     revealedToken = null;
@@ -823,7 +823,7 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
   };
 
   const currentStates = (): Record<AgentTokensPanelState, boolean> => {
-    const demo = deps.isDemo();
+    const demo = deps.isDemo() === true;
     const known = view === "ready" && !demo;
     const nowMs = nowRef();
     const has = (status: AgentTokenStatus) => tokens.some((item) => statusOf(item) === status);
@@ -931,7 +931,7 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
     if (fixCopyBtn) setButtonText(fixCopyBtn, "agentTokens.fixCopy", "agentTokens.revealCopied", commandCopied);
     if (fixMsgEl) fixMsgEl.hidden = !commandCopyFailed;
     if (retryBtn) {
-      retryBtn.hidden = view !== "failed" || deps.isDemo();
+      retryBtn.hidden = view !== "failed" || deps.isDemo() !== false;
       retryBtn.disabled = retrying || running !== null;
       setButtonText(retryBtn, "agentTokens.retry", "agentTokens.listLoading", retrying);
     }
@@ -1014,7 +1014,7 @@ export function initAgentTokensUi(deps: AgentTokensUiDeps): AgentTokensUiControl
   };
 
   const syncFromServer = async (): Promise<void> => {
-    if (deps.isDemo()) {
+    if (deps.isDemo() !== false) {
       clearSecret();
       tokens = [];
       render();

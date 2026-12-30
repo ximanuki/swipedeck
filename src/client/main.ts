@@ -53,7 +53,7 @@ import { closeHold, holdTarget, initHoldSheet, openHold } from "./sheets/hold";
 import { initLexiconSheet, lexiconEntries, lexOp, loadLexicon, openLexicon } from "./sheets/lexicon";
 import { closeOriginal, initOriginalSheet, openOriginal, originalTarget } from "./sheets/original";
 import { cardsVisible, updateSettingsOpened } from "./android-update";
-import { closeSettings, initSettingsSheet, reconcileWebPush, syncSettingsUi, updateLiveConnectionStatus, webPushDelivering } from "./sheets/settings";
+import { closeSettings, initSettingsSheet, reconcileWebPush, serverDemoMode, syncSettingsUi, updateLiveConnectionStatus, updateServerDemoMode, webPushDelivering } from "./sheets/settings";
 import { reduced, reveal } from "./motion";
 import { commitMotion, enterCard, returningFrom, selectMotion, showProgress, touchOrigin } from "./choreography";
 import { bindModalFocus } from "./modal-focus";
@@ -993,7 +993,7 @@ const agentTokensUi = initAgentTokensUi({
   state,
   fx,
   displayName: resolveAgentDisplayName,
-  isDemo: () => summaryMode === "demo",
+  isDemo: () => serverDemoMode,
 });
 const railPrefsUi = initRailPrefsUi({
   state,
@@ -1013,6 +1013,11 @@ const settingsBackdrop = initSettingsSheet({
   fx,
   lexCount: () => lexiconEntries().length || (state.current()?.layers.terms.length ?? 0),
   openLexicon,
+  onDemoModeChange: (mode) => {
+    if (mode !== null) summaryMode = mode ? "demo" : "live";
+    agentTokensUi.render();
+  },
+  onLiveSettingsOpen: agentTokensUi.opened,
   onSettingsOpen: () => {
     updateSettingsOpened();
     railPrefsUi.render();
@@ -1020,7 +1025,6 @@ const settingsBackdrop = initSettingsSheet({
     agentTokensUi.render();
     void railPrefsUi.syncFromServer();
     void notifyPrefsUi.syncFromServer();
-    agentTokensUi.opened();
     void questionGateUi.sync();
   },
   onSettingsSync: () => {
@@ -2205,9 +2209,8 @@ const liveSync = createLiveSync({
   onHealth: (health) => {
     webPushKey = typeof health.webPushKey === "string" && health.webPushKey ? health.webPushKey : null;
     reconcileWebPush(health);
-    summaryMode = health.demoMode === true ? "demo" : "live";
     hasInbox = (health.providers as { inbox?: boolean } | undefined)?.inbox === true;
-    $("settingsTestCard").hidden = !hasInbox;
+    $("settingsTestCard").hidden = !hasInbox || serverDemoMode !== false;
     if (loaded && !busy && !state.current()) renderQueueZero();
     if (!state.current() && loaded && !hiddenRest.resting()) void refreshSummary(true);
   },
@@ -2492,7 +2495,8 @@ async function load(opts: { background?: boolean; polled?: boolean } = {}): Prom
     const previous = state.current();
     const priorView = previous ? JSON.stringify([previous, state.filteredPosition()]) : "";
     for (const incoming of data.cards) annotateTerms(incoming, lexiconEntries());
-    if (data.demoMode !== undefined) summaryMode = data.demoMode ? "demo" : "live";
+    // Live queues omit demoMode. Only an explicit field can supersede health.
+    if ("demoMode" in data) updateServerDemoMode(data);
     awaitingBot = data.awaitingBot ?? 0;
     if (data.railPrefs) railPrefsUi.applyQueuePrefs(data.railPrefs);
     setAvatars(data.bots, data.botAvatars);
