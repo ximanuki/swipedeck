@@ -120,12 +120,13 @@ class WebFileChooserTest {
     /** The page and the app are released separately, so read the lists the page really asks with (#567). */
     @Test
     fun opensThePickerForEveryFileInputTheWebClientHas() {
-        val html = File("../../src/client/index.template.html").readText()
+        // The build expands both sheet inputs into the shipped HTML.
+        val html = File("../../public/index.html").readText()
         val accepts = Regex("<input[^>]*type=\"file\"[^>]*>").findAll(html).associate { match ->
             val id = Regex("\\bid=\"([^\"]+)\"").find(match.value)!!.groupValues[1]
             id to Regex("\\baccept=\"([^\"]+)\"").find(match.value)!!.groupValues[1]
         }
-        assertEquals(setOf("photoInput", "agentAttachInput", "commentAttachInput"), accepts.keys)
+        assertEquals(setOf("photoInput", "agentAttachInput", "commentAttachInput", "clarifyAttachInput"), accepts.keys)
 
         for ((id, accept) in accepts) {
             val tokens = accept.split(",")

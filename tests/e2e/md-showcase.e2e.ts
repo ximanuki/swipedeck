@@ -38,7 +38,7 @@ const item = {
   question: { eventId: "review", text: showcase },
   // The repository link is also in the text; the PR is not. Orca's dispatch notes carry no address.
   links: [
-    { kind: "link", title: "公開リポジトリ", url: "https://github.com/ximanuki/swipedeck" },
+    { kind: "link", title: "公開リポジトリ", url: "https://github.com/ximanuki/swipeduck" },
     { kind: "pr", title: "PR #10", url: "https://github.com/ximanuki/swipedeck-oss/pull/10" },
     { kind: "dispatch", title: "Item #406: SWIPEDECK チャット欄の Markdown 表示対応実装＆テスト" },
     { kind: "dispatch", title: "Item #406 本番反映: チャットMarkdown を公開OSS main＋手元本番へ同期" },

@@ -80,7 +80,7 @@ Color scheme, light/dark tone, **JA / EN language**, text density, sound/haptics
 Requires [Bun](https://bun.sh/) (`>= 1.2`). For PDF page preview rendering and running the full unit test suite (`tests/unit/pdf-render.test.ts`), install **Poppler** (`brew install poppler` on macOS, `sudo apt-get install -y poppler-utils` on Debian/Ubuntu).
 
 ```bash
-git clone https://github.com/ximanuki/swipedeck.git SwipeDuck
+git clone https://github.com/ximanuki/swipeduck.git SwipeDuck
 cd SwipeDuck
 bun install --frozen-lockfile
 bun run build

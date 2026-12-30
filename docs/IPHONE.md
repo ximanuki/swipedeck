@@ -2,7 +2,7 @@
 
 iPhoneのSafariから、PCで動いている自分の受信箱に接続します。ホーム画面に追加すると、アドレスバーのない画面で開けます。
 
-[公開デモで操作を試す](https://swipedeck-demo.ximanuki-qota.workers.dev/?theme=onair&tour=1)こともできます。デモの質問と返事はサンプルです。自分のエージェントからの新着通知には、以下の接続が必要です。
+[公開デモで操作を試す](https://swipeduck-demo.ximanuki-qota.workers.dev/?theme=onair&tour=1)こともできます。デモの質問と返事はサンプルです。自分のエージェントからの新着通知には、以下の接続が必要です。
 
 ## 実機が手元にない場合
 

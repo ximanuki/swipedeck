@@ -81,13 +81,22 @@ describe("SwipeDuck Option C wordmark & brand assets (Item #618)", () => {
     ]);
   });
 
+  test("public documentation and package metadata contain no retired repository or demo URLs", () => {
+    const docs = readdirSync(join(ROOT, "docs")).filter(name => name.endsWith(".md")).map(name => join("docs", name));
+    for (const file of ["README.md", "README.ja.md", "SECURITY.md", "package.json", ...docs]) {
+      const text = readFileSync(join(ROOT, file), "utf8");
+      expect(text, file).not.toMatch(/swipedeck-demo\.ximanuki-qota\.workers\.dev/i);
+      expect(text, file).not.toMatch(/github\.com\/ximanuki\/swipedeck(?![\w-])/i);
+    }
+  });
+
   for (const [file, suffix, switcher] of [
     ["README.md", "", "**English** | [日本語](README.ja.md)"],
     ["README.ja.md", "-ja", "[English](README.md) | **日本語**"],
   ] as const) {
     test(`${file} links to the public demo and uses localized SwipeDuck artwork`, () => {
       const readme = readFileSync(join(ROOT, file), "utf8");
-      const demo = "https://swipedeck-demo.ximanuki-qota.workers.dev/?theme=onair&tour=1";
+      const demo = "https://swipeduck-demo.ximanuki-qota.workers.dev/?theme=onair&tour=1";
       expect(readme.startsWith(`${switcher}\n\n<a href="${demo}"><picture>`)).toBe(true);
       expect(readme).toContain("# SwipeDuck");
       expect(readme).not.toMatch(/SwipeDeck|#english/);
@@ -99,7 +108,7 @@ describe("SwipeDuck Option C wordmark & brand assets (Item #618)", () => {
       expect(readme).toContain(`](assets/theme-gallery${suffix}.png)`);
 
       // Compatibility boundaries preserved verbatim
-      expect(readme).toContain("https://github.com/ximanuki/swipedeck.git");
+      expect(readme).toContain("https://github.com/ximanuki/swipeduck.git");
       expect(readme).toContain("swipeduck hook claude");
       expect(readme).toContain("swipeduck mcp");
       expect(readme).toContain("~/.swipedeck/");

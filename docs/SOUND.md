@@ -70,7 +70,7 @@ Night の標準は Nocturne です。選択、長押し、確定、左スワイ�
 | 送信完了 | 3 | 2 | 同じ受付音で送信中の合図を出していない場合に、成功を確認して鳴らす |
 | 承認完了 | 3 | 2 | 明示的な承認が成功したとき。取り消し・応答待ち・エラー時には鳴らさない |
 
-[通常のカード](https://swipedeck-demo.ximanuki-qota.workers.dev/?theme=onair) と [承認のカード](https://swipedeck-demo.ximanuki-qota.workers.dev/?theme=onair&take=voice) で試せます。デモでの成功応答はそのタブで完結します。アップロードはありません。
+[通常のカード](https://swipeduck-demo.ximanuki-qota.workers.dev/?theme=onair) と [承認のカード](https://swipeduck-demo.ximanuki-qota.workers.dev/?theme=onair&take=voice) で試せます。デモでの成功応答はそのタブで完結します。アップロードはありません。
 
 - MCと番組SEのミックスは、場面別に1〜2本の声と1本のSEを交互に挟みます。各テイクを一巡するまで重複させません。単独モードでも一巡の境目で同じ音を繰り返しません。
 - 送信待ちの8秒は通信中に数えません。直近の回答だけが完了を伝えます。タブを離れた後や消音後に遅れて再生することもありません。

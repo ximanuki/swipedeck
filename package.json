@@ -11,10 +11,10 @@
     "swipeduck": "./src/cli.ts",
     "swipedeck": "./src/cli.ts"
   },
-  "homepage": "https://github.com/ximanuki/swipedeck",
+  "homepage": "https://github.com/ximanuki/swipeduck",
   "repository": {
     "type": "git",
-    "url": "https://github.com/ximanuki/swipedeck.git"
+    "url": "https://github.com/ximanuki/swipeduck.git"
   },
   "keywords": [
     "pwa",
