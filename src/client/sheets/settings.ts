@@ -11,7 +11,7 @@ import type { Fx } from "../fx";
 import { hideSheet, registerSheet, showSheet } from "./base";
 import { getLocale, setLocale, t, type Locale } from "../i18n";
 import { ApiError, type HealthResponse, fetchConnectQr, fetchDemoShareStatus, fetchHealth, postDemoShareStart, postDemoShareStop, postTestCard } from "../api";
-import type { ConnectQrReachability, DemoShareStatusResponse } from "../../shared/types";
+import type { ConnectQrReachability, DemoShareStatusResponse, QueueResponse } from "../../shared/types";
 import { androidCanOpenSettings, openAndroidAppSettings, WebPushClient } from "../web-push-client";
 import { getNotificationPreference, setNotificationPreference } from "../feature-utils";
 import { notifyBatchWorks, notifySwitchWorks, renderVersionLine } from "../android-app";
@@ -32,7 +32,8 @@ export interface SettingsDeps {
   /** Glossary size for the 用語辞書 row. */
   lexCount: () => number;
   openLexicon: () => void;
-  isDemo?: () => boolean | null;
+  onDemoModeChange?: (mode: boolean | null) => void;
+  onLiveSettingsOpen?: () => void;
   onSettingsOpen?: () => void;
   onSettingsSync?: () => void;
   onSettingsClose?: () => void;
@@ -42,8 +43,8 @@ let deps: SettingsDeps = { fx: null as unknown as Fx, lexCount: () => 0, openLex
 let settingsBackdrop: HTMLElement = null as unknown as HTMLElement;
 let pushAlerts: WebPushClient | undefined;
 let androidNotify: AndroidNotifySwitch | null = null;
-let lastProviders: { orca: boolean; inbox: boolean; demo: boolean } | null = null;
-let confirmedDemoMode: boolean | null = null;
+let lastProviders: { orca: boolean; inbox: boolean } | null = null;
+export let serverDemoMode: boolean | null = null;
 let connectionCheck = 0;
 let lastQrUrl: string | null = null;
 let lastQrReachability: ConnectQrReachability = "tailscale";
@@ -205,27 +206,32 @@ function renderDemoShareState(): void {
   errEl.textContent = msg ?? "";
 }
 
-function resolvedDemoMode(): boolean | null {
-  if (lastProviders) return lastProviders.demo;
-  if (confirmedDemoMode !== null) return confirmedDemoMode;
-  const fromDeps = deps.isDemo?.();
-  return typeof fromDeps === "boolean" ? fromDeps : null;
+export function syncLiveSettings(): void {
+  if (serverDemoMode === false && document.getElementById("settingsBackdrop")?.hidden === false) {
+    deps.onLiveSettingsOpen?.();
+  }
 }
 
-function isDemoMode(): boolean {
-  return resolvedDemoMode() === true;
+export function updateServerDemoMode(health: HealthResponse | QueueResponse): void {
+  const previous = serverDemoMode;
+  serverDemoMode = typeof health.demoMode === "boolean" ? health.demoMode : null;
+  if (serverDemoMode !== previous) {
+    deps.onDemoModeChange?.(serverDemoMode);
+    syncLiveSettings();
+  }
+  syncQrDemoVisibility();
 }
 
 /** Fail-closed: block guest demo share UI and requests while mode is unconfirmed or demo. */
 function isDemoShareBlocked(): boolean {
-  return resolvedDemoMode() !== false;
+  return serverDemoMode !== false;
 }
 
-/** Test hook: configure demo-mode provider and reset cached health/demo-share state. */
-export function setDemoModeForTests(isDemo?: () => boolean | null): void {
-  deps = { ...deps, isDemo };
+/** Test hook: reset the settings mode and guest share state. */
+export function setDemoModeForTests(isDemo?: () => boolean | null, onLiveSettingsOpen?: () => void): void {
+  deps = { ...deps, onLiveSettingsOpen };
   lastProviders = null;
-  confirmedDemoMode = null;
+  serverDemoMode = isDemo?.() ?? null;
   activeQrTab = "live";
   demoShareBusy = false;
   demoShareState = null;
@@ -619,11 +625,12 @@ export function openSettings(): void {
   showSheet(settingsBackdrop);
   settingsBackdrop.querySelector<HTMLElement>(".st-body")!.scrollTop = 0;
   deps.onSettingsOpen?.();
+  syncLiveSettings();
   void refreshSettingsStatus();
 }
 
 function renderProviderStatus(): void {
-  const demo = isDemoMode();
+  const demo = serverDemoMode === true;
   $("settingsDemo").hidden = !demo;
   $("settingsOrcaStatus").parentElement!.hidden = demo;
   $("settingsInboxStatus").parentElement!.hidden = demo;
@@ -648,9 +655,9 @@ async function refreshSettingsStatus(): Promise<void> {
     if (!health.ok) throw new Error("Missing health status");
     void pushAlerts?.refresh(health);
     const providers = health.providers as { orca?: boolean; inbox?: boolean } | undefined;
-    confirmedDemoMode = health.demoMode === true;
-    lastProviders = { orca: !!providers?.orca, inbox: !!providers?.inbox, demo: confirmedDemoMode };
-    $("settingsTestCard").hidden = !lastProviders.inbox || lastProviders.demo;
+    updateServerDemoMode(health);
+    lastProviders = { orca: !!providers?.orca, inbox: !!providers?.inbox };
+    $("settingsTestCard").hidden = !lastProviders.inbox || serverDemoMode !== false;
     retry.hidden = true;
   } catch {
     if (generation !== connectionCheck) return;
@@ -691,9 +698,7 @@ export function webPushDelivering(): boolean | undefined {
  * interrupted removal is retried (SPEC §5.2).
  */
 export function reconcileWebPush(health: HealthResponse): void {
-  confirmedDemoMode = health.demoMode === true;
-  if (lastProviders) lastProviders.demo = confirmedDemoMode;
-  syncQrDemoVisibility();
+  updateServerDemoMode(health);
   void pushAlerts?.refresh(health, { background: true });
 }
 

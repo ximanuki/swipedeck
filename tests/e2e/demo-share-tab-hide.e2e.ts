@@ -8,7 +8,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import type { NetworkInterfaceInfo } from "node:os";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { chromium } from "playwright-core";
+import { chromium, type Response } from "playwright-core";
 import { BotAvatars } from "../../src/server/bot-avatars";
 import type { NetworkInterfaceMap } from "../../src/server/demo-share";
 import { startServer } from "../../src/server/index";
@@ -256,8 +256,9 @@ try {
   const delayDemoPage = await delayDemoCtx.newPage();
   delayDemoPage.setDefaultTimeout(12_000);
 
-  const delayDemoShareReqs: string[] = [];
-  const delayDemoShareBadRes: string[] = [];
+  const liveOnly = (url: string) => /\/api\/(demo-share|agent-tokens)(?:[/?]|$)/.test(url);
+  const delayDemoRequests: string[] = [];
+  const delayDemoBadRes: string[] = [];
   const delayDemoPageErrs: string[] = [];
   let demoHealthSettled = false;
 
@@ -270,11 +271,11 @@ try {
     await route.continue().catch(() => {});
   });
   delayDemoPage.on("request", (req) => {
-    if (req.url().includes("/api/demo-share")) delayDemoShareReqs.push(`${req.method()} ${req.url()}`);
+    if (liveOnly(req.url())) delayDemoRequests.push(`${req.method()} ${req.url()}`);
   });
   delayDemoPage.on("response", (res) => {
     if (res.url().includes("/api/health")) demoHealthSettled = true;
-    if (res.url().includes("/api/demo-share") && res.status() >= 400) delayDemoShareBadRes.push(`${res.status()} ${res.url()}`);
+    if (res.status() >= 400) delayDemoBadRes.push(`${res.status()} ${res.url()}`);
   });
   delayDemoPage.on("pageerror", (err) => delayDemoPageErrs.push(err.message));
 
@@ -304,18 +305,23 @@ try {
       document.getElementById("qrTabDemo")?.click();
       document.getElementById("qrTabs")?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
     });
+    // Expanding the token panel has its own list refresh, independent of opening settings.
+    await delayDemoPage.locator("[data-testid=settings-agent-tokens-summary]").click();
+    await delayDemoPage.waitForSelector("#settingsAgentTokens[open]");
     await delayDemoPage.waitForTimeout(100);
-    assert.deepEqual(delayDemoShareReqs, [], "delayed-demo (during delay): zero /api/demo-share/* requests");
+    assert.equal(demoHealthSettled, false, "delayed-demo: token panel opened before health");
+    assert.deepEqual(delayDemoRequests, [], "delayed-demo (during delay): zero live-only requests");
 
     // Wait for delayed /api/health and /api/queue to settle, verify hidden state holds
     await delayDemoPage.waitForFunction(() => document.body.dataset.ready === "1");
     await delayDemoPage.waitForSelector("[data-testid=settings-qr-svg] svg.qr-svg");
+    await delayDemoPage.waitForSelector("#settingsStatus:not([aria-busy])", { state: "attached" });
     assert.equal(demoHealthSettled, true, "delayed-demo: /api/health settled");
     assert.equal(await delayDemoPage.locator("[data-testid=qr-tabs]").isVisible(), false, "delayed-demo (after health): #qrTabs stays hidden");
     assert.equal(await delayDemoPage.locator("[data-testid=qr-tab-demo]").isVisible(), false, "delayed-demo (after health): #qrTabDemo stays hidden");
     assert.equal(await delayDemoPage.locator("[data-testid=qr-panel-demo]").isVisible(), false, "delayed-demo (after health): #qrPanelDemo stays hidden");
-    assert.deepEqual(delayDemoShareReqs, [], "delayed-demo: zero /api/demo-share/* requests total");
-    assert.deepEqual(delayDemoShareBadRes, [], "delayed-demo: zero /api/demo-share/* HTTP 4xx/5xx responses (0 HTTP 403)");
+    assert.deepEqual(delayDemoRequests, [], "delayed-demo: zero live-only requests total");
+    assert.deepEqual(delayDemoBadRes, [], "delayed-demo: zero HTTP 4xx/5xx responses");
     assert.deepEqual(delayDemoPageErrs, [], "delayed-demo: zero page errors");
   } finally {
     await delayDemoPage.unrouteAll({ behavior: "ignoreErrors" });
@@ -336,11 +342,12 @@ try {
   const delayLivePage = await delayLiveCtx.newPage();
   delayLivePage.setDefaultTimeout(12_000);
 
-  const delayLiveShareReqsBeforeHealth: string[] = [];
+  const delayLiveRequestsBeforeHealth: string[] = [];
   const delayLiveBadRes: string[] = [];
   const delayLiveConsoleErrs: string[] = [];
   const delayLivePageErrs: string[] = [];
-  let liveHealthSettled = false;
+  const liveHealth: Response[] = [];
+  const tokenResponses: number[] = [];
 
   await delayLivePage.route("**/api/health*", async (route) => {
     await new Promise((r) => setTimeout(r, 2000));
@@ -351,12 +358,13 @@ try {
     await route.continue().catch(() => {});
   });
   delayLivePage.on("request", (req) => {
-    if (!liveHealthSettled && req.url().includes("/api/demo-share")) {
-      delayLiveShareReqsBeforeHealth.push(`${req.method()} ${req.url()}`);
+    if (!liveHealth.length && liveOnly(req.url())) {
+      delayLiveRequestsBeforeHealth.push(`${req.method()} ${req.url()}`);
     }
   });
   delayLivePage.on("response", (res) => {
-    if (res.url().includes("/api/health")) liveHealthSettled = true;
+    if (res.url().includes("/api/health")) liveHealth.push(res);
+    if (res.request().method() === "GET" && res.url().endsWith("/api/agent-tokens")) tokenResponses.push(res.status());
     if (res.status() >= 400) delayLiveBadRes.push(`${res.status()} ${res.url()}`);
   });
   delayLivePage.on("console", (msg) => {
@@ -374,21 +382,28 @@ try {
     await delayLivePage.waitForSelector("#settingsQrGuide[open]");
 
     // Fail-closed while /api/health is still delayed
-    assert.equal(liveHealthSettled, false, "delayed-live: must inspect before /api/health settles");
+    assert.equal(liveHealth.length, 0, "delayed-live: must inspect before /api/health settles");
     assert.equal(await delayLivePage.locator("[data-testid=qr-tabs]").isVisible(), false, "delayed-live (before health): #qrTabs fail-closed hidden");
     assert.equal(await delayLivePage.locator("[data-testid=qr-tab-demo]").isVisible(), false, "delayed-live (before health): #qrTabDemo fail-closed hidden");
-    assert.deepEqual(delayLiveShareReqsBeforeHealth, [], "delayed-live (before health): zero /api/demo-share/* requests");
+    assert.deepEqual(delayLiveRequestsBeforeHealth, [], "delayed-live (before health): zero live-only requests");
 
     // Once delayed /api/health resolves with demoMode=false, 2 tabs appear and Guest demo returns HTTP 200
-    await delayLivePage.waitForSelector("[data-testid=qr-tabs]:not([hidden])");
-    await delayLivePage.waitForFunction(() => document.body.dataset.ready === "1");
-    assert.equal(liveHealthSettled, true, "delayed-live: /api/health settled");
+    await Promise.all([
+      delayLivePage.waitForResponse((r) => r.request().method() === "GET" && r.url().endsWith("/api/agent-tokens")),
+      delayLivePage.waitForSelector("[data-testid=qr-tabs]:not([hidden])"),
+      delayLivePage.waitForFunction(() => document.body.dataset.ready === "1"),
+      delayLivePage.waitForSelector("#settingsStatus:not([aria-busy])", { state: "attached" }),
+    ]);
+    assert.ok(liveHealth.length, "delayed-live: /api/health settled");
+    assert.equal((await liveHealth[0]!.json()).demoMode, false);
+    assert.deepEqual(delayLiveRequestsBeforeHealth, [], "delayed-live: no live-only requests before health");
+    assert.deepEqual(tokenResponses, [200], "delayed-live: one GET /api/agent-tokens after health");
     assert.equal(await delayLivePage.locator("[data-testid=qr-tabs]").isVisible(), true, "delayed-live (after health): #qrTabs visible");
     assert.equal(await delayLivePage.locator("[data-testid=qr-tab-live]").isVisible(), true, "delayed-live (after health): #qrTabLive visible");
     assert.equal(await delayLivePage.locator("[data-testid=qr-tab-demo]").isVisible(), true, "delayed-live (after health): #qrTabDemo visible");
 
     const [delayedStatusRes] = await Promise.all([
-      delayLivePage.waitForResponse((r) => r.url().endsWith("/api/demo-share/status")),
+      delayLivePage.waitForResponse((r) => r.request().method() === "GET" && r.url().endsWith("/api/demo-share/status")),
       delayLivePage.locator("[data-testid=qr-tab-demo]").click(),
     ]);
     assert.equal(delayedStatusRes.status(), 200, `delayed-live: /api/demo-share/status expected HTTP 200 (got ${delayedStatusRes.status()})`);
@@ -402,7 +417,7 @@ try {
     await delayLiveCtx.close();
   }
 
-  console.log("PASS demo-share-tab-hide: demoMode=true hides tab+switcher with 0 /api/demo-share requests (JA/EN x 390/1440, 0px overflow); delayed-startup fail-closed verified for demo (0 req/0 403) and live (2 tabs + HTTP 200 after health); server 403 preserved.");
+  console.log("PASS demo-share-tab-hide: demoMode=true hides tab+switcher with 0 /api/demo-share requests (JA/EN x 390/1440, 0px overflow); delayed-startup fail-closed verified for demo (0 live-only requests) and live (2 tabs, tokens + share status GET 200 after health), 0 HTTP 4xx/5xx in both; server 403 preserved.");
 } finally {
   liveSrv.app.demoShare?.stop();
   liveSrv.app.events.closeAll();
@@ -412,3 +427,4 @@ try {
   void demoSrv.server.stop(true);
   rmSync(tmp, { recursive: true, force: true });
 }
+process.exit(0);

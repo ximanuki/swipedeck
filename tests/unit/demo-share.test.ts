@@ -3,8 +3,8 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import type { NetworkInterfaceInfo } from "node:os";
 import { runDemoShare } from "../../src/cli";
-import type { HealthResponse } from "../../src/client/api";
-import { loadDemoShareStatus, reconcileWebPush, selectQrTab, setDemoModeForTests, syncQrDemoVisibility } from "../../src/client/sheets/settings";
+import { fetchAgentTokens, type HealthResponse } from "../../src/client/api";
+import { loadDemoShareStatus, reconcileWebPush, selectQrTab, setDemoModeForTests, syncLiveSettings, syncQrDemoVisibility } from "../../src/client/sheets/settings";
 import {
   clampDemoShareMinutes,
   DemoShareManager,
@@ -631,6 +631,62 @@ describe("Settings QR guest demo tab visibility & request guard (#542 / #658)", 
       dom.restore();
     }
   });
+
+  for (const health of [{ ok: true }, { ok: true, demoMode: null }, { ok: true, demoMode: "false" }]) {
+    test(`invalid health ${JSON.stringify(health)} blocks QR sharing even after live mode`, async () => {
+      const { dom, tabs, tabDemo } = mountQrDom();
+      const fetch = spyOn(globalThis, "fetch").mockResolvedValue(Response.json({}));
+      try {
+        reconcileWebPush({ ok: true, demoMode: false });
+        expect(tabs.hidden).toBe(false);
+        reconcileWebPush(health);
+        await loadDemoShareStatus();
+        expect(tabs.hidden).toBe(true);
+        expect(tabDemo.hidden).toBe(true);
+        expect(fetch).not.toHaveBeenCalled();
+      } finally {
+        fetch.mockRestore();
+        dom.restore();
+      }
+    });
+  }
+
+  for (const [scenario, mode, openBeforeHealth, expected] of [
+    ["unconfirmed", null, true, 0],
+    ["demo confirmed while open", true, true, 0],
+    ["opened in demo", true, false, 0],
+    ["live confirmed while open", false, true, 1],
+    ["opened after live confirmation", false, false, 1],
+  ] as const) {
+    test(`settings token list: ${scenario}`, async () => {
+      const { dom } = mountQrDom();
+      const sheet = dom.document.createElement("div");
+      sheet.id = "settingsBackdrop";
+      sheet.hidden = !openBeforeHealth;
+      dom.document.body.appendChild(sheet);
+      const fetch = spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ ok: true, tokens: [] }));
+      const opened: Promise<unknown>[] = [];
+      try {
+        setDemoModeForTests(() => null, () => opened.push(fetchAgentTokens()));
+        if (openBeforeHealth) syncLiveSettings();
+        expect(opened).toHaveLength(0);
+        reconcileWebPush({ ok: true, demoMode: mode });
+        if (!openBeforeHealth) {
+          expect(opened).toHaveLength(0);
+          sheet.hidden = false;
+          syncLiveSettings();
+        }
+        reconcileWebPush({ ok: true, demoMode: mode });
+        await Promise.all(opened);
+        expect(opened).toHaveLength(expected);
+        expect(fetch).toHaveBeenCalledTimes(expected);
+        if (expected) expect(fetch).toHaveBeenCalledWith("/api/agent-tokens", expect.objectContaining({ method: "GET" }));
+      } finally {
+        fetch.mockRestore();
+        dom.restore();
+      }
+    });
+  }
 
   test("loadDemoShareStatus skips fetch when isDemo returns true", async () => {
     const { dom } = mountQrDom();
