@@ -1,10 +1,10 @@
 **English** | [日本語](README.ja.md)
 
-<a href="https://swipeduck-demo.ximanuki-qota.workers.dev/?theme=onair&tour=1"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/hero-banner-dark.png"><img src="assets/hero-banner-light.png" width="100%" alt="SwipeDuck — review images and video, swipe to answer, or hold to confirm a release."></picture></a>
+<a href="https://swipeduck-demo.ximanuki-qota.workers.dev/"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/hero-banner-dark.png"><img src="assets/hero-banner-light.png" width="100%" alt="SwipeDuck — review images and video, swipe to answer, or hold to confirm a release."></picture></a>
 
 # SwipeDuck
 
-**[Try the demo](https://swipeduck-demo.ximanuki-qota.workers.dev/?theme=onair&tour=1) · [Run locally](#local-demo) · [Connect your agents](#connect-your-agents) · [Developer reference](docs/REFERENCE.md)**
+**[Try the demo](https://swipeduck-demo.ximanuki-qota.workers.dev/) · [Run locally](#local-demo) · [Connect your agents](#connect-your-agents) · [Developer reference](docs/REFERENCE.md)**
 
 SwipeDuck brings approval prompts and questions from **Claude Code, Codex, Cursor, and other AI agents** into one inbox. It works directly with your agents. If you use Orca, a local workspace for managing multiple agents, SwipeDuck automatically includes its pending decisions too.
 
@@ -29,7 +29,7 @@ Swipe toward an answer to queue it. If you need more information, open **Clarify
 
 ## Try the demo
 
-The [guided public demo](https://swipeduck-demo.ximanuki-qota.workers.dev/?theme=onair&tour=1) opens in **On Air**. The banner above shows **Standard** and **Terminal**. The ten sample cards are mostly in Japanese. You can switch the interface between English and Japanese at any time in Settings.
+The [guided public demo](https://swipeduck-demo.ximanuki-qota.workers.dev/) opens in **Carbon** with the **Keys** sound set and **MC + SE** show audio enabled by default. The banner above shows **Standard** and **Terminal**. The ten sample cards are mostly in Japanese. You can switch the interface between English and Japanese at any time in Settings.
 
 The first question asks which mobile headline to use on desktop.
 
@@ -41,10 +41,10 @@ The first question asks which mobile headline to use on desktop.
 
 | Try a scenario | What to do |
 | --- | --- |
-| [Two of three overnight fixes passed their tests](https://swipeduck-demo.ximanuki-qota.workers.dev/?theme=onair&names=agents&tour=0&take=batch) | Swipe right to open draft pull requests for the two passing fixes, or left to investigate the dependency update first. |
-| [You need artwork for a venue and social media](https://swipeduck-demo.ximanuki-qota.workers.dev/?theme=onair&names=agents&tour=0&take=multi) | Select both landscape and portrait formats. Add a note asking for larger text in the portrait version only. |
-| [The retry settings use an unfamiliar term](https://swipeduck-demo.ximanuki-qota.workers.dev/?theme=onair&names=agents&tour=0&take=diff) | Choose **Clarify**, select “Decorrelated Jitter,” and ask for an explanation. Revisit the answer in **Lexicon**. |
-| [You want to double-check a deletion](https://swipeduck-demo.ximanuki-qota.workers.dev/?theme=onair&names=agents&take=hold&tour=1) | Lift your finger before the hold finishes to cancel. For ordinary answers, you can undo during the eight-second countdown. |
+| [Two of three overnight fixes passed their tests](https://swipeduck-demo.ximanuki-qota.workers.dev/?names=agents&tour=0&take=batch) | Swipe right to open draft pull requests for the two passing fixes, or left to investigate the dependency update first. |
+| [You need artwork for a venue and social media](https://swipeduck-demo.ximanuki-qota.workers.dev/?names=agents&tour=0&take=multi) | Select both landscape and portrait formats. Add a note asking for larger text in the portrait version only. |
+| [The retry settings use an unfamiliar term](https://swipeduck-demo.ximanuki-qota.workers.dev/?names=agents&tour=0&take=diff) | Choose **Clarify**, select “Decorrelated Jitter,” and ask for an explanation. Revisit the answer in **Lexicon**. |
+| [You want to double-check a deletion](https://swipeduck-demo.ximanuki-qota.workers.dev/?names=agents&take=hold&tour=1) | Lift your finger before the hold finishes to cancel. For ordinary answers, you can undo during the eight-second countdown. |
 
 All questions and replies are samples. The demo never sends answers or notes to live agents. Reloading clears the answer history and glossary. The [local demo](#local-demo) uses a separate set of eight sample cards for development and testing.
 
@@ -94,7 +94,7 @@ Use **Settings → Edit** to save colors, background photos, fonts, logos, motio
 
 ## Local demo
 
-The [ten-card guided demo](https://swipeduck-demo.ximanuki-qota.workers.dev/?theme=onair&tour=1) needs no installation. To run the eight-card developer sample on your computer, install [Bun](https://bun.sh/) (`>= 1.2`) and Git. For PDF page previews and the full unit test suite (`bun test`), also install Poppler with `brew install poppler` on macOS or `sudo apt-get install -y poppler-utils` on Debian or Ubuntu.
+The [ten-card guided demo](https://swipeduck-demo.ximanuki-qota.workers.dev/) needs no installation. To run the eight-card developer sample on your computer, install [Bun](https://bun.sh/) (`>= 1.2`) and Git. For PDF page previews and the full unit test suite (`bun test`), also install Poppler with `brew install poppler` on macOS or `sudo apt-get install -y poppler-utils` on Debian or Ubuntu.
 
 ```sh
 git clone https://github.com/ximanuki/swipeduck.git SwipeDuck
@@ -103,7 +103,7 @@ bun install --frozen-lockfile
 bun run demo
 ```
 
-On the same computer, open the URL printed in the terminal (default `http://127.0.0.1:4178/?theme=onair`). If the port is busy, restart with `bun run demo --port 0`. The local demo runs in isolation from your agents and local avatar settings.
+On the same computer, open the URL printed in the terminal (default `http://127.0.0.1:4178/`). If the port is busy, restart with `bun run demo --port 0`. The local demo runs in isolation from your agents and local avatar settings.
 
 1. **Practice swiping.** Open the guide in Settings and move the center card left and right.
 2. **Choose from the original.** Close the guide, tap **Original**, and select an option. The card updates to match. You can change your choice until you confirm.

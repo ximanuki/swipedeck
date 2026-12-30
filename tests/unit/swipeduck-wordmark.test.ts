@@ -96,7 +96,7 @@ describe("SwipeDuck Option C wordmark & brand assets (Item #618)", () => {
   ] as const) {
     test(`${file} links to the public demo and uses localized SwipeDuck artwork`, () => {
       const readme = readFileSync(join(ROOT, file), "utf8");
-      const demo = "https://swipeduck-demo.ximanuki-qota.workers.dev/?theme=onair&tour=1";
+      const demo = "https://swipeduck-demo.ximanuki-qota.workers.dev/";
       expect(readme.startsWith(`${switcher}\n\n<a href="${demo}"><picture>`)).toBe(true);
       expect(readme).toContain("# SwipeDuck");
       expect(readme).not.toMatch(/SwipeDeck|#english/);
@@ -132,6 +132,25 @@ describe("SwipeDuck Option C wordmark & brand assets (Item #618)", () => {
       }
     });
   }
+
+  for (const file of [
+    "README.md",
+    "README.ja.md",
+    "docs/IPHONE.md",
+    "docs/RELEASE.md",
+    "docs/SOUND.md",
+    "scripts/demo.ts",
+  ] as const) {
+    test(`${file} contains no default ?theme=onair demo links`, () => {
+      const text = readFileSync(join(ROOT, file), "utf8");
+      expect(text, file).not.toContain("?theme=onair");
+    });
+  }
+
+  test("docs/THEMES.md preserves the On Air showcase link", () => {
+    const text = readFileSync(join(ROOT, "docs/THEMES.md"), "utf8");
+    expect(text).toContain("https://swipeduck-demo.ximanuki-qota.workers.dev/?theme=onair&tour=1");
+  });
 
   test("English Themes includes a collapsed preview of the Japanese UI", () => {
     const readme = readFileSync(join(ROOT, "README.md"), "utf8");

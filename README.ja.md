@@ -1,10 +1,10 @@
 [English](README.md) | **日本語**
 
-<a href="https://swipeduck-demo.ximanuki-qota.workers.dev/?theme=onair&tour=1"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/hero-banner-dark-ja.png"><img src="assets/hero-banner-light-ja.png" width="100%" alt="SwipeDuck。写真や動画を比較してスワイプで回答し、公開は長押しで確定。"></picture></a>
+<a href="https://swipeduck-demo.ximanuki-qota.workers.dev/"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/hero-banner-dark-ja.png"><img src="assets/hero-banner-light-ja.png" width="100%" alt="SwipeDuck。写真や動画を比較してスワイプで回答し、公開は長押しで確定。"></picture></a>
 
 # SwipeDuck
 
-**[ブラウザで試す](https://swipeduck-demo.ximanuki-qota.workers.dev/?theme=onair&tour=1)　·　[ローカルで起動](#ローカルデモ)　·　[エージェントを接続](#接続する)　·　[開発者向け資料](docs/REFERENCE.md)**
+**[ブラウザで試す](https://swipeduck-demo.ximanuki-qota.workers.dev/)　·　[ローカルで起動](#ローカルデモ)　·　[エージェントを接続](#接続する)　·　[開発者向け資料](docs/REFERENCE.md)**
 
 Claude Code、Codex、Cursor など**普段お使いの AI エージェントだけでそのまま動きます**（外部のオーケストレータは不要です）。ローカルのマルチエージェント管理ツールである Orca を使っている環境では、Orca の判断待ちキューも自動で統合されます。
 
@@ -28,9 +28,9 @@ Claude Code、Codex、Cursor など**普段お使いの AI エージェントだ
 
 ## デモを試す
 
-公開デモは **On Air** テーマで始まります。冒頭のバナーには Standard と Terminal を使っています。サンプルの質問は主に日本語で、画面の表示言語は「設定」から日本語と英語をいつでも切り替えられます。
+公開デモは **Carbon** テーマ（Keys サウンド＋MC ＋ 番組SE 既定有効）で始まります。冒頭のバナーには Standard と Terminal を使っています。サンプルの質問は主に日本語で、画面の表示言語は「設定」から日本語と英語をいつでも切り替えられます。
 
-[公開デモ（On Air 操作ガイド・10 枚のシナリオ）を開く](https://swipeduck-demo.ximanuki-qota.workers.dev/?theme=onair&tour=1)と、最初にこんな質問が届きます。
+[公開デモ（Carbon・10 枚のシナリオ）を開く](https://swipeduck-demo.ximanuki-qota.workers.dev/)と、最初にこんな質問が届きます。
 
 > スマホ版の見出しを2案作りました。どちらをPC版にも反映しますか？
 
@@ -40,10 +40,10 @@ Claude Code、Codex、Cursor など**普段お使いの AI エージェントだ
 
 | こんなとき | 実際のデモで試せること |
 | --- | --- |
-| [夜間の自動修正で、3件のうち2件だけがテストを通過](https://swipeduck-demo.ximanuki-qota.workers.dev/?theme=onair&names=agents&tour=0&take=batch) | 2件を下書きPRにするなら右へ。依存ライブラリの更新を先に調べるなら左へ。 |
-| [告知画像を会場とSNSの両方で使いたい](https://swipeduck-demo.ximanuki-qota.workers.dev/?theme=onair&names=agents&tour=0&take=multi) | 横長と縦長を複数選択し、「縦長だけ、文字を大きく」とメモを添えます。 |
-| [再試行の設定に出てきた用語を確認したい](https://swipeduck-demo.ximanuki-qota.workers.dev/?theme=onair&names=agents&tour=0&take=diff) | 「分からん」から「Decorrelated Jitter」を選んで聞き返すと、返ってきた説明を「辞書」で読み返せます。 |
-| [データの削除を慎重に進めたい](https://swipeduck-demo.ximanuki-qota.workers.dev/?theme=onair&names=agents&take=hold&tour=1) | 長押しの途中で指を離して中断できます。通常の回答は送信待ちの8秒間に取り消せます。 |
+| [夜間の自動修正で、3件のうち2件だけがテストを通過](https://swipeduck-demo.ximanuki-qota.workers.dev/?names=agents&tour=0&take=batch) | 2件を下書きPRにするなら右へ。依存ライブラリの更新を先に調べるなら左へ。 |
+| [告知画像を会場とSNSの両方で使いたい](https://swipeduck-demo.ximanuki-qota.workers.dev/?names=agents&tour=0&take=multi) | 横長と縦長を複数選択し、「縦長だけ、文字を大きく」とメモを添えます。 |
+| [再試行の設定に出てきた用語を確認したい](https://swipeduck-demo.ximanuki-qota.workers.dev/?names=agents&tour=0&take=diff) | 「分からん」から「Decorrelated Jitter」を選んで聞き返すと、返ってきた説明を「辞書」で読み返せます。 |
+| [データの削除を慎重に進めたい](https://swipeduck-demo.ximanuki-qota.workers.dev/?names=agents&take=hold&tour=1) | 長押しの途中で指を離して中断できます。通常の回答は送信待ちの8秒間に取り消せます。 |
 
 公開デモの質問と返事はサンプル（10 枚のガイド用シナリオ）です。回答やメモは外部のエージェントに送信されず、回答履歴と辞書はページの再読み込みでリセットされます。ローカルで `bun run demo` を起動した場合は、開発・動作確認向けの 8 枚のサンプルカードが表示されます。
 
@@ -79,7 +79,7 @@ Claude Code、Codex、Cursor など**普段お使いの AI エージェントだ
 
 ## ローカルデモ
 
-インストールせずに試す場合は、[公開デモ（10 枚のガイド付きデモ）](https://swipeduck-demo.ximanuki-qota.workers.dev/?theme=onair&tour=1)だけで始められます。以下は自分の PC でローカルの開発サンプル（8 枚の合成カード）を起動する手順です。
+インストールせずに試す場合は、[公開デモ（10 枚のガイド付きデモ）](https://swipeduck-demo.ximanuki-qota.workers.dev/)だけで始められます。以下は自分の PC でローカルの開発サンプル（8 枚の合成カード）を起動する手順です。
 
 [Bun](https://bun.sh/)（`>= 1.2`）と Git を用意します。PDF ページプレビューや単体テスト（`bun test`）までまとめて使う場合は Poppler（macOS: `brew install poppler` / Debian・Ubuntu: `sudo apt-get install -y poppler-utils`）も導入してください。
 
@@ -90,7 +90,7 @@ bun install --frozen-lockfile
 bun run demo
 ```
 
-起動した PC で、ターミナルに表示された URL（既定 `http://127.0.0.1:4178/?theme=onair`）を開きます。ポートが使用中なら `bun run demo --port 0` で起動し直してください。ローカルデモは自分のエージェントやローカルのアバター設定には一切接続しません。
+起動した PC で、ターミナルに表示された URL（既定 `http://127.0.0.1:4178/`）を開きます。ポートが使用中なら `bun run demo --port 0` で起動し直してください。ローカルデモは自分のエージェントやローカルのアバター設定には一切接続しません。
 
 1. **左右の動きを試す**　設定から「操作ガイド」を開きます。中央のカードを左右に動かしてみてください。
 2. **原文から選ぶ**　ガイドを閉じ、カードの「原文」を押します。原文の選択肢を押すとカードに反映されます。確定するまでは選び直せます。
