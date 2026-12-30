@@ -32,6 +32,7 @@ export interface SettingsDeps {
   /** Glossary size for the 用語辞書 row. */
   lexCount: () => number;
   openLexicon: () => void;
+  isDemo?: () => boolean;
   onSettingsOpen?: () => void;
   onSettingsSync?: () => void;
   onSettingsClose?: () => void;
@@ -203,8 +204,48 @@ function renderDemoShareState(): void {
   errEl.textContent = msg ?? "";
 }
 
-async function loadDemoShareStatus(): Promise<void> {
-  if (demoShareBusy) return;
+function isDemoMode(): boolean {
+  if (lastProviders) return lastProviders.demo;
+  return deps.isDemo?.() === true;
+}
+
+/**
+ * #542 / #658: In demo mode (SWIPEDUCK_DEMO=1), guest demo share is unavailable, so hide the
+ * Guest demo tab and the redundant 1-tab switcher and keep only the Live ("My phone") QR panel.
+ */
+export function syncQrDemoVisibility(demo: boolean = isDemoMode()): void {
+  const tabs = document.getElementById("qrTabs");
+  const liveTab = document.getElementById("qrTabLive");
+  const demoTab = document.getElementById("qrTabDemo");
+  const livePanel = document.getElementById("qrPanelLive");
+  const demoPanel = document.getElementById("qrPanelDemo");
+  if (tabs) tabs.hidden = demo;
+  if (demoTab) demoTab.hidden = demo;
+  if (demo) {
+    stopDemoCountdownTimer();
+    demoShareState = null;
+    demoShareDisabled = false;
+    demoShareErrorText = null;
+    activeQrTab = "live";
+    if (liveTab) {
+      liveTab.setAttribute("aria-selected", "true");
+      liveTab.tabIndex = 0;
+    }
+    if (demoTab) {
+      demoTab.setAttribute("aria-selected", "false");
+      demoTab.tabIndex = -1;
+    }
+    if (livePanel) livePanel.hidden = false;
+    if (demoPanel) demoPanel.hidden = true;
+  } else if (livePanel && demoPanel) {
+    const isLive = activeQrTab === "live";
+    livePanel.hidden = !isLive;
+    demoPanel.hidden = isLive;
+  }
+}
+
+async function loadDemoShareStatus(demo: boolean = isDemoMode()): Promise<void> {
+  if (demoShareBusy || demo) return;
   demoShareErrorText = null;
   try {
     const res = await fetchDemoShareStatus();
@@ -222,7 +263,7 @@ async function loadDemoShareStatus(): Promise<void> {
 }
 
 async function handleDemoShareStart(): Promise<void> {
-  if (demoShareBusy) return;
+  if (demoShareBusy || isDemoMode()) return;
   demoShareBusy = true;
   demoShareErrorText = null;
   renderDemoShareState();
@@ -247,7 +288,7 @@ async function handleDemoShareStart(): Promise<void> {
 }
 
 async function handleDemoShareStop(): Promise<void> {
-  if (demoShareBusy) return;
+  if (demoShareBusy || isDemoMode()) return;
   demoShareBusy = true;
   demoShareErrorText = null;
   renderDemoShareState();
@@ -263,14 +304,17 @@ async function handleDemoShareStop(): Promise<void> {
   }
 }
 
-function selectQrTab(tab: "live" | "demo", opts: { fetchData?: boolean } = {}): void {
-  activeQrTab = tab;
+export function selectQrTab(tab: "live" | "demo", opts: { fetchData?: boolean; demoMode?: boolean } = {}): void {
+  const demo = opts.demoMode ?? isDemoMode();
+  const effectiveTab: "live" | "demo" = demo ? "live" : tab;
+  activeQrTab = effectiveTab;
+  syncQrDemoVisibility(demo);
   const liveTab = document.getElementById("qrTabLive");
   const demoTab = document.getElementById("qrTabDemo");
   const livePanel = document.getElementById("qrPanelLive");
   const demoPanel = document.getElementById("qrPanelDemo");
   if (liveTab && demoTab && livePanel && demoPanel) {
-    const isLive = tab === "live";
+    const isLive = effectiveTab === "live";
     liveTab.setAttribute("aria-selected", String(isLive));
     liveTab.tabIndex = isLive ? 0 : -1;
     demoTab.setAttribute("aria-selected", String(!isLive));
@@ -279,8 +323,8 @@ function selectQrTab(tab: "live" | "demo", opts: { fetchData?: boolean } = {}): 
     demoPanel.hidden = isLive;
   }
   if (opts.fetchData !== false) {
-    if (tab === "live") void loadConnectQr();
-    else void loadDemoShareStatus();
+    if (effectiveTab === "live") void loadConnectQr();
+    else void loadDemoShareStatus(demo);
   }
 }
 
@@ -554,10 +598,11 @@ export function openSettings(): void {
 }
 
 function renderProviderStatus(): void {
-  const demo = lastProviders?.demo === true;
+  const demo = isDemoMode();
   $("settingsDemo").hidden = !demo;
   $("settingsOrcaStatus").parentElement!.hidden = demo;
   $("settingsInboxStatus").parentElement!.hidden = demo;
+  syncQrDemoVisibility(demo);
   if (!lastProviders) {
     $("settingsInboxStatus").textContent = $("settingsOrcaStatus").textContent = t("settings.unknown");
     return;
@@ -620,6 +665,7 @@ export function webPushDelivering(): boolean | undefined {
  * interrupted removal is retried (SPEC §5.2).
  */
 export function reconcileWebPush(health: HealthResponse): void {
+  syncQrDemoVisibility(health.demoMode === true);
   void pushAlerts?.refresh(health, { background: true });
 }
 
@@ -813,6 +859,7 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
   });
 
   const qrGuide = document.getElementById("settingsQrGuide") as HTMLDetailsElement | null;
+  syncQrDemoVisibility();
   qrGuide?.addEventListener("toggle", () => {
     if (qrGuide.open) {
       selectQrTab(activeQrTab, { fetchData: true });
@@ -821,6 +868,7 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
     }
   });
   document.getElementById("qrTabs")?.addEventListener("click", (e) => {
+    if (isDemoMode()) return;
     const btn = (e.target as HTMLElement).closest<HTMLElement>("[data-qr-tab]");
     const tab = btn?.dataset.qrTab;
     if (tab !== "live" && tab !== "demo") return;
@@ -828,6 +876,7 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
     fx.lockTick();
   });
   document.getElementById("qrTabs")?.addEventListener("keydown", (e) => {
+    if (isDemoMode()) return;
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
     e.preventDefault();
     const nextTab = activeQrTab === "live" ? "demo" : "live";
@@ -1051,7 +1100,7 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
       syncSettingsUi();
       renderProviderStatus();
       renderLiveQrMeta(lastQrReachability);
-      renderDemoShareState();
+      if (!isDemoMode()) renderDemoShareState();
       updateLiveConnectionStatus((document.getElementById("settingsSseStatus")?.dataset.status as "connected" | "connecting" | "offline") ?? "offline");
     }
   });

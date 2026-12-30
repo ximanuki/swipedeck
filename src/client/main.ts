@@ -1013,6 +1013,7 @@ const settingsBackdrop = initSettingsSheet({
   fx,
   lexCount: () => lexiconEntries().length || (state.current()?.layers.terms.length ?? 0),
   openLexicon,
+  isDemo: () => summaryMode === "demo",
   onSettingsOpen: () => {
     updateSettingsOpened();
     railPrefsUi.render();
@@ -2204,8 +2205,8 @@ const liveSync = createLiveSync({
   isLoaded: () => loaded,
   onHealth: (health) => {
     webPushKey = typeof health.webPushKey === "string" && health.webPushKey ? health.webPushKey : null;
-    reconcileWebPush(health);
     summaryMode = health.demoMode === true ? "demo" : "live";
+    reconcileWebPush(health);
     hasInbox = (health.providers as { inbox?: boolean } | undefined)?.inbox === true;
     $("settingsTestCard").hidden = !hasInbox;
     if (loaded && !busy && !state.current()) renderQueueZero();

@@ -54,6 +54,7 @@ const suites = [
   ["android-notify-settings"],
   ["android-update"],
   ["settings-version"],
+  ["demo-share-tab-hide"],
   ["double-press"],
   ["mobile-touch"],
   ["media-outcome"],
