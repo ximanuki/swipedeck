@@ -6,7 +6,7 @@ export const voiceRoles = ["off", "mc", "host", "se"] as const;
 export type VoiceRole = (typeof voiceRoles)[number];
 
 export function defaultVoice(design?: string): VoiceRole {
-  return design === "onair" ? "mc" : "off";
+  return design === "onair" || design === "carbon" ? "mc" : "off";
 }
 
 type Take = (typeof recordings)[Line][number];

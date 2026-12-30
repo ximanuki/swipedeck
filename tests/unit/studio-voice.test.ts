@@ -6,12 +6,23 @@ import { surfaces } from "../../src/client/surfaces";
 
 const lines = Object.keys(recordings) as Line[];
 
-describe("On Air", () => {
-  test("only On Air plays the mix by default. Retired voices stay silent", () => {
-    for (const surface of surfaces) expect(defaultVoice(surface.id)).toBe(surface.id === "onair" ? "mc" : "off");
+describe("Studio voice", () => {
+  test("Carbon and On Air play the mix by default while other themes stay silent", () => {
+    for (const surface of surfaces) {
+      expect(defaultVoice(surface.id), surface.id).toBe(surface.id === "onair" || surface.id === "carbon" ? "mc" : "off");
+    }
+  });
+
+  test("omitted design stays silent by default", () => {
     expect(defaultVoice()).toBe("off");
+  });
+
+  test("retired offair design stays silent by default and is absent from surfaces", () => {
     expect(defaultVoice("offair")).toBe("off");
     expect(surfaces.some(s => String(s.id) === "offair")).toBe(false);
+  });
+
+  test("appearanceFrom keeps valid voices, silences retired booth voice, and rejects invalid values", () => {
     expect(appearanceFrom({voice:"off", sound:"pearl"})).toMatchObject({voice:"off",sound:"pearl"});
     expect(appearanceFrom({voice:"booth",level:72})).toMatchObject({voice:"off",level:72});
     for (const voice of ["mc","se","host"] as const) expect(appearanceFrom({voice}).voice).toBe(voice);

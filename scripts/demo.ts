@@ -29,6 +29,6 @@ if (import.meta.main) {
   }
   const { server } = startPreview(args.length ? Number(args[1]) : undefined);
   console.log("SwipeDuck · DEMO");
-  console.log("http://127.0.0.1:" + server.port + "/?theme=onair");
+  console.log("http://127.0.0.1:" + server.port + "/");
   console.log("サンプルのみ。エージェントへの送信はありません。終了は Ctrl+C");
 }
