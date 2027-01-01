@@ -293,8 +293,10 @@ body[data-user-motion="off"] .agent-face-ring .orbit-arc-rot {
   border: 1px solid var(--border-strong);
 }
 
-#agentDialog .worker-banner-toggle:hover {
-  background: var(--card);
+@media (hover: hover) and (pointer: fine) {
+  #agentDialog .worker-banner-toggle:hover {
+    background: var(--card);
+  }
 }
 
 #agentDialog .worker-banner-toggle[aria-expanded="true"] {

@@ -38,11 +38,15 @@
   position: relative;
   overflow: hidden;
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
   transition: background-color 0.15s ease, opacity 0.15s ease;
 }
 
-#agentDialog .thread-attach:hover:not([data-disabled="true"]) {
-  background: color-mix(in srgb, var(--ink-primary) 10%, transparent);
+/* A tap leaves :hover stuck on a touch screen (the circle stayed after the file picker closed). */
+@media (hover: hover) and (pointer: fine) {
+  #agentDialog .thread-attach:hover:not([data-disabled="true"]) {
+    background: color-mix(in srgb, var(--ink-primary) 10%, transparent);
+  }
 }
 
 #agentDialog .thread-attach:active:not([data-disabled="true"]) {
@@ -350,8 +354,10 @@
   transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 
-#agentDialog .chat-att-chip:hover {
-  border-color: color-mix(in srgb, var(--ink-primary) 34%, transparent);
+@media (hover: hover) and (pointer: fine) {
+  #agentDialog .chat-att-chip:hover {
+    border-color: color-mix(in srgb, var(--ink-primary) 34%, transparent);
+  }
 }
 
 #agentDialog .chat-att-pdf-thumb {
