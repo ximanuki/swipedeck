@@ -323,7 +323,7 @@ class AttachFlowTest {
                 .putExtra("androidx.activity.result.contract.extra.PERMISSION_GRANT_RESULTS", intArrayOf(PackageManager.PERMISSION_DENIED)),
         )
         settle()
-        compose.onNodeWithText("カメラを使えません").assertIsDisplayed()
+        compose.onNodeWithText("カメラが許可されていません").assertIsDisplayed()
     }
 
     @Test
@@ -346,7 +346,7 @@ class AttachFlowTest {
     @Test
     fun aRefusedCameraOffersTheAppSettings() {
         refuseCamera()
-        compose.onNodeWithText("アプリ設定を開く").performClick()
+        compose.onNodeWithText("設定を開く").performClick()
         settle()
         val settings = shadowOf(screen).nextStartedActivity
         assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, settings.action)

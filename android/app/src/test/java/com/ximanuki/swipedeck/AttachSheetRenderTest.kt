@@ -1,6 +1,7 @@
 package com.ximanuki.swipedeck
 
 import android.os.Looper
+import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +29,9 @@ import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
@@ -45,8 +49,10 @@ import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.roundToInt
 
 /**
  * Draws every state of the attach flow at Nothing Phone (2a) size (412×915dp), and writes down the words each one
@@ -99,9 +105,10 @@ class AttachSheetRenderTest {
                 Snapshot.sendApplyNotifications()
             }
             // Frame by frame with layout in between: the sheet measures itself before it slides in.
-            repeat(60) {
+            repeat(60) { frame ->
                 compose.mainClock.advanceTimeByFrame()
                 shadowOf(Looper.getMainLooper()).idle()
+                if (frame == 0) compose.runOnUiThread(::showNavigationBar)
             }
             val texts = visibleTexts()
             for (text in texts) compose.onNodeWithText(text, useUnmergedTree = true).assertIsDisplayed()
@@ -114,6 +121,14 @@ class AttachSheetRenderTest {
         File(jade, "android-sheet-texts.json").writeText(words.toString(2) + "\n")
     }
 
+    /** Robolectric reports no system bars, so the sheet's own window is told of a 24dp gesture bar. */
+    private fun showNavigationBar() {
+        val window = ShadowDialog.getLatestDialog()!!.window!!
+        val bar = Insets.of(0, 0, 0, (24 * window.context.resources.displayMetrics.density).roundToInt())
+        val insets = WindowInsetsCompat.Builder().setInsets(WindowInsetsCompat.Type.navigationBars(), bar).build()
+        ViewCompat.dispatchApplyWindowInsets(window.decorView.findViewById<ViewGroup>(android.R.id.content), insets)
+    }
+
     private fun visibleTexts(): List<String> {
         fun SemanticsNode.texts(): List<String> =
             config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } + children.flatMap { it.texts() }
@@ -123,19 +138,19 @@ class AttachSheetRenderTest {
     private fun expected(shot: Shot): List<String> = when (shot.state) {
         is AttachSheetState.Choosing ->
             if (shot.japanese) {
-                listOf("添付を追加", "最大 6 件") + listOf("カメラ").filter { shot.state.cameraAvailable } +
-                    listOf("写真", "動画", "1 本 50 MB まで", "ファイル")
+                listOf("添付を追加") + listOf("カメラ").filter { shot.state.cameraAvailable } +
+                    listOf("写真", "動画", "ファイル")
             } else {
-                listOf("Add attachments", "Up to 6") + listOf("Camera").filter { shot.state.cameraAvailable } +
-                    listOf("Photos", "Videos", "Up to 50 MB each", "Files")
+                listOf("Add attachments") + listOf("Camera").filter { shot.state.cameraAvailable } +
+                    listOf("Photos", "Videos", "Files")
             }
         AttachSheetState.CameraPermissionDenied ->
             if (shot.japanese) {
-                listOf("カメラを使えません", "アプリ設定でカメラを許可すると撮影できます。", "閉じる", "アプリ設定を開く")
+                listOf("カメラが許可されていません", "端末のアプリ設定で許可すると撮影できます。", "閉じる", "設定を開く")
             } else {
-                listOf("Camera access is off", "Allow the camera in app settings to take photos.", "Close", "Open app settings")
+                listOf("Camera access is off", "Allow camera access in Android settings to take photos.", "Close", "Open settings")
             }
-        else -> if (shot.japanese) listOf("添付を準備しています…", "キャンセル") else listOf("Preparing attachments…", "Cancel")
+        else -> if (shot.japanese) listOf("ファイルを準備中…", "キャンセル") else listOf("Preparing…", "Cancel")
     }
 
     /** Stands in for the page below: shapes only, so that every word in the picture is the app's own. */
