@@ -211,9 +211,9 @@ describe("the page and the Android app agree", () => {
     expect(androidFailReason("https://deck.example/api/media/x")).toBe("other");
   });
 
-  test("the default build is v0.6.1 (7)", () => {
+  test("the default build is v0.6.4 (10)", () => {
     const gradle = read("android/app/build.gradle.kts");
-    expect(gradle).toMatch(/versionCode = .*\?: 7\n/);
-    expect(gradle).toMatch(/versionName = .*\?: "0\.6\.1"\n/);
+    expect(gradle).toMatch(/versionCode = .*\?: 10\n/);
+    expect(gradle).toMatch(/versionName = .*\?: "0\.6\.4"\n/);
   });
 });
