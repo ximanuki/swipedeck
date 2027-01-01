@@ -1,7 +1,5 @@
 package com.ximanuki.swipedeck.ui
 
-import android.graphics.Paint
-import android.graphics.Rect
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
@@ -50,13 +48,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.intl.LocaleList
-import androidx.compose.ui.text.style.BaselineShift
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -287,8 +280,7 @@ private fun ProcessingDialog(japanese: Boolean, onCancel: () -> Unit) {
                     modifier = Modifier.size(20.dp),
                 )
                 Text(
-                    text = text(japanese, R.string.attach_processing_ja, R.string.attach_processing_en)
-                        .let { if (japanese) centerEllipsis(it) else AnnotatedString(it) },
+                    text = text(japanese, R.string.attach_processing_ja, R.string.attach_processing_en),
                     color = palette.inkPrimary,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium,
@@ -310,20 +302,6 @@ private fun ProcessingDialog(japanese: Boolean, onCancel: () -> Unit) {
                 }
             }
         }
-    }
-}
-
-/**
- * Japanese sets "…" at mid-height, but Android draws it with the Latin font, on the baseline, whatever the locale.
- * The lift is measured, so a phone whose font already centers it is left alone.
- */
-private fun centerEllipsis(text: String): AnnotatedString {
-    val paint = Paint().apply { textSize = 1000f }
-    val ink = Rect().also { paint.getTextBounds("…", 0, 1, it) }
-    // A kanji's middle is 0.38em above the baseline. BaselineShift counts in ascents.
-    val lift = BaselineShift((380f + ink.exactCenterY()) / -paint.ascent())
-    return buildAnnotatedString {
-        for (char in text) if (char == '…') withStyle(SpanStyle(baselineShift = lift)) { append(char) } else append(char)
     }
 }
 

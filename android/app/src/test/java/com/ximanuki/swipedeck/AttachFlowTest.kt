@@ -323,7 +323,7 @@ class AttachFlowTest {
                 .putExtra("androidx.activity.result.contract.extra.PERMISSION_GRANT_RESULTS", intArrayOf(PackageManager.PERMISSION_DENIED)),
         )
         settle()
-        compose.onNodeWithText("カメラが許可されていません").assertIsDisplayed()
+        compose.onNodeWithText("カメラの権限がオフです").assertIsDisplayed()
     }
 
     @Test

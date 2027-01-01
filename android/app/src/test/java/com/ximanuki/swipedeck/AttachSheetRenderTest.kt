@@ -146,11 +146,11 @@ class AttachSheetRenderTest {
             }
         AttachSheetState.CameraPermissionDenied ->
             if (shot.japanese) {
-                listOf("カメラが許可されていません", "端末のアプリ設定で許可すると撮影できます。", "閉じる", "設定を開く")
+                listOf("カメラの権限がオフです", "アプリの設定でカメラを許可すると写真を撮れます。", "閉じる", "設定を開く")
             } else {
-                listOf("Camera access is off", "Allow camera access in Android settings to take photos.", "Close", "Open settings")
+                listOf("Camera access is off", "Allow access in app settings to take photos.", "Close", "Open settings")
             }
-        else -> if (shot.japanese) listOf("ファイルを準備中…", "キャンセル") else listOf("Preparing…", "Cancel")
+        else -> if (shot.japanese) listOf("準備中", "キャンセル") else listOf("Preparing", "Cancel")
     }
 
     /** Stands in for the page below: shapes only, so that every word in the picture is the app's own. */
