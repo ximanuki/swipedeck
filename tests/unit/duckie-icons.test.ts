@@ -380,11 +380,11 @@ describe("Kid Duckie 01 Android adaptive & mipmap launcher icons", () => {
     }
   });
 
-  test("Android applicationId, namespace, versionCode, and versionName remain unchanged", () => {
+  test("Android preserves the application ID and namespace and defaults to v0.6.4 (10)", () => {
     const gradle = readFileSync(join(ROOT, "android/app/build.gradle.kts"), "utf8");
     expect(gradle).toContain('namespace = "com.ximanuki.swipedeck"');
     expect(gradle).toContain('applicationId = "com.ximanuki.swipedeck"');
-    expect(gradle).toContain('?: 7');
-    expect(gradle).toContain('?: "0.6.1"');
+    expect(gradle).toContain('?: 10');
+    expect(gradle).toContain('?: "0.6.4"');
   });
 });

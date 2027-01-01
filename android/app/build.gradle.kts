@@ -49,8 +49,8 @@ android {
         applicationId = "com.ximanuki.swipedeck"
         minSdk = 26
         targetSdk = 36
-        versionCode = providers.gradleProperty("versionCode").orNull?.toIntOrNull()?.takeIf { it > 0 } ?: 7
-        versionName = providers.gradleProperty("versionName").orNull?.takeIf { it.isNotBlank() } ?: "0.6.1"
+        versionCode = providers.gradleProperty("versionCode").orNull?.toIntOrNull()?.takeIf { it > 0 } ?: 10
+        versionName = providers.gradleProperty("versionName").orNull?.takeIf { it.isNotBlank() } ?: "0.6.4"
 
         buildConfigField("boolean", "SWIPEDECK_SELF_UPDATE", selfUpdate.toString())
         buildConfigField("String", "SWIPEDECK_UPDATE_CERT_SHA256", escapeBuildConfigString(if (selfUpdate) updatePin else ""))

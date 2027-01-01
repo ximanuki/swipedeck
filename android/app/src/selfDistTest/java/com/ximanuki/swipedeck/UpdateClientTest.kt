@@ -11,6 +11,9 @@ import java.net.URL
 import java.security.cert.Certificate
 import javax.net.ssl.HttpsURLConnection
 
+// The manager tests share this response and need a release newer than the installed app.
+private val offeredCode = BuildConfig.VERSION_CODE + 1L
+
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class UpdateClientTest {
@@ -29,8 +32,8 @@ class UpdateClientTest {
             if (name == "Set-Cookie") "swipedeck_session=fresh; Path=/api/; Secure; HttpOnly" else null
         override fun getContentType() = "application/json"
         override fun getInputStream(): java.io.InputStream = """
-            {"applicationId":"com.ximanuki.swipedeck","versionCode":8,"versionName":"0.7","releaseNotes":"",
-             "apkUrl":"/api/android/apk/8","sizeBytes":8,"sha256":"${"a".repeat(64)}"}
+            {"applicationId":"com.ximanuki.swipedeck","versionCode":$offeredCode,"versionName":"0.7","releaseNotes":"",
+             "apkUrl":"/api/android/apk/$offeredCode","sizeBytes":8,"sha256":"${"a".repeat(64)}"}
         """.byteInputStream()
     }
 
@@ -42,7 +45,7 @@ class UpdateClientTest {
         val client = UpdateClient(guard) { url ->
             Response(url, if (calls.isEmpty()) 401 else 200).also { calls += it }
         }
-        assertEquals(8L, runBlocking { client.release() }.code)
+        assertEquals(offeredCode, runBlocking { client.release() }.code)
         assertEquals(listOf("/api/android/release", "/", "/api/android/release"), calls.map { it.url.path })
         assertEquals(listOf("swipedeck_session=old", null, "swipedeck_session=fresh"), calls.map { it.getRequestProperty("Cookie") })
         assertTrue(calls.all { it.closed && !it.instanceFollowRedirects && it.getRequestProperty("Accept-Encoding") == "identity" })
