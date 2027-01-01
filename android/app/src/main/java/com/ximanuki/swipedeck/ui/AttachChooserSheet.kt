@@ -50,6 +50,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.intl.LocaleList
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -217,6 +218,10 @@ private fun CameraDeniedDialog(japanese: Boolean, onOpenSettings: () -> Unit, on
                     color = palette.inkSecondary,
                     fontSize = 14.sp,
                     lineHeight = 21.sp,
+                    // Balanced leaves no stub line; Phrase (Android 13+) also keeps Japanese from breaking inside a word.
+                    style = LocalTextStyle.current.copy(
+                        lineBreak = LineBreak(LineBreak.Strategy.Balanced, LineBreak.Strictness.Normal, LineBreak.WordBreak.Phrase),
+                    ),
                 )
                 Spacer(Modifier.height(22.dp))
                 Row(

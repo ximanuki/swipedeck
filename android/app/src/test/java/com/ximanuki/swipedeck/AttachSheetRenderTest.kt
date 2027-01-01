@@ -21,6 +21,7 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -28,6 +29,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
@@ -113,6 +116,10 @@ class AttachSheetRenderTest {
             val texts = visibleTexts()
             for (text in texts) compose.onNodeWithText(text, useUnmergedTree = true).assertIsDisplayed()
             assertEquals(shot.file, expected(shot), texts)
+            if (shot.state == AttachSheetState.CameraPermissionDenied && shot.japanese) {
+                // The sentence turns between phrases, never inside a verb with "す。" left over.
+                assertEquals(listOf("アプリの設定でカメラを", "許可すると写真を撮れます。"), lines(texts[1]))
+            }
             val out = File(dir, shot.file)
             captureScreenRoboImage(out.absolutePath)
             assertTrue("${shot.file} should be a non-empty PNG", out.isFile && out.length() > 5_000)
@@ -133,6 +140,14 @@ class AttachSheetRenderTest {
         fun SemanticsNode.texts(): List<String> =
             config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } + children.flatMap { it.texts() }
         return compose.onAllNodes(isRoot(), useUnmergedTree = true).fetchSemanticsNodes().flatMap { it.texts() }
+    }
+
+    private fun lines(text: String): List<String> {
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(text, useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val layout = layouts.single()
+        return (0 until layout.lineCount).map { text.substring(layout.getLineStart(it), layout.getLineEnd(it)) }
     }
 
     private fun expected(shot: Shot): List<String> = when (shot.state) {
