@@ -13,7 +13,7 @@
         android:name="android.hardware.camera.any"
         android:required="false" />
 
-    <!-- Package visibility (API 30+) for Android Speech Recognizer & external HTTPS links. -->
+    <!-- Package visibility (API 30+) for Android Speech Recognizer, external HTTPS links & the camera app. -->
     <queries>
         <intent>
             <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
@@ -22,6 +22,9 @@
             <action android:name="android.intent.action.VIEW" />
             <category android:name="android.intent.category.BROWSABLE" />
             <data android:scheme="https" />
+        </intent>
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE" />
         </intent>
     </queries>
 

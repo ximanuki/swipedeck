@@ -151,6 +151,115 @@ class WebFileChooserTest {
     }
 
     @Test
+    fun onlyInputsForEverySourceOpenTheSheet() {
+        val html = File("../../public/index.html").readText()
+        val shown = Regex("<input[^>]*type=\"file\"[^>]*>").findAll(html).associate { match ->
+            val id = Regex("\\bid=\"([^\"]+)\"").find(match.value)!!.groupValues[1]
+            val accept = Regex("\\baccept=\"([^\"]+)\"").find(match.value)!!.groupValues[1]
+            id to presentation(accept, multiple = Regex("\\bmultiple\\b").containsMatchIn(match.value))
+        }
+        assertEquals(
+            mapOf(
+                "photoInput" to FileChooserPresentation.DIRECT_DOCUMENT_PICKER,
+                "agentAttachInput" to FileChooserPresentation.MULTI_ATTACH_SHEET,
+                "commentAttachInput" to FileChooserPresentation.MULTI_ATTACH_SHEET,
+                "clarifyAttachInput" to FileChooserPresentation.MULTI_ATTACH_SHEET,
+            ),
+            shown,
+        )
+    }
+
+    private fun presentation(accept: String, multiple: Boolean) = WebFileChooser.presentationOf(
+        WebFileChooser.parseRequest(
+            mode = if (multiple) {
+                WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE
+            } else {
+                WebChromeClient.FileChooserParams.MODE_OPEN
+            },
+            acceptTypes = arrayOf(accept),
+            isCaptureEnabled = false,
+        )!!,
+    )
+
+    @Test
+    fun anInputMissingOneKindOfSourceGoesStraightToTheFilesApp() {
+        val direct = FileChooserPresentation.DIRECT_DOCUMENT_PICKER
+        assertEquals("agent icon", direct, presentation("image/png,image/jpeg,image/webp", multiple = false))
+        assertEquals("one file only", direct, presentation("image/*,video/mp4,application/pdf", multiple = false))
+        assertEquals("no videos", direct, presentation("image/*,application/pdf,text/plain", multiple = true))
+        assertEquals("no documents", direct, presentation("image/*,video/mp4", multiple = true))
+        assertEquals("no photos", direct, presentation("video/mp4,application/pdf", multiple = true))
+        assertEquals("unknown types only", direct, presentation(".future", multiple = true))
+    }
+
+    /** More than the page takes would be dropped there without the app's own word about it. */
+    @Test
+    fun theLimitIsTheOneTheWebClientHas() {
+        val shared = File("../../src/shared/agent-chat.ts").readText()
+        val limit = Regex("CHAT_ATTACH_MAX_COUNT = (\\d+)").find(shared)!!.groupValues[1].toInt()
+        assertEquals(limit, WebFileChooser.MAX_MULTI_SELECT_COUNT)
+        assertEquals(6, WebFileChooser.MAX_MULTI_SELECT_COUNT)
+    }
+
+    @Test
+    fun checksVideosByTypeAndSize() {
+        fun check(mime: String?, name: String?, size: Long?) = WebFileChooser.checkVideo("content", mime, name, size)
+        val limit = 52_428_800L
+        for ((mime, name) in listOf("video/mp4" to "a.mp4", "video/quicktime" to "a.mov", "video/webm" to "a.webm")) {
+            assertEquals(name, VideoCheck.ALLOWED, check(mime, name, limit))
+            assertEquals(name, VideoCheck.TOO_LARGE, check(mime, name, limit + 1))
+        }
+        assertEquals("the server checks an unknown size", VideoCheck.ALLOWED, check("video/mp4", "a.mp4", null))
+        assertEquals(VideoCheck.ALLOWED, check("application/octet-stream", "a.MOV", 1))
+        assertEquals(VideoCheck.UNSUPPORTED, check("video/3gpp", "a.3gp", 1))
+        assertEquals(VideoCheck.UNSUPPORTED, check("image/png", "a.mp4", 1))
+        assertEquals(VideoCheck.UNSUPPORTED, check(null, null, 1))
+        assertEquals(VideoCheck.UNSUPPORTED, check("video/mp4", "a.html", 1))
+        assertEquals(VideoCheck.UNSUPPORTED, WebFileChooser.checkVideo("file", "video/mp4", "a.mp4", 1))
+    }
+
+    @Test
+    fun checksPhotosIncludingHeic() {
+        fun allowed(mime: String?, name: String?) = WebFileChooser.isAllowedPhoto("content", mime, name)
+        for (type in listOf("png", "jpeg", "webp", "heic", "heif")) assertTrue(type, allowed("image/$type", "a.$type"))
+        assertTrue(allowed("image/heic", null))
+        assertTrue(allowed("application/octet-stream", "IMG_1.HEIC"))
+        assertTrue(allowed(null, "a.jpg"))
+
+        assertFalse(allowed("image/svg+xml", "a.png"))
+        assertFalse(allowed("image/png", "a.svg"))
+        assertFalse(allowed("image/heic", "a.html"))
+        assertFalse(allowed("text/html", "a.heic"))
+        assertFalse(allowed("image/gif", "a.gif"))
+        assertFalse(allowed("application/pdf", "a.pdf"))
+        assertFalse(allowed(null, null))
+        assertFalse(WebFileChooser.isAllowedPhoto("file", "image/heic", "a.heic"))
+    }
+
+    /** HEIC is for the photo picker, which converts it. The page's own list stays what it is. */
+    @Test
+    fun theFilesAppIsNotWidenedToHeic() {
+        val spec = WebFileChooser.parseRequest(
+            mode = WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE,
+            acceptTypes = arrayOf("image/*,video/mp4,application/pdf"),
+            isCaptureEnabled = false,
+        )!!
+        assertFalse(WebFileChooser.isAllowedSelection("content", "image/heic", "a.heic", spec))
+    }
+
+    /** The self-updating build replaces main's file, and a folder missing there only fails on the phone. */
+    @Test
+    fun bothBuildsShareTheSameAttachmentFolders() {
+        fun paths(sourceSet: String) = Regex("<cache-path\\s+name=\"([^\"]+)\"\\s+path=\"([^\"]+)\"")
+            .findAll(File("src/$sourceSet/res/xml/file_paths.xml").readText())
+            .associate { it.groupValues[1] to it.groupValues[2] }
+        val main = paths("main")
+        assertEquals("camera_captures/", main["camera_captures"])
+        assertEquals("attach_processed/", main["attach_processed"])
+        assertEquals(main, paths("selfDist") - "updates")
+    }
+
+    @Test
     fun leavesSvgAndUnknownTokensOutInsteadOfRefusingTheWholeRequest() {
         val spec = WebFileChooser.parseRequest(
             mode = WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE,
