@@ -19,6 +19,11 @@ data class FileChooserSpec(
     val allowUnknownTypes: Boolean = false,
 )
 
+/** What a validated request opens. */
+enum class FileChooserPresentation { MULTI_ATTACH_SHEET, DIRECT_DOCUMENT_PICKER }
+
+enum class VideoCheck { ALLOWED, UNSUPPORTED, TOO_LARGE }
+
 /**
  * Pure policy, MIME normalization, SAF Intent construction, and result URI
  * validation for WebView `<input type="file">` requests.
@@ -41,7 +46,11 @@ data class FileChooserSpec(
  */
 object WebFileChooser {
 
-    internal const val MAX_MULTI_SELECT_COUNT = 12
+    /** The web client's `CHAT_ATTACH_MAX_COUNT`. */
+    internal const val MAX_MULTI_SELECT_COUNT = 6
+
+    /** The web client's limit for one video. */
+    internal const val MAX_VIDEO_BYTES = 50L * 1024 * 1024
     internal const val MIME_OCTET_STREAM = "application/octet-stream"
 
     private val FORBIDDEN_MIMES = setOf(
@@ -84,6 +93,10 @@ object WebFileChooser {
 
     private val IMAGE_WILDCARD_MIMES = listOf("image/png", "image/jpeg", "image/webp")
     private val IMAGE_WILDCARD_EXTENSIONS = listOf(".png", ".jpg", ".jpeg", ".webp")
+    private val PHOTO_MIMES = IMAGE_WILDCARD_MIMES + listOf("image/heic", "image/heif")
+    private val PHOTO_EXTENSIONS = IMAGE_WILDCARD_EXTENSIONS + listOf(".heic", ".heif")
+    private val VIDEO_MIMES = setOf("video/mp4", "video/quicktime", "video/webm")
+    private val VIDEO_EXTENSIONS = setOf(".mp4", ".mov", ".webm")
     private val SVG_TOKENS = setOf("image/svg+xml", ".svg")
 
     /** A format whose tokens all mean one file type. [mimes] also lists the names Android providers report. */
@@ -290,6 +303,20 @@ object WebFileChooser {
         )
     }
 
+    /** The sheet is only for inputs that take photos, videos and documents alike; the rest keep their one tap. */
+    fun presentationOf(spec: FileChooserSpec): FileChooserPresentation {
+        val mimes = spec.allowedMimeTypes
+        val takesEverySource = spec.allowMultiple &&
+            IMAGE_WILDCARD_MIMES.any { it in mimes } &&
+            VIDEO_MIMES.any { it in mimes } &&
+            ("application/pdf" in mimes || "text/plain" in mimes)
+        return if (takesEverySource) {
+            FileChooserPresentation.MULTI_ATTACH_SHEET
+        } else {
+            FileChooserPresentation.DIRECT_DOCUMENT_PICKER
+        }
+    }
+
     /**
      * Builds an `ACTION_OPEN_DOCUMENT` Intent with `CATEGORY_OPENABLE`, temporary read permission,
      * normalized `EXTRA_MIME_TYPES`, and `EXTRA_ALLOW_MULTIPLE` when multi-select is requested.
@@ -342,13 +369,9 @@ object WebFileChooser {
         displayName: String?,
         spec: FileChooserSpec,
     ): Boolean {
-        if (!scheme.equals("content", ignoreCase = true)) return false
-
+        if (!isSafeSource(scheme, mimeType, displayName)) return false
         val ext = extractExtension(displayName)
-        if (ext != null && ext in FORBIDDEN_EXTENSIONS) return false
-
         val normalizedMime = normalizeMimeType(mimeType)
-        if (normalizedMime != null && normalizedMime in FORBIDDEN_MIMES) return false
 
         if (spec.allowUnknownTypes) return true
 
@@ -359,6 +382,29 @@ object WebFileChooser {
         // Provider returned null/blank or application/octet-stream (common on Android for .md/.json/.yaml).
         // Permit ONLY when the file's display name carries an explicitly allowed extension.
         return ext != null && ext in spec.allowedExtensions
+    }
+
+    /** Every source goes through this: `content://` only, and never a type that can run or carry script. */
+    private fun isSafeSource(scheme: String?, mimeType: String?, displayName: String?): Boolean =
+        scheme.equals("content", ignoreCase = true) &&
+            extractExtension(displayName) !in FORBIDDEN_EXTENSIONS &&
+            normalizeMimeType(mimeType) !in FORBIDDEN_MIMES
+
+    private fun matches(mimeType: String?, displayName: String?, mimes: Collection<String>, extensions: Collection<String>): Boolean {
+        val mime = normalizeMimeType(mimeType)
+        return if (mime != null && mime != MIME_OCTET_STREAM) mime in mimes else extractExtension(displayName) in extensions
+    }
+
+    /** A still photo from the camera or the photo picker. HEIC/HEIF is allowed here because it is converted to JPEG. */
+    fun isAllowedPhoto(scheme: String?, mimeType: String?, displayName: String?): Boolean =
+        isSafeSource(scheme, mimeType, displayName) && matches(mimeType, displayName, PHOTO_MIMES, PHOTO_EXTENSIONS)
+
+    /** An unknown size (null or not positive) is left to the server's own check. */
+    fun checkVideo(scheme: String?, mimeType: String?, displayName: String?, sizeBytes: Long?): VideoCheck = when {
+        !isSafeSource(scheme, mimeType, displayName) -> VideoCheck.UNSUPPORTED
+        !matches(mimeType, displayName, VIDEO_MIMES, VIDEO_EXTENSIONS) -> VideoCheck.UNSUPPORTED
+        sizeBytes != null && sizeBytes > MAX_VIDEO_BYTES -> VideoCheck.TOO_LARGE
+        else -> VideoCheck.ALLOWED
     }
 
     internal fun normalizeMimeType(rawMime: String?): String? {

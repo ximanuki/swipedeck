@@ -3,5 +3,7 @@
     <cache-path
         name="shared_media"
         path="shared_media/" />
+    <cache-path name="camera_captures" path="camera_captures/" />
+    <cache-path name="attach_processed" path="attach_processed/" />
     <cache-path name="updates" path="updates/" />
 </paths>

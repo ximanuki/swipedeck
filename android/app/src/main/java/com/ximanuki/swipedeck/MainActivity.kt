@@ -8,11 +8,14 @@ import android.os.Handler
 import android.os.Looper
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.net.Uri
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.webkit.ValueCallback
@@ -24,7 +27,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
+import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.tween
@@ -52,7 +58,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.view.WindowInsetsControllerCompat
+import com.ximanuki.swipedeck.ui.AttachOverlay
+import com.ximanuki.swipedeck.ui.AttachSheetState
+import com.ximanuki.swipedeck.ui.AttachSource
 import com.ximanuki.swipedeck.ui.DuckieBrandMark
 import com.ximanuki.swipedeck.ui.OfflineOverlay
 import com.ximanuki.swipedeck.ui.QrScannerScreen
@@ -62,10 +73,12 @@ import com.ximanuki.swipedeck.ui.SmokedSlateDark
 import com.ximanuki.swipedeck.ui.SmokedSlateLight
 import com.ximanuki.swipedeck.ui.SwipedeckTheme
 import org.json.JSONObject
+import java.io.File
 import java.util.Collections
 import java.util.Locale
 import java.util.WeakHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 class MainActivity : ComponentActivity() {
@@ -124,39 +137,44 @@ class MainActivity : ComponentActivity() {
     /** Words about a chat file's save (text and length) that came while the app was not in front. */
     private val waitingToasts = mutableListOf<Pair<String, Int>>()
 
-    // Request explicit user-selected documents via Android SAF (`ACTION_OPEN_DOCUMENT`).
+    // Files the user picks or takes, for the page's `<input type="file">`.
     // No storage permissions, no file:// URIs and no persisted document grants.
     private val pendingFileChooser = PendingFileChooserSlot<WebView, Array<Uri>>()
+    private var attachState by mutableStateOf<AttachSheetState>(AttachSheetState.Hidden)
+    private var deckInJapanese by mutableStateOf(false)
+
+    /** Set while another app covers this screen to answer the page. Both outlive a restart of the screen. */
+    private var chooserOpenedAt: Long? = null
+    private var pendingCameraFile: File? = null
+
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
-    ) { activityResult ->
-        val owner = pendingFileChooser.owner
-        val spec = pendingFileChooser.spec
-        if (owner == null || spec == null || owner !== webView ||
-            !OriginGuard.isSameOrigin(owner.url, activeServerUrl)
-        ) {
-            pendingFileChooser.cancel()
-            return@registerForActivityResult
-        }
-        val selected = WebFileChooser.extractSelectedUris(
-            resultCode = activityResult.resultCode,
-            data = activityResult.data,
-            allowMultiple = spec.allowMultiple,
-        )
-        val valid = selected.filter { uri ->
-            val mimeType = runCatching { contentResolver.getType(uri) }.getOrNull()
-            val displayName = queryDisplayName(uri)
-            WebFileChooser.isAllowedSelection(
-                scheme = uri.scheme,
-                mimeType = mimeType,
-                displayName = displayName,
-                spec = spec,
-            )
-        }
-        if (valid.isNotEmpty()) {
-            pendingFileChooser.complete(webView, valid.toTypedArray())
-        } else {
-            pendingFileChooser.cancel()
+    ) { result ->
+        val allowMultiple = pendingFileChooser.spec?.allowMultiple ?: true
+        val picked = WebFileChooser.extractSelectedUris(result.resultCode, result.data, allowMultiple, maxCount = Int.MAX_VALUE)
+        onPicked(AttachSource.FILES, picked)
+    }
+
+    private val photoLauncher = registerForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(WebFileChooser.MAX_MULTI_SELECT_COUNT),
+    ) { onPicked(AttachSource.PHOTOS, it) }
+
+    private val videoLauncher = registerForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(WebFileChooser.MAX_MULTI_SELECT_COUNT),
+    ) { onPicked(AttachSource.VIDEOS, it) }
+
+    private val cameraLauncher = registerForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
+        val photo = pendingCameraFile?.takeIf { taken }
+        onPicked(AttachSource.CAMERA, listOfNotNull(photo?.let(::shareableUri)))
+    }
+
+    private val cameraPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        when {
+            pendingFileChooser.owner == null -> attachState = AttachSheetState.Hidden
+            granted -> launchCamera()
+            else -> attachState = AttachSheetState.CameraPermissionDenied
         }
     }
 
@@ -166,27 +184,248 @@ class MainActivity : ComponentActivity() {
         spec: FileChooserSpec,
     ): Boolean {
         if (webView !== owner || isFinishing || isDestroyed) return false
+        cancelAttach()
         pendingFileChooser.begin(owner, spec) { uris -> result.onReceiveValue(uris) }
-        val intent = WebFileChooser.buildOpenDocumentIntent(spec)
-        return runCatching {
-            fileChooserLauncher.launch(intent)
-            true
-        }.getOrElse {
-            pendingFileChooser.abortWithoutDelivery()
-            false
+        rememberPageLanguage()
+        if (WebFileChooser.presentationOf(spec) == FileChooserPresentation.MULTI_ATTACH_SHEET) {
+            attachState = AttachSheetState.Choosing(cameraAvailable = canTakePhotos())
+            return true
+        }
+        return launchExternal { fileChooserLauncher.launch(WebFileChooser.buildOpenDocumentIntent(spec)) }
+            .also { if (!it) pendingFileChooser.abortWithoutDelivery() }
+    }
+
+    private fun launchExternal(launch: () -> Unit): Boolean {
+        chooserOpenedAt = System.currentTimeMillis()
+        return runCatching(launch).onFailure { chooserOpenedAt = null }.isSuccess
+    }
+
+    /** Leaves the flow from any point, and always gives the page its answer. */
+    private fun cancelAttach() {
+        (attachState as? AttachSheetState.Processing)?.cancelled?.set(true)
+        attachState = AttachSheetState.Hidden
+        pendingFileChooser.cancel()
+    }
+
+    private fun canTakePhotos(): Boolean =
+        packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) &&
+            Intent(MediaStore.ACTION_IMAGE_CAPTURE).resolveActivity(packageManager) != null
+
+    private fun onAttachSource(source: AttachSource) {
+        if (attachState !is AttachSheetState.Choosing) return
+        val spec = pendingFileChooser.spec ?: return cancelAttach()
+        if (source == AttachSource.CAMERA) {
+            // Declaring CAMERA (for the QR scanner) makes the camera app refuse us until it is granted.
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                launchCamera()
+            } else {
+                attachState = AttachSheetState.RequestingCameraPermission
+                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+            }
+            return
+        }
+        // Before the launch: the closing sheet must not read as the user giving up.
+        attachState = AttachSheetState.LaunchingExternal
+        val launched = launchExternal {
+            when (source) {
+                AttachSource.PHOTOS -> photoLauncher.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
+                AttachSource.VIDEOS -> videoLauncher.launch(PickVisualMediaRequest(PickVisualMedia.VideoOnly))
+                else -> fileChooserLauncher.launch(WebFileChooser.buildOpenDocumentIntent(spec))
+            }
+        }
+        if (!launched) failAttach()
+    }
+
+    private fun launchCamera() {
+        attachState = AttachSheetState.LaunchingExternal
+        val launched = launchExternal {
+            val dir = File(cacheDir, ImageAttachmentNormalizer.CAMERA_DIR).apply { mkdirs() }
+            val photo = File(dir, "photo_${System.currentTimeMillis()}.jpg")
+            pendingCameraFile = photo
+            cameraLauncher.launch(shareableUri(photo))
+        }
+        if (!launched) {
+            pendingCameraFile = null
+            failAttach()
         }
     }
 
-    private fun queryDisplayName(uri: Uri): String? = runCatching {
-        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (idx >= 0) cursor.getString(idx) else null
-            } else {
-                null
+    private fun shareableUri(file: File): Uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+
+    private fun failAttach() {
+        cancelAttach()
+        say(AttachNotice.INTERRUPTED)
+    }
+
+    private fun openCameraSettings() {
+        cancelAttach()
+        runCatching {
+            startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)),
+            )
+        }
+    }
+
+    /** Takes what another app answered. Every way out of here settles the page's request exactly once. */
+    private fun onPicked(source: AttachSource, picked: List<Uri>) {
+        val restarted = pendingFileChooser.owner == null && chooserOpenedAt != null
+        val photo = pendingCameraFile
+        chooserOpenedAt = null
+        pendingCameraFile = null
+        attachState = AttachSheetState.Hidden
+        val owner = pendingFileChooser.owner
+        val spec = pendingFileChooser.spec
+        if (picked.isEmpty() || owner == null || spec == null || !isCurrentDeck(owner)) {
+            photo?.delete()
+            pendingFileChooser.cancel()
+            if (restarted && picked.isNotEmpty()) say(AttachNotice.INTERRUPTED)
+            return
+        }
+        if (WebFileChooser.presentationOf(spec) == FileChooserPresentation.DIRECT_DOCUMENT_PICKER) {
+            deliver(owner, prepare(source, picked, spec, photo, AtomicBoolean(), convertPhotos = false))
+            return
+        }
+
+        val cancelled = AtomicBoolean()
+        val startedAt = SystemClock.uptimeMillis()
+        attachState = AttachSheetState.Processing(cancelled)
+        main.postDelayed({
+            if ((attachState as? AttachSheetState.Processing)?.cancelled === cancelled) {
+                attachState = AttachSheetState.Processing(cancelled, dialogVisible = true)
+            }
+        }, PROCESSING_DIALOG_DELAY_MS)
+        ioExecutor.execute {
+            val prepared = prepare(source, picked, spec, photo, cancelled, convertPhotos = true)
+            runOnUiThread { finishProcessing(owner, prepared, cancelled, startedAt) }
+        }
+    }
+
+    private fun isCurrentDeck(owner: WebView) =
+        owner === webView && OriginGuard.isSameOrigin(owner.url, activeServerUrl)
+
+    private fun finishProcessing(owner: WebView, prepared: PreparedFiles, cancelled: AtomicBoolean, startedAt: Long) {
+        if (cancelled.get()) {
+            prepared.discard()
+            return
+        }
+        // Once shown, the dialog stays long enough not to flash.
+        val shownFor = SystemClock.uptimeMillis() - startedAt - PROCESSING_DIALOG_DELAY_MS
+        if (shownFor in 0 until PROCESSING_DIALOG_MIN_MS) {
+            main.postDelayed(
+                { finishProcessing(owner, prepared, cancelled, startedAt) },
+                PROCESSING_DIALOG_MIN_MS - shownFor,
+            )
+            return
+        }
+        attachState = AttachSheetState.Hidden
+        deliver(owner, prepared)
+    }
+
+    private fun deliver(owner: WebView, prepared: PreparedFiles) {
+        if (!isCurrentDeck(owner)) {
+            prepared.discard()
+            pendingFileChooser.cancel()
+            return
+        }
+        if (prepared.uris.isEmpty()) {
+            pendingFileChooser.cancel()
+        } else {
+            pendingFileChooser.complete(owner, prepared.uris.toTypedArray())
+        }
+        prepared.notices.forEach(::say)
+    }
+
+    /** What may go to the page, and what the user has to be told about the rest. */
+    private class PreparedFiles {
+        val uris = mutableListOf<Uri>()
+        val notices = linkedSetOf<AttachNotice>()
+        val files = mutableListOf<File>()
+
+        fun discard() = files.forEach { it.delete() }
+    }
+
+    private enum class AttachNotice(@StringRes val ja: Int, @StringRes val en: Int) {
+        CAPPED(R.string.attach_capped_ja, R.string.attach_capped_en),
+        VIDEO_TOO_LARGE(R.string.attach_video_too_large_ja, R.string.attach_video_too_large_en),
+        VIDEO_UNSUPPORTED(R.string.attach_video_unsupported_ja, R.string.attach_video_unsupported_en),
+        UNSUPPORTED(R.string.attach_unsupported_ja, R.string.attach_unsupported_en),
+        OLD_ANDROID(R.string.attach_old_android_ja, R.string.attach_old_android_en),
+        TOO_TALL(R.string.attach_too_tall_ja, R.string.attach_too_tall_en),
+        INTERRUPTED(R.string.attach_interrupted_ja, R.string.attach_interrupted_en),
+    }
+
+    private fun say(notice: AttachNotice) {
+        waitingToasts += getString(if (deckInJapanese) notice.ja else notice.en) to Toast.LENGTH_LONG
+        if (inFront) showWaitingToasts()
+    }
+
+    /** Checks, caps and converts. Runs off the main thread when [convertPhotos] is set. */
+    private fun prepare(
+        source: AttachSource,
+        picked: List<Uri>,
+        spec: FileChooserSpec,
+        photo: File?,
+        cancelled: AtomicBoolean,
+        convertPhotos: Boolean,
+    ): PreparedFiles {
+        val out = PreparedFiles()
+        photo?.let(out.files::add)
+        // Neither the Files app nor every photo picker keeps to a limit.
+        if (picked.size > WebFileChooser.MAX_MULTI_SELECT_COUNT) out.notices += AttachNotice.CAPPED
+        for (uri in picked.take(WebFileChooser.MAX_MULTI_SELECT_COUNT)) {
+            if (cancelled.get()) break
+            val mime = runCatching { contentResolver.getType(uri) }.getOrNull()
+            val (name, size) = queryNameAndSize(uri)
+            val isPhoto = WebFileChooser.isAllowedPhoto(uri.scheme, mime, name)
+            val refusal = when (source) {
+                AttachSource.CAMERA, AttachSource.PHOTOS -> AttachNotice.UNSUPPORTED.takeUnless { isPhoto }
+                AttachSource.VIDEOS -> when (WebFileChooser.checkVideo(uri.scheme, mime, name, size)) {
+                    VideoCheck.ALLOWED -> null
+                    VideoCheck.TOO_LARGE -> AttachNotice.VIDEO_TOO_LARGE
+                    VideoCheck.UNSUPPORTED -> AttachNotice.VIDEO_UNSUPPORTED
+                }
+                AttachSource.FILES ->
+                    AttachNotice.UNSUPPORTED.takeUnless { WebFileChooser.isAllowedSelection(uri.scheme, mime, name, spec) }
+            }
+            if (refusal != null) {
+                out.notices += refusal
+                continue
+            }
+            if (!convertPhotos || !isPhoto || source == AttachSource.VIDEOS) {
+                out.uris += uri
+                continue
+            }
+            when (val result = ImageAttachmentNormalizer.normalize(this, uri, mime, name, size, cancelled)) {
+                is NormalizeResult.Ready -> {
+                    out.uris += result.uri
+                    result.file?.let(out.files::add)
+                }
+                is NormalizeResult.Failed -> out.notices += when (result.reason) {
+                    NormalizeFailure.UnsupportedApiLevel -> AttachNotice.OLD_ANDROID
+                    NormalizeFailure.TooTallToShrinkLegibly -> AttachNotice.TOO_TALL
+                    NormalizeFailure.TooLarge, NormalizeFailure.Unreadable -> AttachNotice.UNSUPPORTED
+                }
+                NormalizeResult.Cancelled -> Unit
             }
         }
-    }.getOrNull()
+        when {
+            cancelled.get() -> out.discard()
+            // Only its converted copy, or nothing at all, goes to the page.
+            photo != null && shareableUri(photo) !in out.uris -> photo.delete()
+        }
+        return out
+    }
+
+    private fun queryNameAndSize(uri: Uri): Pair<String?, Long?> = runCatching {
+        val columns = arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
+        contentResolver.query(uri, columns, null, null, null)?.use { cursor ->
+            if (!cursor.moveToFirst()) return@use null
+            val name = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            val size = cursor.getColumnIndex(OpenableColumns.SIZE)
+            (if (name >= 0) cursor.getString(name) else null) to
+                (if (size >= 0 && !cursor.isNull(size)) cursor.getLong(size) else null)
+        }
+    }.getOrNull() ?: (null to null)
 
     private val createDocumentLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -383,6 +622,11 @@ class MainActivity : ComponentActivity() {
         )
         configStore = ServerConfigStore(applicationContext)
         notificationPrefs = NotificationPrefsStore(applicationContext)
+        deckInJapanese = configStore.lastLanguage(Locale.getDefault().language) == "ja"
+        if (savedInstanceState == null) ImageAttachmentNormalizer.cleanCacheDirs(this)
+        chooserOpenedAt = savedInstanceState?.getLong(STATE_CHOOSER_OPENED_AT)?.takeIf { it > 0L }
+        pendingCameraFile = savedInstanceState?.getString(STATE_PENDING_CAMERA_FILE)
+            ?.let { File(File(cacheDir, ImageAttachmentNormalizer.CAMERA_DIR), File(it).name) }
         // The WebView starts transparent. Reuse only the last canvas and tone,
         // never the selected photo, HTML, user text or account data.
         isDarkChrome = configStore.lastDarkTone(isSystemNightMode())
@@ -421,7 +665,7 @@ class MainActivity : ComponentActivity() {
                 chromeCanvasColor = null
                 applySystemBarAppearance(isDark)
                 webView?.let { wv ->
-                    SwipedeckWebView.syncThemeFromDocument(wv) { detectedDark, hex ->
+                    SwipedeckWebView.syncThemeFromDocument(wv, ::useDeckLanguage) { detectedDark, hex ->
                         if (webView === wv) {
                             useDeckColor(detectedDark, hex)
                         }
@@ -627,6 +871,14 @@ class MainActivity : ComponentActivity() {
                                     onChangeUrl = ::enterSetup,
                                 )
                             }
+                            AttachOverlay(
+                                state = attachState,
+                                japanese = deckInJapanese,
+                                onPick = ::onAttachSource,
+                                onDismissSheet = { if (attachState is AttachSheetState.Choosing) cancelAttach() },
+                                onOpenSettings = ::openCameraSettings,
+                                onCancel = ::cancelAttach,
+                            )
                         }
                     }
                 }
@@ -634,10 +886,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** The system may restart this screen while the folder picker covers it. */
+    /** The system may restart this screen while a picker or the camera covers it. */
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         if (::mediaBridge.isInitialized) mediaBridge.pickerOpenedAt?.let { outState.putLong(STATE_PICKER_OPENED_AT, it) }
+        chooserOpenedAt?.let { outState.putLong(STATE_CHOOSER_OPENED_AT, it) }
+        pendingCameraFile?.let { outState.putString(STATE_PENDING_CAMERA_FILE, it.name) }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -761,6 +1015,7 @@ class MainActivity : ComponentActivity() {
                         useDeckColor(isDark, hex)
                     }
                 },
+                onLanguageDetected = ::useDeckLanguage,
             ),
         ).also { created ->
             createdRef = created
@@ -1009,7 +1264,7 @@ class MainActivity : ComponentActivity() {
             updateSession?.close()
             updateSession = null
         }
-        pendingFileChooser.cancel(forOwner = view)
+        if (pendingFileChooser.owner === view) cancelAttach()
         if (::mediaBridge.isInitialized) {
             mediaBridge.cancelPendingForWebView(view)
         }
@@ -1028,6 +1283,7 @@ class MainActivity : ComponentActivity() {
             overlayOpen = false
             webView = null
             lastLoadedUrl = null
+            ImageAttachmentNormalizer.cleanCacheDirs(this)
         }
     }
 
@@ -1084,7 +1340,12 @@ class MainActivity : ComponentActivity() {
 
     /** The screen may be closed under the picker, and only the page knows the language it is shown in. */
     private fun rememberPageLanguage() {
-        webView?.evaluateJavascript("document.documentElement.lang") { configStore.saveLanguage(it.orEmpty().trim('"')) }
+        webView?.evaluateJavascript("document.documentElement.lang") { useDeckLanguage(it.orEmpty().trim('"')) }
+    }
+
+    private fun useDeckLanguage(language: String) {
+        configStore.saveLanguage(language)
+        deckInJapanese = configStore.lastLanguage(Locale.getDefault().language) == "ja"
     }
 
     private fun launchVoiceRecognition(lang: String) {
@@ -1142,5 +1403,9 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_OPEN_SETUP = "com.ximanuki.swipedeck.EXTRA_OPEN_SETUP"
         const val EXTRA_REFRESH_WEBVIEW = "com.ximanuki.swipedeck.EXTRA_REFRESH_WEBVIEW"
         private const val STATE_PICKER_OPENED_AT = "pickerOpenedAt"
+        private const val STATE_CHOOSER_OPENED_AT = "chooserOpenedAt"
+        private const val STATE_PENDING_CAMERA_FILE = "pendingCameraFile"
+        private const val PROCESSING_DIALOG_DELAY_MS = 300L
+        private const val PROCESSING_DIALOG_MIN_MS = 500L
     }
 }

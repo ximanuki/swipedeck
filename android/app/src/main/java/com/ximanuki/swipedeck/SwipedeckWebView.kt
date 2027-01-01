@@ -31,6 +31,7 @@ data class WebViewCallbacks(
     val onMainFrameReady: () -> Unit,
     val onMainFramePageFinished: (WebView, String?, Boolean) -> Unit = { _, _, _ -> },
     val onThemeDetected: (isDark: Boolean, themeColorHex: String?) -> Unit,
+    val onLanguageDetected: (String) -> Unit = {},
 )
 
 /**
@@ -247,7 +248,7 @@ object SwipedeckWebView {
             failedPageFinished = failed
             val succeeded = !failed && OriginGuard.isSameOrigin(url, configuredServerUrlProvider())
             if (view != null && succeeded) {
-                syncThemeFromDocument(view, callbacks.onThemeDetected)
+                syncThemeFromDocument(view, callbacks.onLanguageDetected, callbacks.onThemeDetected)
             }
             callbacks.onMainFrameReady()
             if (view != null && !failed) {
@@ -306,6 +307,7 @@ object SwipedeckWebView {
 
     internal fun syncThemeFromDocument(
         webView: WebView,
+        onLanguageDetected: (String) -> Unit,
         onThemeDetected: (isDark: Boolean, themeColorHex: String?) -> Unit,
     ) {
         val script = """
@@ -315,7 +317,8 @@ object SwipedeckWebView {
                 var meta = document.querySelector('meta[name="theme-color"]');
                 return JSON.stringify({
                   isDark: document.body.hasAttribute('data-own-bg') ? document.body.hasAttribute('data-own-dark') : mode === 'dark',
-                  themeColor: meta ? meta.getAttribute('content') : null
+                  themeColor: meta ? meta.getAttribute('content') : null,
+                  language: document.documentElement.lang
                 });
               } catch (e) {
                 return null;
@@ -331,6 +334,7 @@ object SwipedeckWebView {
                 val isDark = obj.optBoolean("isDark", false)
                 val colorHex = obj.optString("themeColor", "").takeIf { it.startsWith("#") }
                 onThemeDetected(isDark, colorHex)
+                onLanguageDetected(obj.optString("language", ""))
             }
         }
     }
