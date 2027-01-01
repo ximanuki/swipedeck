@@ -13369,11 +13369,15 @@ html:is([data-design="eight"], [data-design="terminal"]) body #historySheet :is(
   position: relative;
   overflow: hidden;
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
   transition: background-color 0.15s ease, opacity 0.15s ease;
 }
 
-#agentDialog .thread-attach:hover:not([data-disabled="true"]) {
-  background: color-mix(in srgb, var(--ink-primary) 10%, transparent);
+/* A tap leaves :hover stuck on a touch screen (the circle stayed after the file picker closed). */
+@media (hover: hover) and (pointer: fine) {
+  #agentDialog .thread-attach:hover:not([data-disabled="true"]) {
+    background: color-mix(in srgb, var(--ink-primary) 10%, transparent);
+  }
 }
 
 #agentDialog .thread-attach:active:not([data-disabled="true"]) {
@@ -13681,8 +13685,10 @@ html:is([data-design="eight"], [data-design="terminal"]) body #historySheet :is(
   transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 
-#agentDialog .chat-att-chip:hover {
-  border-color: color-mix(in srgb, var(--ink-primary) 34%, transparent);
+@media (hover: hover) and (pointer: fine) {
+  #agentDialog .chat-att-chip:hover {
+    border-color: color-mix(in srgb, var(--ink-primary) 34%, transparent);
+  }
 }
 
 #agentDialog .chat-att-pdf-thumb {
@@ -14317,8 +14323,10 @@ body[data-user-motion="off"] .agent-face-ring .orbit-arc-rot {
   border: 1px solid var(--border-strong);
 }
 
-#agentDialog .worker-banner-toggle:hover {
-  background: var(--card);
+@media (hover: hover) and (pointer: fine) {
+  #agentDialog .worker-banner-toggle:hover {
+    background: var(--card);
+  }
 }
 
 #agentDialog .worker-banner-toggle[aria-expanded="true"] {
@@ -18776,7 +18784,11 @@ html[data-design="eight"] #app .card .cmp-box { border-radius: 0; corner-shape: 
   border-radius: calc(10px * var(--corner-k, 1));
   corner-shape: var(--corner-curve, round);
 }
-#agentDialog .thread-recent .thread-more:hover,
+@media (hover: hover) and (pointer: fine) {
+  #agentDialog .thread-recent .thread-more:hover {
+    background: color-mix(in srgb, var(--chat-accent) 18%, transparent);
+  }
+}
 #agentDialog .thread-recent .thread-more:active {
   background: color-mix(in srgb, var(--chat-accent) 18%, transparent);
 }
@@ -18784,7 +18796,12 @@ html[data-design="eight"] #app .card .cmp-box { border-radius: 0; corner-shape: 
 html:is([data-surface="dark"], [data-mode="dark"]:not([data-surface])) #agentDialog .thread-recent .thread-more {
   background: color-mix(in srgb, var(--chat-accent) 17%, transparent);
 }
-html:is([data-surface="dark"], [data-mode="dark"]:not([data-surface])) #agentDialog .thread-recent .thread-more:is(:hover, :active) {
+@media (hover: hover) and (pointer: fine) {
+  html:is([data-surface="dark"], [data-mode="dark"]:not([data-surface])) #agentDialog .thread-recent .thread-more:hover {
+    background: color-mix(in srgb, var(--chat-accent) 26%, transparent);
+  }
+}
+html:is([data-surface="dark"], [data-mode="dark"]:not([data-surface])) #agentDialog .thread-recent .thread-more:active {
   background: color-mix(in srgb, var(--chat-accent) 26%, transparent);
 }
 
