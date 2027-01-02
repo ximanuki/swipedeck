@@ -1024,7 +1024,7 @@ const railPrefsUi = initRailPrefsUi({
 });
 const settingsBackdrop = initSettingsSheet({
   fx,
-  lexCount: () => lexiconEntries().length || (state.current()?.layers.terms.length ?? 0),
+  lexCount: () => lexiconEntries().length,
   openLexicon,
   onDemoModeChange: (mode) => {
     if (mode !== null) summaryMode = mode ? "demo" : "live";

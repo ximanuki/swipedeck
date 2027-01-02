@@ -7,6 +7,7 @@
 //   F5  the same gap above and below 「アプリの通知設定を開く」
 //   F6  a failed save / share reads at 4.5:1 or better on every theme and colour set, and the success
 //       notice keeps its look
+//   F7  the 用語辞書 row counts the saved glossary only, never the words of the card on screen
 //   I1–I8 (#817) buttons with a glyph and no words: 44×44 px, one glyph and the right name through a change of
 //       language and the way back to settings, copying (worked, pressed again, failed), the viewer's rotation,
 //       square lines on 8-Bit / Terminal, no movement and no leftover hover, and what took over from the removed ones
@@ -51,7 +52,7 @@ const DESK = { width: 1440, height: 900 };
 const DARK = "scheme=ink&mode=dark";
 const browser = await chromium.launch({ executablePath, headless: true, args: ["--no-sandbox"] });
 
-async function withPage(viewport: { width: number; height: number }, look: string, app: boolean, run: (page: Page) => Promise<void>): Promise<void> {
+async function withPage(viewport: { width: number; height: number }, look: string, app: boolean, run: (page: Page) => Promise<void>, origin = base): Promise<void> {
   const ctx = await browser.newContext({ viewport, locale: "ja-JP", reducedMotion: "reduce", serviceWorkers: "block", hasTouch: viewport.width < 900 });
   try {
     if (app) {
@@ -66,7 +67,7 @@ async function withPage(viewport: { width: number; height: number }, look: strin
     }
     const page = await ctx.newPage();
     page.setDefaultTimeout(8000);
-    await page.goto(`${base}/?${look}`, { waitUntil: "load" });
+    await page.goto(`${origin}/?${look}`, { waitUntil: "load" });
     await page.waitForFunction(() => document.body.dataset.ready === "1");
     await run(page);
   } finally {
@@ -328,6 +329,80 @@ for (let shard = 0; shard < SHARDS; shard++)
     }
     assert.deepEqual(bad, []);
   }));
+
+// ---- F7 ---------------------------------------------------------------------------------------
+add("F7 用語辞書の件数", async () => {
+  // Its own server: the word added here must not reach the glossary the other cases share.
+  const own = startServer({ host: "127.0.0.1", port: 0, demoMode: true, publicDir: join(ROOT, "public"), allowedHosts: buildAllowedHosts("127.0.0.1,localhost"), log: () => {} }).server;
+  try {
+    await withPage(PHONE, DARK, false, async (page) => {
+      const row = () => page.textContent("#settingsLexCount");
+      const closeSettings = async () => {
+        await tapEl(page, "#settingsClose");
+        await page.waitForFunction(() => document.getElementById("settingsBackdrop")!.hidden);
+      };
+      const openGlossary = async () => {
+        await tapEl(page, "#settingsOpenLexicon");
+        await page.waitForSelector("#lexBackdrop", { state: "visible" });
+      };
+      const closeGlossary = async () => {
+        await tapEl(page, "#lexClose");
+        await page.waitForSelector("#lexBackdrop", { state: "hidden" });
+      };
+      const saved = () => page.evaluate(async () => (await (await fetch("/api/lexicon")).json()).entries.length as number);
+      /** The card on screen and how many words it explains. */
+      const card = () => page.evaluate(() => [document.getElementById("card")!.dataset.cardId!, document.querySelectorAll("#card [data-testid=card-terms] .term").length] as const);
+      const nextCard = async () => {
+        const [id] = await card();
+        await tapEl(page, "[data-testid=card-in-next-btn]");
+        await page.waitForFunction((was) => document.getElementById("card")!.dataset.cardId !== was, id);
+        await sleep(90);
+      };
+      /** Opens the settings on each of the next cards and reads the row. */
+      const acrossCards = async (words: string) => {
+        const terms = new Set<number>();
+        for (let i = 0; i < 6; i++) {
+          const [id, n] = await card();
+          terms.add(n);
+          await openSettings(page);
+          assert.equal(await row(), words, `${id} (${n} terms on the card)`);
+          await closeSettings();
+          await nextCard();
+        }
+        assert(terms.has(0) && terms.has(3), `cards with and without words: ${[...terms]}`);
+      };
+
+      assert.equal(await saved(), 0);
+      assert.equal((await card())[1], 3);
+      await openSettings(page);
+      assert.equal(await row(), "0語");
+      await language(page, "en");
+      assert.equal(await row(), "0 terms");
+      await language(page, "ja");
+      await openGlossary();
+      assert.deepEqual([await page.locator("#lexBody .lex-row").count(), await page.locator("#lexBody .lex-empty").count()], [0, 2]);
+      await closeGlossary();
+      await closeSettings();
+      await acrossCards("0語");
+
+      await openSettings(page);
+      await openGlossary();
+      await page.fill("#lexWord", "Zzqxword");
+      await tapEl(page, "#lexAdd");
+      await page.waitForFunction(() => document.querySelectorAll("#lexBody .lex-row").length === 1);
+      await closeGlossary();
+      assert.equal(await row(), "1語");
+      await language(page, "en");
+      assert.equal(await row(), "1 terms");
+      await language(page, "ja");
+      assert.equal(await saved(), 1);
+      await closeSettings();
+      await acrossCards("1語");
+    }, `http://127.0.0.1:${own.port}`);
+  } finally {
+    void own.stop(true);
+  }
+});
 
 // ---- I: glyphs without words (#817) -----------------------------------------------------------
 const CLOSERS = { drawerClose: ["閉じる", "閉じる", "Close", "Close"], clarifyClose: ["閉じる", "閉じる", "Close", "Close"],
