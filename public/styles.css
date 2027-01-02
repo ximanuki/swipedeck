@@ -1144,18 +1144,6 @@ body[data-user-motion="off"] .led .orbit-arc-rot { animation: none !important; }
   color: var(--ink-secondary);
   font-variant-numeric: tabular-nums;
 }
-.cm-tile-open-audio {
-  flex: none;
-  height: 30px;
-  padding: 0 9px;
-  border-radius: var(--r-pill);
-  corner-shape: var(--corner-curve-pill, round);
-  border: 1px solid var(--border-strong);
-  background: var(--card);
-  color: var(--ink-primary);
-  font-size: 10px;
-  font-weight: 700;
-}
 .card.dense .cm-tile { height: 84px; }
 .card.terse .cm-tile { height: 74px; }
 
@@ -2831,28 +2819,6 @@ html[data-mode="dark"] .st-sw-plum { --sw-surf: #2B2535; --sw-base: #201C28; --s
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.mcp-copy-btn {
-  flex: none;
-  height: 24px;
-  padding: 0 9px;
-  border-radius: 999px;
-  corner-shape: var(--corner-curve-pill, round);
-  border: 1px solid var(--border-strong);
-  background: var(--card);
-  color: var(--ink-primary);
-  font-size: 10px;
-  font-weight: 700;
-  white-space: nowrap;
-}
-.mcp-copy-btn[data-copied="true"] {
-  background: var(--cta-bg);
-  border-color: var(--cta-bg);
-  color: var(--cta-ink);
-}
-.mcp-copy-btn:focus-visible {
-  outline: 2px solid var(--selected-accent-bar);
-  outline-offset: 2px;
-}
 .mcp-code-line,
 .mcp-code-pre {
   display: block;
@@ -3090,17 +3056,6 @@ body[data-own-cta] .hold-sheet .hold-btn { background: var(--personal-cta); colo
   user-select: text;
   -webkit-user-select: text;
   padding-bottom: 12px;
-}
-#origClose {
-  position: relative;
-  min-height: 34px;
-  padding: 0 12px;
-  touch-action: manipulation;
-}
-#origClose::after {
-  content: "";
-  position: absolute;
-  inset: -6px -8px;
 }
 .or-decide { margin: 0 0 6px; font-family: var(--font-display); font-size: calc(15px * var(--font-scale)); line-height: 1.45; font-weight: 750; }
 .or-sec h4 { margin: 12px 0 5px; font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.08em; color: var(--ink-muted); text-transform: none; }
@@ -4960,24 +4915,6 @@ html[data-scheme="custom"] { --status-ink: var(--ink-primary); }
 .cmp-pill-after {
   right: 7px;
 }
-.cmp-expand-btn {
-  position: absolute;
-  right: 7px;
-  bottom: 7px;
-  z-index: 5;
-  height: 25px;
-  padding: 0 8px;
-  border-radius: 999px;
-  corner-shape: var(--corner-curve-pill, round);
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  background: rgba(16, 16, 18, 0.84);
-  color: #f4f4f4;
-  font-size: 9.5px;
-  font-weight: 700;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
 
 .cmp-pair-bar {
   display: grid;
@@ -5691,7 +5628,7 @@ html[data-scheme="ink"] .ledbar[data-demo] .led[data-led="needs-you"] .led-face:
 #pendingDialog .navigator { height: auto; max-height: 80dvh; }
 .pending-row button { padding-inline: 14px; min-height: 42px; }
 .pending-row .nav-agent { white-space: normal; overflow-wrap: anywhere; }
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
   .icon-btn:not(.is-active):hover, .q-count:hover, .history-link:hover, button.nav-row:not([aria-current]):hover, .nav-scopes button[aria-pressed="false"]:hover { background: var(--tag-soft-bg); color: var(--tag-soft-ink); }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -6928,7 +6865,7 @@ body.tuning #settingsBackdrop { opacity: 0; pointer-events: none; }
 .te-choice { color: var(--personal-selection-ink,var(--ink-primary)); background: var(--personal-selection,var(--option-selected-bg)); border-radius: 11px; }
 .te-choice svg { width: 14px; }
 .te-confirm { color: var(--personal-cta-ink,var(--cta-ink)); background: var(--personal-cta,var(--cta-bg)); border-radius: 30px; }
-.te-inner button,.theme-edit { min-height: 40px; border: 0; border-radius: 12px; background: var(--sheet-well-bg); padding: 5px 12px; font-size: 13px; }
+.te-inner button { min-height: 40px; border: 0; border-radius: 12px; background: var(--sheet-well-bg); padding: 5px 12px; font-size: 13px; }
 .te-inner .icon-btn,.te-inner #themeReset { background: transparent; }
 .te-inner #themeReset { padding-inline: 0; color: var(--ink-secondary); }
 .te-inner button:disabled { opacity: .42; cursor: default; }
@@ -6943,8 +6880,6 @@ body.tuning #settingsBackdrop { opacity: 0; pointer-events: none; }
 .te-actions { padding-top: 10px; margin-top: 10px; border-top: 1px solid var(--border); }
 .te-actions #themeSave { background: var(--cta-bg); color: var(--cta-ink); min-height: 44px; min-width: 100px; font-weight: 600; }
 .st-appearance,.st-behavior { display: flex; flex: none; flex-direction: column; gap: 8px; min-width: 0; }
-.theme-edit { display: flex; gap: 8px; justify-content: center; align-items: center; width: 100%; color: var(--ink-primary); }
-.theme-edit .line-icon { width: 16px; height: 16px; }
 @media (min-width: 900px) {
   .sheet-backdrop#settingsBackdrop { align-items: center; }
   #settingsSheet { max-width: 820px; max-height: min(90dvh,790px); padding: 22px; border-radius: var(--radius-paper); }
@@ -7939,9 +7874,6 @@ body:has(#designMenu[open]) #settingsBackdrop { visibility:hidden; }
   text-transform:var(--logo-case,none); letter-spacing:var(--logo-space,-.035em);
   margin:0; color:inherit; overflow-wrap:anywhere;
 }
-#settingsSheet .theme-edit { flex:none; padding:9px 14px; gap:7px; border-radius:90px; min-height:38px; width:auto;
-  color:var(--panel-ink); background:var(--panel-hit); font:480 13px/1.3 var(--panel-type); }
-#settingsSheet .theme-edit svg { width:15px; height:15px; }
 .prefs-quick { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); }
 .prefs-quick button {
   position:relative; display:flex; flex-direction:column; gap:7px; align-items:center; justify-content:center;
@@ -8027,7 +7959,7 @@ html[data-design] #settingsSheet .color-tools { display:none; }
   :lang(en) #settingsSheet :is(.st-item-left,.st-item-title) { font-size:12px; }
 }
 @media(hover:hover){
-  #settingsSheet .st-item-btn:hover, #settingsSheet .prefs-quick button:hover, #settingsSheet .st-sections button:hover, #settingsSheet .theme-edit:hover { background:var(--panel-hit); }
+  #settingsSheet .st-item-btn:hover, #settingsSheet .prefs-quick button:hover, #settingsSheet .st-sections button:hover { background:var(--panel-hit); }
 }
 
 @media(min-width:900px){
@@ -8621,10 +8553,10 @@ html[data-design=halo] .echo-shimmer { background:linear-gradient(114deg,transpa
     translate:0 2px; scale:1;
   }
   html[data-design=terminal] .app .wordmark[data-logo=terminal]::after { animation:terminal-ready 1150ms steps(1,end) 2; }
-  body:not([data-user-motion=off]) :is(.theme-trigger,.theme-edit,.prefs-quick button,.st-item-btn,.te-actions button,.dock-btn,.icon-btn,.in-sw-btn) {
+  body:not([data-user-motion=off]) :is(.theme-trigger,.prefs-quick button,.st-item-btn,.te-actions button,.dock-btn,.icon-btn,.in-sw-btn) {
     transition:scale .19s cubic-bezier(.16,1.25,.31,1),background-color .18s ease-out;
   }
-  body:not([data-user-motion=off]) :is(.theme-trigger,.theme-edit,.prefs-quick button,.st-item-btn,.te-actions button,.dock-btn,.icon-btn,.in-sw-btn):active { scale:.967; transition-duration:74ms; }
+  body:not([data-user-motion=off]) :is(.theme-trigger,.prefs-quick button,.st-item-btn,.te-actions button,.dock-btn,.icon-btn,.in-sw-btn):active { scale:.967; transition-duration:74ms; }
   body:not([data-user-motion=off]) :is(.st-switch-knob,#effectHaptic::after) { transition:transform .21s cubic-bezier(.18,1.21,.32,1); }
   body:not([data-user-motion=off]) #themeVariations button .material-icon { transition:transform .26s cubic-bezier(.16,1.19,.31,1); }
   body:not([data-user-motion=off]) #themeVariations button[aria-pressed=true] .material-icon { transform:scale(.956); }
@@ -9077,7 +9009,7 @@ html[data-design=carbon] body.undo-open .card-head .who-meta { color: var(--ink-
   color: var(--panel-ink); letter-spacing: -.025em;
 }
 #historyCount { font: 440 12px var(--panel-type); font-variant-numeric: tabular-nums; color:var(--panel-sub); }
-#historySheet #historyClose, #pendingDialog #pendingClose {
+#pendingDialog #pendingClose {
   min-height: 40px; margin-inline-start: auto; padding: 0 14px;
   border: none; border-radius: var(--panel-radius); font: 510 12px var(--panel-type);
   color: var(--panel-ink); background: var(--panel-well);
@@ -9399,7 +9331,6 @@ html[data-design=onair] {
   :is(#settingsSheet,#themeEditor) :is(.st-list,.prefs-quick,.theme-line) {border:1px solid var(--panel-line)}
   #settingsSheet .theme-line {background:var(--option-selected-bg);border:1px solid var(--ink-primary); box-shadow:0 2px var(--ink-primary);}
   #settingsSheet .theme-line :is(button,strong,small,b,span) {color:var(--ink-primary)}
-  #settingsSheet .theme-line .theme-edit {background:var(--card);box-shadow:0 1px var(--ink-primary);}
   #settingsSheet .theme-line .theme-trigger {background:transparent;box-shadow:none;}
   #themeEditor #edit-sound .te-voice {margin:13px 0;padding:9px 11px 7px;border:1px solid var(--panel-line);
     border-radius:var(--panel-radius);background:var(--card);}
@@ -9415,7 +9346,6 @@ html[data-design=onair] {
   #app .card-scroll .evidence-tools, #clarifySheet .dr-target {background:var(--panel-well);border:1px solid var(--panel-line);border-radius:13px}
   #clarifySheet .dr-head > .bot-av {display:none}
   #clarifySheet #clarifyTitle {font-size:17px; font-weight:650; letter-spacing:0;}
-  #clarifyClose {font-size:12.5px; min-height:34px; border-radius:18px; padding-inline:13px;}
   #clarifyReasons .reason {background:var(--card);border:1.5px solid color-mix(in srgb,var(--ink-primary) 23%,var(--option-bg));border-radius:14px;}
   #clarifyReasons .reason b {font:620 calc(13.5px * var(--font-scale))/1.3 var(--panel-type);font-synthesis:none;}
   #clarifyReasons .reason[aria-checked=true] {background:var(--option-selected-bg);border:2px solid var(--ink-primary);box-shadow:0 2px var(--ink-primary);}
@@ -13850,22 +13780,6 @@ html:is([data-design="eight"], [data-design="terminal"]) body #historySheet :is(
   gap: 4px;
 }
 
-#agentDialog .chat-text-dl {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 36px;
-  padding: 0 12px;
-  border-radius: 999px;
-  corner-shape: var(--corner-curve-pill, round);
-  background: var(--cta-bg);
-  color: var(--cta-ink);
-  font: 650 11.5px/1 var(--font-ui);
-  text-decoration: none;
-  white-space: nowrap;
-  -webkit-tap-highlight-color: transparent;
-}
-
 #agentDialog .chat-text-close {
   width: 44px;
   height: 44px;
@@ -15497,22 +15411,6 @@ body[data-user-motion="off"] #agentDialog :is(.thread-history-btn, .thread-recor
   display: flex;
   align-items: center;
   gap: 4px;
-}
-
-#historySheet .chat-text-dl {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 36px;
-  padding: 0 12px;
-  border-radius: 999px;
-  corner-shape: var(--corner-curve-pill, round);
-  background: var(--cta-bg);
-  color: var(--cta-ink);
-  font: 650 11.5px/1 var(--font-ui);
-  text-decoration: none;
-  white-space: nowrap;
-  -webkit-tap-highlight-color: transparent;
 }
 
 #historySheet .chat-text-close {
@@ -17915,15 +17813,11 @@ html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet :is(#pho
 @media (max-width: 899px) {
   /* 6. Tap tracks of at least 44px without changing what is drawn. */
   #settingsSheet :is(.st-inline-seg, #languageSeg) button,
-  #drawer :is(.dr-chips .chip, #drawerClose),
-  #clarifySheet :is(.dr-chips .chip, #clarifyClose),
-  :is(#historyClose, #lexClose) {
+  :is(#drawer, #clarifySheet) .dr-chips .chip {
     position: relative;
   }
   #settingsSheet :is(.st-inline-seg, #languageSeg) button::after,
-  #drawer :is(.dr-chips .chip, #drawerClose)::after,
-  #clarifySheet :is(.dr-chips .chip, #clarifyClose)::after,
-  :is(#historyClose, #lexClose)::after {
+  :is(#drawer, #clarifySheet) .dr-chips .chip::after {
     content: "";
     position: absolute;
     left: 0;
@@ -19029,10 +18923,6 @@ html:is([data-design="eight"], [data-design="terminal"]) #agentDialog .thread-re
 }
 
 /* History screen tap targets: >= 44px without changing how the controls look. */
-#historySheet #historyClose {
-  min-height: 44px;
-}
-
 #historySheet .hist-meta .askid-copy-btn {
   min-height: 44px;
   padding-inline: 12px;
@@ -22775,7 +22665,7 @@ html[data-lite="true"] #app #arena .risk-hard .risk-band .line-icon {
 
 /* The lists clip at their rounded edge, so a ring drawn outside a row lost its sides.
    Draw it inside the row, with the list's own corners. */
-#settingsSheet :is(.theme-trigger, .theme-edit, .prefs-quick button, .st-item-btn, .mcp-guide-summary, .rp-handle):focus-visible {
+#settingsSheet :is(.theme-trigger, .prefs-quick button, .st-item-btn, .mcp-guide-summary, .rp-handle):focus-visible {
   outline-offset: -2px;
 }
 #settingsSheet :is(.theme-trigger, .prefs-quick button, .st-item-btn, .mcp-guide-summary):focus-visible {
@@ -22784,13 +22674,11 @@ html[data-lite="true"] #app #arena .risk-hard .risk-band .line-icon {
 }
 
 /* 44px to press, the drawn size as before. */
-#settingsSheet .theme-edit,
 #settingsSheet .color-tools > summary,
 #settingsSheet #modeSeg .st-seg-btn {
   position: relative;
   -webkit-tap-highlight-color: transparent;
 }
-#settingsSheet .theme-edit::after,
 #settingsSheet .color-tools > summary::before,
 #settingsSheet #modeSeg .st-seg-btn::after {
   content: "";
@@ -22919,9 +22807,8 @@ body[data-variant] #clarifySheet :is(.cl-panel, .cl-count) { color: var(--person
 #clarifySheet .term-chips .lex-empty { margin-inline: 2px; color: inherit; }
 #clarifySheet .term-add > * { min-height: 52px; }
 
-#clarifySheet #clarifyClose { min-height: 44px; }
-#clarifySheet :is(#clarifyClose, #clarifySend) { position: relative; }
-#clarifySheet :is(#clarifyClose, #clarifySend)::after {
+#clarifySheet #clarifySend { position: relative; }
+#clarifySheet #clarifySend::after {
   content: ""; position: absolute; inset: 50% 0 auto; height: max(100%, 52px); transform: translateY(-50%);
 }
 #clarifySheet button:focus:not(:focus-visible) { outline: none; }
@@ -22937,10 +22824,10 @@ body[data-variant] #clarifySheet :is(.cl-panel, .cl-count) { color: var(--person
 #clarifySheet #clarifySend { flex: none; min-height: 46px; }
 
 /* Reaction: the state itself changes at once, only its color eases. */
-#clarifySheet :is(.reason, .term-chips .chip, .cl-way, #clarifySend, #clarifyClose) {
+#clarifySheet :is(.reason, .term-chips .chip, .cl-way, #clarifySend) {
   transition: scale 140ms cubic-bezier(.22, 1, .36, 1), background-color 140ms, border-color 140ms;
 }
-#clarifySheet :is(.reason, .term-chips .chip, .cl-way, #clarifySend, #clarifyClose):active:not(:disabled) { scale: .97; transition-duration: 80ms; }
+#clarifySheet :is(.reason, .term-chips .chip, .cl-way, #clarifySend):active:not(:disabled) { scale: .97; transition-duration: 80ms; }
 #clarifySheet #clarifySend:active:not(:disabled) { scale: .985; }
 #clarifySheet :is(.reason, .term-chips .chip, .cl-way):focus-visible { outline: 2px solid var(--focus-ring, var(--selected-accent-bar)); outline-offset: 1px; }
 @media (hover: hover) and (pointer: fine) {
@@ -22951,10 +22838,10 @@ body[data-variant] #clarifySheet :is(.cl-panel, .cl-count) { color: var(--person
   body:not([data-user-motion="off"]) #clarifySheet .reason[aria-checked="true"] > .line-icon { animation: clarify-pick 200ms cubic-bezier(.22, 1, .36, 1); }
 }
 @media (prefers-reduced-motion: reduce) {
-  #clarifySheet :is(.reason, .term-chips .chip, .cl-way, #clarifySend, #clarifyClose):active { scale: none !important; }
+  #clarifySheet :is(.reason, .term-chips .chip, .cl-way, #clarifySend):active { scale: none !important; }
   #clarifySheet .reason-dot { transition: none; }
 }
-body[data-user-motion="off"] #clarifySheet :is(.reason, .term-chips .chip, .cl-way, #clarifySend, #clarifyClose):active { scale: none; }
+body[data-user-motion="off"] #clarifySheet :is(.reason, .term-chips .chip, .cl-way, #clarifySend):active { scale: none; }
 body[data-user-motion="off"] #clarifySheet .reason-dot { transition: none; }
 @keyframes clarify-open { from { opacity: 0; transform: translateY(-4px); } }
 @keyframes clarify-pick { from { transform: scale(.84); } }
@@ -23163,12 +23050,12 @@ html:is([data-design="eight"], [data-design="terminal"]) :is(#settingsSheet, #fs
 /* 5. Touch: at least 44×44px to press, at any width, and no place shared by two controls. */
 @media (pointer: coarse) {
   /* Drawn as before, with an unseen track around it. */
-  #settingsSheet :is(.st-inline-seg button, #languageSeg button, .qr-tab-btn, .mcp-copy-btn, .cs-switch),
-  #drawer :is(#noteClear, #drawerClose, .dr-chips .chip),
+  #settingsSheet :is(.st-inline-seg button, #languageSeg button, .qr-tab-btn, .cs-switch),
+  #drawer .dr-chips .chip,
   #fs .au-pill { position: relative; }
-  #settingsSheet :is(.st-inline-seg button, #languageSeg button, .qr-tab-btn, .mcp-copy-btn)::after,
+  #settingsSheet :is(.st-inline-seg button, #languageSeg button, .qr-tab-btn)::after,
   #settingsSheet .cs-switch::before,
-  #drawer :is(#noteClear, #drawerClose, .dr-chips .chip)::after,
+  #drawer .dr-chips .chip::after,
   #fs .au-pill::after {
     content: "";
     position: absolute;
@@ -23179,7 +23066,6 @@ html:is([data-design="eight"], [data-design="terminal"]) :is(#settingsSheet, #fs
   }
   #settingsSheet .cs-switch::before { inset-inline: -3px; }
   #settingsSheet :is(.st-inline-seg, #languageSeg) button,
-  #drawer :is(#noteClear, #drawerClose),
   #fs .au-pill { min-width: 44px; }
   /* A clipped label would clip the track too. */
   #settingsSheet .qr-tab-btn { overflow: visible; }
@@ -23994,3 +23880,100 @@ body[data-user-motion="off"] .prompts button:active { scale: none !important; }
 @media (max-width: 350px) {
   html[data-design="terminal"] #drawer .dr-actions .btn { min-width: 0; white-space: normal; line-height: 1.2; }
 }
+/* Buttons that show a glyph and no words. Each keeps its name in aria-label and the word it used to show in title.
+   The line is thicker on a smaller glyph, so every glyph is drawn about 1.4 to 1.5px thick on screen. */
+.icon-only {
+  position: relative;
+  flex: none;
+  box-sizing: border-box;
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--ink-primary);
+  text-decoration: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: scale 140ms cubic-bezier(.22, 1, .36, 1);
+}
+.icon-only svg {
+  position: relative;
+  display: block;
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  pointer-events: none;
+}
+
+/* A control standing alone sits on a 36px face; the 4px around it can still be pressed. */
+.icon-face::before {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, round);
+  background: var(--panel-well);
+  pointer-events: none;
+}
+.icon-face svg { width: 18px; height: 18px; stroke-width: 1.9; }
+
+/* In a sheet heading the face, not the press area, sits on the text edge and sets the height: the spare width is all on the left. */
+.dr-head .icon-face { margin-block: -4px; padding-inline-start: 8px; }
+.dr-head .icon-face::before { inset-inline: 8px 0; }
+/* The count stays beside the history title. */
+.dr-head #historyClose { margin-inline-start: auto; }
+/* 52px, the press height the わからん sheet gives all its controls. */
+.dr-head #clarifyClose { width: 52px; height: 52px; margin-block: -8px; padding-inline-start: 16px; }
+.dr-head #clarifyClose::before { inset-block: 8px; inset-inline: 16px 0; }
+
+/* Opened from settings, the same button says where it leads. */
+.dr-head .icon-face[data-return-settings] {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: auto;
+  padding-inline: 21px 13px;
+  font: 560 calc(13px * var(--font-scale))/1 var(--panel-type);
+  white-space: nowrap;
+}
+.dr-head #clarifyClose[data-return-settings] { width: auto; padding-inline: 29px 13px; }
+
+/* On the audio tile and over a picture. */
+.cm-audio-row .icon-only { margin-block: -4px; }
+
+/* Beside other controls or a line of code: no face, the glyph closer to the edge it belongs to. */
+.mcp-copy-btn.icon-only { margin-block: -10px; justify-items: end; padding-inline-end: 4px; }
+.mcp-copy-btn svg { width: 18px; height: 18px; stroke-width: 1.9; }
+#agentSessionSheet .cs-pop-acts .icon-only { width: 44px; padding: 0; display: inline-grid; background: none; }
+#agentSessionSheet .cs-pop-acts .icon-only svg { width: 18px; height: 18px; stroke-width: 1.9; }
+/* In the viewer, a round pill of the same height as its neighbours. */
+#fs .fs-pill.icon-only { width: 44px; padding: 0; border: 1px solid rgba(255, 255, 255, .22); border-radius: 999px; background: rgba(255, 255, 255, .12); color: #fff; }
+#fs .fs-pill.icon-only svg { width: 22px; height: 22px; stroke-width: 1.6; }
+#fs .fs-pill.icon-only[aria-pressed="true"] { background: #F0F0F0; color: #141414; }
+
+.icon-only:active:not(:disabled, [aria-disabled="true"]) { scale: .95; transition-duration: 80ms; }
+.icon-only:is(:disabled, [aria-disabled="true"]) { opacity: .45; }
+@media (hover: hover) and (pointer: fine) {
+  .icon-face:hover:not(:disabled, [aria-disabled="true"])::before { background: color-mix(in srgb, var(--ink-primary) 13%, transparent); }
+  .icon-only:not(.icon-face):hover:not(:disabled, [aria-disabled="true"]),
+  #agentSessionSheet .cs-pop-acts .icon-only:hover { background: var(--panel-well); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .icon-only { transition: none; }
+  .icon-only:active:not(:disabled, [aria-disabled="true"]) { scale: none; }
+}
+body[data-user-motion="off"] .icon-only:active:not(:disabled, [aria-disabled="true"]) { scale: none; }
+
+/* The two pixel-square designs: no curve anywhere, in the face or in the line. */
+html:is([data-design="eight"], [data-design="terminal"]) .icon-only,
+html:is([data-design="eight"], [data-design="terminal"]) .icon-face::before { border-radius: 0; corner-shape: round; }
+html:is([data-design="eight"], [data-design="terminal"]) .icon-only svg,
+html:is([data-design="eight"], [data-design="terminal"]) .icon-only svg * { stroke-linecap: square; stroke-linejoin: miter; }

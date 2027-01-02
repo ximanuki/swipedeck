@@ -1689,6 +1689,7 @@ export class FullscreenController {
   }
 
   refreshLocale(): void {
+    this.nameRotate();
     this.syncDownloadButton(this.isOpen ? this.activeDownloadAsset() : null);
   }
 
@@ -1891,6 +1892,10 @@ export class FullscreenController {
     }
   }
 
+  private nameRotate(): void {
+    this.els.rotateBtn.setAttribute("aria-label", t(this.rotated ? "fullscreen.orientationRotated" : "fullscreen.orientationUpright"));
+  }
+
   private applyRotation(): void {
     const canRotate = this.canRotateCurrent();
     this.rotated = canRotate && this.manualRotate;
@@ -1898,7 +1903,7 @@ export class FullscreenController {
     this.els.root.dataset.rotated = String(this.rotated);
     this.els.rotateBtn.hidden = !canRotate;
     this.els.rotateBtn.setAttribute("aria-pressed", String(this.rotated));
-    this.els.rotateBtn.setAttribute("aria-label", this.rotated ? t("fullscreen.orientationRotated") : t("fullscreen.orientationUpright"));
+    this.nameRotate();
     if (this.rotated) {
       this.updateRotBounds();
       this.scheduleLayoutRefresh();

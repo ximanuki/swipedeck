@@ -91,25 +91,6 @@ function handleChevronSvg(): SVGSVGElement {
   return svg;
 }
 
-function expandIconSvg(): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("width", "12");
-  svg.setAttribute("height", "12");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "2.2");
-  svg.setAttribute("stroke-linecap", "round");
-  svg.setAttribute("stroke-linejoin", "round");
-  svg.setAttribute("aria-hidden", "true");
-  for (const d of ["M15 3h6v6", "M9 21H3v-6", "M21 3l-7 7", "M3 21l7-7"]) {
-    const path = document.createElementNS(SVG_NS, "path");
-    path.setAttribute("d", d);
-    svg.appendChild(path);
-  }
-  return svg;
-}
-
 function shortAssetLabel(asset: MediaAsset, fallback: string): string {
   const clean = (asset.name ?? "").trim();
   if (!clean) return fallback;
@@ -127,7 +108,6 @@ export interface CompareSliderOptions {
   isHudHidden?: () => boolean;
   /** Called on a pure tap (no drag, not on the handle) on the compare image surface. */
   onTapSurface?: () => void;
-  showExpand?: boolean;
 }
 
 export interface CompareSliderInstance {
@@ -191,19 +171,6 @@ export function createCompareSlider(opts: CompareSliderOptions): CompareSliderIn
 
   root.append(afterLayer, beforeLayer, divider, handle, pillBefore, pillAfter);
 
-  if (opts.showExpand) {
-    const expand = document.createElement("button");
-    expand.type = "button";
-    expand.className = "cmp-expand-btn";
-    expand.dataset.tap = "";
-    expand.dataset.act = "open-media-compare";
-    expand.setAttribute("data-testid", "compare-expand-btn");
-    expand.setAttribute("aria-label", t("media.compareExpand"));
-    expand.append(expandIconSvg(), document.createTextNode(t("media.expand")));
-    expand.addEventListener("pointerdown", (e) => e.stopPropagation());
-    root.appendChild(expand);
-  }
-
   const applyPct = (next: number, notify = true): void => {
     pct = clampComparePct(next);
     const rightInset = Math.max(0, Math.min(100, 100 - pct));
@@ -230,7 +197,7 @@ export function createCompareSlider(opts: CompareSliderOptions): CompareSliderIn
 
   root.addEventListener("pointerdown", (e) => {
     const target = e.target as HTMLElement | null;
-    if (target?.closest(".cmp-expand-btn, select, button")) return;
+    if (target?.closest("select, button")) return;
     if (e.pointerType === "mouse" && e.button !== 0) return;
     e.stopPropagation();
     e.preventDefault();
@@ -277,7 +244,7 @@ export function createCompareSlider(opts: CompareSliderOptions): CompareSliderIn
   root.addEventListener(
     "touchstart",
     (e) => {
-      if ((e.target as HTMLElement | null)?.closest(".cmp-expand-btn, select, button")) return;
+      if ((e.target as HTMLElement | null)?.closest("select, button")) return;
       e.stopPropagation();
     },
     { passive: true },
@@ -289,10 +256,7 @@ export function createCompareSlider(opts: CompareSliderOptions): CompareSliderIn
     },
     { passive: true },
   );
-  root.addEventListener("click", (e) => {
-    if ((e.target as HTMLElement | null)?.closest(".cmp-expand-btn")) return;
-    e.stopPropagation();
-  });
+  root.addEventListener("click", (e) => e.stopPropagation());
 
   handle.addEventListener("keydown", (e) => {
     const step = e.shiftKey ? 10 : 5;

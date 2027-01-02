@@ -77,7 +77,7 @@ Use **Undo** during the eight-second countdown to take back an ordinary answer. 
 
 Tap the symbol in the upper left or open **Settings → Themes**. Choose from 14 themes with 65 palettes in total, including their default colors. The 15th design, Standard, has six color schemes plus a four-color Custom editor. Each Standard scheme supports light and dark modes.
 
-Use **Settings → Edit** to save colors, background photos, fonts, logos, motion, and sounds per theme. Background photos stay in the browser where you chose them.
+Use **Settings → Colors** to save colors, background photos, fonts, logos, motion, and sounds per theme. Background photos stay in the browser where you chose them.
 
 ### Controls
 

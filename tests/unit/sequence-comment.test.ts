@@ -326,7 +326,7 @@ describe("client sequence comment state", () => {
   test("drawer answer mode: step pill, CTA by progress, empty blocked, stale blocks + keeps words", async () => {
     const drawerMod = await import("../../src/client/voice-drawer");
     const mk = (tag: string) => document.createElement(tag) as unknown as MiniElement;
-    const els = { backdrop: mk("div"), drawer: mk("div"), target: mk("p"), chips: mk("div"), input: mk("textarea"), noteSave: mk("button"), noteClear: mk("button"), send: mk("button"), close: mk("button"), stale: mk("div"), title: mk("h2"), label: mk("label") };
+    const els = { backdrop: mk("div"), drawer: mk("div"), target: mk("p"), chips: mk("div"), input: mk("textarea"), noteSave: mk("button"), send: mk("button"), close: mk("button"), stale: mk("div"), title: mk("h2"), label: mk("label") };
     els.backdrop.hidden = true;
     const submits: string[] = [];
     const d = new drawerMod.VoiceDrawer(els as unknown as import("../../src/client/voice-drawer").DrawerEls, (s) => {
@@ -394,7 +394,6 @@ describe("client sequence comment state", () => {
         input: mk("textarea"),
         noteSave: mk("button"),
         noteAttachmentHint: mk("p"),
-        noteClear: mk("button"),
         send: mk("button"),
         close: mk("button"),
         stale: mk("div"),

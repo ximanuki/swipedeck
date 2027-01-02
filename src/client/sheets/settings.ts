@@ -18,7 +18,8 @@ import { notifyBatchWorks, notifySwitchWorks, renderVersionLine } from "../andro
 import { createAndroidNotifySwitch, getAndroidNotifyBridge, type AndroidNotifySwitch } from "../android-notify";
 import { showMessage } from "../banner";
 import { sanitizeQrSvg } from "../qr-sanitize";
-import { copyText } from "../clipboard";
+import { copyText, showCopyToast } from "../clipboard";
+import { icon } from "../icons";
 import { findSurface } from "../surfaces";
 import { materialSwatch } from "../material-swatch";
 import { variationsFor } from "../variants";
@@ -71,15 +72,17 @@ function mcpCopyPayload(kind: string): string | null {
   return null;
 }
 
-function flashCopyButton(btn: HTMLButtonElement): void {
-  const prev = copyTimers.get(btn);
-  if (prev !== undefined) window.clearTimeout(prev);
-  btn.dataset.copied = "true";
-  btn.textContent = t("settings.mcpCopied");
+/** The glyph says it worked for a moment; the words, either way, are in the toast (read aloud too). */
+function copyDone(btn: HTMLButtonElement, ok: boolean): void {
+  showCopyToast(t(ok ? "settings.mcpCopied" : "chat.quote.copyFailed"), undefined, ok ? {} : { tone: "error" });
+  window.clearTimeout(copyTimers.get(btn));
+  btn.dataset.copied = String(ok);
+  btn.replaceChildren(icon(ok ? "ownCheck" : "ownCopy"));
+  if (!ok) return;
   deps.fx?.lockTick();
   const timer = window.setTimeout(() => {
     btn.dataset.copied = "false";
-    btn.textContent = t("settings.mcpCopy");
+    btn.replaceChildren(icon("ownCopy"));
     copyTimers.delete(btn);
   }, 1800);
   copyTimers.set(btn, timer);
@@ -96,7 +99,7 @@ function syncMcpGuide(): void {
   const hookEl = document.getElementById("mcpClaudeHookJson");
   if (hookEl) hookEl.textContent = buildClaudeHookSettingsSnippet();
   document.querySelectorAll<HTMLButtonElement>("[data-mcp-copy], [data-qr-copy]").forEach((btn) => {
-    btn.textContent = t(btn.dataset.copied === "true" ? "settings.mcpCopied" : "settings.mcpCopy");
+    btn.setAttribute("aria-label", t("copy.named", { name: t(btn.dataset.copyName!) }));
   });
 }
 
@@ -886,9 +889,7 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
     if (!btn) return;
     const payload = mcpCopyPayload(btn.dataset.mcpCopy ?? "");
     if (!payload) return;
-    void copyText(payload).then((ok) => {
-      if (ok) flashCopyButton(btn);
-    });
+    void copyText(payload).then((ok) => copyDone(btn, ok));
   });
 
   const qrGuide = document.getElementById("settingsQrGuide") as HTMLDetailsElement | null;
@@ -920,16 +921,12 @@ export function initSettingsSheet(d: SettingsDeps): HTMLElement {
   document.getElementById("qrCopyUrlBtn")?.addEventListener("click", (e) => {
     const btn = e.currentTarget as HTMLButtonElement;
     const payload = lastQrUrl || currentOrigin();
-    void copyText(payload).then((ok) => {
-      if (ok) flashCopyButton(btn);
-    });
+    void copyText(payload).then((ok) => copyDone(btn, ok));
   });
   document.getElementById("qrDemoCopyBtn")?.addEventListener("click", (e) => {
     const btn = e.currentTarget as HTMLButtonElement;
     if (!lastDemoQrUrl) return;
-    void copyText(lastDemoQrUrl).then((ok) => {
-      if (ok) flashCopyButton(btn);
-    });
+    void copyText(lastDemoQrUrl).then((ok) => copyDone(btn, ok));
   });
   document.getElementById("qrDemoStartBtn")?.addEventListener("click", () => {
     void handleDemoShareStart();

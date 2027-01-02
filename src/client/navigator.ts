@@ -146,7 +146,6 @@ export function initNavigator(d: Navigation) {
     if (search) { input.focus(); input.select(); }
   }
   $("openQueue").addEventListener("click", () => open(false));
-  $("navRefresh").addEventListener("click", () => { close(); $("refreshQueue").click(); });
   $("queueClose").addEventListener("click", close);
   $("pendingClose").addEventListener("click", close);
   for (const dlg of [modal, outbox]) {

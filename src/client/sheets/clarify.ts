@@ -13,21 +13,35 @@ import { endDoublePress, guardDoublePress } from "../double-press";
 import { icon } from "../icons";
 import { hideSheet, registerSheet, showSheet } from "./base";
 import type { ChatAttachment } from "../../shared/agent-chat";
+import { QuestionDrafts, releaseItems, sameCard, sameQuestion, sameRound, type AttachmentDraft } from "../draft-attachments";
 import { PromptPicker } from "../prompt-picker";
 import { SheetAttachments } from "../sheet-attachments";
 import { fitSheetInput } from "../voice-drawer";
 import { getLocale, t } from "../i18n";
-import { payloadTarget, snapshotOf, targetStatus, withQuestion, type TargetSnapshot, type TargetStatus } from "../target";
+import { findTarget, payloadTarget, snapshotOf, withQuestion, type TargetSnapshot, type TargetStatus } from "../target";
 import { renderStaleNotice, renderTargetPill } from "../target-pill";
 
-/** What the owner had filled in, as handed back after a refusal. */
+/** What the owner had filled in: kept when the sheet closes, and handed back after an undo or a refusal. */
 export interface ClarifyDraft {
   note: string;
   chips?: string[];
   reasons: ClarifyReasonId[];
   visualStyle: ClarifyVisualStyle;
+  /** The picked ones. */
   words: string[];
+  /** Typed in the word field but not added yet. */
+  term?: string;
   attachments?: ChatAttachment[];
+  /** The files themselves. Whoever holds the draft releases them. */
+  files?: AttachmentDraft;
+}
+
+const BLANK: ClarifyDraft = { note: "", reasons: [], visualStyle: "auto", words: [] };
+
+/** The one meaning of "nothing here", for keeping a draft, showing it again and counting it as unsaved. */
+export function isEmptyClarify(d: ClarifyDraft): boolean {
+  return !d.reasons.length && !d.words.length && !d.term?.trim() && d.visualStyle === "auto" && !d.note.trim() &&
+    !d.chips?.length && !(d.files?.items ?? d.attachments)?.length;
 }
 
 export interface ClarifyDeps {
@@ -63,13 +77,56 @@ let picker: PromptPicker;
 let files: SheetAttachments;
 let checking = false;
 
-const undone = new Map<string, { target: TargetSnapshot; draft: ClarifyDraft }>();
-export function keepUndoneClarify(target: TargetSnapshot, draft: ClarifyDraft): void {
-  undone.set(target.cardId, { target, draft });
+/**
+ * What was written on a sheet that closed, in this tab's memory only. A draft that was sent is not here: it stays with
+ * its own send (`Pending.clarifyDraft`) until that send ends, whatever happens to the card meanwhile.
+ */
+const editing = new QuestionDrafts<ClarifyDraft>();
+
+export function releaseClarify(draft: ClarifyDraft | undefined): void {
+  releaseItems(draft?.files?.items ?? []);
+}
+
+/**
+ * Nothing was sent: the draft waits for its question again. `cards` is the deck before the card is put back:
+ * once a newer round is there, or has a draft of its own, this one has nowhere to go.
+ */
+export function keepUndoneClarify(target: TargetSnapshot, draft: ClarifyDraft, cards: readonly Card[] = []): void {
+  const now = findTarget(target, cards);
+  const replaced = now ? !sameRound(snapshotOf(now), target) : false;
+  if (replaced || editing.some((t) => sameCard(t, target) && !sameRound(t, target))) releaseClarify(draft);
+  else editing.keep(target, draft);
+}
+
+/** An answer to this round arrived: no question of it will be asked about any more. */
+export function dropClarifyRound(target: TargetSnapshot): void {
+  editing.drop((t) => sameRound(t, target));
+}
+
+/**
+ * After each list read: drops the drafts whose question was replaced, or whose card is gone for good. `waiting` is what
+ * the last two complete lists had (null: not known). A card with an answer on its way is left alone.
+ */
+export function sweepClarifyDrafts(cards: readonly Card[], waiting: ReadonlySet<string> | null, pending: ReadonlySet<string>): void {
+  editing.drop((t) => {
+    if (pending.has(t.cardId)) return false;
+    const card = findTarget(t, cards);
+    if (card) return !sameQuestion(t, withQuestion(snapshotOf(card), card, t.question?.index ?? 0));
+    return !!waiting && !waiting.has(t.cardId);
+  });
 }
 
 const picked = (): ClarifyReasonId[] => CLARIFY_REASON_IDS.filter((id) => clarifyReasons.has(id));
 const noteField = () => $("clarifyNote") as HTMLTextAreaElement;
+const termField = () => $("termInput") as HTMLInputElement;
+
+/** What is on the sheet now. */
+function readDraft(): ClarifyDraft {
+  return {
+    reasons: picked(), chips: picker.prompts(), note: noteField().value, words: [...clarifyPicked], term: termField().value,
+    visualStyle: clarifyStyle, attachments: files.readyAttachments(), files: { items: files.staged },
+  };
+}
 
 /** The note includes the full selection, so submission and undo never need to append it twice. */
 function writeQuickReplies(before: string[], next: string[]): boolean {
@@ -83,16 +140,27 @@ function writeQuickReplies(before: string[], next: string[]): boolean {
 }
 
 export function hasUnsavedClarify(): boolean {
-  if (picker?.dirty || files?.hasStaged()) return true;
-  if (!clarifyTarget()) return false;
-  if (files.staged.length) return true;
-  return !!(clarifyReasons.size || clarifyPicked.size || clarifyStyle !== "auto" || noteField().value.trim() ||
-    ($("termInput") as HTMLInputElement).value.trim());
+  if (picker?.dirty || (clarifyTarget() && !isEmptyClarify(readDraft()))) return true;
+  // A draft whose card is not on the deck cannot be opened: it must not hold back an update or the back button.
+  return editing.some((target, draft) => !isEmptyClarify(draft) && deps?.status(target) === "live");
+}
+
+/** The sheet is about to lose what is on it: that waits for its question, unless it is empty or its question is gone. */
+function putAway(): void {
+  checking = false;
+  const snap = clarifyTarget();
+  if (!snap) return;
+  const draft = readDraft();
+  if (clarifyStatus === "live" && !isEmptyClarify(draft)) {
+    editing.keep(snap, { ...draft, files: files.lift() });
+    return;
+  }
+  if (clarifyStatus === "live") editing.drop((t) => sameQuestion(t, snap));
+  files.clearAttachments();
 }
 
 export function closeClarifySheet(): void {
-  checking = false;
-  files.close(clarifySnap, "clarify");
+  putAway();
   trackKeyboard(false);
   if (clarifyBackdrop) hideSheet(clarifyBackdrop);
 }
@@ -288,25 +356,29 @@ export function openClarify(): void {
   if (!d || !clarifyBackdrop) return;
   const card = d.current();
   if (!card || d.isBusy()) return;
+  putAway();
   const snap = withQuestion(snapshotOf(card), card, d.stepOf(card));
-  const saved = undone.get(card.id);
-  undone.delete(card.id);
-  if (saved && targetStatus(saved.target, [card]) === "live" && saved.target.question?.index === snap.question?.index &&
-      saved.target.question?.prompt === snap.question?.prompt) {
-    openClarifyRecovered(snap, card, saved.draft, "live");
-    return;
-  }
+  fill(d, clarifyBackdrop, snap, card, editing.take(snap) ?? BLANK, "live");
+}
+
+/** Shows `draft` for `snap`, and takes its files over. */
+function fill(d: ClarifyDeps, backdrop: HTMLElement, snap: TargetSnapshot, card: Card | null, draft: ClarifyDraft, status: TargetStatus): void {
   clarifySnap = snap;
-  files.open(snap, "clarify");
-  clarifyStatus = "live";
-  clarifyReasons = new Set();
-  clarifyStyle = "auto";
-  clarifyPicked = new Set();
-  clarifyWords = termCandidates(card, d.knownWords(), undefined, clarifySnap.question?.index);
-  noteField().value = "";
-  ($("termInput") as HTMLInputElement).value = "";
-  setSheetAvatar(document.querySelector("#clarifySheet > .dr-head"), card.botName);
-  presentClarify(d, clarifyBackdrop);
+  clarifyStatus = status;
+  files.place(draft.files, draft.attachments);
+  // A reason that has since left the screen has no tile to show it or to take it back.
+  clarifyReasons = new Set(draft.reasons.filter((id) => CLARIFY_REASON_IDS.includes(id)));
+  clarifyStyle = draft.visualStyle;
+  clarifyWords = card ? termCandidates(card, d.knownWords(), undefined, snap.question?.index) : [];
+  clarifyPicked = new Set(draft.words.slice(0, UNKNOWN_TERMS_MAX).map((word) => {
+    const shown = clarifyWords.find((w) => sameWord(w, word));
+    if (!shown) clarifyWords.push(word);
+    return shown ?? word;
+  }));
+  noteField().value = draft.note;
+  termField().value = draft.term ?? "";
+  setSheetAvatar(document.querySelector("#clarifySheet > .dr-head"), snap.bot);
+  presentClarify(d, backdrop, draft.chips);
 }
 
 function presentClarify(d: ClarifyDeps, backdrop: HTMLElement, chips: string[] = []): void {
@@ -329,28 +401,17 @@ function presentClarify(d: ClarifyDeps, backdrop: HTMLElement, chips: string[] =
 /**
  * Reopens the sheet locked on `snap` after the server refused its 分からん (409): the owner's note,
  * reasons, words and way to show it come back exactly, the stale notice explains why, 送る stays blocked and the note can be copied.
- * `card` is the queued card when it is still known (term candidates), else null.
+ * `card` is the queued card when it is still known (term candidates), else null. A draft waiting for a newer round of
+ * the same card is neither shown nor touched.
  */
 export function openClarifyRecovered(snap: TargetSnapshot, card: Card | null, draft: ClarifyDraft, status: TargetStatus): void {
-  const d = deps;
-  if (!d || !clarifyBackdrop) return;
-  clarifySnap = snap;
-  clarifyStatus = status;
-  files.open(snap, "clarify", draft.attachments);
-  // A reason that has since left the screen has no tile to show it or to take it back.
-  clarifyReasons = new Set(draft.reasons.filter((id) => CLARIFY_REASON_IDS.includes(id)));
-  clarifyStyle = draft.visualStyle;
-  clarifyWords = card ? termCandidates(card, d.knownWords(), undefined, snap.question?.index) : [];
-  for (const w of draft.words) if (!clarifyWords.some((x) => sameWord(x, w))) clarifyWords.push(w);
-  clarifyPicked = new Set(draft.words.slice(0, UNKNOWN_TERMS_MAX));
-  noteField().value = draft.note;
-  ($("termInput") as HTMLInputElement).value = "";
-  setSheetAvatar(document.querySelector("#clarifySheet > .dr-head"), snap.bot);
-  presentClarify(d, clarifyBackdrop, draft.chips);
+  if (!deps || !clarifyBackdrop) return;
+  putAway();
+  fill(deps, clarifyBackdrop, snap, card, draft, status);
 }
 
 function addTypedTerm(): void {
-  const inp = $("termInput") as HTMLInputElement;
+  const inp = termField();
   const w = cleanWord(inp.value);
   if (!w) return;
   const existing = clarifyWords.find((x) => sameWord(x, w));
@@ -467,8 +528,8 @@ export function initClarifySheet(d: ClarifyDeps): HTMLElement {
     const words = clarifyReasons.has("term") ? [...clarifyPicked] : [];
     const note = noteField().value.trim().slice(0, NOTE_MAX);
     const attachments = files.readyAttachments();
-    const draft: ClarifyDraft = { reasons, chips: picker.prompts(), note: noteField().value, words, visualStyle: clarifyStyle, attachments };
     if (attachments.length) {
+      const before = readDraft();
       const generation = files.generation;
       checking = true;
       renderClarify();
@@ -476,8 +537,8 @@ export function initClarifySheet(d: ClarifyDeps): HTMLElement {
       if (generation !== files.generation) return;
       checking = false;
       renderClarify();
-      if (!valid || attachments.length !== files.staged.length || draft.note !== noteField().value ||
-          draft.visualStyle !== clarifyStyle || reasons.join() !== picked().join() ||
+      if (!valid || attachments.length !== files.staged.length || before.note !== noteField().value ||
+          before.visualStyle !== clarifyStyle || reasons.join() !== picked().join() ||
           (clarifyReasons.has("term") && JSON.stringify(words) !== JSON.stringify([...clarifyPicked]))) return;
     }
     const body: ClarifyPayload = {
@@ -492,6 +553,7 @@ export function initClarifySheet(d: ClarifyDeps): HTMLElement {
       ...(attachments.length ? { attachmentIds: attachments.map((a) => a.id) } : {}),
       ...(note ? { note } : {}),
     };
+    const draft = readDraft();
     guardDoublePress(e, $("clarifySend"));
     if (!d.send(snap, body, shortTitle(reasons, getLocale()), draft)) {
       endDoublePress();
@@ -500,7 +562,9 @@ export function initClarifySheet(d: ClarifyDeps): HTMLElement {
       renderClarify();
       return;
     }
-    files.clearAttachments();
+    // The draft goes with the send. Nothing is left here for the closing sheet to keep.
+    draft.files = files.lift();
+    clarifySnap = null;
     closeClarifySheet();
   });
   document.addEventListener("swipedeck:locale", () => {

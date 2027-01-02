@@ -752,22 +752,6 @@
   gap: 4px;
 }
 
-#historySheet .chat-text-dl {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 36px;
-  padding: 0 12px;
-  border-radius: 999px;
-  corner-shape: var(--corner-curve-pill, round);
-  background: var(--cta-bg);
-  color: var(--cta-ink);
-  font: 650 11.5px/1 var(--font-ui);
-  text-decoration: none;
-  white-space: nowrap;
-  -webkit-tap-highlight-color: transparent;
-}
-
 #historySheet .chat-text-close {
   width: 44px;
   height: 44px;

@@ -118,7 +118,7 @@ html[data-design=carbon] body.undo-open .card-head .who-meta { color: var(--ink-
   color: var(--panel-ink); letter-spacing: -.025em;
 }
 #historyCount { font: 440 12px var(--panel-type); font-variant-numeric: tabular-nums; color:var(--panel-sub); }
-#historySheet #historyClose, #pendingDialog #pendingClose {
+#pendingDialog #pendingClose {
   min-height: 40px; margin-inline-start: auto; padding: 0 14px;
   border: none; border-radius: var(--panel-radius); font: 510 12px var(--panel-type);
   color: var(--panel-ink); background: var(--panel-well);

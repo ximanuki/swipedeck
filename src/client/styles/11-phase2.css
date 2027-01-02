@@ -164,24 +164,6 @@
 .cmp-pill-after {
   right: 7px;
 }
-.cmp-expand-btn {
-  position: absolute;
-  right: 7px;
-  bottom: 7px;
-  z-index: 5;
-  height: 25px;
-  padding: 0 8px;
-  border-radius: 999px;
-  corner-shape: var(--corner-curve-pill, round);
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  background: rgba(16, 16, 18, 0.84);
-  color: #f4f4f4;
-  font-size: 9.5px;
-  font-weight: 700;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
 
 .cmp-pair-bar {
   display: grid;

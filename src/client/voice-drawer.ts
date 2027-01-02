@@ -25,7 +25,6 @@ export interface DrawerEls {
   input: HTMLTextAreaElement;
   noteSave: HTMLButtonElement;
   noteAttachmentHint?: HTMLElement | null;
-  noteClear: HTMLButtonElement;
   send: HTMLButtonElement;
   close: HTMLButtonElement;
   /** Inline stale-target notice host (optional for embedders / unit tests). */
@@ -51,7 +50,6 @@ export function drawerElements(): DrawerEls {
     input: $("commentInput") as HTMLTextAreaElement,
     noteSave: $("noteSave") as HTMLButtonElement,
     noteAttachmentHint: document.getElementById("noteAttachmentHint"),
-    noteClear: $("noteClear") as HTMLButtonElement,
     send: $("commentSend") as HTMLButtonElement,
     close: $("drawerClose") as HTMLButtonElement,
     stale: document.getElementById("drawerStale"),
@@ -130,6 +128,8 @@ export function fitSheetInput(inp: HTMLTextAreaElement, composer = inp.closest?.
 export class VoiceDrawer {
   private readonly picker: PromptPicker;
   private cardState: DrawerCardState | null = null;
+  /** Holds the memo that saving replaces. */
+  private saved: DrawerCardState = { note: "" };
   /** Immutable destination captured on open; submissions are bound to it, never to "the current card". */
   private snap: TargetSnapshot | null = null;
   private status: TargetStatus = "live";
@@ -142,7 +142,7 @@ export class VoiceDrawer {
       (this.els.input.value.trim() || this.picker.size || this.files.staged.length || this.submitting));
   }
   private submitting = false;
-  /** Called whenever the drawer hides (close, send, memo save, 消す). */
+  /** Called whenever the drawer hides (close, send, memo save). */
   onHidden: (() => void) | null = null;
   onComposing?: (active: boolean) => void;
 
@@ -151,6 +151,7 @@ export class VoiceDrawer {
     /** Return false to keep the drawer open with the draft intact (e.g. the target went stale). */
     private onSubmit: (s: DrawerSubmit) => boolean | void,
     private onClose: () => void,
+    /** Empty text takes the saved memo off. */
     private onSaveNote?: (text: string) => void,
     private onOpen?: () => void,
   ) {
@@ -161,7 +162,6 @@ export class VoiceDrawer {
     els.close.addEventListener("click", () => this.close());
     bindBackdropDismiss(els.backdrop, () => this.close());
     els.noteSave.addEventListener("click", () => this.saveNote());
-    els.noteClear.addEventListener("click", () => this.clearNote());
     els.send.addEventListener("click", async (e) => {
       if (this.submitting) return;
       guardDoublePress(e, els.send);
@@ -215,6 +215,18 @@ export class VoiceDrawer {
       else noteSave.removeAttribute("aria-describedby");
     }
     this.files.renderAttachments();
+    this.nameNoteSave();
+  }
+
+  /** Saving nothing over a saved memo takes it off, so the button says so. The keys follow, for a language change. */
+  private nameNoteSave(): void {
+    const { noteSave, input } = this.els;
+    const removes = !!this.saved.note.trim() && !input.value.trim() && this.picker.size === 0 && !this.files.staged.length;
+    const key = removes ? "drawer.removeNote" : "drawer.saveNote";
+    noteSave.setAttribute("data-i18n", key);
+    noteSave.setAttribute("data-i18n-aria", `${key}Aria`);
+    noteSave.setAttribute("aria-label", t(`${key}Aria`));
+    if (noteSave.textContent !== t(key)) noteSave.textContent = t(key);
   }
 
   addFiles(files: readonly File[]): Promise<void> {
@@ -253,7 +265,6 @@ export class VoiceDrawer {
     e.send.dataset.final = a ? String(a.final) : "";
     // The memo (ひとこと) belongs to the whole decision, not to one question's answer.
     e.noteSave.hidden = !!a;
-    if (a) e.noteClear.hidden = true;
     this.renderAttachments();
   }
 
@@ -300,11 +311,11 @@ export class VoiceDrawer {
     this.staleSink = this.answerMode ? (opts.staleSink ?? null) : null;
     const st: DrawerCardState = typeof state === "string" ? { note: state } : state;
     this.cardState = typeof state === "string" ? null : state;
+    this.saved = st;
     this.files.open(this.snap, this.mode, st.attachments);
     // One that was rewritten or deleted since then stays in the draft, as text.
     const lost = this.picker.opened(st.draftChips ?? []);
     this.els.input.value = lost.length ? mergeNote(lost, st.draftNote ?? st.note) : (st.draftNote ?? st.note);
-    this.els.noteClear.hidden = !st.note.trim() && !(st.draftNote ?? "").trim();
     this.applyMode();
     this.renderTarget();
     const wasHidden = this.els.backdrop.hidden;
@@ -350,15 +361,6 @@ export class VoiceDrawer {
     this.onSaveNote?.(text);
   }
 
-  private clearNote(): void {
-    if (this.status !== "live") return;
-    this.els.input.value = "";
-    this.picker.clear();
-    this.files.clearAttachments();
-    this.fitInput();
-    this.saveNote();
-  }
-
   /** Detach the live upload list before hiding. Callbacks only paint their own draft. */
   close(): void {
     if (!this.isOpen) return;
@@ -391,6 +393,7 @@ export class VoiceDrawer {
     const uploading = this.files.isUploadingAttachments();
     const readyCount = this.files.readyAttachments().length;
     const empty = !this.els.input.value.trim() && this.picker.size === 0 && readyCount === 0;
+    this.nameNoteSave();
     if (this.isOpen) this.onComposing?.(!empty || uploading || this.mode === "answer");
     const blocked = empty || uploading || this.submitting || this.status !== "live";
     this.els.send.disabled = blocked;

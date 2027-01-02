@@ -48,7 +48,7 @@ import { stopInlineAudio as stopInlineAudioIn, toggleInlineAudio } from "./media
 import { bindDownloadLinks, mediaWorkPending } from "./media-jobs";
 import { attachDragScroll, bindPointer, SCROLL_EDGE_EPS, type PointerInfo } from "./pointer";
 import { initSheets, onSheetHidden, sheetOpen } from "./sheets/base";
-import { clarifyTarget, hasUnsavedClarify, initClarifySheet, keepUndoneClarify, openClarifyRecovered, refreshClarifyTarget, type ClarifyDraft } from "./sheets/clarify";
+import { clarifyTarget, dropClarifyRound, hasUnsavedClarify, initClarifySheet, keepUndoneClarify, openClarifyRecovered, refreshClarifyTarget, releaseClarify, sweepClarifyDrafts, type ClarifyDraft } from "./sheets/clarify";
 import { closeHold, holdTarget, initHoldSheet, openHold } from "./sheets/hold";
 import { initLexiconSheet, lexiconEntries, lexOp, loadLexicon, openLexicon } from "./sheets/lexicon";
 import { closeOriginal, initOriginalSheet, openOriginal, originalTarget } from "./sheets/original";
@@ -537,6 +537,8 @@ const undoQ = new UndoQueue<Pending>({
       unsentJournal.removeForTarget(p.entry.card.id, p.entry.card.eventId, askIdOf(p.entry.card.id));
       recoveryUi.syncFromStorage();
       fx.settled(p.body.requestId, res.sent === true || res.sandbox === true ? "sent" : "failed");
+      releaseClarify(p.clarifyDraft);
+      dropClarifyRound(p.target);
       if (p.kind === "clarify") void loadLexicon();
       if (res && !res.sandbox && res.sent && !p.entry.card.practice) {
         const message = res.actionOutcome ? actionReceipt(res.actionOutcome) : res.awaitingReceipt
@@ -564,6 +566,7 @@ const undoQ = new UndoQueue<Pending>({
           p.entry.deliveryIssue = "unknown";
           // Kept out until a fresh read: a list from before the send must not flash it back (#442).
           sentGuard.answered(p.entry.card);
+          releaseClarify(p.clarifyDraft);
           if (p.body.requestId) unsentJournal.markPhase(p.body.requestId, "verifying");
           // The server's send may have reached the bot: never restore (a re-answer could deliver twice).
           showMessage(t("send.unknown", { bot: p.body.botName, n: p.body.itemNumber }), "error");
@@ -577,8 +580,7 @@ const undoQ = new UndoQueue<Pending>({
         }
       }
       if (p.body.requestId) unsentJournal.remove(p.body.requestId);
-      state.restore(p.entry);
-      if (p.kind === "clarify") keepUndoneClarify(p.target, clarifyDraftOf(p));
+      putBack(p);
       if (e instanceof ApiError && ["unknown_attachment", "bad_attachments"].includes(e.code ?? "") && p.draft) {
         const ui = uiOf(p.entry.card);
         ui.draftNote = p.draft.text;
@@ -614,6 +616,13 @@ const undoQ = new UndoQueue<Pending>({
   },
 });
 
+/** Nothing was sent: the card returns to the deck, and a 分からん waits on it again. */
+function putBack(p: Pending): void {
+  // Before the card is back: after that, a newer round could no longer be told from this one.
+  if (p.kind === "clarify") keepUndoneClarify(p.target, clarifyDraftOf(p), state.cards);
+  state.restore(p.entry);
+}
+
 /** Outcome checks running for actions whose response was lost (poked when the page is visible / online). */
 const verifiers = new Set<OutcomeVerifier>();
 
@@ -648,6 +657,8 @@ function finishVerifying(p: Pending, id: number, end: VerifyEnd): void {
       unsentJournal.removeForTarget(p.entry.card.id, p.entry.card.eventId, askIdOf(p.entry.card.id));
       recoveryUi.syncFromStorage();
       undoQ.settle(id, "sent");
+      releaseClarify(p.clarifyDraft);
+      dropClarifyRound(p.target);
       if (p.kind === "clarify") void loadLexicon();
       if (end.result?.actionOutcome) showMessage(actionReceipt(end.result.actionOutcome), "ok", 3500, undefined, { receipt: true, handoff: end.result.actionOutcome.status !== "executed" });
       else showMessage(t("send.confirmed", who), "ok", 3500);
@@ -661,8 +672,7 @@ function finishVerifying(p: Pending, id: number, end: VerifyEnd): void {
         handleTargetRejection(p, end.error);
         return;
       }
-      state.restore(p.entry);
-      if (p.kind === "clarify") keepUndoneClarify(p.target, clarifyDraftOf(p));
+      putBack(p);
       showMessage(t("send.failed", { err: end.error.message }), "error");
       render();
       return;
@@ -673,6 +683,7 @@ function finishVerifying(p: Pending, id: number, end: VerifyEnd): void {
       sentGuard.answered(p.entry.card);
       if (p.body.requestId) unsentJournal.markPhase(p.body.requestId, "verifying");
       undoQ.settle(id, "failed", end.kind);
+      releaseClarify(p.clarifyDraft);
       showMessage(t("send.unknown", who), "error");
       liveSync.schedule(0);
       return;
@@ -681,8 +692,7 @@ function finishVerifying(p: Pending, id: number, end: VerifyEnd): void {
       // Confirmed by the server: nothing was delivered.
       if (p.body.requestId) unsentJournal.remove(p.body.requestId);
       undoQ.settle(id, "failed", end.kind === "failed" ? end.message : "not received");
-      state.restore(p.entry);
-      if (p.kind === "clarify") keepUndoneClarify(p.target, clarifyDraftOf(p));
+      putBack(p);
       showMessage(t("send.failed", { err: end.kind === "failed" ? end.message : t("send.notReceived") }), "error");
       render();
       return;
@@ -740,7 +750,8 @@ const deferredRejections: DeferredRejection[] = [];
 
 function enqueueRejection(r: DeferredRejection): void {
   const i = deferredRejections.findIndex((x) => x.target.cardId === r.target.cardId);
-  if (i >= 0) deferredRejections.splice(i, 1);
+  const old = i >= 0 ? deferredRejections.splice(i, 1)[0] : undefined;
+  if (old?.kind === "clarify") releaseClarify(old.draft);
   deferredRejections.push(r);
 }
 
@@ -853,9 +864,11 @@ const drawer = new VoiceDrawer(
     const snap = drawer.target;
     const card = snap ? state.byId(snap.cardId) : undefined;
     if (!card) return;
+    const had = !!uiOf(card).note.trim();
     uiOf(card).note = noteText.slice(0, NOTE_MAX).trim();
     render();
     if (uiOf(card).note) showMessage(t("note.saved"), "ok", 3000);
+    else if (had) showMessage(t("note.cleared"), "ok", 3000);
   },
   () => fx.sheetOpen(),
 );
@@ -1802,13 +1815,13 @@ function undoEntry(id?: number): void {
   const p = undoQ.undo(id);
   if (!p) return;
   if (p.body.requestId) unsentJournal.remove(p.body.requestId);
-  state.restore(p.entry);
+  putBack(p);
   // 取り消す gives the owner their words back: the comment drawer and the 分からん sheet open on them.
   if (p.kind === "comment" && p.draft) {
     const ui = uiOf(p.entry.card);
     ui.draftNote = p.draft.text;
     ui.draftChips = p.draft.chips.slice();
-  } else if (p.kind === "clarify") keepUndoneClarify(p.target, clarifyDraftOf(p));
+  }
   state.focusAsk(p.entry.card.id, p.entry.card.eventId);
   returningFrom(p.entry.dir);
   fx.tone("undo");
@@ -2553,12 +2566,15 @@ async function load(opts: { background?: boolean; polled?: boolean } = {}): Prom
     arrivals.syncPendingCards(liveCardIds);
     sentGuard.applied(read);
     // A source that failed to answer leaves its cards out of the list: that list proves nothing.
+    let waiting: ReadonlySet<string> | null = null;
     if (data.errors?.length || summaryMode === "demo") waitingCards.reset();
     else {
       const ids = new Set(data.cards.map((c) => c.id));
       const confirmed = waitingCards.observe({ ids, asOf: queueAsOf });
       closeResolved({ cards: ids, asOf: queueAsOf }, confirmed && { cards: confirmed.ids, asOf: confirmed.asOf });
+      waiting = confirmed?.ids ?? null;
     }
+    sweepClarifyDrafts(data.cards, waiting, undoQ.pendingCardIds());
     // A snooze that ran out while the timer could not fire (a frozen tab) still says the card is back.
     const returned = applySnoozes();
     void loadLexicon();

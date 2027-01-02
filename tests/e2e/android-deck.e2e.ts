@@ -107,6 +107,12 @@ try {
     assert.equal(await back(page), true);
     assert.equal(await page.locator("#clarifySheet").isVisible(), false);
     assert.equal(await back(page), false);
+    // Back keeps what was picked, so it still counts as unsent until it is taken off and closed again.
+    assert.equal(await dirty(page), true);
+    await click("#openClarify");
+    assert.equal(await page.locator("[data-testid=clarify-reason-visual]").getAttribute("aria-checked"), "true");
+    await click("[data-testid=clarify-reason-visual]");
+    assert.equal(await back(page), true);
     assert.equal(await dirty(page), false);
     await click("#openNoteDock");
     const draft = page.locator("#commentInput");

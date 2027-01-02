@@ -42,11 +42,23 @@ export class SheetAttachments {
   hasStaged(): boolean { return this.drafts.hasStaged(); }
 
   open(target: TargetSnapshot | null, mode: string, attachments?: ChatAttachment[]): void {
+    this.place((target && this.drafts.take(target, mode)) || undefined, attachments);
+  }
+
+  /** Shows these files and takes them over: from here on this sheet releases them, or hands them on with `lift`. */
+  place(draft?: AttachmentDraft, attachments?: ChatAttachment[]): void {
     this.clearAttachments();
-    const restored = target && this.drafts.take(target, mode);
-    if (restored) this.draft = restored;
+    if (draft) this.draft = draft;
     else if (attachments?.length) this.draft.items = this.savedItems(attachments);
     this.renderAttachments();
+  }
+
+  /** Gives the files to another owner. Nothing is released, and an upload under way still ends in them. */
+  lift(): AttachmentDraft {
+    const draft = this.draft;
+    this.draft = { items: [] };
+    this.clearAttachments();
+    return draft;
   }
 
   checkRestored(): void {

@@ -1074,7 +1074,7 @@ async function run(): Promise<void> {
     await restored.locator('[data-testid="staged-remove"]').tap();
     assert.equal(await restored.count(), 0);
 
-    // Quick-chip + Save Memo -> Reopen expands cleanly -> Clear Memo resets back to 1 line
+    // Quick-chip + Save Memo -> Reopen expands cleanly -> emptying and saving it resets back to 1 line
     await page.locator('[data-testid="quick-chip-0"]').tap();
     await commentInput.fill("ヒーロー余白を広めに調整\nダークモードも確認してください");
     await page.locator('[data-testid="note-save-btn"]').tap();
@@ -1086,7 +1086,62 @@ async function run(): Promise<void> {
     assert(mSaved.compH > m0.compH + 12, `reopening saved multi-line memo must auto-grow: ${JSON.stringify(mSaved)}`);
     assert.equal(mSaved.multiline, "true");
 
-    await page.locator('[data-testid="note-clear-btn"]').tap();
+    // The same button says what it will do, in both languages, and nothing around it moves (#817).
+    const memo = () => page.evaluate(() => {
+      const save = document.getElementById("noteSave") as HTMLButtonElement;
+      const row = [...save.parentElement!.children].filter((e) => e.getClientRects().length).map((e) => e.getBoundingClientRect());
+      const composer = document.querySelector("#drawer .dr-composer")!.getBoundingClientRect();
+      return {
+        words: [save.textContent, save.getAttribute("aria-label")],
+        // Counted from the bottom of the composer: the composer itself grows and shrinks with its text.
+        row: row.map((r) => [Math.round(r.top - composer.bottom), Math.round(r.height)]).join(" / "),
+      };
+    });
+    const switchTo = (lang: string) => page.evaluate((l) => document.querySelector<HTMLElement>(`[data-lang-opt="${l}"]`)!.click(), lang);
+    const WORDS = {
+      ja: { save: ["メモとして添える", "決定に添えるメモとして保存"], remove: ["メモを外す", "保存済みのメモを外す"] },
+      en: { save: ["Attach as note", "Save as a note attached to the decision"], remove: ["Remove note", "Remove saved note"] },
+    };
+    for (const width of [390, 393]) for (const lang of ["ja", "en"] as const) {
+      await page.setViewportSize({ width, height: 852 });
+      await switchTo(lang);
+      const { save, remove } = WORDS[lang];
+      await commentInput.fill("x");
+      const still = await memo();
+      assert.deepEqual(still.words, save);
+      const is = async (want: string[], after: string) => {
+        const now = await memo();
+        assert.deepEqual(now.words, want, `${lang} after ${after}`);
+        assert.equal(now.row, still.row, `${width}px ${lang}: the buttons stay where they are after ${after}`);
+      };
+      await commentInput.fill("");
+      await is(remove, "emptying");
+      await commentInput.fill("a");
+      await is(save, "one letter");
+      await commentInput.fill(" \n ");
+      await is(remove, "spaces alone");
+      await page.locator('[data-testid="quick-chip-0"]').tap();
+      await is(save, "a quick reply");
+      await page.locator('[data-testid="quick-chip-0"]').tap();
+      await commentInput.fill("");
+      await is(remove, "taking it out");
+      await switchTo(lang === "ja" ? "en" : "ja");
+      assert.deepEqual((await memo()).words, WORDS[lang === "ja" ? "en" : "ja"].remove);
+      await switchTo(lang);
+      await is(remove, "the other language and back");
+      await page.locator("#drawer .dr-attach-input").setInputFiles(mdPath);
+      await page.locator("#commentStaging .staged-item:not([data-uploading])").waitFor();
+      assert.deepEqual((await memo()).words, save);
+      assert(await page.locator("#noteSave").isDisabled(), "a memo takes no file");
+      await page.locator('#commentStaging [data-testid="staged-remove"]').tap();
+      await is(remove, "a file, added and removed");
+    }
+    await switchTo("ja");
+    await page.setViewportSize({ width: 393, height: 852 });
+
+    await commentInput.fill("");
+    assert.equal(await page.locator('[data-testid="note-save-btn"]').textContent(), "メモを外す");
+    await page.locator('[data-testid="note-save-btn"]').tap();
     await page.waitForSelector('[data-testid="comment-drawer"]', { state: "hidden" });
     await page.locator('[data-testid="dock-comment-btn"]').tap();
     await page.locator('[data-testid="comment-drawer"]:visible').waitFor();

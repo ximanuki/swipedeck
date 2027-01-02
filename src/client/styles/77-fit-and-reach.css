@@ -137,12 +137,12 @@ html:is([data-design="eight"], [data-design="terminal"]) :is(#settingsSheet, #fs
 /* 5. Touch: at least 44×44px to press, at any width, and no place shared by two controls. */
 @media (pointer: coarse) {
   /* Drawn as before, with an unseen track around it. */
-  #settingsSheet :is(.st-inline-seg button, #languageSeg button, .qr-tab-btn, .mcp-copy-btn, .cs-switch),
-  #drawer :is(#noteClear, #drawerClose, .dr-chips .chip),
+  #settingsSheet :is(.st-inline-seg button, #languageSeg button, .qr-tab-btn, .cs-switch),
+  #drawer .dr-chips .chip,
   #fs .au-pill { position: relative; }
-  #settingsSheet :is(.st-inline-seg button, #languageSeg button, .qr-tab-btn, .mcp-copy-btn)::after,
+  #settingsSheet :is(.st-inline-seg button, #languageSeg button, .qr-tab-btn)::after,
   #settingsSheet .cs-switch::before,
-  #drawer :is(#noteClear, #drawerClose, .dr-chips .chip)::after,
+  #drawer .dr-chips .chip::after,
   #fs .au-pill::after {
     content: "";
     position: absolute;
@@ -153,7 +153,6 @@ html:is([data-design="eight"], [data-design="terminal"]) :is(#settingsSheet, #fs
   }
   #settingsSheet .cs-switch::before { inset-inline: -3px; }
   #settingsSheet :is(.st-inline-seg, #languageSeg) button,
-  #drawer :is(#noteClear, #drawerClose),
   #fs .au-pill { min-width: 44px; }
   /* A clipped label would clip the track too. */
   #settingsSheet .qr-tab-btn { overflow: visible; }

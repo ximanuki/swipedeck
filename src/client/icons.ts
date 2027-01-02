@@ -3,7 +3,7 @@
 import {
   MessageCircle, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Disc3, PartyPopper, Spline, Images, Split, TvMinimalPlay, Coffee, CloudOff, Clock3, Timer, CirclePause, Radio, CircleAlert, ListFilter, Keyboard, Hand, MousePointerClick, Palette, Paintbrush, Type, AlignLeft, Activity, AudioLines, Languages, Bell, BellOff, Eye, Unplug, Inbox, Volume2, BookOpen, Box, CloudUpload, Layers2, FlaskConical, Zap, Circle, Hexagon, Diamond, Square, Check, ChevronDown, ChevronRight, CircleHelp, FileText, History, Layers,
   Gamepad2, Orbit, MoonStar, CloudFog, Sunrise, Waves, CircleDot, CloudSun, Book, Flower2, DiamondPlus, PanelsTopLeft,
-  List, SlidersHorizontal, LockKeyhole, Search, Undo2, X, Plus, RefreshCw, PenTool, Terminal, Cloud, NotebookPen, Layers3,
+  List, LockKeyhole, Search, Undo2, X, Plus, RefreshCw, PenTool, Terminal, Cloud, NotebookPen, Layers3,
   Compass, Mic, Reply, Scale, Copy, TextCursor, Link, Home, Archive, Pin, PinOff, Trash2, Download,
 } from "lucide";
 import { clarifyIcons } from "./clarify-icons";
@@ -18,7 +18,19 @@ const sourceSheet = [
   ["rect", {x:"4",y:"2.5",width:"16",height:"19",rx:"3.5"}],
   ["path", {d:"M8 8h8M8 12h8M8 16h4"}],
 ] as const;
+// Glyphs of the buttons that show no words (`.icon-only`), drawn here from scratch. Each one stays 4 to 5 units
+// inside the 24 grid and turns on 2 to 2.5 unit corners; CSS makes the line thicker as the glyph gets smaller.
+const own = {
+  ownClose: [["path", { d: "M5.5 5.5l13 13M18.5 5.5l-13 13" }]],
+  ownExpand: [["path", { d: "M14 4.5h5.5V10M19.5 4.5l-6 6M10 19.5H4.5V14M4.5 19.5l6-6" }]],
+  ownSave: [["path", { d: "M12 4v11M7.5 10.5L12 15l4.5-4.5" }], ["path", { d: "M4.5 15.5v2a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-2" }]],
+  ownBack: [["path", { d: "M19.5 12H4.8M10.8 6l-6 6 6 6" }]],
+  ownCopy: [["rect", { x: "9", y: "9", width: "10.5", height: "10.5", rx: "2.5" }], ["path", { d: "M5.6 15A2.2 2.2 0 0 1 4.5 13V6.7a2.2 2.2 0 0 1 2.2-2.2H13A2.2 2.2 0 0 1 15 5.6" }]],
+  ownCheck: [["path", { d: "M5 12.5l4.6 4.6L19 7.4" }]],
+  ownRotate: [["rect", { x: "3.5", y: "3.5", width: "7.5", height: "12.5", rx: "2" }], ["path", { d: "M14 13h4.5a2 2 0 0 1 2 2v3.5a2 2 0 0 1-2 2H9a2 2 0 0 1-1.7-1" }], ["path", { d: "M14 4.5a4.5 4.5 0 0 1 4.3 4.7M16 7.3l2.3 2.2 2.2-2.3" }]],
+} as const;
 export const icons = {
+  ...own,
   sourceSheet,
   message: MessageCircle,
   swipeRight: ArrowRight, swipeLeft: ArrowLeft, swipeUp: ArrowUp, swipeDown: ArrowDown,
@@ -28,7 +40,7 @@ export const icons = {
   record: Disc3, party: PartyPopper, spring: Spline, images: Images, split: Split, onair: TvMinimalPlay, eight: Gamepad2, terminal: Terminal, halo: Orbit, night: MoonStar, mist: CloudFog, dawn: Sunrise, marine: Waves, carbon: CircleDot, sky: CloudSun,
   daily: Book, bloom: Flower2, porcelain: DiamondPlus, stack: Layers, standard: PanelsTopLeft,
   release: CloudUpload, batch: Layers2, test: FlaskConical, auto: Zap, circle: Circle, square: Square, diamond: Diamond, hexagon: Hexagon,
-  sound: Volume2, adjust: SlidersHorizontal, refresh: RefreshCw, list: List, search: Search, close: X, plus: Plus, lock: LockKeyhole, page: FileText,
+  sound: Volume2, refresh: RefreshCw, list: List, search: Search, close: X, plus: Plus, lock: LockKeyhole, page: FileText,
   history: History, help: CircleHelp, book: BookOpen, back: Undo2, done: Layers,
   down: ChevronDown, chevronRight: ChevronRight, check: Check, box: Box, pen: PenTool, code: Terminal, cloud: Cloud, notes: NotebookPen, layers: Layers3,
   mic: Mic,

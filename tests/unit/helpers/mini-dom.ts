@@ -3,6 +3,8 @@
 // textContent, events and a selector engine for compound selectors joined by descendant (" ") or
 // child (">") combinators, comma lists, and :not(<compound>). Layout numbers are plain writable fields.
 
+import { resetLocaleForTests } from "../../../src/client/i18n";
+
 type Listener = (ev: MiniEvent) => void;
 
 export class MiniEvent {
@@ -389,7 +391,7 @@ interface Compound {
   tag?: string;
   id?: string;
   classes: string[];
-  attrs: Array<{ name: string; value?: string }>;
+  attrs: Array<{ name: string; value?: string; ends?: boolean }>;
   nots: Compound[];
   scope?: boolean;
   onlyChild?: boolean;
@@ -445,7 +447,7 @@ function parseCompound(src: string): Compound {
       i = end + 1;
       const eq = body.indexOf("=");
       if (eq < 0) c.attrs.push({ name: body.trim().toLowerCase() });
-      else c.attrs.push({ name: body.slice(0, eq).trim().toLowerCase(), value: body.slice(eq + 1).trim().replace(/^["']|["']$/g, "") });
+      else c.attrs.push({ name: body.slice(0, eq).replace(/\$$/, "").trim().toLowerCase(), ends: body[eq - 1] === "$", value: body.slice(eq + 1).trim().replace(/^["']|["']$/g, "") });
     } else if (src.startsWith(":not(", i)) {
       let depth = 0;
       let j = i + 4;
@@ -502,7 +504,7 @@ function matchCompound(el: MiniElement, c: Compound, scope?: MiniElement): boole
   for (const a of c.attrs) {
     const v = el.getAttribute(a.name);
     if (v === null) return false;
-    if (a.value !== undefined && v !== a.value) return false;
+    if (a.value !== undefined && !(a.ends && v?.endsWith(a.value)) && v !== a.value) return false;
   }
   for (const n of c.nots) if (matchCompound(el, n, scope)) return false;
   return true;
@@ -589,6 +591,8 @@ export function installMiniDom(opts: { language?: string; storage?: Record<strin
         if (d) Object.defineProperty(g, k, d);
         else delete g[k];
       }
+      // The language was read from this navigator and storage: the next file in the process reads its own.
+      resetLocaleForTests();
     },
   };
 }

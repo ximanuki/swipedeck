@@ -101,7 +101,7 @@
 #pendingDialog .navigator { height: auto; max-height: 80dvh; }
 .pending-row button { padding-inline: 14px; min-height: 42px; }
 .pending-row .nav-agent { white-space: normal; overflow-wrap: anywhere; }
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
   .icon-btn:not(.is-active):hover, .q-count:hover, .history-link:hover, button.nav-row:not([aria-current]):hover, .nav-scopes button[aria-pressed="false"]:hover { background: var(--tag-soft-bg); color: var(--tag-soft-ink); }
 }
 @media (prefers-reduced-motion: reduce) {

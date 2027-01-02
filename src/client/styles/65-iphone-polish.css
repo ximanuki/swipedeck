@@ -172,15 +172,11 @@ html:is([data-design="eight"], [data-design="terminal"]) #settingsSheet :is(#pho
 @media (max-width: 899px) {
   /* 6. Tap tracks of at least 44px without changing what is drawn. */
   #settingsSheet :is(.st-inline-seg, #languageSeg) button,
-  #drawer :is(.dr-chips .chip, #drawerClose),
-  #clarifySheet :is(.dr-chips .chip, #clarifyClose),
-  :is(#historyClose, #lexClose) {
+  :is(#drawer, #clarifySheet) .dr-chips .chip {
     position: relative;
   }
   #settingsSheet :is(.st-inline-seg, #languageSeg) button::after,
-  #drawer :is(.dr-chips .chip, #drawerClose)::after,
-  #clarifySheet :is(.dr-chips .chip, #clarifyClose)::after,
-  :is(#historyClose, #lexClose)::after {
+  :is(#drawer, #clarifySheet) .dr-chips .chip::after {
     content: "";
     position: absolute;
     left: 0;
