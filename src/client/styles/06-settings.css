@@ -766,28 +766,6 @@ html[data-mode="dark"] .st-sw-plum { --sw-surf: #2B2535; --sw-base: #201C28; --s
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.mcp-copy-btn {
-  flex: none;
-  height: 24px;
-  padding: 0 9px;
-  border-radius: 999px;
-  corner-shape: var(--corner-curve-pill, round);
-  border: 1px solid var(--border-strong);
-  background: var(--card);
-  color: var(--ink-primary);
-  font-size: 10px;
-  font-weight: 700;
-  white-space: nowrap;
-}
-.mcp-copy-btn[data-copied="true"] {
-  background: var(--cta-bg);
-  border-color: var(--cta-bg);
-  color: var(--cta-ink);
-}
-.mcp-copy-btn:focus-visible {
-  outline: 2px solid var(--selected-accent-bar);
-  outline-offset: 2px;
-}
 .mcp-code-line,
 .mcp-code-pre {
   display: block;

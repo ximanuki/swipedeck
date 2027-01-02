@@ -178,10 +178,6 @@
 }
 
 /* History screen tap targets: >= 44px without changing how the controls look. */
-#historySheet #historyClose {
-  min-height: 44px;
-}
-
 #historySheet .hist-meta .askid-copy-btn {
   min-height: 44px;
   padding-inline: 12px;

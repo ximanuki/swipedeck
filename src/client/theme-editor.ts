@@ -520,7 +520,7 @@ export function initThemeEditor(fx: Fx): void {
   };
   const tabs = Array.from(dialog.querySelectorAll<HTMLButtonElement>("[data-panel]"));
   const pane = dialog.querySelector<HTMLElement>(".te-controls")!;
-  let invoker: HTMLElement = $("editTheme");
+  let invoker: HTMLElement = document.querySelector<HTMLElement>('[data-studio="visual"]')!;
   function choosePanel(active: string) {
     if (storing) return;
     stopSequence();
@@ -569,7 +569,7 @@ export function initThemeEditor(fx: Fx): void {
     playSheet(dialog);
     markBackdropOpened(dialog);
   }
-  for (const source of document.querySelectorAll<HTMLElement>("#editTheme,[data-studio]")) {
+  for (const source of document.querySelectorAll<HTMLElement>("[data-studio]")) {
     source.setAttribute("aria-haspopup","dialog");
     source.setAttribute("aria-controls","themeEditor");
     source.addEventListener("click", () => void openEditor(source));

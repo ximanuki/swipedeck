@@ -378,13 +378,13 @@ async function main(): Promise<void> {
     expect(JSON.parse(mcpContent.json).url === `${mcpContent.origin}/mcp`, "MCP JSON snippet is valid JSON with origin/mcp");
     // Click copy buttons -> コピーしました in JA, then live-switch to EN -> Copied and localized labels.
     await page.locator("[data-testid=mcp-copy-endpoint]").click();
-    await page.waitForFunction(() => document.querySelector("[data-testid=mcp-copy-endpoint]")?.textContent === "コピーしました");
+    await page.waitForFunction(() => document.querySelector("[data-testid=mcp-copy-endpoint]")?.getAttribute("data-copied") === "true" && document.getElementById("copyToast")?.textContent === "コピーしました");
     await page.locator("[data-testid=lang-opt-en]").click();
     expect(await page.textContent("[data-testid=settings-mcp-guide-summary] .mcp-guide-title") === "Connect AI agents (MCP)", "MCP guide summary translates live to EN");
     expect(await page.textContent("[data-testid=font-scale-xl]") === "XL", "font scale buttons translate live to EN");
-    expect(await page.textContent("[data-testid=mcp-copy-endpoint]") === "Copied", "active copied feedback translates live to EN");
+    expect(await page.getAttribute("[data-testid=mcp-copy-endpoint]", "aria-label") === `Copy ${await page.textContent(".mcp-guide-label[data-i18n='settings.mcpEndpointLabel']")}`, "the copy button's name translates live to EN");
     await page.locator("[data-testid=mcp-copy-json]").click();
-    await page.waitForFunction(() => document.querySelector("[data-testid=mcp-copy-json]")?.textContent === "Copied");
+    await page.waitForFunction(() => document.querySelector("[data-testid=mcp-copy-json]")?.getAttribute("data-copied") === "true" && document.getElementById("copyToast")?.textContent === "Copied");
     // Expanded Settings sheet reaches the bottom cleanly via scroll at 1280x800 and 320x568 with zero horizontal overflow.
     for (const vp of [{ width: 1280, height: 800 }, { width: 320, height: 568 }]) {
       await page.setViewportSize(vp);

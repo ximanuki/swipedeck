@@ -95,7 +95,7 @@ describe("the \"/\" key", () => {
     const panel = add("div", "navigator");
     search = Object.assign(add("input", "queueSearch", panel), { select() {} });
     for (const id of [
-      "queueItems", "queueHits", "navCount", "openQueue", "navRefresh", "refreshQueue", "queueClose", "pendingClose", "pendingMore",
+      "queueItems", "queueHits", "navCount", "openQueue", "refreshQueue", "queueClose", "pendingClose", "pendingMore",
       "pendingItems", "undoLabel", "desktopHistory", "mobileHistory", "navAgents", "showDesign",
     ]) add("div", id);
 

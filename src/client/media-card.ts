@@ -5,6 +5,7 @@
 import type { Card, MediaAsset } from "../shared/types";
 import { formatMediaTime, mediaIconSvg, mediaKindLabel, renderMedia } from "./fullscreen";
 import { t } from "./i18n";
+import { icon } from "./icons";
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -44,9 +45,11 @@ export function inlineAudioControls(m: MediaAsset, idx: number): { audio: HTMLAu
   time.setAttribute("data-testid", `card-audio-time-${idx}`);
   info.append(el("span", "cm-audio-name", m.name), time);
 
-  const openBtn = tapControl(el("button", "cm-tile-open-audio", t("media.expand")), "open-media", idx);
+  const openBtn = tapControl(el("button", "cm-tile-open-audio icon-only icon-face"), "open-media", idx);
   openBtn.setAttribute("data-testid", `card-media-open-${idx}`);
   openBtn.setAttribute("aria-label", t("media.openAudio", { name: m.name }));
+  openBtn.title = t("media.expand");
+  openBtn.append(icon("ownExpand"));
 
   const row = el("div", "cm-audio-row");
   row.append(playBtn, info, openBtn);

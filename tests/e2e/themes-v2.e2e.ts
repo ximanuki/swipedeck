@@ -751,11 +751,14 @@ async function run() {
     assert((await page.textContent("[data-testid=card-note]"))!.includes("切替後も保持するメモ"), "card 1 note text preserved");
     assert((await page.getAttribute("[data-testid=opt-left]", "aria-selected")) === "true", "card 1 selected option preserved");
 
-    // Re-open unified drawer -> restores saved memo text, then clear via 消す
+    // Re-open unified drawer -> restores saved memo text, then empty it and press メモを外す
     await page.click("[data-testid=dock-comment-btn]");
     await page.waitForSelector("[data-testid=comment-drawer]", { state: "visible" });
     assert((await page.inputValue("[data-testid=comment-input]")) === "切替後も保持するメモ", "unified drawer restores saved memo");
-    await page.click("[data-testid=note-clear-btn]");
+    assert((await page.textContent("[data-testid=note-save-btn]")) === "メモとして添える", "the memo is still there to save");
+    await page.fill("[data-testid=comment-input]", "");
+    assert((await page.textContent("[data-testid=note-save-btn]")) === "メモを外す", "emptied: the same button takes the memo off");
+    await page.click("[data-testid=note-save-btn]");
     await page.waitForSelector("[data-testid=comment-drawer]", { state: "hidden" });
     assert((await page.getAttribute("[data-testid=dock-comment-btn]", "data-has-note")) === "false", "data-has-note=false after clear");
 
@@ -1092,7 +1095,9 @@ async function run() {
     assert((await page.getAttribute("[data-testid=dock-comment-btn]", "data-has-note")) === "true", "data-has-note=true");
     // Clear note cleanly
     await page.click("[data-testid=dock-comment-btn]");
-    await page.click("[data-testid=note-clear-btn]");
+    await page.fill("[data-testid=comment-input]", "");
+    assert((await page.textContent("[data-testid=note-save-btn]")) === "メモを外す", "the emptied memo can be taken off");
+    await page.click("[data-testid=note-save-btn]");
     await page.waitForSelector("[data-testid=comment-drawer]", { state: "hidden" });
     assert((await page.getAttribute("[data-testid=dock-comment-btn]", "data-has-note")) === "false", "data-has-note=false after clear");
 

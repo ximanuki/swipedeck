@@ -282,6 +282,16 @@ export class PlainTextPreviewController {
         this.close();
       }
     });
+    document.addEventListener("swipedeck:locale", () => {
+      if (this.isOpen) this.nameDownload();
+    });
+  }
+
+  /** The link shows only a glyph, so its name carries the file it saves. */
+  private nameDownload(): void {
+    const { downloadEl } = this.els;
+    downloadEl.setAttribute("aria-label", t("chat.attachDownloadFile", { name: downloadEl.getAttribute("download") ?? "" }));
+    downloadEl.setAttribute("title", t("chat.attachDownload"));
   }
 
   private resetCardStyle(): void {
@@ -309,8 +319,8 @@ export class PlainTextPreviewController {
     this.els.badgeEl.textContent = extBadgeLabel(att.name, att.kind);
     this.els.titleEl.textContent = att.name;
     this.els.bodyEl.textContent = t("chat.attachPreviewLoading");
-    this.els.downloadEl.textContent = t("chat.attachDownload");
     this.els.downloadEl.setAttribute("download", att.name);
+    this.nameDownload();
 
     overlays.open(this.els.previewEl, () => this.close(), () => this.isOpen);
     const demoText = this.els.getDemoText?.(att.id);

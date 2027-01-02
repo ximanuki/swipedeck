@@ -117,7 +117,6 @@ function makeDrawer() {
     chips: mk("div"),
     input: mk("textarea"),
     noteSave: mk("button"),
-    noteClear: mk("button"),
     send: mk("button"),
     close: mk("button"),
   };
@@ -178,15 +177,17 @@ describe("VoiceDrawer", () => {
     expect(ui.draftNote).toBeUndefined();
     expect(ui.draftChips).toBeUndefined();
   });
-  test("closing without changes leaves no draft; クリア clears note, chips and draft", () => {
-    const { d, els, notes, chip } = makeDrawer();
+  test("closing without changes leaves no draft; saving an emptied memo clears note, chips and draft", () => {
+    const { d, els, notes, chip, type } = makeDrawer();
     const ui: { note: string; draftNote?: string; draftChips?: string[] } = { note: "n" };
     d.open(someCard, ui);
     els.close.click();
     expect("draftNote" in ui).toBe(false);
     d.open(someCard, ui);
     chip(0).click();
-    els.noteClear.click();
+    chip(0).click();
+    type("");
+    els.noteSave.click();
     expect(notes).toEqual([""]);
     expect(ui.draftChips).toBeUndefined();
   });
@@ -196,7 +197,7 @@ const audio: MediaAsset = { id: "m1", kind: "audio", name: "memo.m4a", aspect: 1
 const image: MediaAsset = { id: "m2", kind: "image", name: "shot.png", aspect: 0.5, url: "/api/media/m2" };
 
 describe("media-card (unified)", () => {
-  test("single audio: one inline player with toggle / time / 拡大, no whole-box tap target", () => {
+  test("single audio: one inline player with toggle / time / enlarge glyph, no whole-box tap target", () => {
     const box = media.renderSingleMedia(audio) as unknown as MiniElement;
     expect(box.classList.contains("cm-single-audio")).toBe(true);
     expect(box.hasAttribute("data-tap")).toBe(false);
@@ -208,7 +209,10 @@ describe("media-card (unified)", () => {
     expect(box.querySelector("[data-testid=card-audio-time-0]")!.textContent).toBe("00:00");
     const open = box.querySelector("[data-testid=card-media-open-0]")!;
     expect(open.dataset.act).toBe("open-media");
-    expect(open.textContent).toBe("拡大");
+    expect(open.textContent).toBe("");
+    expect(open.querySelectorAll("svg").length).toBe(1);
+    expect(open.title).toBe("拡大");
+    expect(open.getAttribute("aria-label")).toBe(i18n.t("media.openAudio", { name: audio.name }));
   });
   test("toggleInlineAudio plays the host's audio, pauses others, and syncs aria-pressed", () => {
     const root = document.createElement("div") as unknown as MiniElement;

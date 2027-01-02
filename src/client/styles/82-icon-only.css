@@ -1,0 +1,97 @@
+/* Buttons that show a glyph and no words. Each keeps its name in aria-label and the word it used to show in title.
+   The line is thicker on a smaller glyph, so every glyph is drawn about 1.4 to 1.5px thick on screen. */
+.icon-only {
+  position: relative;
+  flex: none;
+  box-sizing: border-box;
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--ink-primary);
+  text-decoration: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: scale 140ms cubic-bezier(.22, 1, .36, 1);
+}
+.icon-only svg {
+  position: relative;
+  display: block;
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  pointer-events: none;
+}
+
+/* A control standing alone sits on a 36px face; the 4px around it can still be pressed. */
+.icon-face::before {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  border-radius: 999px;
+  corner-shape: var(--corner-curve-pill, round);
+  background: var(--panel-well);
+  pointer-events: none;
+}
+.icon-face svg { width: 18px; height: 18px; stroke-width: 1.9; }
+
+/* In a sheet heading the face, not the press area, sits on the text edge and sets the height: the spare width is all on the left. */
+.dr-head .icon-face { margin-block: -4px; padding-inline-start: 8px; }
+.dr-head .icon-face::before { inset-inline: 8px 0; }
+/* The count stays beside the history title. */
+.dr-head #historyClose { margin-inline-start: auto; }
+/* 52px, the press height the わからん sheet gives all its controls. */
+.dr-head #clarifyClose { width: 52px; height: 52px; margin-block: -8px; padding-inline-start: 16px; }
+.dr-head #clarifyClose::before { inset-block: 8px; inset-inline: 16px 0; }
+
+/* Opened from settings, the same button says where it leads. */
+.dr-head .icon-face[data-return-settings] {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: auto;
+  padding-inline: 21px 13px;
+  font: 560 calc(13px * var(--font-scale))/1 var(--panel-type);
+  white-space: nowrap;
+}
+.dr-head #clarifyClose[data-return-settings] { width: auto; padding-inline: 29px 13px; }
+
+/* On the audio tile and over a picture. */
+.cm-audio-row .icon-only { margin-block: -4px; }
+
+/* Beside other controls or a line of code: no face, the glyph closer to the edge it belongs to. */
+.mcp-copy-btn.icon-only { margin-block: -10px; justify-items: end; padding-inline-end: 4px; }
+.mcp-copy-btn svg { width: 18px; height: 18px; stroke-width: 1.9; }
+#agentSessionSheet .cs-pop-acts .icon-only { width: 44px; padding: 0; display: inline-grid; background: none; }
+#agentSessionSheet .cs-pop-acts .icon-only svg { width: 18px; height: 18px; stroke-width: 1.9; }
+/* In the viewer, a round pill of the same height as its neighbours. */
+#fs .fs-pill.icon-only { width: 44px; padding: 0; border: 1px solid rgba(255, 255, 255, .22); border-radius: 999px; background: rgba(255, 255, 255, .12); color: #fff; }
+#fs .fs-pill.icon-only svg { width: 22px; height: 22px; stroke-width: 1.6; }
+#fs .fs-pill.icon-only[aria-pressed="true"] { background: #F0F0F0; color: #141414; }
+
+.icon-only:active:not(:disabled, [aria-disabled="true"]) { scale: .95; transition-duration: 80ms; }
+.icon-only:is(:disabled, [aria-disabled="true"]) { opacity: .45; }
+@media (hover: hover) and (pointer: fine) {
+  .icon-face:hover:not(:disabled, [aria-disabled="true"])::before { background: color-mix(in srgb, var(--ink-primary) 13%, transparent); }
+  .icon-only:not(.icon-face):hover:not(:disabled, [aria-disabled="true"]),
+  #agentSessionSheet .cs-pop-acts .icon-only:hover { background: var(--panel-well); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .icon-only { transition: none; }
+  .icon-only:active:not(:disabled, [aria-disabled="true"]) { scale: none; }
+}
+body[data-user-motion="off"] .icon-only:active:not(:disabled, [aria-disabled="true"]) { scale: none; }
+
+/* The two pixel-square designs: no curve anywhere, in the face or in the line. */
+html:is([data-design="eight"], [data-design="terminal"]) .icon-only,
+html:is([data-design="eight"], [data-design="terminal"]) .icon-face::before { border-radius: 0; corner-shape: round; }
+html:is([data-design="eight"], [data-design="terminal"]) .icon-only svg,
+html:is([data-design="eight"], [data-design="terminal"]) .icon-only svg * { stroke-linecap: square; stroke-linejoin: miter; }

@@ -420,18 +420,6 @@
   color: var(--ink-secondary);
   font-variant-numeric: tabular-nums;
 }
-.cm-tile-open-audio {
-  flex: none;
-  height: 30px;
-  padding: 0 9px;
-  border-radius: var(--r-pill);
-  corner-shape: var(--corner-curve-pill, round);
-  border: 1px solid var(--border-strong);
-  background: var(--card);
-  color: var(--ink-primary);
-  font-size: 10px;
-  font-weight: 700;
-}
 .card.dense .cm-tile { height: 84px; }
 .card.terse .cm-tile { height: 74px; }
 

@@ -98,9 +98,8 @@ body[data-variant] #clarifySheet :is(.cl-panel, .cl-count) { color: var(--person
 #clarifySheet .term-chips .lex-empty { margin-inline: 2px; color: inherit; }
 #clarifySheet .term-add > * { min-height: 52px; }
 
-#clarifySheet #clarifyClose { min-height: 44px; }
-#clarifySheet :is(#clarifyClose, #clarifySend) { position: relative; }
-#clarifySheet :is(#clarifyClose, #clarifySend)::after {
+#clarifySheet #clarifySend { position: relative; }
+#clarifySheet #clarifySend::after {
   content: ""; position: absolute; inset: 50% 0 auto; height: max(100%, 52px); transform: translateY(-50%);
 }
 #clarifySheet button:focus:not(:focus-visible) { outline: none; }
@@ -116,10 +115,10 @@ body[data-variant] #clarifySheet :is(.cl-panel, .cl-count) { color: var(--person
 #clarifySheet #clarifySend { flex: none; min-height: 46px; }
 
 /* Reaction: the state itself changes at once, only its color eases. */
-#clarifySheet :is(.reason, .term-chips .chip, .cl-way, #clarifySend, #clarifyClose) {
+#clarifySheet :is(.reason, .term-chips .chip, .cl-way, #clarifySend) {
   transition: scale 140ms cubic-bezier(.22, 1, .36, 1), background-color 140ms, border-color 140ms;
 }
-#clarifySheet :is(.reason, .term-chips .chip, .cl-way, #clarifySend, #clarifyClose):active:not(:disabled) { scale: .97; transition-duration: 80ms; }
+#clarifySheet :is(.reason, .term-chips .chip, .cl-way, #clarifySend):active:not(:disabled) { scale: .97; transition-duration: 80ms; }
 #clarifySheet #clarifySend:active:not(:disabled) { scale: .985; }
 #clarifySheet :is(.reason, .term-chips .chip, .cl-way):focus-visible { outline: 2px solid var(--focus-ring, var(--selected-accent-bar)); outline-offset: 1px; }
 @media (hover: hover) and (pointer: fine) {
@@ -130,10 +129,10 @@ body[data-variant] #clarifySheet :is(.cl-panel, .cl-count) { color: var(--person
   body:not([data-user-motion="off"]) #clarifySheet .reason[aria-checked="true"] > .line-icon { animation: clarify-pick 200ms cubic-bezier(.22, 1, .36, 1); }
 }
 @media (prefers-reduced-motion: reduce) {
-  #clarifySheet :is(.reason, .term-chips .chip, .cl-way, #clarifySend, #clarifyClose):active { scale: none !important; }
+  #clarifySheet :is(.reason, .term-chips .chip, .cl-way, #clarifySend):active { scale: none !important; }
   #clarifySheet .reason-dot { transition: none; }
 }
-body[data-user-motion="off"] #clarifySheet :is(.reason, .term-chips .chip, .cl-way, #clarifySend, #clarifyClose):active { scale: none; }
+body[data-user-motion="off"] #clarifySheet :is(.reason, .term-chips .chip, .cl-way, #clarifySend):active { scale: none; }
 body[data-user-motion="off"] #clarifySheet .reason-dot { transition: none; }
 @keyframes clarify-open { from { opacity: 0; transform: translateY(-4px); } }
 @keyframes clarify-pick { from { transform: scale(.84); } }

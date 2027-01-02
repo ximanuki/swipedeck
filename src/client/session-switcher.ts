@@ -311,7 +311,10 @@ export function createSessionSwitcher(opts: SessionSwitcherOptions): SessionSwit
     const copyBtn = document.createElement("button");
     copyBtn.type = "button";
     copyBtn.setAttribute("data-testid", "session-title-copy");
-    copyBtn.append(icon("copy"), document.createTextNode(t("chat.switcher.copyTitle")));
+    copyBtn.className = "icon-only";
+    copyBtn.append(icon("ownCopy"));
+    copyBtn.title = t("chat.switcher.copyTitle");
+    copyBtn.setAttribute("aria-label", t("chat.switcher.copyFullTitle"));
     copyBtn.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();

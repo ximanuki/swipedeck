@@ -19,6 +19,13 @@
 //   S17 direct uploads, paste/drop, Markdown refusal, quick replies, undo and file delivery
 //   S18 layout, contrast and input affordances in both languages, including the expanded picker
 //   S20 sibling symmetry: shared entry, touch tracks and attachment layout
+//   S21 (#817) closed in any way, everything written comes back on that card only; emptied, nothing does; nothing is stored
+//   S22 a clarify, a comment or a decision that arrived clears every question of the card, each file once
+//   S23 taken back: the words and the picture return, and an older draft survives a comment or a decision taken back
+//   S24 the card is gone, missing once, missing twice, in a list with an error, or asks something new
+//   S25 a newer round arrives while the old one is being sent: refused (also behind another sheet) and taken back
+//   S27 a memo emptied and saved is off the card, off the button and out of the decision that is sent
+//   S26 nobody knows whether it arrived: nothing comes back, the picture is released, other cards keep theirs
 // Real Chrome + real server + fake Orca CLI. Synthetic fixtures only.
 
 import "../isolate-data-dir";
@@ -60,6 +67,16 @@ interface Rig {
   /** false: the first card leaves the queue, so a pending answer is refused with 409. */
   setWaiting: (on: boolean) => void;
   lexicon: () => string;
+  /** The cards Orca lists; change them to ask something new. */
+  items: Item[];
+}
+
+interface Item {
+  number: number;
+  owner: { name: string };
+  title: string;
+  status: string;
+  question: { eventId: string; text: string; decisions: Array<{ question: string; replies: Array<{ label: string; recommended: boolean }> }> };
 }
 
 const reason = (id: string) => `[data-testid=clarify-reason-${id}]`;
@@ -83,7 +100,7 @@ async function withRig(browser: Browser, run: (rig: Rig) => Promise<void>): Prom
   const errors: string[] = [];
   let waiting = true;
   const ok = (result: unknown) => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "" });
-  const items = [93, 94].map((number) => ({
+  const items: Item[] = [93, 94].map((number) => ({
     number,
     owner: { name: "Lighthouse" },
     title: `Beacon CLI の公開 ${number}`,
@@ -129,6 +146,7 @@ async function withRig(browser: Browser, run: (rig: Rig) => Promise<void>): Prom
   try {
     await run({
       sends,
+      items,
       setWaiting: (on) => (waiting = on),
       lexicon: () => (existsSync(lexiconPath) ? readFileSync(lexiconPath, "utf8") : ""),
       open: async (width, height, { design, prefs, context, init } = {}) => {
@@ -328,10 +346,14 @@ const steps: Record<string, (rig: Rig) => Promise<void>> = {
     expect((await page.locator("#clarifyCount").isHidden()) && (await page.locator("#clarifyPanel").isHidden()), "nothing left open");
     await page.click(reason("why"));
 
-    // Opening again starts clean.
+    // Opening again brings back what was picked; closed with everything off, it starts clean (#817).
     await page.click("#clarifyClose");
     await openSheet(page);
-    expect((await checked(page)).length === 0, "a new sheet starts with nothing picked");
+    expect((await checked(page)).join() === "why", "the pick is still there");
+    await page.click(reason("why"));
+    await page.click("#clarifyClose");
+    await openSheet(page);
+    expect((await checked(page)).length === 0, "taken off by hand, a new sheet starts with nothing picked");
     await page.context().close();
   },
 
@@ -1072,6 +1094,477 @@ steps.S20 = async ({ open }) => {
       expect(!differences.length, name + " " + state + " differ: " + differences.join(", "));
     }
     console.log("S20 identical", name);
+    await page.context().close();
+  }
+};
+
+/** Counts what is made for a picture's preview, and what is released. */
+const countUrls = () => {
+  const urls = ((window as any).urls = { made: [] as string[], freed: [] as string[] });
+  const [make, free] = [URL.createObjectURL.bind(URL), URL.revokeObjectURL.bind(URL)];
+  URL.createObjectURL = (o: Blob) => { const url = make(o); urls.made.push(url); return url; };
+  URL.revokeObjectURL = (url: string) => { urls.freed.push(url); free(url); };
+};
+const urls = (page: Page) => page.evaluate(() => ({ ...(window as any).urls }) as { made: string[]; freed: string[] });
+const unsaved = (page: Page) => page.evaluate(() => (window as any).__swipedeckHasUnsavedInput() as boolean);
+/** Everything on the sheet, and whether each picture is really drawn. */
+const written = (page: Page) => page.evaluate(async () => {
+  const on = (s: string) => [...document.querySelectorAll<HTMLElement>(`#clarifySheet ${s}`)];
+  const thumbs = on(".staged-thumb") as HTMLImageElement[];
+  await Promise.all(thumbs.map((i) => i.decode().catch(() => {})));
+  return JSON.stringify({
+    reasons: on("[data-reason][aria-checked=true]").map((b) => b.dataset.reason), words: on("[data-word][aria-pressed=true]").map((b) => b.dataset.word),
+    style: on("[data-visual][aria-checked=true]").map((b) => b.dataset.visual), term: (document.getElementById("termInput") as HTMLInputElement).value,
+    note: (document.getElementById("clarifyNote") as HTMLTextAreaElement).value, chips: on("#clarifyQuickChips [aria-pressed=true]").length,
+    files: on(".staged-name, .staged-item").length, drawn: thumbs.map((i) => i.naturalWidth > 0),
+  });
+});
+const EMPTY = JSON.stringify({ reasons: [], words: [], style: ["auto"], term: "", note: "", chips: 0, files: 0, drawn: [] });
+const MARK = "合言葉ヤマネコ817";
+async function writeAll(page: Page): Promise<string> {
+  for (const id of ["term", "visual"]) await page.click(reason(id));
+  for (const word of [`${MARK}甲`, `${MARK}乙`]) {
+    await page.fill("#termInput", word);
+    await page.click("#termAdd");
+  }
+  await page.click(`[data-word="${MARK}乙"]`);
+  await page.click(style("prototype"));
+  await page.fill("#clarifyNote", `${MARK} 他社の例も`);
+  await page.click("[data-testid=clarify-quick-chip-0]");
+  await page.setInputFiles("#clarifyAttachInput", imageFile);
+  await page.waitForSelector(readyImage);
+  await page.fill("#termInput", `${MARK}途中`);
+  const now = await written(page);
+  const seen = JSON.parse(now);
+  expect(seen.reasons.length === 2 && seen.words.join() === `${MARK}甲` && seen.style[0] === "prototype" && seen.chips === 1 && seen.drawn.join() === "true" && seen.term, `all written ${now}`);
+  return now;
+}
+async function shut(page: Page): Promise<void> {
+  // A notice may lie over the top edge, as it did before: pressed from the keyboard, not by position.
+  await page.focus("#clarifyClose");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector("#clarifyBackdrop", { state: "hidden" });
+}
+/** One more read of the list, on purpose. */
+async function readList(page: Page, times = 1): Promise<void> {
+  for (let i = 0; i < times; i++) {
+    const read = page.waitForResponse((r) => r.url().includes("/api/queue"));
+    await page.evaluate(() => (window as any).__swipedeckRefresh());
+    await (await read).finished();
+    await page.waitForTimeout(150);
+  }
+}
+const title = (page: Page) => page.innerText("#card .card-title");
+/** Sends what waits for its eight seconds. */
+const sendNow = (page: Page) => page.$eval("#sendNowBtn", (b) => (b as HTMLElement).click());
+const undo = async (page: Page) => {
+  await page.click("#undoBtn");
+  await page.waitForSelector("#undoToast", { state: "hidden" });
+};
+/** Each picture released once, and only when nothing holds it any more. */
+async function releasedOnce(page: Page, count: number, when: string): Promise<void> {
+  const { made, freed } = await urls(page);
+  expect(made.length === count && freed.length === count && new Set(freed).size === count && made.every((u) => freed.includes(u)), `${when}: ${JSON.stringify({ made, freed })}`);
+}
+
+steps.S21 = async ({ open }) => {
+  const page = await open(390, 844, { init: countUrls });
+  expect(!(await unsaved(page)), "an untouched sheet is not unsaved input");
+  await shut(page);
+  await openSheet(page);
+  expect((await written(page)) === EMPTY && !(await unsaved(page)), "opened and closed: empty");
+  const controls = () => page.$$eval("#clarifySheet :is(button, input, textarea)", (es) => es.length);
+  const text = () => page.$eval("#clarifySheet", (e) => (e as HTMLElement).innerText.split("\n").slice(1).join("|"));
+  const before = [await controls(), await text()];
+  const all = await writeAll(page);
+  const grip = async () => {
+    const box = (await page.locator("#clarifySheet > .dr-grip").boundingBox())!;
+    const cdp = await page.context().newCDPSession(page);
+    const at = (y: number) => [{ x: box.x + box.width / 2, y }];
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(box.y + 2) });
+    for (let d = 20; d <= 360; d += 20) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at(box.y + 2 + d) });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  };
+  const ways: Record<string, () => Promise<unknown>> = {
+    "×": () => page.click("#clarifyClose"),
+    outside: async () => {
+      await page.waitForTimeout(400);
+      const { y } = (await page.locator("#clarifySheet").boundingBox())!;
+      expect(y >= 2, `a strip beside the sheet to tap: ${y}px`);
+      await page.mouse.click(195, y / 2);
+    },
+    Escape: () => page.keyboard.press("Escape"),
+    "pulled down": grip,
+  };
+  for (const [name, close] of Object.entries(ways)) {
+    await close();
+    await page.waitForSelector("#clarifyBackdrop", { state: "hidden", timeout: 4000 }).catch(() => { throw new Error(`${name} does not close the sheet`); });
+    expect(await unsaved(page), `${name}: counted as unsaved`);
+    await openSheet(page);
+    expect((await written(page)) === all, `${name}: everything is back ${await written(page)}`);
+    expect(!(await page.locator(`[data-word="${MARK}乙"]`).count()), `${name}: a word taken off does not come back`);
+  }
+  expect(!(await urls(page)).freed.length, "the picture is the same one all along");
+  await shut(page);
+
+  // The next card knows nothing of it.
+  const first = await title(page);
+  await page.$eval("#card [data-act=next-card]", (b) => (b as HTMLElement).click());
+  await page.waitForFunction((was) => document.querySelector("#card .card-title")?.textContent !== was, first);
+  await openSheet(page);
+  expect((await written(page)) === EMPTY, `another card starts empty ${await written(page)}`);
+  await shut(page);
+  await page.$eval("#card [data-act=prev-card]", (b) => (b as HTMLElement).click());
+  await openSheet(page);
+  expect((await written(page)) === all, "and the first card still has it");
+  await shut(page);
+
+  // Nowhere on the phone: not in storage, not in a cache, not in a database.
+  const stored = await page.evaluate(async (mark) => {
+    const found: string[] = [];
+    for (const [name, store] of [["local", localStorage], ["session", sessionStorage]] as const) if (JSON.stringify({ ...store }).includes(mark)) found.push(name);
+    for (const name of await caches.keys()) for (const req of await (await caches.open(name)).keys()) {
+      const body = await (await (await caches.open(name)).match(req))!.text().catch(() => "");
+      if (req.url.includes(encodeURIComponent(mark)) || body.includes(mark)) found.push(`cache ${req.url}`);
+    }
+    for (const { name } of await indexedDB.databases()) {
+      const db = await new Promise<IDBDatabase>((ok, no) => { const r = indexedDB.open(name!); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+      for (const store of db.objectStoreNames) {
+        const rows = await new Promise<unknown[]>((ok, no) => { const r = db.transaction(store).objectStore(store).getAll(); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+        if (JSON.stringify(rows).includes(mark)) found.push(`db ${name}/${store}`);
+      }
+      db.close();
+    }
+    if (location.href.includes(encodeURIComponent(mark)) || document.cookie.includes(mark)) found.push("url or cookie");
+    return found;
+  }, MARK);
+  expect(!stored.length, `the words are stored in ${stored}`);
+
+  // Taken off by hand, all of it: empty, and not unsaved. No new control, no new words.
+  await openSheet(page);
+  await page.click(`[data-word="${MARK}甲"]`);
+  await page.fill("#termInput", "");
+  await page.click(style("auto"));
+  for (const id of ["term", "visual"]) await page.click(reason(id));
+  await page.click("[data-testid=clarify-quick-chip-0]");
+  await page.fill("#clarifyNote", "");
+  await page.click("#clarifyStaging .staged-remove");
+  await shut(page);
+  expect(!(await unsaved(page)), "all taken off: nothing unsaved");
+  await openSheet(page);
+  expect((await written(page)) === EMPTY, `all taken off: empty ${await written(page)}`);
+  await releasedOnce(page, 1, "taken off by hand");
+  const after = [await controls(), await text()];
+  expect(JSON.stringify(before) === JSON.stringify(after), `nothing new on the sheet ${JSON.stringify([before, after])}`);
+  await page.fill("#termInput", "  ").catch(() => {});
+  await page.fill("#clarifyNote", " \n ");
+  await shut(page);
+  expect(!(await unsaved(page)), "spaces alone are nothing");
+
+  // Read again, the page has forgotten it.
+  await openSheet(page);
+  await page.fill("#clarifyNote", MARK);
+  await shut(page);
+  page.on("dialog", (d) => void d.accept());
+  await page.reload({ waitUntil: "load" });
+  await page.waitForFunction(() => document.body.dataset.ready === "1");
+  await openSheet(page);
+  expect((await written(page)) === EMPTY, "gone after a reload");
+  await page.context().close();
+};
+
+const threeQuestions = (item: Item): void => {
+  item.question.decisions = [1, 2, 3].map((n) => ({
+    question: `問い${n}: Beacon CLI の公開について決めますか？`,
+    replies: [{ label: `案${n}A 進める`, recommended: true }, { label: `案${n}B 待つ`, recommended: false }],
+  }));
+};
+const atQuestion = (page: Page, n: number) => page.waitForFunction((want) => document.querySelector("[data-testid=seq-step]")?.textContent?.includes(`${want} / 3`), n);
+/** Waits on question `n`, with a picture of its own. */
+async function leaveDraft(page: Page, text: string): Promise<void> {
+  await openSheet(page);
+  expect((await written(page)) === EMPTY, `a question starts empty ${await written(page)}`);
+  await page.fill("#clarifyNote", text);
+  await page.setInputFiles("#clarifyAttachInput", imageFile);
+  await page.waitForSelector(readyImage);
+  await shut(page);
+}
+
+for (const [i, kind] of (["clarify", "comment", "decision"] as const).entries()) steps[`S22${"abc"[i]}`] = async ({ open, items, sends }) => {
+  threeQuestions(items[0]!);
+  const page = await open(390, 844, { init: countUrls });
+  await shut(page);
+  await atQuestion(page, 1);
+  await leaveDraft(page, "問い1の書きかけ");
+  await page.keyboard.press("ArrowRight");
+  await atQuestion(page, 2);
+  await leaveDraft(page, "問い2の書きかけ");
+  // Back on the first: its own words, not those of the second.
+  await page.$eval("[data-testid=card-back-btn]", (b) => (b as HTMLElement).click());
+  await atQuestion(page, 1);
+  await openSheet(page);
+  expect((await page.inputValue("#clarifyNote")) === "問い1の書きかけ", "question 1 has its own words");
+  await shut(page);
+  await page.keyboard.press("ArrowRight");
+  await atQuestion(page, 2);
+  await page.keyboard.press("ArrowRight");
+  await atQuestion(page, 3);
+  const send = async () => {
+    if (kind === "clarify") {
+      await openSheet(page);
+      await page.click(reason("why"));
+      await page.click(SEND);
+    } else if (kind === "comment") {
+      await page.click("[data-testid=dock-comment-btn]");
+      await page.fill("[data-testid=comment-input]", "コメントで返します");
+      await page.click("[data-testid=comment-send-btn]");
+    } else await page.keyboard.press("ArrowRight");
+    await page.waitForSelector("#undoToast:not([hidden])");
+  };
+  await send();
+  await readList(page, 2);
+  expect(!(await urls(page)).freed.length, `${kind}: nothing released while it waits`);
+  await undo(page);
+  // Taken back: the older drafts of the other questions are all there.
+  while (!(await page.innerText("[data-testid=seq-step]")).includes("1 / 3")) await page.$eval("[data-testid=card-back-btn]", (b) => (b as HTMLElement).click());
+  await openSheet(page);
+  expect((await page.inputValue("#clarifyNote")) === "問い1の書きかけ" && JSON.parse(await written(page)).drawn.join() === "true", `${kind}: taken back, question 1 still has its draft`);
+  await shut(page);
+  await page.keyboard.press("ArrowRight");
+  await atQuestion(page, 2);
+  await page.keyboard.press("ArrowRight");
+  await atQuestion(page, 3);
+  if (kind === "clarify") {
+    await openSheet(page);
+    expect((await checked(page)).join() === "why", "the clarify itself is back too");
+    await page.click(SEND);
+    await page.waitForSelector("#undoToast:not([hidden])");
+  } else await send();
+  await sendNow(page);
+  await page.waitForFunction(() => (window as any).urls.freed.length > 0, null, { timeout: 10000 });
+  await page.waitForTimeout(300);
+  expect(sends.length === 1, `${kind}: sent once`);
+  await releasedOnce(page, 2, `${kind} arrived`);
+  await page.waitForFunction(() => !(window as any).__swipedeckHasUnsavedInput(), null, { timeout: 5000 });
+  await page.context().close();
+};
+
+steps.S23 = async ({ open }) => {
+  const page = await open(390, 844, { init: countUrls });
+  const all = await writeAll(page);
+  await page.click(SEND);
+  await page.waitForSelector("#undoToast:not([hidden])");
+  await readList(page, 2);
+  expect(!(await urls(page)).freed.length, "the picture is kept while it waits");
+  await undo(page);
+  await openSheet(page);
+  expect((await written(page)) === all, `back as it was, picture included ${await written(page)}`);
+  await page.fill("#clarifyNote", "取り消して直した");
+  const edited = await written(page);
+  await shut(page);
+  await openSheet(page);
+  expect((await written(page)) === edited, "the edit is what comes back");
+  expect(!(await urls(page)).freed.length, "one owner all along");
+  await page.context().close();
+};
+
+/** What the page is told about the list, from the real answer. */
+type Edit = (queue: { cards: any[]; errors: string[] }) => void;
+async function editList(page: Page): Promise<(edit: Edit | null) => void> {
+  let edit: Edit | null = null;
+  await page.route("**/api/queue*", async (route) => {
+    const res = await route.fetch();
+    const queue = await res.json();
+    edit?.(queue);
+    await route.fulfill({ response: res, json: queue });
+  });
+  return (next) => (edit = next);
+}
+const without = (number: number): Edit => (q) => { q.cards = q.cards.filter((c) => c.itemNumber !== number); };
+const showCard = async (page: Page, number: number) => {
+  for (let i = 0; i < 20 && !(await title(page)).includes(String(number)); i++) {
+    await page.$eval("#card [data-act=next-card], #card [data-act=prev-card]", (b) => (b as HTMLElement).click()).catch(() => {});
+    await page.waitForTimeout(150);
+  }
+  expect((await title(page)).includes(String(number)), `card ${number} is in front: ${await title(page)}`);
+};
+
+steps.S24 = async ({ open }) => {
+  const page = await open(390, 844, { init: countUrls });
+  const edit = await editList(page);
+  const gone = without(93);
+  await readList(page);
+
+  // Gone while the sheet is open: still readable, not sendable, and closing keeps nothing.
+  await writeAll(page);
+  edit(gone);
+  await readList(page);
+  expect((await page.isDisabled(SEND)) && (await page.locator("#clarifyStale button").count()) > 0, "gone: cannot be sent, can be copied");
+  await shut(page);
+  await releasedOnce(page, 1, "closed after it was gone");
+  edit(null);
+  await readList(page, 2);
+  await showCard(page, 93);
+  await openSheet(page);
+  expect((await written(page)) === EMPTY, `gone then back: empty ${await written(page)}`);
+
+  // Closed first, then missing: once, or from a list with an error, it waits; twice, it goes.
+  const all = await writeAll(page);
+  await shut(page);
+  edit(gone);
+  await readList(page);
+  expect(!(await unsaved(page)), "missing: does not hold the page back");
+  edit(null);
+  await readList(page, 2);
+  expect(await unsaved(page), "back: counted again");
+  edit((q) => { gone(q); q.errors.push("Lighthouse: unavailable"); });
+  await readList(page, 3);
+  edit(null);
+  await readList(page);
+  await showCard(page, 93);
+  await openSheet(page);
+  expect((await written(page)) === all, `missing once, or with an error: everything waited ${await written(page)}`);
+  await shut(page);
+  // Put off or filtered away, it is still on the deck.
+  await page.click("[data-testid=card-snooze-btn]");
+  await page.waitForFunction(() => !document.querySelector("#card .card-title")?.textContent?.includes("93"));
+  expect(await unsaved(page), "put off: still counted");
+  await readList(page, 2);
+  expect((await urls(page)).freed.length === 1, "put off: not dropped");
+  edit(gone);
+  await readList(page, 3);
+  await releasedOnce(page, 2, "missing twice");
+  edit(null);
+  await readList(page);
+  expect(!(await unsaved(page)), "missing twice: gone for good");
+  await page.context().close();
+
+  // Something new is asked on the same card.
+  const next = await open(390, 844, { init: countUrls });
+  const ask = await editList(next);
+  await writeAll(next);
+  await shut(next);
+  ask((q) => { for (const c of q.cards) if (c.itemNumber === 93) c.eventId = "evt-93-next"; });
+  await readList(next);
+  await releasedOnce(next, 1, "a newer round");
+  await openSheet(next);
+  expect((await written(next)) === EMPTY, "a newer round starts empty");
+  await next.context().close();
+};
+
+steps.S25 = async ({ open, items, sends }) => {
+  const page = await open(390, 844, { init: countUrls });
+  // Refused: what was written, picture and all, is shown again.
+  for (const behind of [false, true]) {
+    const all = await writeAll(page);
+    const before = (await urls(page)).freed.length;
+    await page.click(SEND);
+    await page.waitForSelector("#undoToast:not([hidden])");
+    items[0]!.question.eventId = `evt-93-${behind ? "c" : "b"}`;
+    await readList(page, 2);
+    expect((await urls(page)).freed.length === before, "the newer round does not touch what is being sent");
+    if (behind) {
+      // By keyboard: the notice of the one refused before lies over the button, and the eight seconds are running.
+      await page.focus("[data-testid=open-clarify-btn]");
+      await page.keyboard.press("Enter");
+      await page.waitForSelector("#clarifySheet", { state: "visible" });
+      expect(!(await page.$eval("#undoToast", (e) => (e as HTMLElement).hidden)), "the send still waits");
+    }
+    await sendNow(page);
+    if (behind) {
+      await page.waitForTimeout(1500);
+      expect((await written(page)) === EMPTY, `the sheet of the other card stays as it is ${await page.innerText("#clarifyTarget")} ${await written(page)}`);
+      // The notice about the refused one lies over the top edge: closed from the keyboard.
+      await page.$eval("#clarifyClose", (b) => (b as HTMLElement).click());
+    }
+    await page.waitForFunction((n) => !document.getElementById("clarifyBackdrop")!.hidden && (document.getElementById("clarifyNote") as HTMLTextAreaElement).value.includes(n), MARK, { timeout: 10000 });
+    expect((await written(page)) === all, `refused${behind ? " behind another sheet" : ""}: all back ${await written(page)}`);
+    expect((await page.isDisabled(SEND)) && !sends.length, "and not sendable to the newer round");
+    await shut(page);
+    const { made, freed } = await urls(page);
+    expect(made.length === before + 1 && freed.length === before + 1 && new Set(freed).size === freed.length, `closed: released once ${JSON.stringify({ made, freed })}`);
+    await readList(page, 2);
+    await showCard(page, 93);
+    await openSheet(page);
+    expect((await written(page)) === EMPTY, `the newer round starts empty ${await written(page)}`);
+  }
+  // Taken back, with the newer round read afterwards: nothing of the old one shows anywhere.
+  await writeAll(page);
+  await page.click(SEND);
+  await page.waitForSelector("#undoToast:not([hidden])");
+  items[0]!.question.eventId = "evt-93-d";
+  await readList(page, 2);
+  expect((await urls(page)).freed.length === 2, "kept until it is taken back");
+  await undo(page);
+  await readList(page, 2);
+  await releasedOnce(page, 3, "taken back to an older round");
+  await showCard(page, 93);
+  await openSheet(page);
+  expect((await written(page)) === EMPTY && !(await unsaved(page)), `taken back to an older round: empty ${await written(page)}`);
+  await page.context().close();
+};
+
+steps.S26 = async ({ open }) => {
+  const page = await open(390, 844, { init: countUrls });
+  await page.route("**/api/clarify", (route) => route.fulfill({ status: 504, json: { ok: false, code: "send_unknown", error: "timed out" } }));
+  await shut(page);
+  await showCard(page, 94);
+  await openSheet(page);
+  await page.fill("#clarifyNote", "94 の書きかけ");
+  await shut(page);
+  await showCard(page, 93);
+  await openSheet(page);
+  await writeAll(page);
+  await page.click(SEND);
+  await page.waitForSelector("#undoToast:not([hidden])");
+  await sendNow(page);
+  await page.waitForFunction(() => (window as any).urls.freed.length > 0, null, { timeout: 10000 });
+  await readList(page, 2);
+  await releasedOnce(page, 1, "outcome unknown");
+  expect(await page.isHidden("#clarifyBackdrop"), "nothing is offered for a second send");
+  await showCard(page, 94);
+  await openSheet(page);
+  expect((await page.inputValue("#clarifyNote")) === "94 の書きかけ", "another card keeps its draft");
+  await page.context().close();
+};
+
+steps.S27 = async ({ open, sends }) => {
+  for (const [locale, emptied, cleared, saved] of [["ja-JP", "", "メモを外しました", "メモを保存しました"], ["en-US", " \n ", "Note removed", "Note saved"]] as const) {
+    const page = await open(390, 844, { context: { locale } });
+    await shut(page);
+    const comment = async () => {
+      await page.click("[data-testid=dock-comment-btn]");
+      await page.waitForSelector("#drawer", { state: "visible" });
+    };
+    const said = (words: string) => page.waitForFunction((w) => document.getElementById("arenaMsg")?.textContent?.includes(w), words, { timeout: 5000 });
+    const has = () => page.getAttribute("[data-testid=dock-comment-btn]", "data-has-note");
+    const memo = `メモヤマネコ${locale}`;
+    await comment();
+    await page.fill("[data-testid=comment-input]", memo);
+    await page.click("#noteSave");
+    await said(saved);
+    expect((await has()) === "true" && (await page.innerText("#card")).includes(memo), "the memo is on the card");
+    // Emptied and closed: still there. Opened again, the button offers to take it off.
+    await comment();
+    await page.fill("[data-testid=comment-input]", "");
+    await page.focus("#drawerClose");
+    await page.keyboard.press("Enter");
+    await page.waitForSelector("#drawerBackdrop", { state: "hidden" });
+    expect((await has()) === "true", "closing takes nothing off");
+    await comment();
+    await page.fill("[data-testid=comment-input]", emptied);
+    await page.focus("#noteSave");
+    await page.keyboard.press("Enter");
+    await said(cleared);
+    await page.waitForSelector("#drawerBackdrop", { state: "hidden" });
+    expect((await has()) === "false" && !(await page.innerText("#card")).includes(memo), "off the card and off the button");
+    const before = sends.length;
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.keyboard.press("ArrowRight");
+    await page.waitForSelector("#undoToast:not([hidden])");
+    await sendNow(page);
+    for (let i = 0; i < 60 && sends.length === before; i++) await page.waitForTimeout(100);
+    expect(sends.length === before + 1 && !JSON.stringify(sends[before]).includes("メモヤマネコ"), `the decision carries no memo ${sends[before]?.body}`);
     await page.context().close();
   }
 };

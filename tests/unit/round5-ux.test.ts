@@ -74,14 +74,13 @@ describe("Round 5 Part B: Cmd+Enter / Ctrl+Enter submit shortcuts", () => {
     const label = makeEl(doc, "label", undefined, "dr-label");
     const input = makeEl(doc, "textarea", "commentInput") as HTMLTextAreaElement;
     const noteSave = makeEl(doc, "button", "noteSave") as HTMLButtonElement;
-    const noteClear = makeEl(doc, "button", "noteClear") as HTMLButtonElement;
     const send = makeEl(doc, "button", "commentSend") as HTMLButtonElement;
     const close = makeEl(doc, "button", "drawerClose") as HTMLButtonElement;
-    drawerEl.append(title, target, stale, chips, label, input, noteSave, noteClear, send, close);
+    drawerEl.append(title, target, stale, chips, label, input, noteSave, send, close);
     backdrop.appendChild(drawerEl);
     doc.body.appendChild(backdrop);
 
-    const els: DrawerEls = { backdrop, drawer: drawerEl, target, chips, input, noteSave, noteClear, send, close, stale, title, label };
+    const els: DrawerEls = { backdrop, drawer: drawerEl, target, chips, input, noteSave, send, close, stale, title, label };
     const submitted: DrawerSubmit[] = [];
     const drawer = new drawerMod.VoiceDrawer(els, (s) => { submitted.push(s); }, () => {});
 

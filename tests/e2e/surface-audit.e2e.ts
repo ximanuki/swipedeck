@@ -441,7 +441,6 @@ async function viewer(page: Page, look: Look, out: Breach[]): Promise<number> {
   await page.locator("#fsComment").evaluate((b) => (b as HTMLElement).click());
   await page.waitForSelector("#drawer", { state: "visible" });
   await page.waitForTimeout(350);
-  await page.evaluate(() => { document.getElementById("noteClear")!.hidden = false; });
   count += await audit(page, "#drawer", "コメント", look, seen, out);
   return count;
 }

@@ -198,7 +198,6 @@ html[data-design=onair] {
   :is(#settingsSheet,#themeEditor) :is(.st-list,.prefs-quick,.theme-line) {border:1px solid var(--panel-line)}
   #settingsSheet .theme-line {background:var(--option-selected-bg);border:1px solid var(--ink-primary); box-shadow:0 2px var(--ink-primary);}
   #settingsSheet .theme-line :is(button,strong,small,b,span) {color:var(--ink-primary)}
-  #settingsSheet .theme-line .theme-edit {background:var(--card);box-shadow:0 1px var(--ink-primary);}
   #settingsSheet .theme-line .theme-trigger {background:transparent;box-shadow:none;}
   #themeEditor #edit-sound .te-voice {margin:13px 0;padding:9px 11px 7px;border:1px solid var(--panel-line);
     border-radius:var(--panel-radius);background:var(--card);}
@@ -214,7 +213,6 @@ html[data-design=onair] {
   #app .card-scroll .evidence-tools, #clarifySheet .dr-target {background:var(--panel-well);border:1px solid var(--panel-line);border-radius:13px}
   #clarifySheet .dr-head > .bot-av {display:none}
   #clarifySheet #clarifyTitle {font-size:17px; font-weight:650; letter-spacing:0;}
-  #clarifyClose {font-size:12.5px; min-height:34px; border-radius:18px; padding-inline:13px;}
   #clarifyReasons .reason {background:var(--card);border:1.5px solid color-mix(in srgb,var(--ink-primary) 23%,var(--option-bg));border-radius:14px;}
   #clarifyReasons .reason b {font:620 calc(13.5px * var(--font-scale))/1.3 var(--panel-type);font-synthesis:none;}
   #clarifyReasons .reason[aria-checked=true] {background:var(--option-selected-bg);border:2px solid var(--ink-primary);box-shadow:0 2px var(--ink-primary);}

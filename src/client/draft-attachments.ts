@@ -12,16 +12,32 @@ export function releaseItems(items: StagedAttachment[]): void {
   }
 }
 
+const cardKey = (target: TargetSnapshot) => [target.source, target.bot, target.cardId];
+/** One round of asking: the same card with another ask is another round. */
+const cardGen = (target: TargetSnapshot) => [target.askId, target.askEventId, target.itemNumber];
+
+export function sameCard(a: TargetSnapshot, b: TargetSnapshot): boolean {
+  return JSON.stringify(cardKey(a)) === JSON.stringify(cardKey(b));
+}
+
+export function sameRound(a: TargetSnapshot, b: TargetSnapshot): boolean {
+  return sameCard(a, b) && JSON.stringify(cardGen(a)) === JSON.stringify(cardGen(b));
+}
+
+export function sameQuestion(a: TargetSnapshot, b: TargetSnapshot): boolean {
+  return sameRound(a, b) && a.question?.index === b.question?.index && a.question?.prompt === b.question?.prompt;
+}
+
 /** Keep the same array while uploads settle, even when a different card is being edited. */
 export class DraftAttachments {
   private slots = new Map<string, { round: string; draft: AttachmentDraft }>();
 
   private key(target: TargetSnapshot, mode: string): string {
-    return JSON.stringify([target.source, target.bot, target.cardId, mode, target.question?.index]);
+    return JSON.stringify([...cardKey(target), mode, target.question?.index]);
   }
 
   private round(target: TargetSnapshot): string {
-    return JSON.stringify([target.askId, target.askEventId, target.itemNumber, target.question?.prompt]);
+    return JSON.stringify([...cardGen(target), target.question?.prompt]);
   }
 
   keep(target: TargetSnapshot, mode: string, draft: AttachmentDraft): void {
@@ -45,6 +61,43 @@ export class DraftAttachments {
 
   hasStaged(): boolean {
     return Array.from(this.slots.values()).some(({ draft }) => draft.items.length > 0);
+  }
+}
+
+/**
+ * Drafts waiting for their question, one for each question of each round, so two rounds never overwrite each other.
+ * A draft owns its files: it leaves through `take` with them, or `drop` releases them.
+ */
+export class QuestionDrafts<T extends { files?: AttachmentDraft }> {
+  private slots = new Map<string, { target: TargetSnapshot; draft: T }>();
+
+  private key(target: TargetSnapshot): string {
+    return JSON.stringify([cardKey(target), cardGen(target), target.question?.index]);
+  }
+
+  keep(target: TargetSnapshot, draft: T): void {
+    const old = this.slots.get(this.key(target))?.draft;
+    if (old?.files && old.files !== draft.files) releaseItems(old.files.items);
+    this.slots.set(this.key(target), { target, draft });
+  }
+
+  /** One written for other words of the same question is no longer wanted by anyone. */
+  take(target: TargetSnapshot): T | undefined {
+    const slot = this.slots.get(this.key(target));
+    if (slot && !sameQuestion(slot.target, target)) this.drop((t) => t === slot.target);
+    else if (slot && this.slots.delete(this.key(target))) return slot.draft;
+  }
+
+  drop(which: (target: TargetSnapshot) => boolean): void {
+    for (const [key, { target, draft }] of [...this.slots]) {
+      if (!which(target)) continue;
+      this.slots.delete(key);
+      releaseItems(draft.files?.items ?? []);
+    }
+  }
+
+  some(which: (target: TargetSnapshot, draft: T) => boolean): boolean {
+    return [...this.slots.values()].some(({ target, draft }) => which(target, draft));
   }
 }
 

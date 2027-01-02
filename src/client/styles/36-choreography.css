@@ -83,10 +83,10 @@ html[data-design=halo] .echo-shimmer { background:linear-gradient(114deg,transpa
     translate:0 2px; scale:1;
   }
   html[data-design=terminal] .app .wordmark[data-logo=terminal]::after { animation:terminal-ready 1150ms steps(1,end) 2; }
-  body:not([data-user-motion=off]) :is(.theme-trigger,.theme-edit,.prefs-quick button,.st-item-btn,.te-actions button,.dock-btn,.icon-btn,.in-sw-btn) {
+  body:not([data-user-motion=off]) :is(.theme-trigger,.prefs-quick button,.st-item-btn,.te-actions button,.dock-btn,.icon-btn,.in-sw-btn) {
     transition:scale .19s cubic-bezier(.16,1.25,.31,1),background-color .18s ease-out;
   }
-  body:not([data-user-motion=off]) :is(.theme-trigger,.theme-edit,.prefs-quick button,.st-item-btn,.te-actions button,.dock-btn,.icon-btn,.in-sw-btn):active { scale:.967; transition-duration:74ms; }
+  body:not([data-user-motion=off]) :is(.theme-trigger,.prefs-quick button,.st-item-btn,.te-actions button,.dock-btn,.icon-btn,.in-sw-btn):active { scale:.967; transition-duration:74ms; }
   body:not([data-user-motion=off]) :is(.st-switch-knob,#effectHaptic::after) { transition:transform .21s cubic-bezier(.18,1.21,.32,1); }
   body:not([data-user-motion=off]) #themeVariations button .material-icon { transition:transform .26s cubic-bezier(.16,1.19,.31,1); }
   body:not([data-user-motion=off]) #themeVariations button[aria-pressed=true] .material-icon { transform:scale(.956); }

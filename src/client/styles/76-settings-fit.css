@@ -3,7 +3,7 @@
 
 /* The lists clip at their rounded edge, so a ring drawn outside a row lost its sides.
    Draw it inside the row, with the list's own corners. */
-#settingsSheet :is(.theme-trigger, .theme-edit, .prefs-quick button, .st-item-btn, .mcp-guide-summary, .rp-handle):focus-visible {
+#settingsSheet :is(.theme-trigger, .prefs-quick button, .st-item-btn, .mcp-guide-summary, .rp-handle):focus-visible {
   outline-offset: -2px;
 }
 #settingsSheet :is(.theme-trigger, .prefs-quick button, .st-item-btn, .mcp-guide-summary):focus-visible {
@@ -12,13 +12,11 @@
 }
 
 /* 44px to press, the drawn size as before. */
-#settingsSheet .theme-edit,
 #settingsSheet .color-tools > summary,
 #settingsSheet #modeSeg .st-seg-btn {
   position: relative;
   -webkit-tap-highlight-color: transparent;
 }
-#settingsSheet .theme-edit::after,
 #settingsSheet .color-tools > summary::before,
 #settingsSheet #modeSeg .st-seg-btn::after {
   content: "";

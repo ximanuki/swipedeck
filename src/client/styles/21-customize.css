@@ -120,7 +120,7 @@ body.tuning #settingsBackdrop { opacity: 0; pointer-events: none; }
 .te-choice { color: var(--personal-selection-ink,var(--ink-primary)); background: var(--personal-selection,var(--option-selected-bg)); border-radius: 11px; }
 .te-choice svg { width: 14px; }
 .te-confirm { color: var(--personal-cta-ink,var(--cta-ink)); background: var(--personal-cta,var(--cta-bg)); border-radius: 30px; }
-.te-inner button,.theme-edit { min-height: 40px; border: 0; border-radius: 12px; background: var(--sheet-well-bg); padding: 5px 12px; font-size: 13px; }
+.te-inner button { min-height: 40px; border: 0; border-radius: 12px; background: var(--sheet-well-bg); padding: 5px 12px; font-size: 13px; }
 .te-inner .icon-btn,.te-inner #themeReset { background: transparent; }
 .te-inner #themeReset { padding-inline: 0; color: var(--ink-secondary); }
 .te-inner button:disabled { opacity: .42; cursor: default; }
@@ -135,8 +135,6 @@ body.tuning #settingsBackdrop { opacity: 0; pointer-events: none; }
 .te-actions { padding-top: 10px; margin-top: 10px; border-top: 1px solid var(--border); }
 .te-actions #themeSave { background: var(--cta-bg); color: var(--cta-ink); min-height: 44px; min-width: 100px; font-weight: 600; }
 .st-appearance,.st-behavior { display: flex; flex: none; flex-direction: column; gap: 8px; min-width: 0; }
-.theme-edit { display: flex; gap: 8px; justify-content: center; align-items: center; width: 100%; color: var(--ink-primary); }
-.theme-edit .line-icon { width: 16px; height: 16px; }
 @media (min-width: 900px) {
   .sheet-backdrop#settingsBackdrop { align-items: center; }
   #settingsSheet { max-width: 820px; max-height: min(90dvh,790px); padding: 22px; border-radius: var(--radius-paper); }
